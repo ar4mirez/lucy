@@ -351,3 +351,17 @@ func (c *Client) ShadowList(ctx context.Context, org string) (api.ShadowList, er
 	err := c.Call(ctx, api.MethodShList, api.ShadowListParams{Org: org}, &r)
 	return r, err
 }
+
+// ShadowReplay calls shadow.replay.
+func (c *Client) ShadowReplay(ctx context.Context, org string) (api.ShadowReplayed, error) {
+	var r api.ShadowReplayed
+	err := c.Call(ctx, api.MethodShReplay, api.ShadowListParams{Org: org}, &r)
+	return r, err
+}
+
+// ShadowReport calls shadow.report.
+func (c *Client) ShadowReport(ctx context.Context, org string) (api.ShadowReport, error) {
+	var r api.ShadowReport
+	err := c.Call(ctx, api.MethodShReport, api.ShadowListParams{Org: org}, &r)
+	return r, err
+}

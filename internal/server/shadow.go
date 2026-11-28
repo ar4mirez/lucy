@@ -30,7 +30,49 @@ func (s *Server) shadowImport(ctx context.Context, p *api.ShadowTask) (api.Shado
 	case err != nil:
 		return api.ShadowImported{}, err
 	}
-	return api.ShadowImported{Org: t.Org, Task: t.ID, Outcome: string(out)}, nil
+	res := api.ShadowImported{Org: t.Org, Task: t.ID, Outcome: string(out)}
+	if s.opts.Shadow.ReplayDir != "" {
+		v, err := s.opts.Shadow.ReplayTask(ctx, caller.Actor(), t.Org, t.ID)
+		if err != nil {
+			s.opts.Log.Warn("a shadow task was recorded but not replayed", "org", t.Org, "task", t.ID, "err", err)
+			res.ReplayError = "the task is recorded, but its replay failed; `lucy shadow replay` tries again"
+		}
+		res.Verdict = v
+	}
+	return res, nil
+}
+
+func (s *Server) shadowReplay(ctx context.Context, p *api.ShadowListParams) (api.ShadowReplayed, error) {
+	if s.opts.Shadow == nil || s.opts.Shadow.ReplayDir == "" {
+		return api.ShadowReplayed{}, api.NewError(api.CodeInvalidParams, "this daemon replays no shadow tasks")
+	}
+	caller, _ := api.CallerFrom(ctx)
+	n, err := s.opts.Shadow.ReplayAll(ctx, caller.Actor(), p.Org)
+	if err != nil {
+		return api.ShadowReplayed{Replayed: n}, err
+	}
+	return api.ShadowReplayed{Replayed: n}, nil
+}
+
+func (s *Server) shadowReport(ctx context.Context, p *api.ShadowListParams) (api.ShadowReport, error) {
+	classes, tasks, err := shadow.Report(ctx, s.opts.Store, p.Org)
+	if err != nil {
+		return api.ShadowReport{}, err
+	}
+	out := api.ShadowReport{Classes: []api.ShadowClass{}, Tasks: []api.ShadowTaskReport{}}
+	for _, c := range classes {
+		out.Classes = append(out.Classes, api.ShadowClass{Org: c.Org, Class: c.Class, Tasks: c.Tasks, Matching: c.Counts[shadow.Matching],
+			Stricter: c.Counts[shadow.Stricter], Different: c.Counts[shadow.Different], Looser: c.Counts[shadow.Looser],
+			NotReplayed: c.NotReplayed, Verdict: c.Verdict, Blocked: c.Blocked})
+	}
+	for _, t := range tasks {
+		tr := api.ShadowTaskReport{Org: t.Org, Class: t.Class, Task: t.Task, Verdict: t.Verdict, Points: []api.ShadowPoint{}}
+		for _, pt := range t.Points {
+			tr.Points = append(tr.Points, api.ShadowPoint{Kind: pt.Kind, Index: pt.Index, Old: pt.Old, Lucy: pt.Lucy, Verdict: pt.Verdict})
+		}
+		out.Tasks = append(out.Tasks, tr)
+	}
+	return out, nil
 }
 
 func (s *Server) shadowList(ctx context.Context, p *api.ShadowListParams) (api.ShadowList, error) {

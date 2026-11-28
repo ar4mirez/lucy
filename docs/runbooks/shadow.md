@@ -2,7 +2,7 @@
 id: runbook-shadow
 title: Shadow mode
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-RUN-012]
 ---
@@ -20,6 +20,14 @@ takes a task class over.
    the daemon refuses (an org with no admitted Airspace, or a task id reused with other contents)
    stops the import there: it names the task, and the tasks before it stay recorded. Fix the file
    and import it again; a task already imported is left as it is.
+   Each new task is replayed in simulation as it is recorded, and the import prints the verdicts.
 2. List what is imported: `lucy shadow ls [--org <org>]`.
+3. Compare: `lucy shadow report [--org <org>] [--tasks]`. Each class shows its tasks by verdict
+   (matching, stricter, different, looser), its verdict and `takeover_blocked`; `--tasks` shows
+   each task's questions and end, side by side ([how they compare](../tech/shadow.md#compare)).
+4. If a task is not replayed (an import that reported a replay error, or tasks imported by an
+   older lucy): `lucy shadow replay [--org <org>]`.
 
-**Check:** `lucy events` shows one `shadow.task_imported` per new task on `shadow/<org>`.
+**Check:** `lucy events` shows a `shadow.task_imported` per new task and a `shadow.task_replayed`
+per replay on `shadow/<org>`. A class with a looser task stays blocked: lucy would have merged
+where the existing supervisor did not.

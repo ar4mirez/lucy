@@ -70,7 +70,9 @@ const Version = 1
 // proposal_truncated: a proposed answer the Tower cut short, which questions.answer refuses to accept.
 // Revision 27 added shadow.import and shadow.list: the existing supervisor's tasks, imported from an
 // offline file.
-const SchemaRevision = 27
+// Revision 28 added shadow.replay and shadow.report, and shadow.import's verdict and replay_error:
+// each imported task replayed through lucy's Tower in simulation and compared per task class.
+const SchemaRevision = 28
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

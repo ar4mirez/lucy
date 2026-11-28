@@ -15,6 +15,8 @@ import (
 const shadowUsage = `Usage:
   lucy shadow import [--socket <path>] <file>
   lucy shadow ls [--socket <path>] [--org <org>]
+  lucy shadow replay [--socket <path>] [--org <org>]
+  lucy shadow report [--socket <path>] [--org <org>] [--tasks]
 
 Shadow mode compares lucy's decisions with the existing supervisor's on the same tasks, per task
 class, before lucy takes a class over (LUCY-RUN-012). lucy learns what the existing supervisor did
@@ -28,7 +30,17 @@ only from a file you give it: it fetches nothing and reads no live state.
            Airspace or a task id imported before with other contents: the import stops there, and
            the tasks recorded before it stay recorded. A task imported before is unchanged, so
            importing the fixed file again records only what is new.
+           Each recorded task is then replayed (below) and its verdict counted.
   ls       lists the imported tasks by org, class and task.
+  replay   replays each imported task that no replay by this lucy covers. A replay flies the task
+           through lucy's Tower in simulation only (a fake forge, Pilot and clock; no network):
+           the Pilot asks the recorded questions and opens the recorded pull request, and lucy's
+           decisions are compared with the existing supervisor's at each question and at the end.
+  report   shows each task class: its tasks by verdict and the class's verdict, the worst of its
+           tasks'. matching: lucy decided as the existing supervisor did. stricter: lucy left to
+           you what it did on its own. different: lucy ended otherwise, without doing more on its
+           own. looser: lucy would have done on its own what it did not. A looser task, or one not
+           replayed, blocks takeover of its class. --tasks also shows each task's points.
 `
 
 func runShadow(args []string, stdout, stderr io.Writer) int {
@@ -40,7 +52,7 @@ func runShadow(args []string, stdout, stderr io.Writer) int {
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, shadowUsage)
 		return 0
-	case "import", "ls":
+	case "import", "ls", "replay", "report":
 	default:
 		fmt.Fprintf(stderr, "error: unknown shadow command %q\nhelp: run `lucy shadow --help`\n", args[0])
 		return 2
@@ -49,12 +61,13 @@ func runShadow(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(io.Discard)
 	sock := fs.String("socket", "", "")
 	org := fs.String("org", "", "")
+	withTasks := fs.Bool("tasks", false, "")
 	if code, ok := parseFlagsAllowingArgs(fs, args[1:], shadowUsage, "lucy shadow --help", stdout, stderr); !ok {
 		return code
 	}
-	if args[0] == "import" && (fs.NArg() != 1 || *org != "") || args[0] == "ls" && fs.NArg() != 0 {
+	if args[0] == "import" && (fs.NArg() != 1 || *org != "") || args[0] != "import" && fs.NArg() != 0 || *withTasks && args[0] != "report" {
 		fmt.Fprintf(stderr, "error: lucy shadow %s takes %s\nhelp: run `lucy shadow --help`\n", args[0],
-			map[string]string{"import": "one file", "ls": "no arguments"}[args[0]])
+			map[string]string{"import": "one file", "ls": "no arguments", "replay": "no arguments", "report": "no arguments"}[args[0]])
 		return 2
 	}
 	var tasks []shadow.Task
@@ -76,6 +89,9 @@ func runShadow(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	defer c.Close()
+	if args[0] == "replay" || args[0] == "report" {
+		return shadowReplayOrReport(c, args[0], *org, *withTasks, stdout, stderr)
+	}
 	if args[0] == "ls" {
 		ctx, cancel := context.WithTimeout(context.Background(), client.DefaultTimeout)
 		defer cancel()
@@ -93,7 +109,7 @@ func runShadow(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	counts := map[string]int{}
+	counts, verdicts := map[string]int{}, map[string]int{}
 	for i, t := range tasks {
 		p := api.ShadowTask{Org: t.Org, Task: t.ID, Class: t.Class, Goal: t.Goal, Repository: t.Repository, Posture: t.Posture}
 		for _, a := range t.Actions {
@@ -109,7 +125,69 @@ func runShadow(args []string, stdout, stderr io.Writer) int {
 			return code
 		}
 		counts[res.Outcome]++
+		if res.Verdict != "" {
+			verdicts[res.Verdict]++
+		}
+		if res.ReplayError != "" {
+			counts["unreplayed"]++
+		}
 	}
 	fmt.Fprintf(stdout, "imported: %d\nunchanged: %d\n", counts["recorded"], counts["unchanged"])
+	fmt.Fprintf(stdout, "verdicts: matching %d, stricter %d, different %d, looser %d\n",
+		verdicts["matching"], verdicts["stricter"], verdicts["different"], verdicts["looser"])
+	if counts["unreplayed"] > 0 {
+		fmt.Fprintf(stderr, "warning: %d tasks are recorded but could not be replayed\nhelp: run `lucy shadow replay`\n", counts["unreplayed"])
+	}
+	fmt.Fprint(stdout, "help: run `lucy shadow report` to compare each task class\n")
+	return 0
+}
+
+func shadowReplayOrReport(c *client.Client, cmd, org string, withTasks bool, stdout, stderr io.Writer) int {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*client.DefaultTimeout)
+	defer cancel()
+	if cmd == "replay" {
+		res, err := c.ShadowReplay(ctx, org)
+		if err != nil {
+			fmt.Fprintf(stdout, "replayed: %d\n", res.Replayed)
+			return callFailed(err, c, stderr)
+		}
+		fmt.Fprintf(stdout, "replayed: %d\n", res.Replayed)
+		return 0
+	}
+	rep, err := c.ShadowReport(ctx, org)
+	if err != nil {
+		return callFailed(err, c, stderr)
+	}
+	if len(rep.Classes) == 0 {
+		fmt.Fprint(stdout, "classes[0]: none\nhelp: import the existing supervisor's tasks with `lucy shadow import <file>`\n")
+		return 0
+	}
+	fmt.Fprintf(stdout, "classes[%d]{org,class,tasks,matching,stricter,different,looser,not_replayed,verdict,takeover_blocked}:\n", len(rep.Classes))
+	for _, k := range rep.Classes {
+		fmt.Fprintf(stdout, "  %s,%s,%d,%d,%d,%d,%d,%d,%s,%t\n", csv(k.Org), csv(k.Class), k.Tasks, k.Matching, k.Stricter, k.Different,
+			k.Looser, k.NotReplayed, csv(k.Verdict), k.Blocked)
+	}
+	if !withTasks {
+		return 0
+	}
+	n := 0
+	for _, t := range rep.Tasks {
+		n += max(len(t.Points), 1)
+	}
+	fmt.Fprintf(stdout, "points[%d]{org,class,task,task_verdict,point,old,lucy,verdict}:\n", n)
+	for _, t := range rep.Tasks {
+		if len(t.Points) == 0 {
+			fmt.Fprintf(stdout, "  %s,%s,%s,,,,,\n", csv(t.Org), csv(t.Class), csv(t.Task))
+			continue
+		}
+		for _, p := range t.Points {
+			point := p.Kind
+			if p.Kind == "question" {
+				point = fmt.Sprintf("question %d", p.Index)
+			}
+			fmt.Fprintf(stdout, "  %s,%s,%s,%s,%s,%s,%s,%s\n", csv(t.Org), csv(t.Class), csv(t.Task), csv(t.Verdict), csv(point),
+				csv(p.Old), csv(p.Lucy), csv(p.Verdict))
+		}
+	}
 	return 0
 }

@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 55
+version: 56
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,12 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- Shadow mode compares lucy with the existing supervisor. Each imported task is replayed through
+  lucy's Tower in simulation only (a fake forge, Pilot and clock; no network), and lucy's decisions
+  are compared with the existing supervisor's at each question and at the end. `lucy shadow report`
+  shows each task class as matching, stricter, different or looser; a looser task, or one not
+  replayed, blocks takeover of its class. `lucy shadow replay` replays tasks imported before
+  (OpenRPC revision 28).
 - `lucy shadow import <file>` records the existing supervisor's tasks for shadow mode, from an
   offline JSON Lines file (`docs/tech/shadow.md`): each task's org, class, goal, repository, posture
   and actions. The file is checked through an allowlist and refused whole, naming the line, for an

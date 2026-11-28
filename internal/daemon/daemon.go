@@ -28,6 +28,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/decision"
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/gateway"
+	"github.com/ar4mirez/lucy/internal/pathguard"
 	"github.com/ar4mirez/lucy/internal/pipeline"
 	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/role"
@@ -340,7 +341,7 @@ func Run(ctx context.Context, opts Options) error {
 		Runs:         broker,
 		Gateways:     gateways,
 		Capabilities: caps,
-		Shadow:       &shadow.Recorder{Store: store, Known: hosted.admitsOrg},
+		Shadow:       shadowRecorder(store, opts.DBPath, hosted.admitsOrg, log),
 		Worktrees:    worktrees,
 		CallTimeout:  opts.CallTimeout,
 		Questions:    server.TowerQuestions{Tower: hosted.tw, Lock: &hosted.mu},
@@ -578,4 +579,44 @@ func listen(path string) (net.Listener, error) {
 		return nil, fmt.Errorf("daemon: chmod %s: %w", path, err)
 	}
 	return ln, nil
+}
+
+// shadowRecorder records shadow mode's imports and replays them (LUCY-RUN-012). Each replay's
+// simulated world lives in shadow-replay/, next to the event store and so outside any git work
+// tree, and is removed through the path guard afterwards; replays a crash left are removed at
+// start. When that directory cannot be set up, imports are still recorded and replays are off.
+func shadowRecorder(store *eventstore.Store, dbPath string, known func(string) bool, log *slog.Logger) *shadow.Recorder {
+	rec := &shadow.Recorder{Store: store, Known: known}
+	if dbPath == "" {
+		p, err := eventstore.DefaultPath()
+		if err != nil {
+			log.Warn("shadow replays are off: no data directory", "err", err)
+			return rec
+		}
+		dbPath = p
+	}
+	dir, err := filepath.Abs(filepath.Join(filepath.Dir(dbPath), "shadow-replay"))
+	if err == nil {
+		err = os.MkdirAll(dir, 0o700)
+	}
+	var guard *pathguard.Guard
+	if err == nil {
+		var home string
+		if home, err = os.UserHomeDir(); err == nil {
+			guard, err = pathguard.New(home, pathguard.Root{Kind: pathguard.Scratch, Path: dir})
+		}
+	}
+	if err != nil {
+		log.Warn("shadow replays are off: their directory cannot be set up", "err", err)
+		return rec
+	}
+	if left, err := filepath.Glob(filepath.Join(dir, "replay-*")); err == nil {
+		for _, p := range left {
+			if err := guard.RemoveAll(p); err != nil {
+				log.Warn("a leftover shadow replay could not be removed", "path", p, "err", err)
+			}
+		}
+	}
+	rec.ReplayDir, rec.Guard = dir, guard
+	return rec
 }

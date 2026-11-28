@@ -24,15 +24,27 @@ func TestShadowImport(t *testing.T) {
 	if code, out, errOut := lucy("shadow", "ls", "--socket", sock); code != 0 || out != "tasks[0]: none\n" {
 		t.Fatalf("ls before: %d %q %q", code, out, errOut)
 	}
-	if code, out, errOut := lucy("shadow", "import", "--socket", sock, fixture); code != 0 || out != "imported: 2\nunchanged: 0\n" {
+	if code, out, errOut := lucy("shadow", "import", "--socket", sock, fixture); code != 0 || !strings.HasPrefix(out, "imported: 2\nunchanged: 0\nverdicts: matching 2, stricter 0, different 0, looser 0\n") {
 		t.Fatalf("import: %d %q %q", code, out, errOut)
 	}
-	if code, out, _ := lucy("shadow", "import", "--socket", sock, fixture); code != 0 || out != "imported: 0\nunchanged: 2\n" {
+	if code, out, _ := lucy("shadow", "import", "--socket", sock, fixture); code != 0 || !strings.HasPrefix(out, "imported: 0\nunchanged: 2\nverdicts: matching 2,") {
 		t.Fatalf("import again: %d %q", code, out)
 	}
 	code, out, _ := lucy("shadow", "ls", "--socket", sock, "--org", "acme")
 	if code != 0 || out != "tasks[2]{org,class,task,posture,actions}:\n  acme,bugfix,t-1,green,5\n  acme,docs,t-2,owner,3\n" {
 		t.Fatalf("ls: %d %q", code, out)
+	}
+
+	// Each recorded task was replayed through lucy's Tower in simulation and compared.
+	code, out, _ = lucy("shadow", "report", "--socket", sock, "--tasks")
+	if code != 0 || !strings.Contains(out, "classes[2]{org,class,tasks,matching,stricter,different,looser,not_replayed,verdict,takeover_blocked}:\n"+
+		"  acme,bugfix,1,1,0,0,0,0,matching,false\n  acme,docs,1,1,0,0,0,0,matching,false\n") ||
+		!strings.Contains(out, "  acme,bugfix,t-1,matching,question 1,answered by the owner,asked the owner,matching\n") ||
+		!strings.Contains(out, "  acme,bugfix,t-1,matching,end,merged,merged,matching\n") {
+		t.Fatalf("report: %d %q", code, out)
+	}
+	if code, out, _ := lucy("shadow", "replay", "--socket", sock); code != 0 || out != "replayed: 0\n" {
+		t.Fatalf("replay with every task replayed: %d %q", code, out)
 	}
 
 	data, err := os.ReadFile(fixture)

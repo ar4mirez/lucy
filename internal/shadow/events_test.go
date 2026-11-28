@@ -66,3 +66,66 @@ func TestImportsAreRecordedOnceForAnAdmittedOrg(t *testing.T) {
 		t.Fatalf("events %d, want one per task", head)
 	}
 }
+
+// A class whose tasks are not all replayed is blocked; ReplayAll replays them and records each
+// replay once; a looser task blocks its class, whatever the others (LUCY-RUN-012).
+func TestReplaysAndTheReport(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	reg, err := eventstore.NewRegistry(shadow.Payloads()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := eventstore.Open(ctx, filepath.Join(dir, "lucy", "lucy.db"), eventstore.Options{Registry: reg,
+		Projectors: []eventstore.Projector{shadow.Projector{}}, SnapshotDir: filepath.Join(dir, "lucy", "state")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	rec := &shadow.Recorder{Store: st, Known: func(org string) bool { return org == "acme" }}
+	good := tk("green", ask, byOwner, passing, merged)
+	loose := tk("green", passing, closed)
+	loose.ID = "t-2"
+	held := tk("owner", passing, merged)
+	held.ID, held.Class = "t-3", "docs"
+	for _, task := range []shadow.Task{good, loose, held} {
+		if _, err := rec.Import(ctx, "owner", task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	classes, _, err := shadow.Report(ctx, st, "acme")
+	if err != nil || len(classes) != 2 || !classes[0].Blocked || classes[0].NotReplayed != 2 || classes[0].Verdict != "" {
+		t.Fatalf("before any replay: %+v, %v", classes, err)
+	}
+	if _, err := rec.ReplayAll(ctx, "owner", ""); err == nil {
+		t.Fatal("a recorder with no replay directory replayed")
+	}
+	rec.ReplayDir, rec.Guard = replayer(t)
+	if n, err := rec.ReplayAll(ctx, "owner", "acme"); err != nil || n != 3 {
+		t.Fatalf("replayed %d, %v", n, err)
+	}
+	if n, err := rec.ReplayAll(ctx, "owner", ""); err != nil || n != 0 {
+		t.Fatalf("replayed again %d, %v", n, err)
+	}
+	classes, tasks, err := shadow.Report(ctx, st, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byClass := map[string]shadow.ClassReport{}
+	for _, c := range classes {
+		byClass[c.Class] = c
+	}
+	if c := byClass["bugfix"]; c.Tasks != 2 || c.Counts[shadow.Matching] != 1 || c.Counts[shadow.Looser] != 1 || c.Verdict != shadow.Looser || !c.Blocked {
+		t.Fatalf("bugfix %+v", c)
+	}
+	if c := byClass["docs"]; c.Tasks != 1 || c.Verdict != shadow.Stricter || c.Blocked || c.NotReplayed != 0 {
+		t.Fatalf("docs %+v", c)
+	}
+	if len(tasks) != 3 || len(tasks[0].Points) == 0 {
+		t.Fatalf("tasks %+v", tasks)
+	}
+	head, _ := st.Head(ctx)
+	if head != 6 {
+		t.Fatalf("events %d, want an import and a replay per task", head)
+	}
+}

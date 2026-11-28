@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.27.0"
+    "version": "1.28.0"
   },
   "servers": [
     {
@@ -3466,8 +3466,16 @@
               "description": "recorded, or unchanged when the same task was imported before.",
               "type": "string"
             },
+            "replay_error": {
+              "description": "Why the recorded task could not be replayed, when it could not; shadow.replay tries again.",
+              "type": "string"
+            },
             "task": {
               "description": "The task.",
+              "type": "string"
+            },
+            "verdict": {
+              "description": "The task's replay verdict: matching, stricter, different or looser; empty when it could not be replayed.",
               "type": "string"
             }
           },
@@ -3546,6 +3554,201 @@
             }
           },
           "required": [
+            "tasks"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "read",
+      "x-lucy-mutating": false,
+      "x-lucy-group": "query"
+    },
+    {
+      "name": "shadow.replay",
+      "summary": "Replay, through lucy's Tower in simulation only (no Pilot, no forge, no network), each imported task that no replay by this lucy covers, and record what lucy would have done (shadow.task_replayed). shadow.import replays each task it records; this replays the rest, such as tasks imported by an older lucy.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "Only this org's tasks; every org's when empty.",
+          "required": false,
+          "schema": {
+            "maxLength": 63,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "replayed": {
+              "description": "How many tasks were replayed.",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "replayed"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "admin",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
+    },
+    {
+      "name": "shadow.report",
+      "summary": "Shadow mode's comparison: for each task class, how lucy's replayed decisions compare with the existing supervisor's (matching, stricter, different or looser, the worst task deciding), and whether takeover of the class is blocked: by a looser task, or by a task not yet replayed.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "Only this org's tasks; every org's when empty.",
+          "required": false,
+          "schema": {
+            "maxLength": 63,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "classes": {
+              "description": "Each org's task classes, compared.",
+              "items": {
+                "properties": {
+                  "class": {
+                    "description": "The task class.",
+                    "type": "string"
+                  },
+                  "different": {
+                    "description": "Tasks where lucy ended differently without doing more on its own.",
+                    "type": "integer"
+                  },
+                  "looser": {
+                    "description": "Tasks where lucy would have done on its own what the existing supervisor did not.",
+                    "type": "integer"
+                  },
+                  "matching": {
+                    "description": "Tasks where lucy decided as the existing supervisor did.",
+                    "type": "integer"
+                  },
+                  "not_replayed": {
+                    "description": "Tasks no replay by this lucy covers yet.",
+                    "type": "integer"
+                  },
+                  "org": {
+                    "description": "The org.",
+                    "type": "string"
+                  },
+                  "stricter": {
+                    "description": "Tasks where lucy left to the owner what the existing supervisor did on its own.",
+                    "type": "integer"
+                  },
+                  "takeover_blocked": {
+                    "description": "Whether takeover of the class is blocked: a task is looser, or one is not replayed.",
+                    "type": "boolean"
+                  },
+                  "tasks": {
+                    "description": "Its imported tasks.",
+                    "type": "integer"
+                  },
+                  "verdict": {
+                    "description": "The worst verdict of its replayed tasks; empty while none is replayed.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "org",
+                  "class",
+                  "tasks",
+                  "matching",
+                  "stricter",
+                  "different",
+                  "looser",
+                  "not_replayed",
+                  "verdict",
+                  "takeover_blocked"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "tasks": {
+              "description": "Each task, compared at each of its points.",
+              "items": {
+                "properties": {
+                  "class": {
+                    "description": "Its class.",
+                    "type": "string"
+                  },
+                  "org": {
+                    "description": "The org.",
+                    "type": "string"
+                  },
+                  "points": {
+                    "description": "Each question before its pull request, then its end.",
+                    "items": {
+                      "properties": {
+                        "index": {
+                          "description": "A question's number in the task, from 1.",
+                          "type": "integer"
+                        },
+                        "kind": {
+                          "description": "question or end.",
+                          "type": "string"
+                        },
+                        "lucy": {
+                          "description": "What lucy would have done.",
+                          "type": "string"
+                        },
+                        "old": {
+                          "description": "What the existing supervisor did.",
+                          "type": "string"
+                        },
+                        "verdict": {
+                          "description": "How they compare.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "old",
+                        "lucy",
+                        "verdict"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "task": {
+                    "description": "The task.",
+                    "type": "string"
+                  },
+                  "verdict": {
+                    "description": "Its verdict; empty when no replay by this lucy covers it.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "org",
+                  "class",
+                  "task",
+                  "verdict",
+                  "points"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "classes",
             "tasks"
           ],
           "type": "object"

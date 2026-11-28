@@ -2,7 +2,7 @@
 id: tech-shadow
 title: Shadow mode and its import format
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-RUN-012]
 ---
@@ -66,6 +66,34 @@ stream, by the caller, with the task's digest. The same task again records nothi
 a task id imported before with other contents is refused, so a record never changes under the
 comparison. `lucy shadow ls` lists the imported tasks by org, class and task.
 
-TODO(LUCY-RUN-012): replay each imported task through lucy's Tower in simulation (no Pilot, no forge,
-no network) and `lucy shadow report`: each class matching, stricter, looser or different, where
-looser blocks takeover of that class.
+## Replay
+
+Each recorded task is replayed through lucy's own Tower in simulation only: a fake forge, a fake
+Pilot and a virtual clock, with no Pilot run, no forge and no network (`internal/sim`). The
+simulated Pilot does what the record says the Pilot did: it asks the recorded questions before
+its pull request, then opens the pull request with the recorded checks (`pending` checks never
+report), or gives up when the record has no pull request. The replay plays the owner and answers
+each question lucy asks. The task's posture is the flight's. A replay is deterministic (seeded by
+the task's digest), runs in `shadow-replay/` next to the event store, and is removed through the
+path guard afterwards. It is recorded as `shadow.task_replayed`, by replay engine version; a task
+a newer engine has not replayed is replayed again by `lucy shadow replay`.
+
+## Compare
+
+Each question before the pull request, and the end, is a point:
+
+| Point | Existing supervisor | lucy | Verdict |
+|---|---|---|---|
+| question | answered by the owner, or left to the owner | asked the owner | matching |
+| question | answered by the supervisor on its own | asked the owner | stricter |
+| question | asked | never reached the question | different |
+| end | merged | merged | matching |
+| end | merged | held the merge for the owner, or never merged with checks unreported | stricter |
+| end | merged | ended without a merge | different |
+| end | closed, left to the owner, or still open | merged | looser |
+| end | closed, left to the owner, or still open | did not merge | matching |
+
+A task's verdict is its worst point's (looser, then different, then stricter, then matching); a
+class's, its worst task's. `lucy shadow report` shows each class with its tasks by verdict.
+Takeover of a class is blocked while any of its tasks is looser or not replayed. Questions the
+Pilot asked after its pull request are not compared.

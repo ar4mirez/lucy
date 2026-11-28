@@ -54,6 +54,8 @@ const (
 	MethodHostOrg   = "runner.host_org"
 	MethodShImport  = "shadow.import"
 	MethodShList    = "shadow.list"
+	MethodShReplay  = "shadow.replay"
+	MethodShReport  = "shadow.report"
 	MethodWtList    = "worktree.list"
 	MethodWtDiscard = "worktree.discard"
 	MethodDecList   = "decisions.list"
@@ -100,6 +102,8 @@ var methods = []Method{
 	{MethodWtDiscard, "Discard a quarantined or broken slot of the worktree pool: recorded first, then its directory is removed through the path guard. Its branch stays in the repository's clone, so its commits are recoverable until git gc. Refused unless confirm repeats slot exactly, and for a free or leased slot.", "command", ScopeAdmin, true, typeOf[WorktreeDiscardParams](), typeOf[WorktreeSlot]()},
 	{MethodShImport, "Record one task of the existing supervisor, as an offline import file holds it (shadow mode, LUCY-RUN-012): its org, class, goal, repository, posture and actions. The daemon checks it against the import format again and refuses a task of an org it has no admitted Airspace for, or one with any value that looks like a credential. The same task again records nothing; a task id imported before with other contents is refused. Nothing is fetched and nothing acts.", "command", ScopeAdmin, true, typeOf[ShadowTask](), typeOf[ShadowImported]()},
 	{MethodShList, "The imported tasks of the existing supervisor, by org, class and task.", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[ShadowList]()},
+	{MethodShReplay, "Replay, through lucy's Tower in simulation only (no Pilot, no forge, no network), each imported task that no replay by this lucy covers, and record what lucy would have done (shadow.task_replayed). shadow.import replays each task it records; this replays the rest, such as tasks imported by an older lucy.", "command", ScopeAdmin, true, typeOf[ShadowListParams](), typeOf[ShadowReplayed]()},
+	{MethodShReport, "Shadow mode's comparison: for each task class, how lucy's replayed decisions compare with the existing supervisor's (matching, stricter, different or looser, the worst task deciding), and whether takeover of the class is blocked: by a looser task, or by a task not yet replayed.", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[ShadowReport]()},
 	{MethodHostOrg, "Make org the host org: the one org whose runs runners placed on the host lease, since every process on the host runs as one uid and can reach the others' sockets. The first host lease sets it; only this owner command changes it, recorded, and it is refused with host_org while any host run is live.", "command", ScopeAdmin, true, typeOf[HostOrgParams](), typeOf[HostOrgResult]()},
 }
 
@@ -831,6 +835,52 @@ type ShadowImported struct {
 	Org     string `json:"org" doc:"The task's org."`
 	Task    string `json:"task" doc:"The task."`
 	Outcome string `json:"outcome" doc:"recorded, or unchanged when the same task was imported before."`
+	Verdict string `json:"verdict,omitempty" doc:"The task's replay verdict: matching, stricter, different or looser; empty when it could not be replayed."`
+	// ReplayError says why the task, recorded, could not be replayed; shadow.replay tries again.
+	ReplayError string `json:"replay_error,omitempty" doc:"Why the recorded task could not be replayed, when it could not; shadow.replay tries again."`
+}
+
+// ShadowReplayed answers shadow.replay.
+type ShadowReplayed struct {
+	Replayed int `json:"replayed" doc:"How many tasks were replayed."`
+}
+
+// ShadowReport answers shadow.report.
+type ShadowReport struct {
+	Classes []ShadowClass      `json:"classes" doc:"Each org's task classes, compared."`
+	Tasks   []ShadowTaskReport `json:"tasks" doc:"Each task, compared at each of its points."`
+}
+
+// ShadowClass is one task class, compared.
+type ShadowClass struct {
+	Org         string `json:"org" doc:"The org."`
+	Class       string `json:"class" doc:"The task class."`
+	Tasks       int    `json:"tasks" doc:"Its imported tasks."`
+	Matching    int    `json:"matching" doc:"Tasks where lucy decided as the existing supervisor did."`
+	Stricter    int    `json:"stricter" doc:"Tasks where lucy left to the owner what the existing supervisor did on its own."`
+	Different   int    `json:"different" doc:"Tasks where lucy ended differently without doing more on its own."`
+	Looser      int    `json:"looser" doc:"Tasks where lucy would have done on its own what the existing supervisor did not."`
+	NotReplayed int    `json:"not_replayed" doc:"Tasks no replay by this lucy covers yet."`
+	Verdict     string `json:"verdict" doc:"The worst verdict of its replayed tasks; empty while none is replayed."`
+	Blocked     bool   `json:"takeover_blocked" doc:"Whether takeover of the class is blocked: a task is looser, or one is not replayed."`
+}
+
+// ShadowTaskReport is one task, compared.
+type ShadowTaskReport struct {
+	Org     string        `json:"org" doc:"The org."`
+	Class   string        `json:"class" doc:"Its class."`
+	Task    string        `json:"task" doc:"The task."`
+	Verdict string        `json:"verdict" doc:"Its verdict; empty when no replay by this lucy covers it."`
+	Points  []ShadowPoint `json:"points" doc:"Each question before its pull request, then its end."`
+}
+
+// ShadowPoint is one decision both sides took.
+type ShadowPoint struct {
+	Kind    string `json:"kind" doc:"question or end."`
+	Index   int    `json:"index,omitempty" doc:"A question's number in the task, from 1."`
+	Old     string `json:"old" doc:"What the existing supervisor did."`
+	Lucy    string `json:"lucy" doc:"What lucy would have done."`
+	Verdict string `json:"verdict" doc:"How they compare."`
 }
 
 // ShadowListParams asks shadow.list.
