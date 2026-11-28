@@ -26,7 +26,8 @@ takes a task class over.
    (matching, stricter, different, looser), its verdict and `takeover_blocked`; `--tasks` shows
    each task's questions and end, side by side ([how they compare](../tech/shadow.md#compare)).
 4. If a task is not replayed (an import that reported a replay error, or tasks imported by an
-   older lucy): `lucy shadow replay [--org <org>]`.
+   older lucy): `lucy shadow replay [--org <org>]`. It replays in batches until none remain; if it
+   stops on an error, the tasks already replayed are kept, and running it again continues.
 
 **Check:** `lucy events` shows a `shadow.task_imported` per new task and a `shadow.task_replayed`
 per replay on `shadow/<org>`. A class with a looser task stays blocked: lucy would have merged

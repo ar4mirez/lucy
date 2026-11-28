@@ -3565,7 +3565,7 @@
     },
     {
       "name": "shadow.replay",
-      "summary": "Replay, through lucy's Tower in simulation only (no Pilot, no forge, no network), each imported task that no replay by this lucy covers, and record what lucy would have done (shadow.task_replayed). shadow.import replays each task it records; this replays the rest, such as tasks imported by an older lucy.",
+      "summary": "Replay, through lucy's Tower in simulation only (no Pilot, no forge, no network), each imported task that no replay by this lucy covers, and record what lucy would have done (shadow.task_replayed). shadow.import replays each task it records; this replays the rest, such as tasks imported by an older lucy. One call replays at most 20 tasks and says how many remain; call again while any do. Tasks replayed before an error stay recorded.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -3583,13 +3583,18 @@
         "required": true,
         "schema": {
           "properties": {
+            "remaining": {
+              "description": "How many tasks of the org asked (every org's when none) no replay by this lucy covers after this call; call again while it is above 0.",
+              "type": "integer"
+            },
             "replayed": {
-              "description": "How many tasks were replayed.",
+              "description": "How many tasks this call replayed.",
               "type": "integer"
             }
           },
           "required": [
-            "replayed"
+            "replayed",
+            "remaining"
           ],
           "type": "object"
         }

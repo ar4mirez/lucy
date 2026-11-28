@@ -47,11 +47,11 @@ func (s *Server) shadowReplay(ctx context.Context, p *api.ShadowListParams) (api
 		return api.ShadowReplayed{}, api.NewError(api.CodeInvalidParams, "this daemon replays no shadow tasks")
 	}
 	caller, _ := api.CallerFrom(ctx)
-	n, err := s.opts.Shadow.ReplayAll(ctx, caller.Actor(), p.Org)
+	n, left, err := s.opts.Shadow.ReplayAll(ctx, caller.Actor(), p.Org, shadow.ReplayBatch)
 	if err != nil {
-		return api.ShadowReplayed{Replayed: n}, err
+		return api.ShadowReplayed{}, err
 	}
-	return api.ShadowReplayed{Replayed: n}, nil
+	return api.ShadowReplayed{Replayed: n, Remaining: left}, nil
 }
 
 func (s *Server) shadowReport(ctx context.Context, p *api.ShadowListParams) (api.ShadowReport, error) {

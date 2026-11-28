@@ -220,32 +220,37 @@ func (r *Recorder) ReplayTask(ctx context.Context, actor, org, id string) (strin
 	return rp.Verdict, nil
 }
 
-// ReplayAll replays each imported task of org (every org's when empty) that no replay by this
-// Engine covers, and returns how many it replayed.
-func (r *Recorder) ReplayAll(ctx context.Context, actor, org string) (int, error) {
+// ReplayBatch is the most tasks one shadow.replay call replays, so that a call fits well inside
+// the API's call timeout; the caller calls again while tasks remain.
+const ReplayBatch = 20
+
+// ReplayAll replays up to limit imported tasks of org (every org's when empty) that no replay by
+// this Engine covers, and returns how many it replayed and how many no replay covers after it.
+func (r *Recorder) ReplayAll(ctx context.Context, actor, org string, limit int) (replayed, remaining int, err error) {
 	rows, err := r.Store.QueryContext(ctx, `SELECT t.org, t.task FROM shadow_tasks t LEFT JOIN shadow_replays p ON p.org = t.org AND p.task = t.task
 		WHERE (? = '' OR t.org = ?) AND (p.task IS NULL OR p.engine != ? OR p.digest != t.digest) ORDER BY t.org, t.task`, org, org, Engine)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	var todo [][2]string
 	for rows.Next() {
 		var o, t string
 		if err := rows.Scan(&o, &t); err != nil {
 			_ = rows.Close() // the scan error is what matters
-			return 0, err
+			return 0, 0, err
 		}
 		todo = append(todo, [2]string{o, t})
 	}
 	if err := rows.Close(); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	for i, k := range todo {
+	for i, k := range todo[:min(max(limit, 0), len(todo))] {
 		if _, err := r.ReplayTask(ctx, actor, k[0], k[1]); err != nil {
-			return i, err
+			return i, len(todo) - i, err
 		}
+		replayed++
 	}
-	return len(todo), nil
+	return replayed, len(todo) - replayed, nil
 }
 
 // task reads an imported task back from its shadow.task_imported event.

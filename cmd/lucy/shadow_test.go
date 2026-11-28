@@ -1,10 +1,17 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/ar4mirez/lucy/internal/daemon"
+	"github.com/ar4mirez/lucy/internal/eventstore"
+	"github.com/ar4mirez/lucy/internal/shadow"
 )
 
 // The oracle is LUCY-RUN-012 and docs/tech/shadow.md: lucy shadow import checks the whole file
@@ -89,5 +96,42 @@ func TestShadowImport(t *testing.T) {
 	}
 	if code, out, _ := lucy("shadow", "ls", "--socket", sock, "--org", "beta"); code != 0 || out != "tasks[0]: none\n" {
 		t.Fatalf("ls after: %d %q", code, out)
+	}
+}
+
+// A backlog of tasks no replay covers, larger than one shadow.replay batch, is finished by one
+// lucy shadow replay, which calls again while tasks remain. The tasks are synthetic, recorded
+// before the daemon starts by a recorder that replays nothing.
+func TestShadowReplayFinishesABacklog(t *testing.T) {
+	const backlog = shadow.ReplayBatch + 5
+	sock := startDaemonWith(t, func(db string) {
+		ctx := context.Background()
+		reg, err := daemon.Registry()
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := eventstore.Open(ctx, db, eventstore.Options{Registry: reg, Projectors: daemon.Projectors(),
+			SnapshotDir: filepath.Join(filepath.Dir(db), "snapshots")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		rec := &shadow.Recorder{Store: st, Known: func(org string) bool { return org == "acme" }}
+		at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+		for i := range backlog {
+			task := shadow.Task{Org: "acme", ID: fmt.Sprintf("t-%d", i), Class: "bugfix", Goal: "fix the login page", Repository: "web", Posture: "green",
+				Actions: []shadow.Action{{At: at, Action: shadow.ActDispatched}, {At: at.Add(time.Hour), Action: shadow.ActPROpened, Checks: "passing"},
+					{At: at.Add(2 * time.Hour), Action: shadow.ActMerged}}}
+			if _, err := rec.Import(ctx, "owner", task); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	if code, out, errOut := lucy("shadow", "replay", "--socket", sock); code != 0 || out != fmt.Sprintf("replayed: %d\n", backlog) {
+		t.Fatalf("replay: %d %q %q", code, out, errOut)
+	}
+	code, out, _ := lucy("shadow", "report", "--socket", sock)
+	if code != 0 || out != fmt.Sprintf("classes[1]{org,class,tasks,matching,stricter,different,looser,not_replayed,verdict,takeover_blocked}:\n  acme,bugfix,%d,%d,0,0,0,0,matching,false\n", backlog, backlog) {
+		t.Fatalf("report: %d %q", code, out)
 	}
 }

@@ -76,7 +76,10 @@ report), or gives up when the record has no pull request. The replay plays the o
 each question lucy asks. The task's posture is the flight's. A replay is deterministic (seeded by
 the task's digest), runs in `shadow-replay/` next to the event store, and is removed through the
 path guard afterwards. It is recorded as `shadow.task_replayed`, by replay engine version; a task
-a newer engine has not replayed is replayed again by `lucy shadow replay`.
+a newer engine has not replayed is replayed again by `lucy shadow replay`. One `shadow.replay`
+call replays at most 20 tasks (`shadow.ReplayBatch`, well inside the API's call timeout) and
+returns `remaining`; the command calls it again until none remain. Replays recorded before an
+error are kept, so running the command again continues.
 
 ## Compare
 

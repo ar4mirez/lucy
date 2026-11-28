@@ -36,6 +36,8 @@ only from a file you give it: it fetches nothing and reads no live state.
            through lucy's Tower in simulation only (a fake forge, Pilot and clock; no network):
            the Pilot asks the recorded questions and opens the recorded pull request, and lucy's
            decisions are compared with the existing supervisor's at each question and at the end.
+           It replays in batches until none remain; if it stops on an error, the tasks already
+           replayed are kept, and running it again continues with the rest.
   report   shows each task class: its tasks by verdict and the class's verdict, the worst of its
            tasks'. matching: lucy decided as the existing supervisor did. stricter: lucy left to
            you what it did on its own. different: lucy ended otherwise, without doing more on its
@@ -143,17 +145,26 @@ func runShadow(args []string, stdout, stderr io.Writer) int {
 }
 
 func shadowReplayOrReport(c *client.Client, cmd, org string, withTasks bool, stdout, stderr io.Writer) int {
+	if cmd == "replay" {
+		total := 0
+		for {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*client.DefaultTimeout)
+			res, err := c.ShadowReplay(ctx, org)
+			cancel()
+			if err != nil {
+				code := callFailed(err, c, stderr)
+				fmt.Fprintf(stderr, "replayed_before_the_error: %d\nhelp: the tasks already replayed are kept; run `lucy shadow replay` again to continue\n", total)
+				return code
+			}
+			total += res.Replayed
+			if res.Remaining == 0 {
+				fmt.Fprintf(stdout, "replayed: %d\n", total)
+				return 0
+			}
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*client.DefaultTimeout)
 	defer cancel()
-	if cmd == "replay" {
-		res, err := c.ShadowReplay(ctx, org)
-		if err != nil {
-			fmt.Fprintf(stdout, "replayed: %d\n", res.Replayed)
-			return callFailed(err, c, stderr)
-		}
-		fmt.Fprintf(stdout, "replayed: %d\n", res.Replayed)
-		return 0
-	}
 	rep, err := c.ShadowReport(ctx, org)
 	if err != nil {
 		return callFailed(err, c, stderr)

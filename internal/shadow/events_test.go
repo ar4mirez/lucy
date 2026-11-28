@@ -97,15 +97,22 @@ func TestReplaysAndTheReport(t *testing.T) {
 	if err != nil || len(classes) != 2 || !classes[0].Blocked || classes[0].NotReplayed != 2 || classes[0].Verdict != "" {
 		t.Fatalf("before any replay: %+v, %v", classes, err)
 	}
-	if _, err := rec.ReplayAll(ctx, "owner", ""); err == nil {
+	if _, _, err := rec.ReplayAll(ctx, "owner", "", shadow.ReplayBatch); err == nil {
 		t.Fatal("a recorder with no replay directory replayed")
 	}
 	rec.ReplayDir, rec.Guard = replayer(t)
-	if n, err := rec.ReplayAll(ctx, "owner", "acme"); err != nil || n != 3 {
-		t.Fatalf("replayed %d, %v", n, err)
+	// Each call replays at most its limit, and says how many tasks remain.
+	if n, left, err := rec.ReplayAll(ctx, "owner", "acme", 2); err != nil || n != 2 || left != 1 {
+		t.Fatalf("first batch: replayed %d, remaining %d, %v", n, left, err)
 	}
-	if n, err := rec.ReplayAll(ctx, "owner", ""); err != nil || n != 0 {
-		t.Fatalf("replayed again %d, %v", n, err)
+	if n, left, err := rec.ReplayAll(ctx, "owner", "beta", 2); err != nil || n != 0 || left != 0 {
+		t.Fatalf("another org: replayed %d, remaining %d, %v", n, left, err)
+	}
+	if n, left, err := rec.ReplayAll(ctx, "owner", "acme", 2); err != nil || n != 1 || left != 0 {
+		t.Fatalf("second batch: replayed %d, remaining %d, %v", n, left, err)
+	}
+	if n, left, err := rec.ReplayAll(ctx, "owner", "", shadow.ReplayBatch); err != nil || n != 0 || left != 0 {
+		t.Fatalf("replayed again %d, remaining %d, %v", n, left, err)
 	}
 	classes, tasks, err := shadow.Report(ctx, st, "acme")
 	if err != nil {

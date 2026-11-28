@@ -102,7 +102,7 @@ var methods = []Method{
 	{MethodWtDiscard, "Discard a quarantined or broken slot of the worktree pool: recorded first, then its directory is removed through the path guard. Its branch stays in the repository's clone, so its commits are recoverable until git gc. Refused unless confirm repeats slot exactly, and for a free or leased slot.", "command", ScopeAdmin, true, typeOf[WorktreeDiscardParams](), typeOf[WorktreeSlot]()},
 	{MethodShImport, "Record one task of the existing supervisor, as an offline import file holds it (shadow mode, LUCY-RUN-012): its org, class, goal, repository, posture and actions. The daemon checks it against the import format again and refuses a task of an org it has no admitted Airspace for, or one with any value that looks like a credential. The same task again records nothing; a task id imported before with other contents is refused. Nothing is fetched and nothing acts.", "command", ScopeAdmin, true, typeOf[ShadowTask](), typeOf[ShadowImported]()},
 	{MethodShList, "The imported tasks of the existing supervisor, by org, class and task.", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[ShadowList]()},
-	{MethodShReplay, "Replay, through lucy's Tower in simulation only (no Pilot, no forge, no network), each imported task that no replay by this lucy covers, and record what lucy would have done (shadow.task_replayed). shadow.import replays each task it records; this replays the rest, such as tasks imported by an older lucy.", "command", ScopeAdmin, true, typeOf[ShadowListParams](), typeOf[ShadowReplayed]()},
+	{MethodShReplay, "Replay, through lucy's Tower in simulation only (no Pilot, no forge, no network), each imported task that no replay by this lucy covers, and record what lucy would have done (shadow.task_replayed). shadow.import replays each task it records; this replays the rest, such as tasks imported by an older lucy. One call replays at most 20 tasks and says how many remain; call again while any do. Tasks replayed before an error stay recorded.", "command", ScopeAdmin, true, typeOf[ShadowListParams](), typeOf[ShadowReplayed]()},
 	{MethodShReport, "Shadow mode's comparison: for each task class, how lucy's replayed decisions compare with the existing supervisor's (matching, stricter, different or looser, the worst task deciding), and whether takeover of the class is blocked: by a looser task, or by a task not yet replayed.", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[ShadowReport]()},
 	{MethodHostOrg, "Make org the host org: the one org whose runs runners placed on the host lease, since every process on the host runs as one uid and can reach the others' sockets. The first host lease sets it; only this owner command changes it, recorded, and it is refused with host_org while any host run is live.", "command", ScopeAdmin, true, typeOf[HostOrgParams](), typeOf[HostOrgResult]()},
 }
@@ -842,7 +842,8 @@ type ShadowImported struct {
 
 // ShadowReplayed answers shadow.replay.
 type ShadowReplayed struct {
-	Replayed int `json:"replayed" doc:"How many tasks were replayed."`
+	Replayed  int `json:"replayed" doc:"How many tasks this call replayed."`
+	Remaining int `json:"remaining" doc:"How many tasks of the org asked (every org's when none) no replay by this lucy covers after this call; call again while it is above 0."`
 }
 
 // ShadowReport answers shadow.report.

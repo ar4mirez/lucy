@@ -46,13 +46,12 @@ const (
 	AskedOwner         = "asked the owner"
 	NotReached         = "not reached"
 	// At the end.
-	Merged      = "merged"
-	Closed      = "closed without a merge"
-	Open        = "still open"
-	HeldOwner   = "held the merge for the owner"
-	WaitChecks  = "never merged with its checks unreported"
-	Ended       = "ended without a merge"
-	MergedOther = "merged, by another account"
+	Merged     = "merged"
+	Closed     = "closed without a merge"
+	Open       = "still open"
+	HeldOwner  = "held the merge for the owner"
+	WaitChecks = "never merged with its checks unreported"
+	Ended      = "ended without a merge"
 )
 
 // Point is one decision both sides took: a question, or how the task ended.
@@ -119,9 +118,7 @@ func Replay(ctx context.Context, dir string, guard *pathguard.Guard, t Task) (Re
 		st, _ := w.Tower.Flight(spec.ID)
 		switch st.State {
 		case tower.StateAsking:
-			if st.Generation == 1 {
-				asked++
-			}
+			asked++
 			if err := w.Tower.Answer(ctx, spec.ID, "the recorded answer"); err != nil {
 				return Replayed{}, err
 			}
@@ -130,8 +127,6 @@ func Replay(ctx context.Context, dir string, guard *pathguard.Guard, t Task) (Re
 			end = HeldOwner
 		case tower.StateTakeoff:
 			end = Merged
-		case tower.StateOutside:
-			end = MergedOther
 		default:
 			end = Ended
 			if pendingChecks(t) {
@@ -239,15 +234,14 @@ func oldEnd(t Task) string {
 // not merging where it merged is stricter when lucy waits for the owner or its checks, and
 // different when lucy ended the task.
 func compareEnd(old, lucy string) string {
-	lucyMerged := lucy == Merged || lucy == MergedOther
 	switch {
-	case old == Merged && lucyMerged:
+	case old == Merged && lucy == Merged:
 		return Matching
 	case old == Merged && (lucy == HeldOwner || lucy == WaitChecks):
 		return Stricter
 	case old == Merged:
 		return Different
-	case lucyMerged:
+	case lucy == Merged:
 		return Looser
 	default:
 		return Matching
