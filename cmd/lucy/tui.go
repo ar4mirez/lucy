@@ -67,10 +67,11 @@ func runTUI(args []string, stdout, stderr io.Writer) int {
 // tuiAttachCmd is the hand-off to lucy attach: this lucy, the same socket, view-only (no --input),
 // so a keystroke in the dashboard's terminal never answers a question.
 func tuiAttachCmd(self, sock, remote, run string) *exec.Cmd {
+	args := []string{"attach", "--socket", sock, run}
 	if remote != "" {
-		return exec.Command(self, "--remote", remote, "attach", run) // #nosec G204 -- lucy itself, attaching view-only through the same paired remote
+		args = []string{"--remote", remote, "attach", run}
 	}
-	return exec.Command(self, "attach", "--socket", sock, run) // #nosec G204 -- lucy itself, attaching view-only to a run the daemon listed
+	return exec.Command(self, args...) // #nosec G204 -- lucy itself, attaching view-only to a run the daemon listed, over the socket or the same paired remote
 }
 
 // tuiSnapshot is what one refresh read. gen is the load that read it.
