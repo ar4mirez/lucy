@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 71
+version: 72
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,11 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- `lucy bench report` matches each replayed benchmark case's blocking catches with lucy's blockers
+  (same file, within 10 lines, or anywhere in it when either names no line) and reports per org and
+  task class: caught, each miss, each of lucy's extra blockers (listed and counted), failed and
+  pending cases, and whether the class matches, every case replayed, some blocking catch to
+  measure, and every one caught (OpenRPC revision 38: `bench.report`).
 - `lucy bench run` replays the validation benchmark's cases through lucy's own pipeline, in the
   daemon's background: the Runway's reviewer (with the docs check) through the org's gateway within
   its daily budget, and the public-text lint of the case's commit messages, on lucy's own clone at

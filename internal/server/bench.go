@@ -79,3 +79,21 @@ func (s *Server) benchRun(ctx context.Context, p *api.BenchRunParams) (api.Bench
 	running, _ := s.opts.BenchRun.Busy()
 	return api.BenchRun{Queued: queued, Waiting: waiting, Running: running}, nil
 }
+
+func (s *Server) benchReport(ctx context.Context, p *api.ShadowListParams) (api.BenchReport, error) {
+	cases, err := bench.List(ctx, s.opts.Store, p.Org)
+	if err != nil {
+		return api.BenchReport{}, err
+	}
+	replays, err := bench.Replays(ctx, s.opts.Store, p.Org)
+	if err != nil {
+		return api.BenchReport{}, err
+	}
+	out := api.BenchReport{Classes: []api.BenchClass{}}
+	for _, r := range bench.Report(cases, replays) {
+		out.Classes = append(out.Classes, api.BenchClass{Org: r.Org, Class: r.Class, Cases: r.Cases, Replayed: r.Replayed, Failed: r.Failed,
+			Pending: r.Pending, Blocking: r.Blocking, Caught: r.Caught, Missed: r.MissedN, Misses: append([]string{}, r.Missed...),
+			Extra: r.Extra, Extras: append([]string{}, r.Extras...), SameFamily: r.SameFamily, Matching: r.Matching, Why: r.Why})
+	}
+	return out, nil
+}

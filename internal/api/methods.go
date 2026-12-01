@@ -57,6 +57,7 @@ const (
 	MethodBenchImport = "bench.import"
 	MethodBenchList   = "bench.list"
 	MethodBenchRun    = "bench.run"
+	MethodBenchReport = "bench.report"
 	MethodShReplay    = "shadow.replay"
 	MethodShReport    = "shadow.report"
 	MethodChConfig    = "checks.config"
@@ -119,6 +120,7 @@ var methods = []Method{
 	{MethodShImport, "Record one task of the existing supervisor, as an offline import file holds it (shadow mode, LUCY-RUN-012): its org, class, goal, repository, posture and actions. The daemon checks it against the import format again and refuses a task of an org it has no admitted Airspace for, or one with any value that looks like a credential. The same task again records nothing; a task id imported before with other contents is refused. The task is then replayed in simulation and its verdict returned; a replay that does not succeed leaves the task recorded and returns replay_error, with replay_failed when the failure is recorded as failed, which shadow.replay retries only with retry_failed_before. Nothing is fetched and nothing acts.", "command", ScopeAdmin, true, typeOf[ShadowTask](), typeOf[ShadowImported]()},
 	{MethodBenchImport, "Record one case of the validation benchmark (LUCY-VAL-008), as an offline import file holds it: a past pull request's org, class, Runway, base and head commits, and the findings no-mistakes made on it, each with whether it blocked. The daemon checks it against the import format again and refuses a case of an org it has no admitted Airspace for, one with any value that looks like a credential, one naming a Runway the org does not configure, and one whose commits lucy's own bare clone of the Runway's repository does not hold; it fetches nothing, pushes nothing and touches no working copy. The same case again records nothing; a case id imported before with other contents is refused.", "command", ScopeAdmin, true, typeOf[BenchCase](), typeOf[BenchImported]()},
 	{MethodBenchRun, "Replay the validation benchmark's cases through lucy's own pipeline (LUCY-VAL-008): each case not yet replayed by this lucy in its current contents, or whose replay failed transiently (or at all, with retry_failed), and not already queued or under replay, up to limit (at most 50), is reviewed by the Runway's lucy-review binding (the docs check among it) through the org's gateway within its daily budget, and its commit messages linted, on lucy's own bare clone at the case's commits, in the background, one at a time. It fetches nothing, pushes nothing, opens no pull request and touches no working copy. Each result is recorded (bench.replayed); a replay that cannot run is recorded as failed, transient or deterministic, so the case is not comparable. bench.list shows each case's replay.", "command", ScopeAdmin, true, typeOf[BenchRunParams](), typeOf[BenchRun]()},
+	{MethodBenchReport, "The validation benchmark's report (LUCY-VAL-008), per org and task class: cases, replayed, failed and pending; the blocking catches of the replayed cases, how many lucy caught (a blocker on the same file within 10 lines, or anywhere in it when either names no line) and each one it missed; lucy's blockers that caught none (extras, never misses), counted and each listed; replays by a reviewer of the implementer's family; and whether the class matches: every case replayed, some blocking catch to measure, and every one caught.", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[BenchReport]()},
 	{MethodBenchList, "The validation benchmark's imported cases, by org and id, with their blocking catches.", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[BenchList]()},
 	{MethodShList, "The imported tasks of the existing supervisor, by org, class and task.", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[ShadowList]()},
 	{MethodShReplay, "Replay, through lucy's Tower in simulation only (no Pilot, no forge, no network), each imported task that no replay by this lucy covers, and record what lucy would have done (shadow.task_replayed). shadow.import replays each task it records; this replays the rest, such as tasks imported by an older lucy. One call replays at most 20 tasks and says how many remain; call again while any do. Tasks replayed before an error stay recorded. A task whose replay fails is recorded as failed (shadow.task_replay_failed), named in the result and skipped from then on, until its record or this lucy's replay engine changes, or a call retries failures recorded before retry_failed_before; meanwhile its class is not comparable and stays blocked.", "command", ScopeAdmin, true, typeOf[ShadowReplayParams](), typeOf[ShadowReplayed]()},
@@ -1190,4 +1192,28 @@ type BenchRun struct {
 	Queued  int  `json:"queued" doc:"Cases this call queued for replay."`
 	Waiting int  `json:"waiting" doc:"Cases waiting for replay, the queued ones included."`
 	Running bool `json:"running" doc:"Whether a replay is under way."`
+}
+
+// BenchReport answers bench.report.
+type BenchReport struct {
+	Classes []BenchClass `json:"classes"`
+}
+
+// BenchClass is one org's task class in the benchmark's report.
+type BenchClass struct {
+	Org        string   `json:"org"`
+	Class      string   `json:"class"`
+	Cases      int      `json:"cases"`
+	Replayed   int      `json:"replayed"`
+	Failed     int      `json:"failed" doc:"Cases whose replay failed: not comparable."`
+	Pending    int      `json:"pending" doc:"Cases not replayed by this lucy in their current contents."`
+	Blocking   int      `json:"blocking" doc:"The blocking catches of the replayed cases."`
+	Caught     int      `json:"caught"`
+	Missed     int      `json:"missed"`
+	Misses     []string `json:"misses" doc:"Each missed catch, as case file:line title, at most 20. Untrusted."`
+	Extra      int      `json:"extra" doc:"lucy's blockers that caught no catch: extras, never counted as misses."`
+	Extras     []string `json:"extras" doc:"Each extra, as case file:line title, at most 20. Untrusted."`
+	SameFamily int      `json:"same_family" doc:"Replays reviewed by a model of the implementer's family."`
+	Matching   bool     `json:"matching" doc:"Every case replayed, some blocking catch to measure, and every one caught."`
+	Why        string   `json:"why,omitempty" doc:"When not matching: why."`
 }

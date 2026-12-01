@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.37.0"
+    "version": "1.38.0"
   },
   "servers": [
     {
@@ -3836,6 +3836,121 @@
       "x-lucy-scope": "admin",
       "x-lucy-mutating": true,
       "x-lucy-group": "command"
+    },
+    {
+      "name": "bench.report",
+      "summary": "The validation benchmark's report (LUCY-VAL-008), per org and task class: cases, replayed, failed and pending; the blocking catches of the replayed cases, how many lucy caught (a blocker on the same file within 10 lines, or anywhere in it when either names no line) and each one it missed; lucy's blockers that caught none (extras, never misses), counted and each listed; replays by a reviewer of the implementer's family; and whether the class matches: every case replayed, some blocking catch to measure, and every one caught.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "Only this org's tasks; every org's when empty.",
+          "required": false,
+          "schema": {
+            "maxLength": 63,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "classes": {
+              "items": {
+                "properties": {
+                  "blocking": {
+                    "description": "The blocking catches of the replayed cases.",
+                    "type": "integer"
+                  },
+                  "cases": {
+                    "type": "integer"
+                  },
+                  "caught": {
+                    "type": "integer"
+                  },
+                  "class": {
+                    "type": "string"
+                  },
+                  "extra": {
+                    "description": "lucy's blockers that caught no catch: extras, never counted as misses.",
+                    "type": "integer"
+                  },
+                  "extras": {
+                    "description": "Each extra, as case file:line title, at most 20. Untrusted.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "failed": {
+                    "description": "Cases whose replay failed: not comparable.",
+                    "type": "integer"
+                  },
+                  "matching": {
+                    "description": "Every case replayed, some blocking catch to measure, and every one caught.",
+                    "type": "boolean"
+                  },
+                  "missed": {
+                    "type": "integer"
+                  },
+                  "misses": {
+                    "description": "Each missed catch, as case file:line title, at most 20. Untrusted.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "org": {
+                    "type": "string"
+                  },
+                  "pending": {
+                    "description": "Cases not replayed by this lucy in their current contents.",
+                    "type": "integer"
+                  },
+                  "replayed": {
+                    "type": "integer"
+                  },
+                  "same_family": {
+                    "description": "Replays reviewed by a model of the implementer's family.",
+                    "type": "integer"
+                  },
+                  "why": {
+                    "description": "When not matching: why.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "org",
+                  "class",
+                  "cases",
+                  "replayed",
+                  "failed",
+                  "pending",
+                  "blocking",
+                  "caught",
+                  "missed",
+                  "misses",
+                  "extra",
+                  "extras",
+                  "same_family",
+                  "matching"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "classes"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "read",
+      "x-lucy-mutating": false,
+      "x-lucy-group": "query"
     },
     {
       "name": "bench.list",

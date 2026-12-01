@@ -16,6 +16,7 @@ const benchUsage = `Usage:
   lucy bench import [--socket <path>] <file>
   lucy bench ls [--socket <path>] [--org <org>]
   lucy bench run [--socket <path>] [--org <org>] [--class <class>] [--limit <n>] [--retry-failed]
+  lucy bench report [--socket <path>] [--org <org>]
 
 The validation benchmark (LUCY-VAL-008): past pull requests, with the findings no-mistakes made on
 them, replayed through lucy's own pipeline before lucy takes a task class over. You produce the
@@ -37,6 +38,11 @@ repository, and refuses a case whose commits that clone does not hold.
            transient failure (a spent budget, an unavailable gateway or model, a clone not ready
            yet) is replayed by the next run; a deterministic one only with --retry-failed. lucy
            bench ls shows the progress.
+  report   matches each replayed case's blocking catches with lucy's blockers (same file, within
+           10 lines, or anywhere in it when either names no line) and reports per org and task class:
+           caught, each miss, each of lucy's extra blockers, failed and pending cases, and whether
+           the class matches: every case replayed, some blocking catch to measure, and every one
+           caught.
 `
 
 func runBench(args []string, stdout, stderr io.Writer) int {
@@ -48,7 +54,7 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, benchUsage)
 		return 0
-	case "import", "ls", "run":
+	case "import", "ls", "run", "report":
 	default:
 		fmt.Fprintf(stderr, "error: unknown bench command %q\nhelp: run `lucy bench --help`\n", args[0])
 		return 2
@@ -64,10 +70,10 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if args[0] == "import" && (fs.NArg() != 1 || *org != "" || *class != "" || *limit != 0 || *retryFailed) ||
-		args[0] == "ls" && (fs.NArg() != 0 || *class != "" || *limit != 0 || *retryFailed) ||
+		(args[0] == "ls" || args[0] == "report") && (fs.NArg() != 0 || *class != "" || *limit != 0 || *retryFailed) ||
 		args[0] == "run" && (fs.NArg() != 0 || *limit < 0) {
 		fmt.Fprintf(stderr, "error: lucy bench %s takes %s\nhelp: run `lucy bench --help`\n", args[0],
-			map[string]string{"import": "one file", "ls": "no arguments", "run": "no arguments, and a limit of 0 or more"}[args[0]])
+			map[string]string{"import": "one file", "ls": "no arguments", "report": "no arguments", "run": "no arguments, and a limit of 0 or more"}[args[0]])
 		return 2
 	}
 	var cases []bench.Case
@@ -89,6 +95,34 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	defer c.Close()
+	if args[0] == "report" {
+		ctx, cancel := context.WithTimeout(context.Background(), client.DefaultTimeout)
+		defer cancel()
+		var rep api.BenchReport
+		if err := c.Call(ctx, api.MethodBenchReport, api.ShadowListParams{Org: *org}, &rep); err != nil {
+			return callFailed(err, c, stderr)
+		}
+		if len(rep.Classes) == 0 {
+			fmt.Fprint(stdout, "classes[0]: none\n")
+			return 0
+		}
+		fmt.Fprintf(stdout, "classes[%d]{org,class,matching,cases,replayed,failed,pending,blocking,caught,missed,extra,same_family,why}:\n", len(rep.Classes))
+		for _, k := range rep.Classes {
+			fmt.Fprintf(stdout, "  %s,%s,%t,%d,%d,%d,%d,%d,%d,%d,%d,%d,%s\n", csv(k.Org), csv(k.Class), k.Matching, k.Cases, k.Replayed, k.Failed,
+				k.Pending, k.Blocking, k.Caught, k.Missed, k.Extra, k.SameFamily, csv(k.Why))
+		}
+		for _, k := range rep.Classes {
+			for _, m := range k.Misses {
+				fmt.Fprintf(stdout, "missed: %s/%s %s\n", untrusted(k.Org), untrusted(k.Class), untrusted(m))
+			}
+		}
+		for _, k := range rep.Classes {
+			for _, x := range k.Extras {
+				fmt.Fprintf(stdout, "extra: %s/%s %s\n", untrusted(k.Org), untrusted(k.Class), untrusted(x))
+			}
+		}
+		return 0
+	}
 	if args[0] == "run" {
 		ctx, cancel := context.WithTimeout(context.Background(), client.DefaultTimeout)
 		defer cancel()
