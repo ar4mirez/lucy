@@ -61,7 +61,10 @@ func TestChecksThatStillFailAreTheOwnersToDecide(t *testing.T) {
 	if st.State != tower.StateAsking || st.Generation != 1 || st.PR != 0 {
 		t.Fatalf("flight %+v, want asking after generation 1, with no pull request", st)
 	}
-	for _, want := range []string{"still fails lucy check after two fix rounds", "nothing was pushed", "lucy events", "Answer here"} {
+	if st.Session == "" {
+		t.Fatalf("flight %+v has no session", st)
+	}
+	for _, want := range []string{"still fails lucy check after two fix rounds", "nothing was pushed", "in the run's events: lucy events --run " + st.Org + "/" + st.Session + ".", "Answer here"} {
 		if !strings.Contains(st.Question, want) {
 			t.Errorf("the question lacks %q: %s", want, st.Question)
 		}
@@ -93,12 +96,15 @@ func TestChecksThatCouldNotRunAreTheOwnersToDecide(t *testing.T) {
 	if st.State != tower.StateAsking || st.Generation != 1 || st.PR != 0 {
 		t.Fatalf("flight %+v, want asking after generation 1, with no pull request", st)
 	}
-	for _, want := range []string{"lucy check could not run", "nothing was pushed", "run's reason and its events (lucy events)", "lucy starts a new Pilot"} {
+	if st.Session == "" {
+		t.Fatalf("flight %+v has no session", st)
+	}
+	for _, want := range []string{"lucy check could not run", "nothing was pushed", "Why is in the run's events: lucy events --run " + st.Org + "/" + st.Session + ".", "lucy starts a new Pilot"} {
 		if !strings.Contains(st.Question, want) {
 			t.Errorf("the question lacks %q: %s", want, st.Question)
 		}
 	}
-	for _, not := range []string{"fix round", "still fails"} {
+	for _, not := range []string{"fix round", "still fails", "reason"} {
 		if strings.Contains(st.Question, not) {
 			t.Errorf("the question claims %q: %s", not, st.Question)
 		}

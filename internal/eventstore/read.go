@@ -41,6 +41,18 @@ func (s *Store) ReadStream(ctx context.Context, stream string, afterVersion int6
 	return scanEvents(rows)
 }
 
+// ReadStreamAfter returns up to limit events of one stream with a sequence number greater than
+// afterSeq, in log order.
+func (s *Store) ReadStreamAfter(ctx context.Context, stream string, afterSeq int64, limit int) ([]Event, error) {
+	rows, err := s.reader.QueryContext(ctx,
+		`SELECT `+eventColumns+` FROM events WHERE stream = ? AND seq > ? ORDER BY seq LIMIT ?`,
+		stream, afterSeq, clampLimit(limit))
+	if err != nil {
+		return nil, err
+	}
+	return scanEvents(rows)
+}
+
 // Replay calls fn for every event after afterSeq, in log order, reading in batches.
 func (s *Store) Replay(ctx context.Context, afterSeq int64, fn func(Event) error) error {
 	for {

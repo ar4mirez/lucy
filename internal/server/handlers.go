@@ -6,11 +6,13 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/audit"
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/policy"
+	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/spec"
 )
 
@@ -140,7 +142,17 @@ func (s *Server) events(ctx context.Context, p *api.EventsParams) (api.EventsPag
 	if limit == 0 {
 		limit = api.DefaultEventsLimit
 	}
-	evs, err := s.opts.Store.ReadAfter(ctx, p.AfterSeq, limit+1)
+	var evs []eventstore.Event
+	var err error
+	if p.Run != "" {
+		org, run, ok := strings.Cut(p.Run, "/")
+		if !ok || org == "" || run == "" {
+			return api.EventsPage{}, api.FieldError(api.CodeInvalidParams, "run", "name a run as <org>/<run>, for example acme/f1#2")
+		}
+		evs, err = s.opts.Store.ReadStreamAfter(ctx, runner.Stream(org, run), p.AfterSeq, limit+1)
+	} else {
+		evs, err = s.opts.Store.ReadAfter(ctx, p.AfterSeq, limit+1)
+	}
 	if err != nil {
 		return api.EventsPage{}, err
 	}

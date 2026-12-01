@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.29.0"
+    "version": "1.30.0"
   },
   "servers": [
     {
@@ -288,6 +288,15 @@
             "maximum": 500,
             "minimum": 0,
             "type": "integer"
+          }
+        },
+        {
+          "name": "run",
+          "description": "Only the events of one run: \u003corg\u003e/\u003crun\u003e, for example acme/f1#2. Paging is the same, by after_seq.",
+          "required": false,
+          "schema": {
+            "maxLength": 457,
+            "type": "string"
           }
         }
       ],

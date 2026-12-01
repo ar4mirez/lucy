@@ -114,3 +114,8 @@ backoff as a Pilot's start retries, at most five times, until the run is stopped
 cannot, the session ends and the run finishes `needs_owner` with the need `checks_unavailable`
 and the reason `checks could not run: <error>`; the Tower asks the owner, in its own words, and
 the answer starts a new Pilot.
+
+For either need the run's displayed reason is the need itself, never runner text. The Tower's
+question points the owner at the run's events, where lucy's notes name each failing stage or why
+the checks could not run, with the exact command to read them: `lucy events --run <org>/<run>`,
+for example `lucy events --run acme/f1#2`.

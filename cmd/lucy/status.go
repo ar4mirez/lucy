@@ -23,10 +23,11 @@ daemon is running, 2 when config.toml is invalid.
 `
 
 const eventsUsage = `Usage:
-  lucy events [--after <seq>] [--limit <n>] [--socket <path>]
+  lucy events [--run <org>/<run>] [--after <seq>] [--limit <n>] [--socket <path>]
 
 Lists events from the daemon's log with a sequence number greater than --after (default 0),
-oldest first, at most --limit (default 100, at most 500).
+oldest first, at most --limit (default 100, at most 500). With --run, only that run's events, for
+example lucy events --run acme/f1#2.
 `
 
 func runStatus(args []string, stdout, stderr io.Writer) int {
@@ -77,6 +78,7 @@ func runEvents(args []string, stdout, stderr io.Writer) int {
 	sock := fs.String("socket", "", "")
 	after := fs.Int64("after", 0, "")
 	limit := fs.Int("limit", 0, "")
+	run := fs.String("run", "", "")
 	if code, ok := parseFlags(fs, args, eventsUsage, "lucy events --help", stdout, stderr); !ok {
 		return code
 	}
@@ -87,7 +89,7 @@ func runEvents(args []string, stdout, stderr io.Writer) int {
 	defer c.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), client.DefaultTimeout)
 	defer cancel()
-	page, err := c.Events(ctx, api.EventsParams{AfterSeq: *after, Limit: *limit})
+	page, err := c.Events(ctx, api.EventsParams{AfterSeq: *after, Limit: *limit, Run: *run})
 	if err != nil {
 		return callFailed(err, c, stderr)
 	}
@@ -101,7 +103,11 @@ func runEvents(args []string, stdout, stderr io.Writer) int {
 			e.TypeVersion, e.Time.Format(time.RFC3339Nano), csv(e.Actor))
 	}
 	if page.More {
-		fmt.Fprintf(stdout, "more: run `lucy events --after %d`\n", page.Next)
+		if *run != "" {
+			fmt.Fprintf(stdout, "more: run `lucy events --run %s --after %d`\n", *run, page.Next)
+		} else {
+			fmt.Fprintf(stdout, "more: run `lucy events --after %d`\n", page.Next)
+		}
 	}
 	return 0
 }

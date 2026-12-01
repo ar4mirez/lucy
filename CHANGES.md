@@ -22,8 +22,10 @@ Changes since the last release. When a version is cut, its section moves to
   pushed: the run ends for you (`needs_owner`, `checks_failed`), the Tower asks what next, and your
   answer starts a new Pilot with two fix rounds of its own. A Runway without checks ends as before.
   When the checks cannot run at all (the daemon unreachable, the tree not hashed), the runner
-  retries with a backoff; if they still cannot, the run ends for you as `checks_unavailable`, with
-  the error as its reason, never as failing work.
+  retries with a backoff; if they still cannot, the run ends for you as `checks_unavailable`, never
+  as failing work. Either way the Tower's question gives the exact command for the run's events.
+- `lucy events --run <org>/<run>` (events.list's `run`, OpenRPC revision 30) lists only one run's
+  events, for example `lucy events --run acme/f1#2`.
 - `lucy check <org>/<runway> [<dir>]` runs a Runway's build, test and lint as plain processes in a
   git work tree and shows only the failures: each failing stage, its exit status and the end of its
   output. A Runway's checks are a CodeAnalysis AdapterBinding of type `lucy-check`, each stage an

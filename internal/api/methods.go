@@ -192,8 +192,9 @@ const (
 
 // EventsParams pages through the event log.
 type EventsParams struct {
-	AfterSeq int64 `json:"after_seq,omitempty" lucy:"min=0" doc:"Return events with a sequence number greater than this; 0 starts at the beginning."`
-	Limit    int   `json:"limit,omitempty" lucy:"min=0,max=500" doc:"At most this many events; 0 means 100."`
+	AfterSeq int64  `json:"after_seq,omitempty" lucy:"min=0" doc:"Return events with a sequence number greater than this; 0 starts at the beginning."`
+	Limit    int    `json:"limit,omitempty" lucy:"min=0,max=500" doc:"At most this many events; 0 means 100."`
+	Run      string `json:"run,omitempty" lucy:"maxlen=457" doc:"Only the events of one run: <org>/<run>, for example acme/f1#2. Paging is the same, by after_seq."`
 }
 
 // EventsPage is one page of the event log.
