@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -31,6 +32,7 @@ func tuiSnap() tuiSnapshot {
 			{Run: "f1#1", Org: "acme", Flight: "f1", State: "done", Position: 1, Activity: at},
 			{Run: "f1#2", Org: "acme", Flight: "f1", State: "leased", Asking: true, Placement: "host", Position: 2, Activity: at},
 		},
+		live:      map[string]int{"acme": 1},
 		decisions: api.CatalogList{Decisions: []api.CatalogDecision{{ID: "DEC-7", Scope: "acme/f1", Summary: "merge holds\x1b[2K"}}},
 		events:    api.EventsPage{Events: []api.EventInfo{{Seq: 9, Type: "run.event", Stream: "run/acme/f1#2", Actor: "runner/local", Time: at}}},
 	}
@@ -114,25 +116,72 @@ func TestTUIAttachCommandIsViewOnly(t *testing.T) {
 	}
 }
 
+// One refresh loop runs whatever the user does: r and coming back from attach start a new
+// generation, and an older generation's snapshot or tick starts nothing.
+func TestTUIKeepsOneRefreshLoop(t *testing.T) {
+	m := newTUI(nil, func(string) *exec.Cmd { return exec.Command("true") })
+	if m.Init() == nil {
+		t.Fatal("Init does not load")
+	}
+	for range 3 {
+		if _, cmd := m.Update(key("r")); cmd == nil {
+			t.Fatal("r does not load")
+		}
+	}
+	m.Update(tuiAttached{})
+	last := m.gen
+	pending := 0
+	for gen := 1; gen <= last; gen++ {
+		s := tuiSnap()
+		s.gen = gen
+		if _, cmd := m.Update(s); cmd != nil {
+			pending++
+		}
+	}
+	if pending != 1 {
+		t.Fatalf("%d tick chains live after %d loads", pending, last)
+	}
+	for gen := 1; gen < last; gen++ {
+		if _, cmd := m.Update(tuiTick{gen}); cmd != nil || m.gen != last {
+			t.Fatalf("a tick of generation %d started a load", gen)
+		}
+	}
+	if _, cmd := m.Update(tuiTick{last}); cmd == nil || m.gen != last+1 {
+		t.Fatal("the newest tick does not load")
+	}
+}
+
+// Every live run is counted and kept, even one older than the newest runs kept.
+func TestTUIKeepsEveryLiveRun(t *testing.T) {
+	d := &tuiDaemon{}
+	for i := 1; i <= tuiMaxRuns+50; i++ {
+		state := "done"
+		if i <= 2 || i == tuiMaxRuns+50 {
+			state = "queued"
+		}
+		d.runs = append(d.runs, api.RunInfo{Run: fmt.Sprintf("f1#%d", i), Org: "acme", State: state, Position: int64(i)})
+	}
+	s := readSnapshot(context.Background(), tuiClient(t, d))
+	if s.err != nil {
+		t.Fatal(s.err)
+	}
+	if len(s.runs) != tuiMaxRuns+2 || s.runs[0].Run != "f1#1" || s.runs[1].Run != "f1#2" || s.runs[2].Run != "f1#51" {
+		t.Fatalf("kept %d runs, first %v", len(s.runs), s.runs[:3])
+	}
+	if s.live["acme"] != 3 {
+		t.Fatalf("live %v", s.live)
+	}
+	m := newTUI(nil, nil)
+	m.Update(s)
+	if out := m.render(); !strings.Contains(out, "acme: 0 flights, 3 live runs") {
+		t.Fatalf("the orgs line:\n%s", out)
+	}
+}
+
 // A refresh reads only: status, flights, runs, decisions and events.
 func TestTUIRefreshOnlyReads(t *testing.T) {
-	dir, err := os.MkdirTemp("", "lt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	sock := filepath.Join(dir, "s.sock")
 	d := &tuiDaemon{}
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: d, ReadHeaderTimeout: time.Second}
-	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() { _ = srv.Close() })
-	c := client.New(sock, "lucy-tui-test", "test")
-	defer c.Close()
-	s := readSnapshot(context.Background(), c)
+	s := readSnapshot(context.Background(), tuiClient(t, d))
 	if s.err != nil {
 		t.Fatal(s.err)
 	}
@@ -145,10 +194,33 @@ func TestTUIRefreshOnlyReads(t *testing.T) {
 	}
 }
 
-// tuiDaemon answers the TUI's reads with empty results and records the methods called.
+// tuiClient serves d on a fresh socket and dials it.
+func tuiClient(t *testing.T, d *tuiDaemon) *client.Client {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "lt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "s.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: d, ReadHeaderTimeout: time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	c := client.New(sock, "lucy-tui-test", "test")
+	t.Cleanup(func() { c.Close() })
+	return c
+}
+
+// tuiDaemon answers the TUI's reads with its runs, in one page, and otherwise empty results, and
+// records the methods called.
 type tuiDaemon struct {
 	mu    sync.Mutex
 	calls []string
+	runs  []api.RunInfo
 }
 
 func (d *tuiDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -160,7 +232,7 @@ func (d *tuiDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	d.calls = append(d.calls, req.Method)
 	d.mu.Unlock()
-	results := map[string]any{api.MethodStatus: api.Status{EventHead: 3}, api.MethodFlights: api.FlightList{}, api.MethodRuns: api.RunsPage{},
+	results := map[string]any{api.MethodStatus: api.Status{EventHead: 3}, api.MethodFlights: api.FlightList{}, api.MethodRuns: api.RunsPage{Runs: d.runs},
 		api.MethodDecList: api.CatalogList{}, api.MethodEvents: api.EventsPage{}}
 	_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": results[req.Method]})
 }

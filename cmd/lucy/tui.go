@@ -33,7 +33,8 @@ Keys: tab or 1-4 switch view, up/down or j/k move, enter attach to the run, r re
 // tuiRefresh is how often the dashboard reads the daemon again.
 const tuiRefresh = 2 * time.Second
 
-// tuiMaxRuns bounds the runs the dashboard reads and shows, newest last.
+// tuiMaxRuns bounds the finished runs the dashboard keeps and shows, newest last; live runs are
+// always kept.
 const tuiMaxRuns = 200
 
 var tuiTabs = []string{"flights", "runs", "decisions", "events"}
@@ -69,12 +70,14 @@ func tuiAttachCmd(self, sock, run string) *exec.Cmd {
 	return exec.Command(self, "attach", "--socket", sock, run) // #nosec G204 -- lucy itself, attaching view-only to a run the daemon listed
 }
 
-// tuiSnapshot is what one refresh read.
+// tuiSnapshot is what one refresh read. gen is the load that read it.
 type tuiSnapshot struct {
+	gen       int
 	at        time.Time
 	status    api.Status
 	flights   api.FlightList
 	runs      []api.RunInfo
+	live      map[string]int
 	decisions api.CatalogList
 	events    api.EventsPage
 	err       error
@@ -84,6 +87,7 @@ type tuiModel struct {
 	c      *client.Client
 	attach func(run string) *exec.Cmd
 	snap   tuiSnapshot
+	gen    int
 	tab    int
 	cursor int
 	width  int
@@ -95,23 +99,29 @@ func newTUI(c *client.Client, attach func(string) *exec.Cmd) *tuiModel {
 	return &tuiModel{c: c, attach: attach, width: 100, height: 30}
 }
 
-type tuiTick struct{}
+type tuiTick struct{ gen int }
 type tuiAttached struct{ err error }
 
 func (m *tuiModel) Init() tea.Cmd { return m.load() }
 
-// load reads the daemon once: only queries.
+// load reads the daemon once: only queries. Each load is a new generation, and only the newest
+// generation's snapshot and tick carry on the refresh loop, so there is one loop at a time.
 func (m *tuiModel) load() tea.Cmd {
-	c := m.c
+	m.gen++
+	c, gen := m.c, m.gen
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), client.DefaultTimeout)
 		defer cancel()
-		return readSnapshot(ctx, c)
+		s := readSnapshot(ctx, c)
+		s.gen = gen
+		return s
 	}
 }
 
+func tuiLive(r api.RunInfo) bool { return r.State == "queued" || r.State == "leased" }
+
 func readSnapshot(ctx context.Context, c *client.Client) tuiSnapshot {
-	s := tuiSnapshot{at: time.Now()}
+	s := tuiSnapshot{at: time.Now(), live: map[string]int{}}
 	if s.status, s.err = c.Status(ctx); s.err != nil {
 		return s
 	}
@@ -119,21 +129,33 @@ func readSnapshot(ctx context.Context, c *client.Client) tuiSnapshot {
 		return s
 	}
 	var after int64
+	var older []api.RunInfo
 	for {
 		page, err := c.Runs(ctx, api.RunsParams{After: after, Limit: 500})
 		if err != nil {
 			s.err = err
 			return s
 		}
+		for _, r := range page.Runs {
+			if tuiLive(r) {
+				s.live[r.Org]++
+			}
+		}
 		s.runs = append(s.runs, page.Runs...)
-		if len(s.runs) > tuiMaxRuns {
-			s.runs = s.runs[len(s.runs)-tuiMaxRuns:]
+		if n := len(s.runs) - tuiMaxRuns; n > 0 {
+			for _, r := range s.runs[:n] {
+				if tuiLive(r) {
+					older = append(older, r)
+				}
+			}
+			s.runs = s.runs[n:]
 		}
 		if !page.More {
 			break
 		}
 		after = page.Next
 	}
+	s.runs = append(older, s.runs...)
 	if s.err = c.Call(ctx, api.MethodDecList, api.CatalogParams{}, &s.decisions); s.err != nil {
 		return s
 	}
@@ -144,10 +166,17 @@ func readSnapshot(ctx context.Context, c *client.Client) tuiSnapshot {
 func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tuiSnapshot:
+		if msg.gen != m.gen {
+			return m, nil
+		}
 		m.snap = msg
 		m.cursor = min(m.cursor, max(m.rows()-1, 0))
-		return m, tea.Tick(tuiRefresh, func(time.Time) tea.Msg { return tuiTick{} })
+		gen := m.gen
+		return m, tea.Tick(tuiRefresh, func(time.Time) tea.Msg { return tuiTick{gen} })
 	case tuiTick:
+		if msg.gen != m.gen {
+			return m, nil
+		}
 		return m, m.load()
 	case tuiAttached:
 		m.note = "detached; the session keeps running"
@@ -273,14 +302,9 @@ func (m *tuiModel) render() string {
 
 // orgsLine counts each org's flights and live runs.
 func (m *tuiModel) orgsLine() string {
-	flights, live := map[string]int{}, map[string]int{}
+	flights, live := map[string]int{}, m.snap.live
 	for _, f := range m.snap.flights.Flights {
 		flights[f.Org]++
-	}
-	for _, r := range m.snap.runs {
-		if r.State == "queued" || r.State == "leased" {
-			live[r.Org]++
-		}
 	}
 	var orgs []string
 	for o := range flights {
