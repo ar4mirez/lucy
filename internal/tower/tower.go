@@ -535,6 +535,20 @@ func (t *Tower) watchPilot(ctx context.Context, f *flight) error {
 		}
 		return t.supervise(ctx, f) // in the same step, so the owner sees the proposal with the question
 	case PilotDone:
+		if rep.PR <= 0 && rep.Branch != "" {
+			// lucy pushed the run's cleared commit: the Tower opens the pull request from its branch.
+			base := f.spec.Base
+			if base == "" {
+				base = "main"
+			}
+			pr, err := t.cfg.Forge.OpenPullRequest(ctx, f.repo(), rep.Branch, rep.Commit, base, capText(f.spec.Goal))
+			if err != nil {
+				return err
+			}
+			ev := exited(ExitDone, pr, "")
+			ev.Branch, ev.Commit = rep.Branch, rep.Commit
+			return t.record(ctx, f, ActorDaemon, ev)
+		}
 		if rep.PR <= 0 {
 			return t.record(ctx, f, ActorDaemon, exited(ExitFailed, 0, "finished without a pull request"),
 				Grounded{Reason: GroundPilotFailed, Detail: "the Pilot finished without a pull request"})
@@ -922,6 +936,11 @@ func ownerNeedQuestion(org, runner, session, need string) string {
 		return "lucy check could not run on the Pilot's work, so nothing was pushed. " +
 			"Why is in the run's events: " + events + ". " +
 			"Answer here (for example: retry, once it can run) and lucy starts a new Pilot on the flight."
+	case "push_held":
+		return "lucy's push gate did not clear the Pilot's work, so nothing was pushed and no pull request was opened. " +
+			"Each gate that did not pass, and why, is in the run's events: " + events + ". " +
+			"A Runway without checks needs a lucy-check binding first. " +
+			"Answer here (for example: retry, once it is fixed) and lucy starts a new Pilot on the flight."
 	}
 	return fmt.Sprintf("The Pilot could not start: its harness needs you first (%s). Answer here once it is done.", need)
 }

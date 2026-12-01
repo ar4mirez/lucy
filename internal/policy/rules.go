@@ -7,6 +7,7 @@ package policy
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -302,6 +303,48 @@ var rules = []Rule{
 		}
 		return c.approved(ByOwner, "the {owner} approved this "+string(c.req.Kind), string(c.req.Kind)+" is destructive")
 	}},
+	{"push.role", "Only the daemon pushes, on a runner's behalf; no agent does.", func(c *evalCtx) (verdict, bool) {
+		if c.kindIs(KindPush) && c.req.Actor.Role != RoleDaemon {
+			return deny(actorName(c.req.Actor.Role) + " never pushes")
+		}
+		return pass()
+	}},
+	{"push.branch", "A push targets the run's own branch, never the base or the default branch.", func(c *evalCtx) (verdict, bool) {
+		if !c.kindIs(KindPush) {
+			return pass()
+		}
+		b := shortBranch(c.req.Target.Resource)
+		if c.facts.DefaultBranch == "" || c.facts.BaseRef == "" {
+			return deny("the project's default branch or the run's base is unknown")
+		}
+		if strings.EqualFold(b, shortBranch(c.facts.DefaultBranch)) || strings.EqualFold(b, shortBranch(c.facts.BaseRef)) {
+			return deny("the target is the base or the default branch")
+		}
+		return pass()
+	}},
+	{"push.gates", "A push is cleared only when every push gate passed on the exact commit: checks configured, the checked tree exactly the commit's, every hard stage passed as a runner recorded it, the tree fully covered, no blocked path in the final diff, the run's own branch, a fast-forward, and the takeover gate open.", func(c *evalCtx) (verdict, bool) {
+		if !c.kindIs(KindPush) {
+			return pass()
+		}
+		passed := map[string]bool{}
+		var failed []string
+		for _, g := range c.facts.Gates {
+			if g.Passed {
+				passed[g.Name] = true
+				continue
+			}
+			failed = append(failed, g.Name)
+		}
+		for _, name := range PushGates {
+			if !passed[name] && !slices.Contains(failed, name) {
+				failed = append(failed, name+" (not checked)")
+			}
+		}
+		if len(failed) > 0 {
+			return deny("push gates did not pass: " + strings.Join(failed, ", "))
+		}
+		return allow("every push gate passed on the exact commit")
+	}},
 	{"container.role", "Only the {owner} and the daemon start, restart or stop an org's container; no agent does.", func(c *evalCtx) (verdict, bool) {
 		if c.kindIs(KindContainer) && !containerRoles[c.req.Actor.Role] {
 			return deny(actorName(c.req.Actor.Role) + " never starts, restarts or stops a container")
@@ -359,6 +402,7 @@ func validRequest(r Request) string {
 		KindForcePush: {"project", "resource"}, KindBranchDelete: {"project", "resource"},
 		KindHistoryRewrite: {"project", "resource"}, KindCredentialUse: {"resource"},
 		KindExec: {"project", "resource"}, KindFetch: {"resource"}, KindContainer: {"resource"},
+		KindPush: {"project", "resource"},
 	}
 	for _, field := range needs[r.Kind] {
 		if field == "project" && r.Target.Project == "" || field == "resource" && r.Target.Resource == "" {
@@ -371,7 +415,7 @@ func validRequest(r Request) string {
 	if r.Kind == KindDelete && !filepath.IsAbs(r.Target.Resource) {
 		return "a delete names an absolute path"
 	}
-	if (r.Kind == KindForcePush || r.Kind == KindBranchDelete || r.Kind == KindHistoryRewrite) && !plainBranch(r.Target.Resource) {
+	if (r.Kind == KindForcePush || r.Kind == KindBranchDelete || r.Kind == KindHistoryRewrite || r.Kind == KindPush) && !plainBranch(r.Target.Resource) {
 		return fmt.Sprintf("a %s names a plain branch name", r.Kind)
 	}
 	if len(r.Inputs) > MaxInputs {
@@ -403,6 +447,17 @@ func validFacts(f Facts) string {
 	if len(f.Exceptions) > MaxFactItems || len(f.Roots) > MaxFactItems || len(f.Approvals) > MaxFactItems ||
 		len(f.LiveSessions) > MaxFactItems {
 		return fmt.Sprintf("more than %d exceptions, roots, approvals or live sessions", MaxFactItems)
+	}
+	if len(f.Gates) > MaxFactItems {
+		return fmt.Sprintf("more than %d gates", MaxFactItems)
+	}
+	for _, g := range f.Gates {
+		if !slices.Contains(PushGates, g.Name) {
+			return fmt.Sprintf("unknown push gate %q", g.Name)
+		}
+		if e := label(g.Why, MaxResourceBytes); e != "" {
+			return "gate reason " + e
+		}
 	}
 	if len(f.BlockedPaths) > MaxFactItems {
 		return fmt.Sprintf("more than %d blocked paths", MaxFactItems)

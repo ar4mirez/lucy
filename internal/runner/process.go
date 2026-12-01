@@ -29,8 +29,8 @@ import (
 // working directory and TMPDIR, as HOME the org's synthetic home, home/ in Root, 0700, kept across
 // the org's runs and never the user's (LUCY-RUN-006), and an environment of only PATH, HOME,
 // TMPDIR and the run's LUCY_RUN_* variables, so nothing else in the runner's environment, such as
-// a token, reaches the work. Every line the program writes to stdout or stderr is streamed as an output event; a line "lucy:pr=<n>" reports the pull request
-// instead. Exit status 0 is done; any other is failed.
+// a token, reaches the work. Every line the program writes to stdout or stderr is streamed as an output event; a line "lucy:pr=<n>" is never trusted:
+// it is ignored and noted, since a run's work reaches the Tower only through lucy's push gate. Exit status 0 is done; any other is failed.
 //
 // When the program has exited, its scratch directory is deleted, but only after the path guard
 // has resolved it to a path strictly inside Root: never "/", the home directory or anything
@@ -66,6 +66,11 @@ type ProcessExecutor struct {
 	// and gives the failures back to the same warm session, at most MaxFixRounds times, before the
 	// run ends for the owner (NeedChecks, LUCY-VAL-002). Nil runs no checks.
 	Checks Checks
+	// Pusher, with a Harness, is the push gate: when the checks pass (or the Runway has none), the
+	// runner asks it to clear pushing the run's commit, pushes only a cleared commit to the run's
+	// own branch as a fast-forward, and otherwise ends the run for the owner (NeedPush,
+	// LUCY-VAL-005). The Pilot never pushes. Nil pushes nothing.
+	Pusher Pusher
 	// CheckBackoff times the retries of a lucy check step that could not run (converge's Backoff
 	// rule, as for the Pilot's start retries); zero values take converge's defaults. After
 	// MaxCheckAttempts tries the run ends for the owner (NeedChecksUnavailable).
@@ -82,7 +87,7 @@ const (
 	versionTimeout   = 10 * time.Second
 )
 
-// prDirective is the line a program writes to report its pull request.
+// prDirective starts the line a program writes to report a pull request: never trusted.
 const prDirective = harness.PRDirective
 
 // Start implements Executor. A run whose lease names a worktree works in it: the program's working
@@ -233,8 +238,10 @@ func (p *ProcessExecutor) Start(_ context.Context, l Lease) (Execution, error) {
 	cmd := exec.Command(p.Command[0], args...) // #nosec G204 -- the runner's own configured program, never text from a task
 	cmd.Dir = work
 	cmd.Env = env
-	if p.Harness != nil && p.Checks != nil {
+	if p.Harness != nil && (p.Checks != nil || p.Pusher != nil) {
 		pe.checks, pe.backoff, pe.org, pe.project, pe.work, pe.env = p.Checks, p.CheckBackoff, l.Org, l.Project, work, slices.Clone(env)
+		pe.pusher, pe.runner, pe.run, pe.fence = p.Pusher, l.Runner, l.Run, l.Fence // checks are recorded under the lease
+		pe.leased = l.Worktree != ""
 	}
 	pe.ctx, pe.cancel = context.WithCancel(context.Background())
 	cmd.Stdout = pe
@@ -280,7 +287,7 @@ type processExecution struct {
 	partial []byte
 	lines   []Event
 	dropped int
-	pr      int
+	leased  bool          // the lease named a worktree: the work tree must stay a top-level checkout of it
 	exit    *harness.Exit // with a harness: the session's latest turn end, as the protocol reported it
 	need    string        // the session ended needing the owner: NeedChecks or NeedChecksUnavailable
 
@@ -294,6 +301,11 @@ type processExecution struct {
 	env          []string
 	rounds       int
 	needReason   string
+	pusher       Pusher
+	runner, run  string
+	fence        int64
+	pushedCommit string // what the run pushed, as the push gate cleared it
+	pushedBranch string
 	asked        bool // the last event buffered was the open question
 	stopped      bool
 	result       *Result
@@ -399,16 +411,17 @@ func (pe *processExecution) harnessLine(b []byte) {
 }
 
 // message records a turn's end, and a note from lucy itself as an activity event. A session has a
-// turn per fix round: the latest end is the session's, keeping the latest pull request it reported,
-// and a failed end is final.
+// turn per fix round: the latest end is the session's, and a failed end is final. A pull request
+// the turn reports is never trusted: it is ignored and noted.
 func (pe *processExecution) message(exit *harness.Exit, note string) {
 	pe.mu.Lock()
 	defer pe.mu.Unlock()
+	if exit != nil && exit.PR != 0 {
+		pe.ignoredPR(strconv.Itoa(exit.PR))
+	}
 	if exit != nil && (pe.exit == nil || pe.exit.OK) {
 		latest := *exit
-		if latest.PR == 0 && pe.exit != nil {
-			latest.PR = pe.exit.PR
-		}
+		latest.PR = 0
 		pe.exit = &latest
 	}
 	if note != "" {
@@ -481,12 +494,16 @@ func (pe *processExecution) Write(b []byte) (int, error) {
 func (pe *processExecution) line(s string) {
 	s = strings.TrimSuffix(s, "\r")
 	if v, ok := strings.CutPrefix(s, prDirective); ok {
-		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n > 0 {
-			pe.pr = n
-			return
-		}
+		pe.ignoredPR(v)
+		return
 	}
 	pe.push(Event{Kind: KindOutput, Text: capText(s)})
+}
+
+// ignoredPR notes a pull request the work reported, which lucy never trusts; pe.mu is held.
+func (pe *processExecution) ignoredPR(number string) {
+	pe.push(Event{Kind: KindActivity, Text: capText("lucy: ignored a pull request the work reported (untrusted text: " +
+		strconv.Quote(strings.TrimSpace(number)) + "); only lucy's push gate delivers a run's work")})
 }
 
 func (pe *processExecution) wait() {
@@ -505,7 +522,7 @@ func (pe *processExecution) wait() {
 		pe.line(string(pe.partial))
 		pe.partial = nil
 	}
-	res := &Result{Outcome: OutcomeDone, PR: pe.pr}
+	res := &Result{Outcome: OutcomeDone}
 	switch {
 	case pe.stopped:
 		res = &Result{Outcome: OutcomeStopped, Reason: "stopped"}
@@ -514,8 +531,10 @@ func (pe *processExecution) wait() {
 		if pe.exit != nil {
 			res.CostMicros = pe.exit.CostMicros
 		}
+	case pe.conn != nil && pe.exit != nil && pe.exit.OK && pe.pushedCommit != "":
+		res = &Result{Outcome: OutcomeDone, Commit: pe.pushedCommit, Branch: pe.pushedBranch, CostMicros: pe.exit.CostMicros}
 	case pe.conn != nil && pe.exit != nil && pe.exit.OK:
-		res = &Result{Outcome: OutcomeDone, PR: pe.exit.PR, CostMicros: pe.exit.CostMicros}
+		res = &Result{Outcome: OutcomeDone, CostMicros: pe.exit.CostMicros}
 	case pe.conn != nil && pe.exit != nil:
 		res = &Result{Outcome: OutcomeFailed, Reason: capText(pe.exit.Reason), CostMicros: pe.exit.CostMicros}
 	case pe.conn != nil:

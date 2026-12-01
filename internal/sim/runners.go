@@ -68,10 +68,14 @@ func (p protocol) Finish(ctx context.Context, id, run string, fence int64, res r
 	return b.Finish(ctx, id, run, fence, res)
 }
 
-// executor plays a leased run as a fake Pilot session of the World's Runtime.
+// executor plays a leased run as a fake Pilot session of the World's Runtime. A session that ends
+// done has its work pushed as the runner pushes it: cleared for the run's own branch under its
+// lease, and reported as that commit and branch, never as a pull request (LUCY-VAL-005).
 type executor struct{ w *World }
 
 type execution struct {
+	w        *World
+	lease    runner.Lease
 	rt       *Runtime
 	session  string
 	activity time.Time
@@ -85,7 +89,7 @@ func (x executor) Start(ctx context.Context, l runner.Lease) (runner.Execution, 
 		return nil, err
 	}
 	x.w.sessions[l.Run] = s
-	return &execution{rt: x.w.Runtime, session: s}, nil
+	return &execution{w: x.w, lease: l, rt: x.w.Runtime, session: s}, nil
 }
 
 // Poll reports the session's progress as runner events: activity when it did something, its
@@ -104,13 +108,29 @@ func (x *execution) Poll() runner.Update {
 			u.Events = append(u.Events, runner.Event{Kind: runner.KindAsking, Text: rep.Question, Question: rep.Question})
 		}
 	case tower.PilotDone:
-		u.Result = &runner.Result{Outcome: runner.OutcomeDone, PR: rep.PR}
+		u.Result = x.pushed(rep)
 	case tower.PilotFailed:
 		u.Result = &runner.Result{Outcome: runner.OutcomeFailed, Reason: rep.Reason}
 	case tower.PilotLost:
 		u.Result = &runner.Result{Outcome: runner.OutcomeLost, Reason: "the session crashed"}
 	}
 	return u
+}
+
+// pushed clears and reports the done session's work as the runner's push: the branch and commit the
+// session pushed, or the run's own branch and a new commit when it reported a pull request instead.
+func (x *execution) pushed(rep tower.PilotReport) *runner.Result {
+	branch, commit := rep.Branch, rep.Commit
+	if branch == "" || commit == "" {
+		branch, commit = fmt.Sprintf("lucy/%s-%d", x.lease.Flight, x.lease.Generation), x.w.Forge.sha()
+	}
+	if x.w.Broker == nil {
+		return nil // the daemon is down: the session's end is reported once it is back
+	}
+	if err := x.w.Broker.ClearPush(context.Background(), x.lease.Runner, x.lease.Run, x.lease.Fence, commit, branch, 1); err != nil {
+		return &runner.Result{Outcome: runner.OutcomeFailed, Reason: err.Error()}
+	}
+	return &runner.Result{Outcome: runner.OutcomeDone, Commit: commit, Branch: branch}
 }
 
 // Answer gives the session the owner's answer, relayed by the runner.

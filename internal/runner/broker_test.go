@@ -160,11 +160,11 @@ func TestLeaseHeartbeatFinish(t *testing.T) {
 	if _, err := f.b.Heartbeat(ctx, "r1", "a#1", la.Fence, 0, evs(6, 6), ""); !errors.Is(err, ErrSequence) {
 		t.Fatalf("a gap: %v", err)
 	}
-	if err := f.b.Finish(ctx, "r1", "a#1", la.Fence, Result{Outcome: OutcomeDone, PR: 12}); err != nil {
+	if err := f.b.Finish(ctx, "r1", "a#1", la.Fence, Result{Outcome: OutcomeDone}); err != nil {
 		t.Fatal(err)
 	}
 	ri := f.run("a#1")
-	if ri.State != StateDone || ri.PR != 12 || ri.Accepted != 4 || ri.Runner != "r1" {
+	if ri.State != StateDone || ri.PR != 0 || ri.Accepted != 4 || ri.Runner != "r1" {
 		t.Fatalf("run: %+v", ri)
 	}
 	want := []string{"run.queued", "run.leased", "run.event", "run.event", "run.event", "run.renewed", "run.event", "run.renewed", "run.finished"}
@@ -209,7 +209,7 @@ func TestFencing(t *testing.T) {
 	if ri.State != StateLost || ri.Accepted != 0 {
 		t.Fatalf("after expiry: %+v", ri)
 	}
-	if err := f.b.Finish(ctx, "r1", l.Run, l.Fence, Result{Outcome: OutcomeDone, PR: 3}); !errors.Is(err, ErrFenced) {
+	if err := f.b.Finish(ctx, "r1", l.Run, l.Fence, Result{Outcome: OutcomeDone}); !errors.Is(err, ErrFenced) {
 		t.Fatalf("finish after expiry: %v", err)
 	}
 	if got, want := f.types("acme", l.Run), []string{"run.queued", "run.leased", "run.expired"}; !equal(got, want) {
@@ -416,7 +416,7 @@ func TestANewerGenerationFencesTheOldRun(t *testing.T) {
 	if err := first(f.b.Heartbeat(ctx, "r1", old.Run, old.Fence, 0, evs(1, 1), "")); !errors.Is(err, ErrFenced) {
 		t.Fatalf("the old runner's heartbeat: %v", err)
 	}
-	if err := f.b.Finish(ctx, "r1", old.Run, old.Fence, Result{Outcome: OutcomeDone, PR: 7}); !errors.Is(err, ErrFenced) {
+	if err := f.b.Finish(ctx, "r1", old.Run, old.Fence, Result{Outcome: OutcomeDone}); !errors.Is(err, ErrFenced) {
 		t.Fatalf("the old runner's finish: %v", err)
 	}
 	if got, want := f.types("acme", old.Run), []string{"run.queued", "run.leased", "run.replaced"}; !equal(got, want) {
@@ -492,6 +492,7 @@ func TestRefusals(t *testing.T) {
 		"unknown outcome":   f.b.Finish(ctx, "r1", "a#1", 1, Result{Outcome: "great"}),
 		"PR on a failure":   f.b.Finish(ctx, "r1", "a#1", 1, Result{Outcome: OutcomeFailed, PR: 3}),
 		"negative PR":       f.b.Finish(ctx, "r1", "a#1", 1, Result{Outcome: OutcomeDone, PR: -1}),
+		"PR on done":        f.b.Finish(ctx, "r1", "a#1", 1, Result{Outcome: OutcomeDone, PR: 3}),
 		"stop an unknown":   f.b.Stop(ctx, "nope"),
 		"runner id length":  second(f.b.Lease(ctx, string(make([]byte, 64)), PlacementHost, "acme", "", 0)),
 		"runner id leading": second(f.b.Lease(ctx, "-r", PlacementHost, "acme", "", 0)),
@@ -704,7 +705,7 @@ func TestTokensAndCost(t *testing.T) {
 		}
 		res := Result{Outcome: OutcomeLost, CostMicros: 41200}
 		if gen == 2 {
-			res = Result{Outcome: OutcomeDone, PR: 9, CostMicros: 10000}
+			res = Result{Outcome: OutcomeDone, CostMicros: 10000}
 		}
 		if err := f.b.Finish(ctx, "r1", run, l.Fence, res); err != nil {
 			t.Fatal(err)

@@ -60,11 +60,15 @@ func TestUpgradeFromV060(t *testing.T) {
 	if err != nil || beat.Accepted != 3 || !beat.ExpiresAt.After(time.Now()) {
 		t.Fatalf("the v0.6.0 runner's heartbeat after the upgrade: %+v, %v", beat, err)
 	}
-	if _, err := c.RunnerFinish(ctx, api.FinishParams{Runner: "acme-host-1", Run: "f1#1", Fence: 4, Outcome: "done", PR: 7}); err != nil {
+	// A pull request the run reports is refused: only lucy's push gate delivers a run's work.
+	var ae *api.Error
+	if _, err := c.RunnerFinish(ctx, api.FinishParams{Runner: "acme-host-1", Run: "f1#1", Fence: 4, Outcome: "done", PR: 7}); !errors.As(err, &ae) || ae.Code != api.CodeInvalidParams {
+		t.Fatalf("the v0.6.0 runner's finish with a pull request: %v", err)
+	}
+	if _, err := c.RunnerFinish(ctx, api.FinishParams{Runner: "acme-host-1", Run: "f1#1", Fence: 4, Outcome: "done"}); err != nil {
 		t.Fatalf("the v0.6.0 runner's finish: %v", err)
 	}
 
-	var ae *api.Error
 	if _, err := c.RunnerLease(ctx, api.LeaseParams{Runner: "acme-host-1"}); !errors.As(err, &ae) || ae.Code != api.CodeRunnerOrg {
 		t.Fatalf("a lease without an org, as v0.6.0 sends it: %v", err)
 	}
@@ -77,7 +81,7 @@ func TestUpgradeFromV060(t *testing.T) {
 	if err != nil || len(page.Runs) != 2 {
 		t.Fatalf("runs: %+v, %v", page, err)
 	}
-	if f1 := page.Runs[0]; f1.Run != "f1#1" || f1.State != "done" || f1.PR != 7 || f1.Accepted != 3 {
+	if f1 := page.Runs[0]; f1.Run != "f1#1" || f1.State != "done" || f1.PR != 0 || f1.Accepted != 3 {
 		t.Fatalf("the run held across the upgrade: %+v", f1)
 	}
 	rep, err := c.VerifyAudit(ctx)

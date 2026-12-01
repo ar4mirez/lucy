@@ -108,6 +108,10 @@ type PilotExited struct {
 	Exit       string `json:"exit"`
 	PR         int    `json:"pr,omitempty"`
 	Reason     string `json:"reason,omitempty"` // untrusted agent output when the Pilot failed, capped
+	// Branch and Commit, when lucy pushed the run's commit after its push gate cleared it and the
+	// Tower opened the pull request from that branch (LUCY-VAL-005).
+	Branch string `json:"branch,omitempty"`
+	Commit string `json:"commit,omitempty"`
 }
 
 // PRObserved records the pull request's facts whenever they change.

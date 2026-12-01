@@ -16,6 +16,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/api/client"
 	"github.com/ar4mirez/lucy/internal/check"
+	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/server"
 )
 
@@ -138,6 +139,7 @@ func printCheck(results []check.Result, stdout io.Writer) int {
 type apiCache struct {
 	c           *client.Client
 	org, runway string
+	lease       runner.LeaseRef // a runner's lease: its results count for the push gate; zero for lucy check
 }
 
 func (a apiCache) Lookup(ctx context.Context, keys []string) (map[string]check.Result, error) {
@@ -157,7 +159,7 @@ func (a apiCache) Lookup(ctx context.Context, keys []string) (map[string]check.R
 func (a apiCache) Record(ctx context.Context, rs []check.Result) error {
 	ctx, cancel := context.WithTimeout(ctx, client.DefaultTimeout)
 	defer cancel()
-	p := api.ChecksRecordParams{Org: a.org, Runway: a.runway}
+	p := api.ChecksRecordParams{Org: a.org, Runway: a.runway, Runner: a.lease.Runner, Run: a.lease.Run, Fence: a.lease.Fence}
 	for _, r := range rs {
 		p.Results = append(p.Results, server.CheckResultOf(r))
 	}
@@ -186,6 +188,6 @@ func (a apiChecks) Config(ctx context.Context, org, runway string) (check.Config
 	return out, true, nil
 }
 
-func (a apiChecks) Cache(org, runway string) check.Cache {
-	return apiCache{c: a.c, org: org, runway: runway}
+func (a apiChecks) Cache(org, runway string, lease runner.LeaseRef) check.Cache {
+	return apiCache{c: a.c, org: org, runway: runway, lease: lease}
 }

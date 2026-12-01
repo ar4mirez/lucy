@@ -100,6 +100,20 @@ func (s *Source) repoOf(org string, rw runway) (Repo, error) {
 	return Repo{Org: org, Name: strings.ToLower(name), Remote: remote}, nil
 }
 
+// Slot returns the slot run holds of org's project, with its base and branch, and the branch the
+// project's Runway lands changes on (its default branch), and whether there is one.
+func (s *Source) Slot(ctx context.Context, org, project, run string) (slot SlotInfo, defaultBranch string, ok bool) {
+	repo, rw, ok, err := s.repo(org, project)
+	if !ok || err != nil {
+		return SlotInfo{}, "", false
+	}
+	slot, err = s.Pool.Held(ctx, repo, run)
+	if err != nil {
+		return SlotInfo{}, "", false
+	}
+	return slot, rw.base, true
+}
+
 // RemoteOf returns the remote a run of org's project fetches, as Acquire resolves it, and
 // whether the project's Runway names a repository at all.
 func (s *Source) RemoteOf(org, project string) (remote string, ok bool, err error) {

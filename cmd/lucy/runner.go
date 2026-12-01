@@ -36,7 +36,7 @@ const runnerUsage = `Usage:
 Runs a runner in the foreground: it leases runs from the daemon over the runner protocol,
 runs <command> once per leased run, streams each line of its output into the daemon's event
 log, renews the lease at a third of its life and reports the outcome (exit status 0 is done;
-a line "lucy:pr=<n>" reports the pull request). A runner on the host (the default placement)
+a line "lucy:pr=<n>" is ignored and noted: only lucy's push gate delivers work). A runner on the host (the default placement)
 needs --org, which every runner does, and is leased only that org's runs. Every process on the
 host runs as one uid and can reach the others' sockets, so the daemon serves one host org: the
 first host lease sets it, and a runner for any other org is refused (host_org) and exits. lucy
@@ -286,7 +286,7 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 	r, err := runner.New(runner.Config{
 		ID: *id, Placement: runner.Placement(*placement), Org: *org, Protocol: runner.Remote{Client: c},
 		Executor: &runner.ProcessExecutor{Root: dir, Command: command, Harness: adapter, Permitter: runner.Remote{Client: c}, Log: log,
-			GatewayDir: gwDir, Checks: apiChecks{c: c}},
+			GatewayDir: gwDir, Checks: apiChecks{c: c}, Pusher: runner.Remote{Client: c}},
 		TTL: time.Duration(*ttl) * time.Second, Log: log,
 	})
 	if err != nil {

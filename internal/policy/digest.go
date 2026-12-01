@@ -45,6 +45,8 @@ func FactsDigest(k Kind, f Facts) string {
 		bound = map[string]string{"credential_scope": f.CredentialScope}
 	case KindForcePush, KindBranchDelete, KindHistoryRewrite:
 		bound = map[string]string{"default_branch": f.DefaultBranch}
+	case KindPush:
+		bound = map[string]string{"head_sha": f.HeadSHA, "base_ref": f.BaseRef}
 	case KindContainer:
 		bound = map[string]string{"live_sessions": strings.Join(f.LiveSessions, "\n")}
 	}

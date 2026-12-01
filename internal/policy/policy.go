@@ -55,6 +55,7 @@ const (
 	KindExec           Kind = "exec"            // run a shell command in a project's worktree
 	KindFetch          Kind = "fetch"           // fetch a URL or search the network
 	KindContainer      Kind = "container"       // start, restart or stop an org's container: its resource is the operation
+	KindPush           Kind = "push"            // push a run's commit to the run's own branch, as a fast-forward (LUCY-VAL-005)
 )
 
 // Source is where an input to a request came from. It is set by lucy where the text enters the
@@ -184,7 +185,33 @@ type Facts struct {
 	BlockedPaths       []string         `json:"blocked_paths,omitempty"`       // the actor role's AgentRole blockedPaths globs (LUCY-SPEC-015)
 	WorkRoot           string           `json:"work_root,omitempty"`           // the checkout blocked paths are relative to
 	Approvals          []Approval       `json:"approvals,omitempty"`
+	// Gates are the push gates the daemon checked itself on the exact commit (LUCY-VAL-005): a
+	// push is cleared only when every one passed.
+	Gates []Gate `json:"gates,omitempty"`
 }
+
+// Gate is one push gate's result, as the daemon found it.
+type Gate struct {
+	Name   string `json:"name"`
+	Passed bool   `json:"passed"`
+	Why    string `json:"why,omitempty"` // when it failed: why, in lucy's words
+}
+
+// The push gates, in the order the daemon checks them.
+const (
+	GateChecksConfigured = "checks-configured" // the Runway has a lucy-check binding
+	GateTreeExact        = "tree-exact"        // the work tree the checks ran on is exactly the commit's tree
+	GateChecksPassed     = "checks-passed"     // every hard stage passed on that tree, recorded by a runner
+	GateTreeCovered      = "tree-covered"      // no dirty submodule, unregistered nested repository or unstaged gitlink
+	GateBlockedPaths     = "blocked-paths"     // the final diff touches no path the role blocks
+	GateOwnBranch        = "own-branch"        // the target is the run's own branch, never the base or default branch
+	GateFastForward      = "fast-forward"      // the commit descends from the run's base, so the push is a fast-forward
+	GateTakeover         = "takeover-gate"     // the takeover gate allows the Runway's remote
+)
+
+// PushGates lists every push gate a cleared push needs.
+var PushGates = []string{GateChecksConfigured, GateTreeExact, GateChecksPassed, GateTreeCovered, GateBlockedPaths,
+	GateOwnBranch, GateFastForward, GateTakeover}
 
 // Outcome is what a decision says.
 type Outcome string

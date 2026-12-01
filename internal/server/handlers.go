@@ -60,6 +60,7 @@ func (s *Server) bindAll() map[string]handler {
 		api.MethodChConfig:  bind(s.checksConfig),
 		api.MethodChLookup:  bind(s.checksLookup),
 		api.MethodChRecord:  bind(s.checksRecord),
+		api.MethodPushReq:   bind(s.pushRequest),
 		api.MethodWtList:    bind(s.worktreeList),
 		api.MethodWtDiscard: bind(s.worktreeDiscard),
 	}

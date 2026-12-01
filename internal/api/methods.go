@@ -59,6 +59,7 @@ const (
 	MethodChConfig  = "checks.config"
 	MethodChLookup  = "checks.lookup"
 	MethodChRecord  = "checks.record"
+	MethodPushReq   = "push.request"
 	MethodWtList    = "worktree.list"
 	MethodWtDiscard = "worktree.discard"
 	MethodDecList   = "decisions.list"
@@ -110,6 +111,7 @@ var methods = []Method{
 	{MethodChConfig, "A Runway's checks, as its CodeAnalysis AdapterBinding of type lucy-check sets them: each stage's name, argv, timeout and enforcement. Refused with invalid_params on runway when the Runway has none, whose pull requests then wait for the owner.", "query", ScopeRead, false, typeOf[ChecksParams](), typeOf[ChecksConfig]()},
 	{MethodChLookup, "The kept results of a Runway's check stages, by their keys: a stage's result is kept by the work tree's hash and the stage's config hash, so the same stage on the same tree is not run again.", "query", ScopeRun, false, typeOf[ChecksLookupParams](), typeOf[ChecksResults]()},
 	{MethodChRecord, "Keep check stage results (check.stage_ran), by whoever ran them: only a pass or a fail, each for a stage the Runway's checks name with that exact config, its key matching its tree and config.", "command", ScopeRun, true, typeOf[ChecksRecordParams](), typeOf[ChecksRecorded]()},
+	{MethodPushReq, "Ask the push gate to clear pushing a leased run's commit to the run's own branch (LUCY-VAL-005). The daemon checks every gate itself, on the run's own worktree slot and its own records: the Runway has checks; the work tree is exactly the commit's tree; every hard stage has a pass a runner recorded on that tree; no dirty submodule, unregistered nested repository or unstaged gitlink; the diff from the run's base touches no path the worker role blocks; the commit descends from the base; the branch is the run's own, never the base or default branch; and the takeover gate allows the Runway's remote. The push policy decision is recorded with each gate's result, and a cleared push is recorded on the run (run.push_cleared): only that commit, pushed to that branch, counts as the run's work.", "command", ScopeRun, true, typeOf[PushParams](), typeOf[PushDecision]()},
 	{MethodHostOrg, "Make org the host org: the one org whose runs runners placed on the host lease, since every process on the host runs as one uid and can reach the others' sockets. The first host lease sets it; only this owner command changes it, recorded, and it is refused with host_org while any host run is live.", "command", ScopeAdmin, true, typeOf[HostOrgParams](), typeOf[HostOrgResult]()},
 }
 
@@ -433,10 +435,12 @@ type FinishParams struct {
 	Run        string `json:"run" lucy:"required,maxlen=256" doc:"The leased run."`
 	Fence      int64  `json:"fence" lucy:"min=1" doc:"The lease's fencing token."`
 	Outcome    string `json:"outcome" lucy:"required,maxlen=16" doc:"done, failed, stopped, lost or needs_owner (the work did not start: its harness needs the owner first)."`
-	PR         int    `json:"pr,omitempty" lucy:"min=0" doc:"When done: the pull request the work opened."`
+	PR         int    `json:"pr,omitempty" lucy:"min=0" doc:"Refused: no run reports a pull request; a done run reports the commit and branch push.request cleared, or nothing."`
 	Reason     string `json:"reason,omitempty" lucy:"maxlen=1024" doc:"When not done: why. Untrusted."`
 	Need       string `json:"need,omitempty" lucy:"maxlen=32" doc:"When needs_owner, and only then: what the harness needs the owner for: harness_login."`
 	CostMicros int64  `json:"cost_micros,omitempty" lucy:"min=0" doc:"The run's cost as its harness reports it, in millionths of a US dollar; absent when unreported. Untrusted."`
+	Commit     string `json:"commit,omitempty" lucy:"maxlen=64" doc:"When done, the commit the run pushed: exactly the one push.request cleared for it under this fence, or the finish is refused."`
+	Branch     string `json:"branch,omitempty" lucy:"maxlen=255" doc:"When done, the branch the run pushed the commit to, as push.request cleared it."`
 }
 
 // FinishResult answers runner.finish.
@@ -981,9 +985,37 @@ type ChecksRecordParams struct {
 	Org     string        `json:"org" lucy:"required,maxlen=63" doc:"The org."`
 	Runway  string        `json:"runway" lucy:"required,maxlen=32" doc:"The Runway."`
 	Results []CheckResult `json:"results" lucy:"required,maxitems=16" doc:"The results to keep."`
+	Runner  string        `json:"runner,omitempty" lucy:"maxlen=63" doc:"With run and fence: the runner whose lease on the run the results were checked under. Only results recorded under a held lease on a run of this Runway count for the push gate; the record's actor is then the runner."`
+	Run     string        `json:"run,omitempty" lucy:"maxlen=256" doc:"With runner and fence: the leased run."`
+	Fence   int64         `json:"fence,omitempty" lucy:"min=0" doc:"With runner and run: the lease's fencing token."`
 }
 
 // ChecksRecorded answers checks.record.
 type ChecksRecorded struct {
 	Recorded int `json:"recorded" doc:"How many results were kept."`
+}
+
+// PushParams asks push.request.
+type PushParams struct {
+	Runner string `json:"runner" lucy:"required,maxlen=63" doc:"The runner holding the lease."`
+	Run    string `json:"run" lucy:"required,maxlen=256" doc:"The leased run."`
+	Fence  int64  `json:"fence" lucy:"min=1" doc:"The lease's fencing token."`
+	Commit string `json:"commit" lucy:"required,maxlen=64" doc:"The commit to push: the run's work tree's HEAD, as a full object id (40 or 64 lowercase hex digits)."`
+}
+
+// PushDecision answers push.request.
+type PushDecision struct {
+	Cleared  bool       `json:"cleared" doc:"Whether every push gate passed: only then may the runner push."`
+	Branch   string     `json:"branch,omitempty" doc:"When cleared, the run's own branch to push to, as a fast-forward."`
+	Commit   string     `json:"commit,omitempty" doc:"When cleared, the full commit cleared."`
+	Decision int64      `json:"decision" doc:"The sequence number of the recorded push policy decision."`
+	Reason   string     `json:"reason" doc:"Why, as the policy engine decided."`
+	Gates    []PushGate `json:"gates" doc:"Each push gate's result."`
+}
+
+// PushGate is one push gate's result.
+type PushGate struct {
+	Name   string `json:"name" doc:"The gate."`
+	Passed bool   `json:"passed" doc:"Whether it passed."`
+	Why    string `json:"why,omitempty" doc:"When it failed: why, in lucy's words."`
 }

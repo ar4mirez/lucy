@@ -92,7 +92,8 @@ func (r Remote) Slot(ctx context.Context, runner, run string, fence int64) (stat
 // Finish implements Protocol.
 func (r Remote) Finish(ctx context.Context, runner, run string, fence int64, res Result) error {
 	_, err := r.Client.RunnerFinish(ctx, api.FinishParams{Runner: runner, Run: run, Fence: fence,
-		Outcome: string(res.Outcome), PR: res.PR, Reason: capText(res.Reason), Need: res.Need, CostMicros: res.CostMicros})
+		Outcome: string(res.Outcome), PR: res.PR, Reason: capText(res.Reason), Need: res.Need, CostMicros: res.CostMicros,
+		Commit: res.Commit, Branch: res.Branch})
 	return remoteError(err)
 }
 
@@ -111,3 +112,18 @@ var (
 	_ SlotReader = Remote{}
 	_ Permitter  = (*Broker)(nil)
 )
+
+// RequestPush implements Pusher: push.request.
+func (r Remote) RequestPush(ctx context.Context, runner, run string, fence int64, commit string) (PushDecision, error) {
+	var d api.PushDecision
+	if err := r.Client.Call(ctx, api.MethodPushReq, api.PushParams{Runner: runner, Run: run, Fence: fence, Commit: commit}, &d); err != nil {
+		return PushDecision{}, remoteError(err)
+	}
+	out := PushDecision{Cleared: d.Cleared, Branch: d.Branch, Commit: d.Commit, Reason: d.Reason}
+	for _, g := range d.Gates {
+		if !g.Passed {
+			out.Failed = append(out.Failed, g.Name+": "+g.Why)
+		}
+	}
+	return out, nil
+}

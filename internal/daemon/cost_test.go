@@ -31,7 +31,7 @@ func TestAFlightsCostReachesFlightsList(t *testing.T) {
 		Events: []api.RunEvent{{Seq: 1, Kind: "usage", Text: "tokens", Tokens: api.Tokens{Input: 1200, Output: 40}}}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.RunnerFinish(ctx, api.FinishParams{Runner: "acme-host-1", Run: l.Run.Run, Fence: l.Run.Fence, Outcome: "done", PR: 4, CostMicros: 41200}); err != nil {
+	if _, err := c.RunnerFinish(ctx, api.FinishParams{Runner: "acme-host-1", Run: l.Run.Run, Fence: l.Run.Fence, Outcome: "done", CostMicros: 41200}); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range flightList(t, c) {

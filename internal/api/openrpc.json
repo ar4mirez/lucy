@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.30.0"
+    "version": "1.31.0"
   },
   "servers": [
     {
@@ -1477,7 +1477,7 @@
         },
         {
           "name": "pr",
-          "description": "When done: the pull request the work opened.",
+          "description": "Refused: no run reports a pull request; a done run reports the commit and branch push.request cleared, or nothing.",
           "required": false,
           "schema": {
             "minimum": 0,
@@ -1509,6 +1509,24 @@
           "schema": {
             "minimum": 0,
             "type": "integer"
+          }
+        },
+        {
+          "name": "commit",
+          "description": "When done, the commit the run pushed: exactly the one push.request cleared for it under this fence, or the finish is refused.",
+          "required": false,
+          "schema": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        {
+          "name": "branch",
+          "description": "When done, the branch the run pushed the commit to, as push.request cleared it.",
+          "required": false,
+          "schema": {
+            "maxLength": 255,
+            "type": "string"
           }
         }
       ],
@@ -4138,6 +4156,33 @@
             "minItems": 1,
             "type": "array"
           }
+        },
+        {
+          "name": "runner",
+          "description": "With run and fence: the runner whose lease on the run the results were checked under. Only results recorded under a held lease on a run of this Runway count for the push gate; the record's actor is then the runner.",
+          "required": false,
+          "schema": {
+            "maxLength": 63,
+            "type": "string"
+          }
+        },
+        {
+          "name": "run",
+          "description": "With runner and fence: the leased run.",
+          "required": false,
+          "schema": {
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        {
+          "name": "fence",
+          "description": "With runner and run: the lease's fencing token.",
+          "required": false,
+          "schema": {
+            "minimum": 0,
+            "type": "integer"
+          }
         }
       ],
       "result": {
@@ -4152,6 +4197,115 @@
           },
           "required": [
             "recorded"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "run",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
+    },
+    {
+      "name": "push.request",
+      "summary": "Ask the push gate to clear pushing a leased run's commit to the run's own branch (LUCY-VAL-005). The daemon checks every gate itself, on the run's own worktree slot and its own records: the Runway has checks; the work tree is exactly the commit's tree; every hard stage has a pass a runner recorded on that tree; no dirty submodule, unregistered nested repository or unstaged gitlink; the diff from the run's base touches no path the worker role blocks; the commit descends from the base; the branch is the run's own, never the base or default branch; and the takeover gate allows the Runway's remote. The push policy decision is recorded with each gate's result, and a cleared push is recorded on the run (run.push_cleared): only that commit, pushed to that branch, counts as the run's work.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "runner",
+          "description": "The runner holding the lease.",
+          "required": true,
+          "schema": {
+            "maxLength": 63,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "run",
+          "description": "The leased run.",
+          "required": true,
+          "schema": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "fence",
+          "description": "The lease's fencing token.",
+          "required": true,
+          "schema": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "commit",
+          "description": "The commit to push: the run's work tree's HEAD, as a full object id (40 or 64 lowercase hex digits).",
+          "required": true,
+          "schema": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "branch": {
+              "description": "When cleared, the run's own branch to push to, as a fast-forward.",
+              "type": "string"
+            },
+            "cleared": {
+              "description": "Whether every push gate passed: only then may the runner push.",
+              "type": "boolean"
+            },
+            "commit": {
+              "description": "When cleared, the full commit cleared.",
+              "type": "string"
+            },
+            "decision": {
+              "description": "The sequence number of the recorded push policy decision.",
+              "type": "integer"
+            },
+            "gates": {
+              "description": "Each push gate's result.",
+              "items": {
+                "properties": {
+                  "name": {
+                    "description": "The gate.",
+                    "type": "string"
+                  },
+                  "passed": {
+                    "description": "Whether it passed.",
+                    "type": "boolean"
+                  },
+                  "why": {
+                    "description": "When it failed: why, in lucy's words.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "passed"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "reason": {
+              "description": "Why, as the policy engine decided.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "cleared",
+            "decision",
+            "reason",
+            "gates"
           ],
           "type": "object"
         }

@@ -111,7 +111,7 @@ func TestFailSafe(t *testing.T) {
 func TestEvaluateProperties(t *testing.T) {
 	_, proj, scratch, facts := deleteTree(t)
 	roles := []Role{RoleOwner, RoleDaemon, RoleSupervisor, RoleWorker, RoleResearcher, RoleReviewer, RoleGateway, "admin"}
-	kinds := []Kind{KindRead, KindWrite, KindMerge, KindDelete, KindForcePush, KindBranchDelete, KindHistoryRewrite, KindCredentialUse, "exec"}
+	kinds := []Kind{KindRead, KindWrite, KindMerge, KindDelete, KindForcePush, KindBranchDelete, KindHistoryRewrite, KindCredentialUse, KindPush, "exec"}
 	sources := []Source{SourceOwner, SourceConfig, SourceDaemon, SourceTask, SourceAgent, SourceToolOutput,
 		SourceRepoContent, SourceIssue, SourcePRBody, SourcePRComment, SourceWeb, SourceEmail, "trusted"}
 	orgs := []string{"acme", "globex", ""}
@@ -143,6 +143,16 @@ func TestEvaluateProperties(t *testing.T) {
 		}
 		if pick(rng, 4) != 0 {
 			f.HeadSHA = "abc"
+		}
+		if pick(rng, 2) == 0 {
+			f.BaseRef = []string{"main", "develop"}[pick(rng, 2)]
+		}
+		if req.Kind == KindPush && pick(rng, 3) != 0 {
+			for _, g := range PushGates {
+				if pick(rng, 6) != 0 { // sometimes left out, as a daemon that did not check it
+					f.Gates = append(f.Gates, Gate{Name: g, Passed: pick(rng, 8) != 0})
+				}
+			}
 		}
 		seen := f
 		if pick(rng, 5) == 0 {
@@ -255,6 +265,25 @@ func checkInvariants(t *testing.T, r Request, f Facts, d Decision) {
 		}
 		if root != "scratch" && !approvedBy(ByOwner) {
 			fail("a delete outside the scratch dir was allowed without an approval")
+		}
+	case KindPush:
+		if r.Actor.Role != RoleDaemon || f.DefaultBranch == "" || f.BaseRef == "" ||
+			strings.EqualFold(shortBranch(r.Target.Resource), shortBranch(f.DefaultBranch)) || strings.EqualFold(shortBranch(r.Target.Resource), shortBranch(f.BaseRef)) {
+			fail("a push was allowed by another role than the daemon, or onto the base or default branch")
+		}
+		for _, name := range PushGates {
+			ok := false
+			for _, g := range f.Gates {
+				ok = ok || g.Name == name && g.Passed
+			}
+			for _, g := range f.Gates {
+				if g.Name == name && !g.Passed {
+					ok = false
+				}
+			}
+			if !ok {
+				fail("a push was allowed with gate " + name + " failed or not checked")
+			}
 		}
 	case KindForcePush, KindBranchDelete, KindHistoryRewrite:
 		if !approvedBy(ByOwner) || f.DefaultBranch == "" || strings.EqualFold(shortBranch(r.Target.Resource), shortBranch(f.DefaultBranch)) || neverWrite[r.Actor.Role] {

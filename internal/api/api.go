@@ -78,7 +78,10 @@ const Version = 1
 // Revision 29 added checks.config, checks.lookup and checks.record: a Runway's lucy check stages and
 // their results, kept by tree and stage config.
 // Revision 30 added events.list's run: only the events of one run, <org>/<run>.
-const SchemaRevision = 30
+// Revision 31 added push.request, the push gate, and runner.finish's commit and branch: a run's
+// commit is pushed only once every push gate passed on it, and runner.finish refuses a pr, since a
+// run's work reaches the Tower only as the commit the push gate cleared.
+const SchemaRevision = 31
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

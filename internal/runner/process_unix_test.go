@@ -60,8 +60,8 @@ func TestProcessExecutorStopKillsDescendants(t *testing.T) {
 	requireGone(t, pid)
 }
 
-// A program that exits 0 while a child it started still holds its output is done, keeps its pull
-// request, and its child does not outlive the run.
+// A program that exits 0 while a child it started still holds its output is done, and its child does
+// not outlive the run.
 func TestProcessExecutorExitKillsDescendants(t *testing.T) {
 	pf := newProc(t)
 	x, err := pf.ex.Start(context.Background(), procLease("detach"))
@@ -69,7 +69,7 @@ func TestProcessExecutorExitKillsDescendants(t *testing.T) {
 		t.Fatal(err)
 	}
 	pid, _ := grandchild(t, x)
-	if _, res := drain(t, x); res.Outcome != OutcomeDone || res.PR != 5 {
+	if _, res := drain(t, x); res.Outcome != OutcomeDone || res.PR != 0 {
 		t.Fatalf("result %+v", res)
 	}
 	requireGone(t, pid)

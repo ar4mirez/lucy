@@ -81,6 +81,19 @@ type Finished struct {
 	Need    string  `json:"need,omitempty"`   // when needs_owner: a known need (harness.NeedLogin)
 	// CostMicros is the run's cost as its harness reported it, in millionths of a US dollar.
 	CostMicros int64 `json:"cost_micros,omitempty"`
+	// Pushed is set when the run pushed the commit the daemon cleared for it (PushCleared): the
+	// Tower then opens the pull request from that branch (LUCY-VAL-005).
+	Pushed bool `json:"pushed,omitempty"`
+}
+
+// PushCleared records that the daemon cleared the run, under Fence, to push Commit to its own
+// Branch, by the recorded policy decision at DecisionSeq (LUCY-VAL-005). Only this commit, pushed by
+// the run, counts as the run's work.
+type PushCleared struct {
+	Fence       int64  `json:"fence"`
+	Commit      string `json:"commit"`
+	Branch      string `json:"branch"`
+	DecisionSeq int64  `json:"decision_seq"`
 }
 
 // Expired ends a run whose lease under Fence was not renewed by ExpiresAt. The run is lost.
@@ -127,6 +140,8 @@ func (Streamed) EventType() string      { return "run.event" }
 func (StopRequested) EventType() string { return "run.stop_requested" }
 func (Answered) EventType() string      { return "run.answered" }
 func (Finished) EventType() string      { return "run.finished" }
+func (PushCleared) EventType() string   { return "run.push_cleared" }
+func (PushCleared) EventVersion() int   { return 1 }
 func (Replaced) EventType() string      { return "run.replaced" }
 func (Expired) EventType() string       { return "run.expired" }
 
@@ -152,7 +167,7 @@ func (HostOrgSet) EventVersion() int        { return 1 }
 // Payloads returns the run, container hold and host org events, for the store's registry.
 func Payloads() []eventstore.Payload {
 	return []eventstore.Payload{Queued{}, Leased{}, Renewed{}, Resumed{}, Streamed{}, StopRequested{}, Answered{}, Finished{}, Expired{}, Replaced{},
-		ContainerHeld{}, ContainerReleased{}, HostOrgSet{}}
+		ContainerHeld{}, ContainerReleased{}, HostOrgSet{}, PushCleared{}}
 }
 
 // StreamPrefix starts every run stream.

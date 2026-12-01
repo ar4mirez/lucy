@@ -23,7 +23,9 @@ import (
 // broker and the runner's heartbeat; and the log keeps the answer's digest, never its text. While
 // the question waits the harness writes to its standard error and sends a message the adapter does
 // not know, each repeating the question, and the reply that first carries the answer is lost; the
-// owner is still asked once, and the session takes the answer once.
+// owner is still asked once, and the session takes the answer once. The pull request the session
+// reports, though one by that number is open, is never trusted: the run reports none, and the flight
+// does not go on to review on it.
 func TestPilotReachesTheOwnerOnlyThroughTheTower(t *testing.T) {
 	w := newWorld(t, 0)
 	exe, err := os.Executable()
@@ -72,8 +74,8 @@ func TestPilotReachesTheOwnerOnlyThroughTheTower(t *testing.T) {
 	}
 	answered := false
 	deadline := time.Now().Add(30 * time.Second)
-	for st := w.flight("f1"); st.State != tower.StateReview; st = w.flight("f1") {
-		if time.Now().After(deadline) || st.State.Final() {
+	for st := w.flight("f1"); !st.State.Final(); st = w.flight("f1") {
+		if time.Now().After(deadline) || st.State == tower.StateReview {
 			t.Fatalf("flight %+v, runs %+v", st, w.runs())
 		}
 		if st.State == tower.StateAsking && !answered {
@@ -98,8 +100,8 @@ func TestPilotReachesTheOwnerOnlyThroughTheTower(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if st := w.flight("f1"); !answered || st.PR != 7 || !p.lost {
-		t.Fatalf("answered %v, reply lost %v, flight %+v", answered, p.lost, st)
+	if st, ri := w.flight("f1"), w.runs()[0]; !answered || st.PR != 0 || !p.lost || ri.State != runner.StateDone || ri.PR != 0 || ri.Pushed {
+		t.Fatalf("answered %v, reply lost %v, flight %+v, run %+v", answered, p.lost, st, ri)
 	}
 	// The harness's account state was re-asserted before the spawn in the org's synthetic home,
 	// and the user's home was not touched (LUCY-RUN-008).

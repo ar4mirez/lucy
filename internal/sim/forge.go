@@ -130,6 +130,25 @@ func (f *Forge) OpenPR(name, branch, base string, checks []Check, at time.Time) 
 	return n
 }
 
+// OpenPullRequest implements tower.Forge: the pull request lucy opens from the branch it pushed,
+// with one passing check; the one already open for the branch, when there is one.
+func (f *Forge) OpenPullRequest(_ context.Context, name, branch, head, base, _ string) (int, error) {
+	f.calls++
+	if r, ok := f.repos[name]; ok {
+		for n, p := range r.prs {
+			if p.branch == branch && !p.merged {
+				return n, nil
+			}
+		}
+	}
+	n := f.OpenPR(name, branch, base, []Check{Passing("ci", 5*time.Minute)}, f.clock.Now())
+	if head != "" {
+		r := f.repos[name]
+		r.prs[n].head, r.branches[branch] = head, head
+	}
+	return n, nil
+}
+
 func (f *Forge) required(name string) []string {
 	if r, ok := f.repos[name]; ok {
 		return r.required
