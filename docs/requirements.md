@@ -99,7 +99,7 @@ run `mise run docs-index` after changing a PRD table. CI fails when this file is
 | LUCY-VAL-007 | m1 | Each PR gets a sigstore-signed proof bundle, verified before merge; only the proof's head commit merges |
 | LUCY-VAL-008 | m1 | Before replacing anything, the pipeline replays past PRs and matches no-mistakes' blocking catches |
 | LUCY-VAL-009 | m1 | One merge function: never red, never with a required check unreported, closing references checked |
-| LUCY-VAL-010 | m1 | Orgs may import the no-mistakes skill as an optional, pinned, hash-verified skill |
+| LUCY-VAL-010 | m1 | Orgs need no outside validation skill: in m1 lucy's own pipeline (checks, review, docs check, push gate, proofs) meets this; importing the no-mistakes skill as fenced, hash-pinned instructions is m2, since its workflow pushes and opens pull requests, which the push gate forbids |
 | LUCY-VAL-011 | m1 | Pull request text and commit messages are linted before push: no internal notes, local paths or other orgs' names, no bare `@` handles outside code, no secrets |
 
 ## [runtime](prd/runtime.md)
