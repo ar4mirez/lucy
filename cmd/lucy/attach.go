@@ -18,23 +18,32 @@ import (
 )
 
 const attachUsage = `Usage:
-  lucy attach [--socket <path>] [--after <seq>] [--no-input] <org>/<run>
+  lucy attach [--socket <path>] [--input] <org>/<run>
 
 Shows a run's live session (LUCY-VIEW-001): what its Pilot streams (output, activity, questions)
 and what lucy records about the run, as it happens, in any terminal. The session belongs to lucy,
 not to the viewer: Ctrl-C (or closing the terminal) detaches and the session keeps
 running; attach again at any time. Everything the run streams is untrusted and printed escaped, one
-line per event.
+line per event, from the run's first event. lucy attach ends when the run ends.
 
-When the run asks a question, a line typed and ended with Enter answers it, as ` + "`lucy answer`" + `
-would: the owner's answer, recorded with its digest only. Nothing else typed is sent. --no-input
-only watches. lucy attach ends when the run ends.
+It only watches and reads no input, unless --input is given. With --input, when the run asks a
+question, a line typed and ended with Enter answers it, as ` + "`lucy answer`" + ` would: the owner's
+answer, recorded with its digest only, at most 4096 bytes. Nothing else typed is sent.
 
-  --after <seq>   start after this event (lucy events --run lists them); 0 shows the run from its start
+  --input   answer the run's open question with a typed line
 `
 
 // attachWait is how long one attach.read waits for a new event.
 const attachWait = 10 * time.Second
+
+// maxAnswer is the longest answer questions.answer takes, in bytes.
+const maxAnswer = 4096
+
+// inputLine is one line typed into lucy attach --input, or word that one was too long to send.
+type inputLine struct {
+	text    string
+	tooLong bool
+}
 
 func runAttach(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
@@ -42,17 +51,16 @@ func runAttach(args []string, stdout, stderr io.Writer) int {
 	return attach(ctx, args, os.Stdin, stdout, stderr)
 }
 
-// attach follows a run's session until it ends, ctx ends (a detach), or input ends.
+// attach follows a run's session until it ends or ctx ends (a detach).
 func attach(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("attach", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	sock := fs.String("socket", "", "")
-	after := fs.Int64("after", 0, "")
-	noInput := fs.Bool("no-input", false, "")
+	input := fs.Bool("input", false, "")
 	if code, ok := parseFlagsAllowingArgs(fs, args, attachUsage, "lucy attach --help", stdout, stderr); !ok {
 		return code
 	}
-	if fs.NArg() != 1 || *after < 0 || !strings.Contains(fs.Arg(0), "/") {
+	if fs.NArg() != 1 || !strings.Contains(fs.Arg(0), "/") {
 		fmt.Fprint(stderr, "error: lucy attach takes one run, as <org>/<run>, for example acme/f1#2\nhelp: run `lucy attach --help`; `lucy status` lists the runs\n")
 		return 2
 	}
@@ -62,22 +70,11 @@ func attach(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		return code
 	}
 	defer c.Close()
-	lines := make(chan string)
+	lines := make(chan inputLine)
 	var inputDone chan struct{}
-	if !*noInput {
+	if *input {
 		inputDone = make(chan struct{})
-		go func(done chan struct{}) {
-			defer close(done)
-			sc := bufio.NewScanner(stdin)
-			sc.Buffer(make([]byte, 0, 4096), 4096)
-			for sc.Scan() {
-				select {
-				case lines <- sc.Text():
-				case <-ctx.Done():
-					return
-				}
-			}
-		}(inputDone)
+		go readLines(ctx, stdin, lines, inputDone)
 	}
 	reads := make(chan readResult, 1)
 	read := func(seq int64) {
@@ -91,7 +88,7 @@ func attach(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	}
 	var cur api.AttachPage
 	first, asked := true, ""
-	read(*after)
+	read(0)
 	for {
 		select {
 		case <-ctx.Done():
@@ -101,7 +98,11 @@ func attach(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 			inputDone = nil // input ended: keep watching; only a detach or the run's end stops this
 			fmt.Fprint(stdout, "input ended: watching only\n")
 		case line := <-lines:
-			if answerLine(ctx, c, cur, line, stdout, stderr) {
+			if line.tooLong {
+				fmt.Fprintf(stdout, "not sent: an answer is at most %d bytes\n", maxAnswer)
+				continue
+			}
+			if answerLine(ctx, c, cur, line.text, stdout, stderr) {
 				cur.Asking = false
 			}
 		case r := <-reads:
@@ -122,8 +123,10 @@ func attach(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 			if cur.Asking && cur.Question != asked {
 				asked = cur.Question
 				fmt.Fprintf(stdout, "asking: %s\n", untrusted(cur.Question))
-				if !*noInput {
+				if *input {
 					fmt.Fprint(stdout, "answer: type it and press Enter\n")
+				} else {
+					fmt.Fprint(stdout, "answer with `lucy answer <flight> <answer>`, or attach with --input\n")
 				}
 			}
 			if cur.Final {
@@ -135,6 +138,33 @@ func attach(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 				return 0
 			}
 			read(cur.Next)
+		}
+	}
+}
+
+// readLines sends each line read from stdin until it ends, and closes done. A line longer than an
+// answer may be is thrown away and sent as too long, and reading goes on.
+func readLines(ctx context.Context, stdin io.Reader, lines chan<- inputLine, done chan<- struct{}) {
+	defer close(done)
+	br := bufio.NewReaderSize(stdin, maxAnswer+1)
+	for {
+		b, err := br.ReadSlice('\n')
+		l := inputLine{text: string(b)}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			for errors.Is(err, bufio.ErrBufferFull) {
+				_, err = br.ReadSlice('\n')
+			}
+			l = inputLine{tooLong: true}
+		}
+		if l.tooLong || len(b) > 0 {
+			select {
+			case lines <- l:
+			case <-ctx.Done():
+				return
+			}
+		}
+		if err != nil {
+			return
 		}
 	}
 }

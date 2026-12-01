@@ -121,20 +121,26 @@ func TestAttachAnswersAnOpenQuestionAndEndsWithTheRun(t *testing.T) {
 	var out, errb lockedBuffer
 	done := make(chan int, 1)
 	go func() {
-		done <- attach(context.Background(), []string{"--socket", sock, "acme/f1#1"}, stdinR, &out, &errb)
+		done <- attach(context.Background(), []string{"--socket", sock, "--input", "acme/f1#1"}, stdinR, &out, &errb)
 	}()
-	// Wait for the question, then type a blank line and the answer.
+	// Wait for the question; a line longer than an answer may be is not sent, and input goes on.
 	deadline := time.Now().Add(5 * time.Second)
 	for !strings.Contains(out.String(), "answer: type it") && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
-	_, _ = io.WriteString(stdinW, "  \nstaging\n")
+	_, _ = io.WriteString(stdinW, strings.Repeat("y", 5000)+"\n")
+	for !strings.Contains(out.String(), "not sent: an answer is at most 4096 bytes") && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	// Then a blank line, and an answer of the most bytes allowed.
+	answer := strings.Repeat("s", 4096)
+	_, _ = io.WriteString(stdinW, "  \n"+answer+"\n")
 	for !strings.Contains(out.String(), "answered: f1") && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	// Answered, and before the daemon's next page: a second line is not sent.
 	_, _ = io.WriteString(stdinW, "production\n")
-	for !strings.Contains(out.String(), "not sent") && time.Now().Before(deadline) {
+	for !strings.Contains(out.String(), "not sent: the run is not asking") && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	close(d.hold)
@@ -152,6 +158,7 @@ func TestAttachAnswersAnOpenQuestionAndEndsWithTheRun(t *testing.T) {
 		"attached: acme/f1#1 (flight f1, leased); Ctrl-C detaches, the session keeps running\n",
 		`output: reading the repo\u001B]0;owned\u0007` + "\n",
 		`asking: which account?\u001B[2K` + "\n",
+		"not sent: an answer is at most 4096 bytes\n",
 		"answered: f1 (flying)\n",
 		"not sent: the run is not asking\n",
 		"lucy: the owner answered the question\n",
@@ -167,7 +174,7 @@ func TestAttachAnswersAnOpenQuestionAndEndsWithTheRun(t *testing.T) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if len(d.answers) != 1 || d.answers[0] != (api.AnswerParams{Flight: "f1", Answer: "staging"}) {
+	if len(d.answers) != 1 || d.answers[0] != (api.AnswerParams{Flight: "f1", Answer: answer}) {
 		t.Fatalf("answers %+v", d.answers)
 	}
 }
@@ -182,7 +189,7 @@ func TestAttachDetachesWithoutTouchingTheSession(t *testing.T) {
 	ctx, detach := context.WithCancel(context.Background())
 	var out, errb lockedBuffer
 	done := make(chan int, 1)
-	go func() { done <- attach(ctx, []string{"--socket", sock, "acme/f1#1"}, stdinR, &out, &errb) }()
+	go func() { done <- attach(ctx, []string{"--socket", sock, "--input", "acme/f1#1"}, stdinR, &out, &errb) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for !strings.Contains(out.String(), "output: working") && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
@@ -210,6 +217,34 @@ func TestAttachDetachesWithoutTouchingTheSession(t *testing.T) {
 	for _, m := range d.calls {
 		if m != api.MethodAttach {
 			t.Fatalf("a viewer called %s", m)
+		}
+	}
+}
+
+func TestAttachIsViewOnlyByDefault(t *testing.T) {
+	d := &fakeDaemon{answered: make(chan api.AnswerParams, 1), pages: map[int64]api.AttachPage{
+		0: {Run: "acme/f1#1", Flight: "f1", State: "leased", Asking: true, Question: "which account?", Next: 1, Events: []api.AttachEvent{
+			{Seq: 1, Time: at, Kind: "asking", Text: "which account?"}}},
+		1: {Run: "acme/f1#1", Flight: "f1", State: "done", Final: true, Next: 2, Events: []api.AttachEvent{
+			{Seq: 2, Time: at, Kind: "lucy", Text: "the run finished: done"}}},
+	}}
+	sock := serveFake(t, d)
+	var out, errb lockedBuffer
+	// A line is there to read while the run asks; without --input it is never read or sent.
+	if code := attach(context.Background(), []string{"--socket", sock, "acme/f1#1"}, strings.NewReader("staging\n"), &out, &errb); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	got := out.String()
+	if !strings.Contains(got, "asking: which account?\n") ||
+		!strings.Contains(got, "answer with `lucy answer <flight> <answer>`, or attach with --input\n") ||
+		strings.Contains(got, "answer: type it") || strings.Contains(got, "answered") || !strings.Contains(got, "ended: done\n") {
+		t.Fatalf("output:\n%s", got)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, m := range d.calls {
+		if m != api.MethodAttach {
+			t.Fatalf("a view-only attach called %s", m)
 		}
 	}
 }

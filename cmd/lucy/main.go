@@ -30,7 +30,7 @@ Usage:
   lucy config status
   lucy config reload
   lucy audit verify
-  lucy attach [--no-input] <org>/<run>
+  lucy attach [--input] <org>/<run>
   lucy questions
   lucy answer <flight> <answer>...
   lucy decisions [--all] [--json]
