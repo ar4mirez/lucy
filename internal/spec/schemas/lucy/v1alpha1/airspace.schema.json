@@ -29,6 +29,24 @@
           "maxLength": 128,
           "description": "How surfaces show the airspace."
         },
+        "public": {
+          "type": "object",
+          "description": "The org's own terms for the public-text lint (LUCY-VAL-011): text lucy publishes for the org (commit messages, a pull request's title and body) may not hold any of them, matched as whole words ignoring case; a quote marker (said, decided, per, according to) next to one is named as an owner quote.",
+          "properties": {
+            "deny": {
+              "type": "array",
+              "maxItems": 64,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 128
+              },
+              "description": "Terms never to publish: for example a person's name, an internal tool's name, or a phrase."
+            }
+          },
+          "additionalProperties": false
+        },
         "supervisor": {
           "type": "object",
           "description": "Opts the org into supervision of its Pilots' questions (LUCY-RUN-010), which only proposes answers; only the owner answers. Built-in safety rules and the org's rules apply with this alone; the models (route, smallModel, largeModel, dailyTokens, all or none) are asked only when the daemon is also started with --supervise.",

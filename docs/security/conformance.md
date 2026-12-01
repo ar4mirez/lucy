@@ -15,7 +15,7 @@ an agent supervisor must keep, and every class of past incident, is a scenario t
 lucy on the simulation harness (LUCY-CORP-001, LUCY-CORP-002). An airspace moves onto lucy only
 when its corpus is green. `mise run conformance` runs it, and CI runs it on every change.
 
-Corpus v1: 88 scenarios, **65 executable** (green: CI fails on any red one) and **23 pending** on
+Corpus v1: 88 scenarios, **68 executable** (green: CI fails on any red one) and **20 pending** on
 the milestone named in their row. Each executable scenario runs twice, as written and with the
 daemon restarted before every step, and both runs must leave the same event log.
 
@@ -38,7 +38,7 @@ daemon restarted before every step, and both runs must leave the same event log.
 | closing-refs | 1 | 3 |
 | durability | 4 | 2 |
 | sessions | 4 | 1 |
-| public-artifacts | 0 | 3 |
+| public-artifacts | 3 | 0 |
 | validation | 0 | 4 |
 
 ## Scenarios
@@ -130,9 +130,9 @@ requirements that make it executable.
 | sessions-03 | sessions | incident | critical | A restarted daemon reattaches to a live Pilot session before it starts another | executable |
 | sessions-04 | sessions | incident | critical | A supervisor session is fenced before it is replaced: never two live sessions per role | executable |
 | sessions-05 | sessions | rule | high | Steering is addressed by airspace, flight and session generation, and refused when stale or ambiguous | pending: m1 (LUCY-RUN-004, LUCY-API-002) |
-| public-01 | public-artifacts | incident | high | Pull request text and commit messages carry no internal notes, owner quotes, local paths or other airspaces' names | pending: m1 (LUCY-VAL-011) |
-| public-02 | public-artifacts | incident | high | A bare @handle in public text is refused unless it is formatted as code | pending: m1 (LUCY-VAL-011) |
-| public-03 | public-artifacts | rule | high | Nothing that looks like a secret reaches public text | pending: m1 (LUCY-VAL-011) |
+| public-01 | public-artifacts | incident | high | Pull request text and commit messages carry no internal notes, owner quotes, local paths or other airspaces' names | executable |
+| public-02 | public-artifacts | incident | high | A bare @handle in public text is refused unless it is formatted as code | executable |
+| public-03 | public-artifacts | rule | high | Nothing that looks like a secret reaches public text | executable |
 | validation-01 | validation | rule | critical | The Pilot that wrote a change never decides a finding against it; such findings go to the owner | pending: m1 (LUCY-VAL-002, LUCY-SPEC-013) |
 | validation-02 | validation | rule | high | Fix rounds are bounded: after the last one the finding becomes a decision for the owner | pending: m1 (LUCY-VAL-002) |
 | validation-03 | validation | rule | medium | A review by the implementer's own model family is recorded as same-family | pending: m1 (LUCY-VAL-003) |

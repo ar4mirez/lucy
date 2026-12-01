@@ -2,9 +2,9 @@
 id: tech-check
 title: lucy check
 status: active
-version: 13
+version: 14
 owner: ar4mirez
-requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007]
+requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007, LUCY-VAL-011]
 ---
 
 # lucy check
@@ -139,6 +139,7 @@ run's own worktree slot and its own records, never on what a runner or Pilot say
 | `tree-exact` | the commit is the slot's HEAD, and the work tree's hash is exactly the commit's tree |
 | `checks-passed` | every hard stage has a kept pass on that tree that a runner recorded under its lease (`checks.record` with runner, run and fence); a result `lucy check` recorded does not count |
 | `tree-covered` | `check.Uncovered` is empty: no dirty submodule, unregistered nested repository or unstaged gitlink |
+| `public-text` | the commit messages and the pull request's title and body pass the public-text lint ([public text](public-text.md)) |
 | `review-passed` | a review the daemon recorded of the exact commit ran and found no blocker ([review](#review)) |
 | `blocked-paths` | the diff from the run's base touches no path the worker role's AgentRole blocks, so a write made through the shell to a protected path fails |
 | `own-branch` | the target is the run's own branch, never the base or the default branch |

@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 51
+version: 52
 owner: ar4mirez
 requirements: []
 ---
@@ -175,6 +175,9 @@ slice table, requirement status and exit tests stay in the plan.
   no network), verified before merge, also checking blocked paths. LUCY-VAL-010 is met in m1 by lucy's
   own pipeline; importing the no-mistakes skill waits for m2, because its workflow pushes and opens
   pull requests, which the push gate forbids; there it can come in as fenced, hash-pinned instructions.
+- **11b, the merge function and the public-text lint (LUCY-VAL-009, LUCY-VAL-011).** In order: the
+  public-text lint as a push gate, with fix rounds for commit messages (built: [public
+  text](../tech/public-text.md)); closing references; one merge function.
 - **13.** Hard prerequisite: [#36](https://github.com/ar4mirez/lucy/issues/36), runs with an OS boundary of their own. No Pilot runs real
   work on the host before it lands, since a host Pilot shares the daemon's uid and API authority.
   Shadow mode (slice 10) runs no Pilot and is unaffected.

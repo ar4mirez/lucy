@@ -549,7 +549,8 @@ func (t *Tower) watchPilot(ctx context.Context, f *flight) error {
 			if base == "" {
 				base = "main"
 			}
-			pr, err := t.cfg.Forge.OpenPullRequest(ctx, f.repo(), rep.Branch, rep.Commit, base, capText(f.spec.Goal))
+			title, body := PullRequestText(f.spec.Goal, f.spec.Acceptance, rep.Commit)
+			pr, err := t.cfg.Forge.OpenPullRequest(ctx, f.repo(), rep.Branch, rep.Commit, base, title, body)
 			if err != nil {
 				return err
 			}
@@ -1011,4 +1012,21 @@ func (t *Tower) supervise(ctx context.Context, f *flight) error {
 		return nil
 	}
 	return t.record(ctx, f, ActorDaemon, proposed(f.session, p))
+}
+
+// PullRequestText is the title and body lucy opens a flight's pull request with, from the flight's
+// goal and acceptance test and the commit its push gate cleared: lucy's own words, never a Pilot's.
+// The push gate lints exactly this text before the push (LUCY-VAL-011).
+func PullRequestText(goal, acceptance, commit string) (title, body string) {
+	title = capBytes(strings.Join(strings.Fields(goal), " "), 256)
+	body = "Goal: " + strings.TrimSpace(goal)
+	if a := strings.TrimSpace(acceptance); a != "" {
+		body += "\n\nAcceptance: " + a
+	}
+	short := commit
+	if len(short) > 12 {
+		short = short[:12] // a full object id reads as a token to the secret redaction
+	}
+	body += "\n\nPushed by lucy after its push gate cleared " + short + "."
+	return title, capText(body)
 }

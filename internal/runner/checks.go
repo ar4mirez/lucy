@@ -222,7 +222,14 @@ func (pe *processExecution) afterTurn(exit *harness.Exit) {
 		next, _ = pe.unavailable(fmt.Errorf("the failures could not be sent back to the session: %w", err))
 	}
 	if next == "done" && pe.pusher != nil && pe.leased {
-		next = pe.pushTurn()
+		next, prompt = pe.pushTurn()
+		if next == "fix" {
+			err := pe.retry("sending the findings back to the session", func() error { return pe.conn.Continue(prompt) })
+			if err == nil {
+				return // the session goes on; its next turn ends here again
+			}
+			next = pe.held("the findings could not be sent back to the session: " + err.Error())
+		}
 	}
 	pe.mu.Lock()
 	switch next {

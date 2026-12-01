@@ -29,21 +29,24 @@ type PushDecision struct {
 // run's own branch as a fast-forward: never with force, never to another branch. It returns
 // "done" when the commit was pushed, and "held" when nothing was (the gate did not clear it, or the
 // push failed), for the owner to decide.
-func (pe *processExecution) pushTurn() string {
+func (pe *processExecution) pushTurn() (next string, prompt string) {
 	head, err := runGit(pe.ctx, pe.work, pe.env, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
-		return pe.held("the work tree has no commit to push: " + err.Error())
+		return pe.held2("the work tree has no commit to push: " + err.Error())
 	}
 	var dec PushDecision
 	if err := pe.retry("asking the push gate", func() (err error) {
 		dec, err = pe.pusher.RequestPush(pe.ctx, pe.runner, pe.run, pe.fence, head)
 		return err
 	}); err != nil {
-		return pe.held("the push gate could not be asked: " + err.Error())
+		return pe.held2("the push gate could not be asked: " + err.Error())
 	}
 	if !dec.Cleared {
 		for _, f := range dec.Failed {
 			pe.note("lucy: push gate " + f)
+		}
+		if why, ok := commitTextOnly(dec.Failed); ok {
+			return pe.publicTextRound(why)
 		}
 		names := make([]string, 0, len(dec.Failed))
 		for _, f := range dec.Failed {
@@ -51,22 +54,22 @@ func (pe *processExecution) pushTurn() string {
 			names = append(names, name)
 		}
 		if len(names) == 0 {
-			return pe.held("the push gate did not clear the commit: " + dec.Reason)
+			return pe.held2("the push gate did not clear the commit: " + dec.Reason)
 		}
-		return pe.held("the push gate did not clear the commit: " + strings.Join(names, ", "))
+		return pe.held2("the push gate did not clear the commit: " + strings.Join(names, ", "))
 	}
 	if dec.Commit != head || dec.Branch == "" {
-		return pe.held("the push gate cleared another commit than the work tree's")
+		return pe.held2("the push gate cleared another commit than the work tree's")
 	}
 	// An explicit refspec without '+': git refuses anything but a fast-forward of the branch.
 	if _, err := runGit(pe.ctx, pe.work, pe.env, "push", "--quiet", "--no-verify", "--", "origin", head+":refs/heads/"+dec.Branch); err != nil {
-		return pe.held("the push was refused: " + err.Error())
+		return pe.held2("the push was refused: " + err.Error())
 	}
 	pe.note(fmt.Sprintf("lucy: pushed %s to %s, as the push gate cleared it", head, dec.Branch))
 	pe.mu.Lock()
 	pe.pushedCommit, pe.pushedBranch = head, dec.Branch
 	pe.mu.Unlock()
-	return "done"
+	return "done", ""
 }
 
 // held notes why nothing was pushed and keeps it as the run's reason.
@@ -89,4 +92,43 @@ func runGit(ctx context.Context, dir string, env []string, args ...string) (stri
 		return "", fmt.Errorf("git %s: %v: %s", args[0], err, capText(strings.TrimSpace(stderr.String())))
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// held2 is held, for pushTurn's two results.
+func (pe *processExecution) held2(why string) (string, string) { return pe.held(why), "" }
+
+// commitTextOnly reports whether the only gate that failed is the public-text lint, and only on
+// commit messages, which the Pilot can rewrite; it returns the lint's findings.
+func commitTextOnly(failed []string) (string, bool) {
+	if len(failed) != 1 {
+		return "", false
+	}
+	name, why, _ := strings.Cut(failed[0], ":")
+	why = strings.TrimSpace(why)
+	if name != "public-text" || why == "" {
+		return "", false
+	}
+	for _, f := range strings.Split(why, "; ") {
+		if !strings.HasPrefix(f, "commit ") {
+			return "", false
+		}
+	}
+	return why, true
+}
+
+// publicTextRound gives the public-text lint's findings on the run's commit messages back to the
+// same session within the fix rounds, or ends the run for the owner after them (LUCY-VAL-011).
+func (pe *processExecution) publicTextRound(why string) (string, string) {
+	if pe.rounds >= MaxFixRounds {
+		return pe.held2(fmt.Sprintf("the commit messages still fail the public-text lint after %d fix rounds: %s", MaxFixRounds, why))
+	}
+	pe.mu.Lock()
+	pe.rounds++
+	round := pe.rounds
+	pe.mu.Unlock()
+	pe.note(fmt.Sprintf("lucy: the commit messages fail the public-text lint; fix round %d of %d in the same session", round, MaxFixRounds))
+	return "fix", fmt.Sprintf("lucy's push gate found text in your commit messages that must not be published. Rewrite those commit "+
+		"messages (keep the changes), then end your turn as before. This is fix round %d of %d. Each finding names the commit, the "+
+		"line and the rule, not the text: remove local paths, internal notes, secrets, other orgs' names and the org's denied terms, "+
+		"and write an @handle in backticks.\n\n```\n%s\n```\n", round, MaxFixRounds, strings.ReplaceAll(why, "; ", "\n"))
 }

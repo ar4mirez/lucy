@@ -18,12 +18,18 @@ import (
 type fakePusher struct {
 	cleared bool
 	branch  string
-	reason  string // when set and not cleared: no gate failed, and this is why
+	reason  string     // when set and not cleared: no gate failed, and this is why
+	first   [][]string // the failed gates of the first requests, one per request, before the rest
 	asked   []string
 }
 
 func (p *fakePusher) RequestPush(_ context.Context, _, _ string, _ int64, commit string) (PushDecision, error) {
 	p.asked = append(p.asked, commit)
+	if len(p.first) > 0 {
+		failed := p.first[0]
+		p.first = p.first[1:]
+		return PushDecision{Failed: failed}, nil
+	}
 	if !p.cleared && p.reason != "" {
 		return PushDecision{Reason: p.reason}, nil
 	}
@@ -135,5 +141,34 @@ func TestANonFastForwardPushIsRefusedAndHeld(t *testing.T) {
 	res, lines, _ := runWithPush(t, p, "lucy/f1-2-x")
 	if res.Outcome != OutcomeNeedsOwner || res.Need != NeedPush || !strings.Contains(res.Reason, "the push was refused") {
 		t.Fatalf("result %+v; events %q", res, lines)
+	}
+}
+
+// The public-text lint's findings on the run's own commit messages go back to the same session
+// within the fix rounds, as check failures do; a finding in the pull request's own text, which the
+// Pilot cannot change, holds the run for the owner (LUCY-VAL-011).
+func TestPublicTextFindingsOnCommitsAreAFixRound(t *testing.T) {
+	p := &fakePusher{cleared: true, branch: "lucy/f1-2-x", first: [][]string{{"public-text: commit 1a2b3c4 line 1: a local path (local-path)"}}}
+	res, lines := runWithReview(t, "fix-once", nil, p)
+	joined := strings.Join(lines, "|")
+	if res.Outcome != OutcomeDone || len(p.asked) != 2 || !strings.Contains(joined, "fail the public-text lint; fix round 1 of 2") {
+		t.Fatalf("result %+v, pushes %d; events %q", res, len(p.asked), lines)
+	}
+}
+
+func TestPublicTextFindingsOnThePullRequestHold(t *testing.T) {
+	p := &fakePusher{cleared: true, branch: "lucy/f1-2-x", first: [][]string{{"public-text: pull request title line 1: another org's name (other-org)"}}}
+	res, lines := runWithReview(t, "fix-once", nil, p)
+	if res.Outcome != OutcomeNeedsOwner || res.Need != NeedPush || len(p.asked) != 1 {
+		t.Fatalf("result %+v, pushes %d; events %q", res, len(p.asked), lines)
+	}
+}
+
+func TestPublicTextFindingsAfterTheFixRoundsHold(t *testing.T) {
+	finding := []string{"public-text: commit 1a2b3c4 line 1: an internal note (internal-note)"}
+	p := &fakePusher{cleared: true, branch: "lucy/f1-2-x", first: [][]string{finding, finding, finding}}
+	res, lines := runWithReview(t, "fix-twice", nil, p)
+	if res.Outcome != OutcomeNeedsOwner || res.Need != NeedPush || !strings.Contains(res.Reason, "still fail the public-text lint after 2 fix rounds") || len(p.asked) != 3 {
+		t.Fatalf("result %+v, pushes %d; events %q", res, len(p.asked), lines)
 	}
 }

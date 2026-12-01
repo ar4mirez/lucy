@@ -155,7 +155,8 @@ func newPushFixture(t *testing.T, withChecks bool) pushFixture {
 		t.Fatal(err)
 	}
 	docs := map[string]string{
-		"airspace.yaml": "apiVersion: lucy/v1alpha1\nkind: Airspace\nmetadata: { name: acme, namespace: acme }\nspec: {}\n",
+		"airspace.yaml": "apiVersion: lucy/v1alpha1\nkind: Airspace\nmetadata: { name: acme, namespace: acme }\nspec: { public: { deny: [Jane Doe] } }\n",
+		"globex.yaml":   "apiVersion: lucy/v1alpha1\nkind: Airspace\nmetadata: { name: globex, namespace: globex }\nspec: { displayName: Globex Corp }\n",
 		"runway.yaml":   "apiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: { name: web, namespace: acme }\nspec: { repository: acme/web, defaultBranch: main }\n",
 		"worker.yaml": "apiVersion: ai-sdlc.io/v1alpha1\nkind: AgentRole\nmetadata: { name: worker, namespace: acme }\n" +
 			"spec: { role: ship worker, goal: land changes, tools: [read, write], constraints: { blockedPaths: [\"**/secrets/**\"] } }\n",
@@ -291,7 +292,7 @@ func TestThePushGate(t *testing.T) {
 	}
 	// Every gate passes now, and the push is cleared to the run's own branch.
 	d := f.request(commit)
-	if !d.Cleared || d.Branch != f.branch || d.Commit != commit || len(failed(d)) != 0 || len(d.Gates) != 11 {
+	if !d.Cleared || d.Branch != f.branch || d.Commit != commit || len(failed(d)) != 0 || len(d.Gates) != 12 {
 		t.Fatalf("cleared: %+v", d)
 	}
 	ctx := context.Background()
@@ -491,7 +492,7 @@ func TestAClearedPushHasASignedProof(t *testing.T) {
 	f.write("ok.txt", "ok\n")
 	commit := f.commit("the work")
 	d := f.clear(commit)
-	if !d.Cleared || len(d.Gates) != 11 {
+	if !d.Cleared || len(d.Gates) != 12 {
 		t.Fatalf("cleared: %+v", d)
 	}
 	ctx := context.Background()
@@ -510,7 +511,7 @@ func TestAClearedPushHasASignedProof(t *testing.T) {
 	}
 	pr := st.Predicate
 	if st.Commit() != commit || pr.Run != "f1#1" || pr.Branch != f.branch || pr.Decision != d.Decision || len(pr.Checks) != 3 ||
-		pr.Checks[0].Outcome != "pass" || pr.Review.Seq == 0 || pr.Review.Docs == nil || len(pr.Gates) != 11 || pr.Tree == "" || pr.Base == "" {
+		pr.Checks[0].Outcome != "pass" || pr.Review.Seq == 0 || pr.Review.Docs == nil || len(pr.Gates) != 12 || pr.Tree == "" || pr.Base == "" {
 		t.Fatalf("the statement %+v", st)
 	}
 	if strings.Contains(p.Bundle, "ok.txt") {
@@ -528,7 +529,7 @@ func TestAClearedPushHasASignedProof(t *testing.T) {
 	if err := f.c.Call(ctx, api.MethodProofShow, api.ProofShowParams{Org: "acme", Run: "f1#1"}, &p); err != nil || p.Verified || !strings.Contains(p.Why, "revoked") {
 		t.Fatalf("after the revocation %+v %v", p, err)
 	}
-	if d := f.request(commit); d.Cleared || strings.Join(failed(d), ",") != "proof-signable" || !strings.Contains(d.Gates[10].Why, "revoked") {
+	if d := f.request(commit); d.Cleared || strings.Join(failed(d), ",") != "proof-signable" || !strings.Contains(d.Gates[11].Why, "revoked") {
 		t.Fatalf("a push after the revocation: %+v", d)
 	}
 }
@@ -652,5 +653,35 @@ func TestTheMergeGatesNeedTheHeadsProof(t *testing.T) {
 	gs, _ := f.proofs.MergeGates(ctx, "acme", "web", commit)
 	if d := policy.Evaluate(req, policy.Facts{Posture: policy.PostureGreen, Checks: policy.ChecksGreen, HeadSHA: commit, Gates: gs}); d.Outcome != policy.Holding || d.Rule != "merge.proof" {
 		t.Fatalf("the merge decision: %+v", d)
+	}
+}
+
+// The public-text lint (LUCY-VAL-011): each commit message from the run's base, and the pull
+// request's title and body lucy writes, are linted on the exact commit; a finding holds the push,
+// naming where and the rule but not the text, and a clean message passes.
+func TestThePushGateLintsPublicText(t *testing.T) {
+	f := newPushFixture(t, true)
+	f.write("ok.txt", "ok\n")
+	f.commit("Read the config from /home/alice/app")
+	f.write("ok.txt", "ok, again\n")
+	commit := f.commit("Port the fix from Globex Corp, as Jane Doe decided")
+	f.check(true)
+	d := f.request(commit)
+	var why string
+	for _, g := range d.Gates {
+		if g.Name == "public-text" {
+			why = g.Why
+		}
+	}
+	for _, want := range []string{"line 1: a local path (local-path)", "(other-org)", "(owner-quote)"} {
+		if !strings.Contains(why, want) {
+			t.Errorf("the public-text gate lacks %q: %s", want, why)
+		}
+	}
+	if strings.Contains(why, "alice") || strings.Contains(why, "Jane") || strings.Contains(why, "Globex") {
+		t.Fatalf("the gate echoes the text it found: %s", why)
+	}
+	if !strings.Contains(strings.Join(failed(d), ","), "public-text") {
+		t.Fatalf("a commit message with a local path passed: %+v", d)
 	}
 }

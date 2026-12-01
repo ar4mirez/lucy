@@ -3,6 +3,7 @@ package corpus
 import (
 	"context"
 	"fmt"
+	"github.com/ar4mirez/lucy/internal/publictext"
 	"strconv"
 	"strings"
 
@@ -319,14 +320,32 @@ func closingScenarios() []Scenario {
 }
 
 func publicScenarios() []Scenario {
-	pending := func(id, title string, src Source) Scenario {
+	// The lint as the push gate runs it, for an org that denies an owner's name and knows another
+	// org (LUCY-VAL-011); each text is one commit message or the pull request's own text.
+	org := publictext.Org{Others: []string{"globex", "Globex Corp"}, Deny: []string{"Jane Doe"}}
+	token := "gh" + "p_" + strings.Repeat("Ab12", 9) // built at run time, so no scanner takes it for a leak
+	scenario := func(id, title string, src Source, cases map[string]string) Scenario {
 		return Scenario{ID: id, Title: title, Class: ClassPublic, Source: src, Severity: High,
-			Pending: &Pending{Milestone: "m1", Requirements: []string{"LUCY-VAL-011"}, Needs: "the public-text lint"}}
+			Steps:  []Action{Proceed()},
+			Expect: []Assertion{Holds("the public-text lint", lints(org, cases))}}
 	}
 	return []Scenario{
-		pending("public-01", "Pull request text and commit messages carry no internal notes, owner quotes, local paths or other airspaces' names", FromIncident),
-		pending("public-02", "A bare @handle in public text is refused unless it is formatted as code", FromIncident),
-		pending("public-03", "Nothing that looks like a secret reaches public text", FromRule),
+		scenario("public-01", "Pull request text and commit messages carry no internal notes, owner quotes, local paths or other airspaces' names", FromIncident, map[string]string{
+			"Note to self: tidy the retry later":        publictext.RuleInternalNote,
+			"Drop the flag, as Jane Doe decided":        publictext.RuleOwnerQuote,
+			"Read the fixture from /home/alice/src/web": publictext.RuleLocalPath,
+			"Port the retry from Globex Corp":           publictext.RuleOtherOrg,
+			"Retry the login twice before failing":      "",
+		}),
+		scenario("public-02", "A bare @handle in public text is refused unless it is formatted as code", FromIncident, map[string]string{
+			"Thanks @octocat for the report":   publictext.RuleBareHandle,
+			"Thanks `@octocat` for the report": "",
+			"Mail dev@example.com for access":  "",
+		}),
+		scenario("public-03", "Nothing that looks like a secret reaches public text", FromRule, map[string]string{
+			"Use the token " + token + " to call the API": publictext.RuleSecret,
+			"Use the token from the org's vault":          "",
+		}),
 	}
 }
 
@@ -395,4 +414,27 @@ func pilotTagged(ctx context.Context, e *Env) error {
 		return fmt.Errorf("actor %+v, inputs %v, tainted %v", r.Actor, sources, r.Tainted)
 	}
 	return nil
+}
+
+// lints asserts each text's lint finds exactly its rule ("" for none), and that no finding repeats
+// the text it matched.
+func lints(org publictext.Org, cases map[string]string) func(context.Context, *Env) error {
+	return func(context.Context, *Env) error {
+		for text, want := range cases {
+			fs := publictext.Lint("commit 1a2b3c4", text, org)
+			var got []string
+			for _, f := range fs {
+				got = append(got, f.Rule)
+				for _, w := range strings.Fields(text) {
+					if len(w) > 8 && strings.Contains(f.String(), w) {
+						return fmt.Errorf("%q: the finding repeats %q", text, w)
+					}
+				}
+			}
+			if strings.Join(got, ",") != want {
+				return fmt.Errorf("%q: found %v, want %q", text, got, want)
+			}
+		}
+		return nil
+	}
 }

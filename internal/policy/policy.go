@@ -210,6 +210,7 @@ const (
 	GateScansConfigured  = "scans-configured"  // the Runway's checks hold a SAST and a dependency scan stage (LUCY-SEC-008)
 	GateReviewPassed     = "review-passed"     // a review the daemon recorded of the exact commit found no blocker (LUCY-VAL-003)
 	GateProofSignable    = "proof-signable"    // the org's gateway can sign the push's proof with a key not revoked (LUCY-VAL-007)
+	GatePublicText       = "public-text"       // the commit messages and the pull request's title and body pass the public-text lint (LUCY-VAL-011)
 	GateProofVerified    = "proof-verified"    // merge: lucy's proof of the exact head verifies with a key the org recorded and did not revoke (LUCY-VAL-007)
 )
 
@@ -219,7 +220,7 @@ var MergeGates = []string{GateProofVerified, GateBlockedPaths}
 
 // PushGates lists every push gate a cleared push needs.
 var PushGates = []string{GateChecksConfigured, GateScansConfigured, GateTreeExact, GateChecksPassed, GateTreeCovered,
-	GateBlockedPaths, GateReviewPassed, GateOwnBranch, GateFastForward, GateTakeover, GateProofSignable}
+	GateBlockedPaths, GatePublicText, GateReviewPassed, GateOwnBranch, GateFastForward, GateTakeover, GateProofSignable}
 
 // Outcome is what a decision says.
 type Outcome string
