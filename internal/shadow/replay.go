@@ -76,6 +76,20 @@ type Replayed struct {
 func (Replayed) EventType() string { return "shadow.task_replayed" }
 func (Replayed) EventVersion() int { return 1 }
 
+// ReplayFailed records that an imported task could not be replayed, and why. The task is skipped
+// until its record or the Engine changes, or the owner retries failed tasks; meanwhile it is not
+// comparable, and its class stays blocked for takeover.
+type ReplayFailed struct {
+	Task   string `json:"task"`
+	Digest string `json:"digest"` // the imported task's digest
+	Engine int    `json:"engine"`
+	Error  string `json:"error"` // why, at most 256 bytes
+}
+
+// EventType and EventVersion implement eventstore.Payload.
+func (ReplayFailed) EventType() string { return "shadow.task_replay_failed" }
+func (ReplayFailed) EventVersion() int { return 1 }
+
 // Replay flies t through lucy's Tower in a simulated world kept in a new directory under dir,
 // removed afterwards through guard: a fake forge, Pilot runtime and clock, and no network. The
 // Pilot plays what the record says it did: its questions before its pull request, then the pull

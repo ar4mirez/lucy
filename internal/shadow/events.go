@@ -31,7 +31,9 @@ func (Imported) EventType() string { return "shadow.task_imported" }
 func (Imported) EventVersion() int { return 1 }
 
 // Payloads are shadow mode's events, for an eventstore.Registry.
-func Payloads() []eventstore.Payload { return []eventstore.Payload{Imported{}, Replayed{}} }
+func Payloads() []eventstore.Payload {
+	return []eventstore.Payload{Imported{}, Replayed{}, ReplayFailed{}}
+}
 
 // Digest is a task's digest, over its canonical JSON.
 func Digest(t Task) string {
@@ -47,7 +49,7 @@ type Projector struct{}
 func (Projector) Name() string { return "shadow_tasks" }
 
 // Version implements eventstore.Projector.
-func (Projector) Version() int { return 2 }
+func (Projector) Version() int { return 3 }
 
 // Reset implements eventstore.Projector.
 func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
@@ -55,7 +57,7 @@ func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
 		`DROP TABLE IF EXISTS shadow_tasks`,
 		`DROP TABLE IF EXISTS shadow_replays`,
 		`CREATE TABLE shadow_replays (org TEXT NOT NULL, task TEXT NOT NULL, digest TEXT NOT NULL, engine INTEGER NOT NULL,
-			verdict TEXT NOT NULL, points TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (org, task))`,
+			verdict TEXT NOT NULL, points TEXT NOT NULL, failed TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (org, task))`,
 		`CREATE TABLE shadow_tasks (org TEXT NOT NULL, task TEXT NOT NULL, class TEXT NOT NULL, posture TEXT NOT NULL,
 			actions INTEGER NOT NULL, digest TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (org, task))`,
 	} {
@@ -68,7 +70,7 @@ func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
 
 // Apply implements eventstore.Projector.
 func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.Event) error {
-	if e.Type != (Imported{}).EventType() && e.Type != (Replayed{}).EventType() {
+	if e.Type != (Imported{}).EventType() && e.Type != (Replayed{}).EventType() && e.Type != (ReplayFailed{}).EventType() {
 		return nil
 	}
 	org, ok := strings.CutPrefix(e.Stream, StreamPrefix)
@@ -84,10 +86,14 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO shadow_replays (org, task, digest, engine, verdict, points, seq) VALUES (?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (org, task) DO UPDATE SET digest = excluded.digest, engine = excluded.engine, verdict = excluded.verdict,
-			points = excluded.points, seq = excluded.seq`, org, r.Task, r.Digest, r.Engine, r.Verdict, string(points), e.Seq)
-		return err
+		return upsertReplay(ctx, tx, org, r.Task, r.Digest, r.Engine, r.Verdict, string(points), "", e.Seq)
+	}
+	if e.Type == (ReplayFailed{}).EventType() {
+		var f ReplayFailed
+		if err := json.Unmarshal(e.Payload, &f); err != nil {
+			return err
+		}
+		return upsertReplay(ctx, tx, org, f.Task, f.Digest, f.Engine, "", "[]", f.Error, e.Seq)
 	}
 	var p Imported
 	if err := json.Unmarshal(e.Payload, &p); err != nil {
@@ -95,6 +101,14 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO shadow_tasks (org, task, class, posture, actions, digest, seq) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		org, p.Task.ID, p.Task.Class, p.Task.Posture, len(p.Task.Actions), p.Digest, e.Seq)
+	return err
+}
+
+// upsertReplay keeps a task's latest replay outcome: a verdict and its points, or why it failed.
+func upsertReplay(ctx context.Context, tx eventstore.Execer, org, task, digest string, engine int, verdict, points, failed string, seq int64) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO shadow_replays (org, task, digest, engine, verdict, points, failed, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (org, task) DO UPDATE SET digest = excluded.digest, engine = excluded.engine, verdict = excluded.verdict,
+		points = excluded.points, failed = excluded.failed, seq = excluded.seq`, org, task, digest, engine, verdict, points, failed, seq)
 	return err
 }
 
@@ -156,6 +170,8 @@ type Recorder struct {
 	// replayed.
 	ReplayDir string
 	Guard     *pathguard.Guard
+
+	replay func(ctx context.Context, dir string, guard *pathguard.Guard, t Task) (Replayed, error) // Replay when nil; tests swap it
 }
 
 // Import validates t again and records it, once: the same task again is Unchanged, and a task id
@@ -190,67 +206,112 @@ func (r *Recorder) Import(ctx context.Context, actor string, t Task) (Outcome, e
 	return out, err
 }
 
-// ReplayTask replays org's imported task unless its latest replay is by this Engine of the same
-// contents, and records the replay as shadow.task_replayed. It returns the task's verdict.
-func (r *Recorder) ReplayTask(ctx context.Context, actor, org, id string) (string, error) {
+// ReplayResult is what replaying one task came to: its verdict, or why its replay failed.
+type ReplayResult struct {
+	Verdict string // empty when it failed
+	Failed  string // why it failed; empty when it did not
+}
+
+// ReplayTask replays org's imported task unless its latest replay outcome is by this Engine of the
+// same contents, and records the outcome: shadow.task_replayed, or shadow.task_replay_failed when
+// the replay fails, so that the task is skipped from then on. A failed task is replayed again
+// only when retryBefore is past the sequence number its failure was recorded at. An error is
+// returned only when nothing could be recorded.
+func (r *Recorder) ReplayTask(ctx context.Context, actor, org, id string, retryBefore int64) (ReplayResult, error) {
 	if r.ReplayDir == "" || r.Guard == nil {
-		return "", errors.New("shadow: this daemon replays nothing")
+		return ReplayResult{}, errors.New("shadow: this daemon replays nothing")
 	}
 	t, seq, err := r.task(ctx, org, id)
 	if err != nil {
-		return "", err
+		return ReplayResult{}, err
 	}
 	digest := Digest(t)
-	var verdict, have string
+	var verdict, have, failed string
 	var engine int
-	err = r.Store.QueryRowContext(ctx, `SELECT verdict, digest, engine FROM shadow_replays WHERE org = ? AND task = ?`, org, id).Scan(&verdict, &have, &engine)
-	if err == nil && have == digest && engine == Engine {
-		return verdict, nil
+	var at int64
+	err = r.Store.QueryRowContext(ctx, `SELECT verdict, digest, engine, failed, seq FROM shadow_replays WHERE org = ? AND task = ?`, org, id).
+		Scan(&verdict, &have, &engine, &failed, &at)
+	if err == nil && have == digest && engine == Engine && (failed == "" || at >= retryBefore) {
+		return ReplayResult{Verdict: verdict, Failed: failed}, nil
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return "", err
+		return ReplayResult{}, err
 	}
-	rp, err := Replay(ctx, r.ReplayDir, r.Guard, t)
-	if err != nil {
-		return "", fmt.Errorf("shadow: replay task %s (imported at seq %d): %w", id, seq, err)
+	replay := r.replay
+	if replay == nil {
+		replay = Replay
+	}
+	rp, rerr := replay(ctx, r.ReplayDir, r.Guard, t)
+	if rerr != nil {
+		why := clip(fmt.Sprintf("the replay of task %s (imported at seq %d) failed: %v", id, seq, rerr), 256)
+		if _, err := r.Store.Append(ctx, Stream(org), eventstore.AnyVersion, actor, ReplayFailed{Task: id, Digest: digest, Engine: Engine, Error: why}); err != nil {
+			return ReplayResult{}, err
+		}
+		return ReplayResult{Failed: why}, nil
 	}
 	if _, err := r.Store.Append(ctx, Stream(org), eventstore.AnyVersion, actor, rp); err != nil {
-		return "", err
+		return ReplayResult{}, err
 	}
-	return rp.Verdict, nil
+	return ReplayResult{Verdict: rp.Verdict}, nil
+}
+
+// clip cuts s to at most n bytes, on a rune boundary.
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && s[n]&0xC0 == 0x80 {
+		n--
+	}
+	return s[:n]
 }
 
 // ReplayBatch is the most tasks one shadow.replay call replays, so that a call fits well inside
 // the API's call timeout; the caller calls again while tasks remain.
 const ReplayBatch = 20
 
-// ReplayAll replays up to limit imported tasks of org (every org's when empty) that no replay by
-// this Engine covers, and returns how many it replayed and how many no replay covers after it.
-func (r *Recorder) ReplayAll(ctx context.Context, actor, org string, limit int) (replayed, remaining int, err error) {
+// Failure is a task whose replay failed.
+type Failure struct {
+	Org, Task, Reason string
+}
+
+// ReplayAll replays up to limit imported tasks of org (every org's when empty) that need it: those
+// no replay outcome by this Engine of their contents covers, and those whose replay failed before
+// sequence number retryBefore (0: none). A task whose replay fails is recorded as failed and
+// skipped, and the rest go on. It returns how many it replayed, the tasks that failed, and how
+// many still need a replay after it.
+func (r *Recorder) ReplayAll(ctx context.Context, actor, org string, limit int, retryBefore int64) (replayed int, failed []Failure, remaining int, err error) {
 	rows, err := r.Store.QueryContext(ctx, `SELECT t.org, t.task FROM shadow_tasks t LEFT JOIN shadow_replays p ON p.org = t.org AND p.task = t.task
-		WHERE (? = '' OR t.org = ?) AND (p.task IS NULL OR p.engine != ? OR p.digest != t.digest) ORDER BY t.org, t.task`, org, org, Engine)
+		WHERE (? = '' OR t.org = ?) AND (p.task IS NULL OR p.engine != ? OR p.digest != t.digest OR (p.failed != '' AND p.seq < ?))
+		ORDER BY t.org, t.task`, org, org, Engine, retryBefore)
 	if err != nil {
-		return 0, 0, err
+		return 0, nil, 0, err
 	}
 	var todo [][2]string
 	for rows.Next() {
 		var o, t string
 		if err := rows.Scan(&o, &t); err != nil {
 			_ = rows.Close() // the scan error is what matters
-			return 0, 0, err
+			return 0, nil, 0, err
 		}
 		todo = append(todo, [2]string{o, t})
 	}
 	if err := rows.Close(); err != nil {
-		return 0, 0, err
+		return 0, nil, 0, err
 	}
-	for i, k := range todo[:min(max(limit, 0), len(todo))] {
-		if _, err := r.ReplayTask(ctx, actor, k[0], k[1]); err != nil {
-			return i, len(todo) - i, err
+	batch := todo[:min(max(limit, 0), len(todo))]
+	for i, k := range batch {
+		res, err := r.ReplayTask(ctx, actor, k[0], k[1], retryBefore)
+		if err != nil {
+			return replayed, failed, len(todo) - i, err
+		}
+		if res.Failed != "" {
+			failed = append(failed, Failure{Org: k[0], Task: k[1], Reason: res.Failed})
+			continue
 		}
 		replayed++
 	}
-	return replayed, len(todo) - replayed, nil
+	return replayed, failed, len(todo) - len(batch), nil
 }
 
 // task reads an imported task back from its shadow.task_imported event.

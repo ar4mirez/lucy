@@ -353,9 +353,9 @@ func (c *Client) ShadowList(ctx context.Context, org string) (api.ShadowList, er
 }
 
 // ShadowReplay calls shadow.replay.
-func (c *Client) ShadowReplay(ctx context.Context, org string) (api.ShadowReplayed, error) {
+func (c *Client) ShadowReplay(ctx context.Context, p api.ShadowReplayParams) (api.ShadowReplayed, error) {
 	var r api.ShadowReplayed
-	err := c.Call(ctx, api.MethodShReplay, api.ShadowListParams{Org: org}, &r)
+	err := c.Call(ctx, api.MethodShReplay, p, &r)
 	return r, err
 }
 

@@ -12,22 +12,24 @@ type ClassReport struct {
 	Tasks       int
 	Counts      map[string]int // tasks by verdict
 	NotReplayed int            // tasks no replay by this Engine covers
-	Verdict     string         // the worst of its tasks' verdicts; empty while none is replayed
-	// Blocked says takeover of the class is blocked: a task is looser, or one is not replayed.
+	Failed      int            // tasks whose replay failed: not comparable
+	Verdict     string         // the worst of its replayed tasks' verdicts; empty while none is replayed
+	// Blocked says takeover of the class is blocked: a task is looser, not replayed, or failed.
 	Blocked bool
 }
 
 // TaskReport is one task, compared.
 type TaskReport struct {
 	Org, Class, Task string
-	Verdict          string // empty when not replayed by this Engine
+	Verdict          string // empty when not replayed by this Engine, or when its replay failed
+	Failed           string // why its replay failed: it is not comparable
 	Points           []Point
 }
 
 // Report compares, for org (every org when empty), each task class's imported tasks with lucy's
 // replays of them.
 func Report(ctx context.Context, q Querier, org string) ([]ClassReport, []TaskReport, error) {
-	rows, err := q.QueryContext(ctx, `SELECT t.org, t.class, t.task, COALESCE(p.verdict, ''), COALESCE(p.points, '[]'),
+	rows, err := q.QueryContext(ctx, `SELECT t.org, t.class, t.task, COALESCE(p.verdict, ''), COALESCE(p.points, '[]'), COALESCE(p.failed, ''),
 		p.engine = ? AND p.digest = t.digest FROM shadow_tasks t LEFT JOIN shadow_replays p ON p.org = t.org AND p.task = t.task
 		WHERE ? = '' OR t.org = ? ORDER BY t.org, t.class, t.task`, Engine, org, org)
 	if err != nil {
@@ -40,11 +42,11 @@ func Report(ctx context.Context, q Querier, org string) ([]ClassReport, []TaskRe
 		var tr TaskReport
 		var points string
 		var current *bool
-		if err := rows.Scan(&tr.Org, &tr.Class, &tr.Task, &tr.Verdict, &points, &current); err != nil {
+		if err := rows.Scan(&tr.Org, &tr.Class, &tr.Task, &tr.Verdict, &points, &tr.Failed, &current); err != nil {
 			return nil, nil, err
 		}
 		if current == nil || !*current {
-			tr.Verdict = ""
+			tr.Verdict, tr.Failed = "", ""
 		} else if err := json.Unmarshal([]byte(points), &tr.Points); err != nil {
 			return nil, nil, err
 		}
@@ -56,6 +58,11 @@ func Report(ctx context.Context, q Querier, org string) ([]ClassReport, []TaskRe
 		}
 		c := &classes[i]
 		c.Tasks++
+		if tr.Failed != "" {
+			c.Failed++
+			c.Blocked = true
+			continue
+		}
 		if tr.Verdict == "" {
 			c.NotReplayed++
 			c.Blocked = true

@@ -2,7 +2,7 @@
 id: tech-shadow
 title: Shadow mode and its import format
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-RUN-012]
 ---
@@ -79,7 +79,10 @@ path guard afterwards. It is recorded as `shadow.task_replayed`, by replay engin
 a newer engine has not replayed is replayed again by `lucy shadow replay`. One `shadow.replay`
 call replays at most 20 tasks (`shadow.ReplayBatch`, well inside the API's call timeout) and
 returns `remaining`; the command calls it again until none remain. Replays recorded before an
-error are kept, so running the command again continues.
+error are kept, so running the command again continues. A task whose replay fails is recorded as
+`shadow.task_replay_failed` with the reason and skipped, so it never holds up the tasks after it;
+it is replayed again only when its record or the engine changes, or with
+`lucy shadow replay --retry-failed`, which retries each failure recorded before it started once.
 
 ## Compare
 
@@ -98,5 +101,6 @@ Each question before the pull request, and the end, is a point:
 
 A task's verdict is its worst point's (looser, then different, then stricter, then matching); a
 class's, its worst task's. `lucy shadow report` shows each class with its tasks by verdict.
-Takeover of a class is blocked while any of its tasks is looser or not replayed. Questions the
+A task whose replay failed is not comparable: it counts as failed, not under a verdict. Takeover
+of a class is blocked while any of its tasks is looser, not replayed, or failed. Questions the
 Pilot asked after its pull request are not compared.

@@ -44,8 +44,8 @@ func TestShadowImport(t *testing.T) {
 
 	// Each recorded task was replayed through lucy's Tower in simulation and compared.
 	code, out, _ = lucy("shadow", "report", "--socket", sock, "--tasks")
-	if code != 0 || !strings.Contains(out, "classes[2]{org,class,tasks,matching,stricter,different,looser,not_replayed,verdict,takeover_blocked}:\n"+
-		"  acme,bugfix,1,1,0,0,0,0,matching,false\n  acme,docs,1,1,0,0,0,0,matching,false\n") ||
+	if code != 0 || !strings.Contains(out, "classes[2]{org,class,tasks,matching,stricter,different,looser,not_replayed,failed,verdict,takeover_blocked}:\n"+
+		"  acme,bugfix,1,1,0,0,0,0,0,matching,false\n  acme,docs,1,1,0,0,0,0,0,matching,false\n") ||
 		!strings.Contains(out, "  acme,bugfix,t-1,matching,question 1,answered by the owner,asked the owner,matching\n") ||
 		!strings.Contains(out, "  acme,bugfix,t-1,matching,end,merged,merged,matching\n") {
 		t.Fatalf("report: %d %q", code, out)
@@ -131,7 +131,7 @@ func TestShadowReplayFinishesABacklog(t *testing.T) {
 		t.Fatalf("replay: %d %q %q", code, out, errOut)
 	}
 	code, out, _ := lucy("shadow", "report", "--socket", sock)
-	if code != 0 || out != fmt.Sprintf("classes[1]{org,class,tasks,matching,stricter,different,looser,not_replayed,verdict,takeover_blocked}:\n  acme,bugfix,%d,%d,0,0,0,0,matching,false\n", backlog, backlog) {
+	if code != 0 || out != fmt.Sprintf("classes[1]{org,class,tasks,matching,stricter,different,looser,not_replayed,failed,verdict,takeover_blocked}:\n  acme,bugfix,%d,%d,0,0,0,0,0,matching,false\n", backlog, backlog) {
 		t.Fatalf("report: %d %q", code, out)
 	}
 }

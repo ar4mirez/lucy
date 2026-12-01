@@ -72,7 +72,8 @@ const Version = 1
 // offline file.
 // Revision 28 added shadow.replay and shadow.report, and shadow.import's verdict and replay_error:
 // each imported task replayed through lucy's Tower in simulation and compared per task class;
-// shadow.replay replays at most a batch per call and says how many tasks remain.
+// shadow.replay replays at most a batch per call and says how many tasks remain; a task whose replay
+// fails is recorded as failed, skipped, reported, and retried with retry_failed_before.
 const SchemaRevision = 28
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.

@@ -3,8 +3,10 @@ package shadow_test
 import (
 	"context"
 	"errors"
+	"github.com/ar4mirez/lucy/internal/pathguard"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ar4mirez/lucy/internal/eventstore"
@@ -97,21 +99,21 @@ func TestReplaysAndTheReport(t *testing.T) {
 	if err != nil || len(classes) != 2 || !classes[0].Blocked || classes[0].NotReplayed != 2 || classes[0].Verdict != "" {
 		t.Fatalf("before any replay: %+v, %v", classes, err)
 	}
-	if _, _, err := rec.ReplayAll(ctx, "owner", "", shadow.ReplayBatch); err == nil {
+	if _, _, _, err := rec.ReplayAll(ctx, "owner", "", shadow.ReplayBatch, 0); err == nil {
 		t.Fatal("a recorder with no replay directory replayed")
 	}
 	rec.ReplayDir, rec.Guard = replayer(t)
 	// Each call replays at most its limit, and says how many tasks remain.
-	if n, left, err := rec.ReplayAll(ctx, "owner", "acme", 2); err != nil || n != 2 || left != 1 {
+	if n, failed, left, err := rec.ReplayAll(ctx, "owner", "acme", 2, 0); err != nil || len(failed) != 0 || n != 2 || left != 1 {
 		t.Fatalf("first batch: replayed %d, remaining %d, %v", n, left, err)
 	}
-	if n, left, err := rec.ReplayAll(ctx, "owner", "beta", 2); err != nil || n != 0 || left != 0 {
+	if n, failed, left, err := rec.ReplayAll(ctx, "owner", "beta", 2, 0); err != nil || len(failed) != 0 || n != 0 || left != 0 {
 		t.Fatalf("another org: replayed %d, remaining %d, %v", n, left, err)
 	}
-	if n, left, err := rec.ReplayAll(ctx, "owner", "acme", 2); err != nil || n != 1 || left != 0 {
+	if n, failed, left, err := rec.ReplayAll(ctx, "owner", "acme", 2, 0); err != nil || len(failed) != 0 || n != 1 || left != 0 {
 		t.Fatalf("second batch: replayed %d, remaining %d, %v", n, left, err)
 	}
-	if n, left, err := rec.ReplayAll(ctx, "owner", "", shadow.ReplayBatch); err != nil || n != 0 || left != 0 {
+	if n, failed, left, err := rec.ReplayAll(ctx, "owner", "", shadow.ReplayBatch, 0); err != nil || len(failed) != 0 || n != 0 || left != 0 {
 		t.Fatalf("replayed again %d, remaining %d, %v", n, left, err)
 	}
 	classes, tasks, err := shadow.Report(ctx, st, "acme")
@@ -134,5 +136,84 @@ func TestReplaysAndTheReport(t *testing.T) {
 	head, _ := st.Head(ctx)
 	if head != 6 {
 		t.Fatalf("events %d, want an import and a replay per task", head)
+	}
+}
+
+// A task whose replay fails is recorded as failed and skipped: it blocks neither the tasks after it
+// nor later calls, shows as failed in the report with its class blocked, and is replayed again only
+// when failures recorded before a given point are retried (LUCY-RUN-012).
+func TestAFailedReplayIsRecordedAndSkipped(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	reg, err := eventstore.NewRegistry(shadow.Payloads()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := eventstore.Open(ctx, filepath.Join(dir, "lucy", "lucy.db"), eventstore.Options{Registry: reg,
+		Projectors: []eventstore.Projector{shadow.Projector{}}, SnapshotDir: filepath.Join(dir, "lucy", "state")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	rec := &shadow.Recorder{Store: st, Known: func(org string) bool { return org == "acme" }}
+	rec.ReplayDir, rec.Guard = replayer(t)
+	broken := true
+	shadow.SetReplay(rec, func(ctx context.Context, dir string, g *pathguard.Guard, task shadow.Task) (shadow.Replayed, error) {
+		if task.ID == "t-1" && broken {
+			return shadow.Replayed{}, errors.New("the simulated world would not start")
+		}
+		return shadow.Replay(ctx, dir, g, task)
+	})
+	first := tk("green", ask, byOwner, passing, merged) // t-1, first in order
+	second := first
+	second.ID = "t-2"
+	other := tk("owner", passing, toOwner)
+	other.ID, other.Class = "t-3", "docs"
+	for _, task := range []shadow.Task{first, second, other} {
+		if _, err := rec.Import(ctx, "owner", task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, failed, left, err := rec.ReplayAll(ctx, "owner", "acme", shadow.ReplayBatch, 0)
+	if err != nil || n != 2 || left != 0 || len(failed) != 1 || failed[0].Task != "t-1" || !strings.Contains(failed[0].Reason, "would not start") {
+		t.Fatalf("the first replay: %d, %+v, %d, %v", n, failed, left, err)
+	}
+	// Skipped from then on, without blocking anything.
+	if n, failed, left, err := rec.ReplayAll(ctx, "owner", "acme", shadow.ReplayBatch, 0); err != nil || n != 0 || len(failed) != 0 || left != 0 {
+		t.Fatalf("again: %d, %+v, %d, %v", n, failed, left, err)
+	}
+	if res, err := rec.ReplayTask(ctx, "owner", "acme", "t-1", 0); err != nil || res.Failed == "" || res.Verdict != "" {
+		t.Fatalf("the failed task, asked again: %+v, %v", res, err)
+	}
+	classes, tasks, err := shadow.Report(ctx, st, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := classes[0]; c.Class != "bugfix" || c.Failed != 1 || !c.Blocked || c.Counts[shadow.Matching] != 1 || c.NotReplayed != 0 {
+		t.Fatalf("bugfix %+v", c)
+	}
+	if c := classes[1]; c.Class != "docs" || c.Failed != 0 || c.Blocked {
+		t.Fatalf("docs %+v", c)
+	}
+	if tasks[0].Task != "t-1" || tasks[0].Failed == "" || tasks[0].Verdict != "" {
+		t.Fatalf("the failed task %+v", tasks[0])
+	}
+	// Retrying failures recorded before now: a task that fails again is recorded again, after the
+	// cutoff, so a loop of calls with the same cutoff ends.
+	head, _ := st.Head(ctx)
+	if n, failed, left, err := rec.ReplayAll(ctx, "owner", "acme", shadow.ReplayBatch, head+1); err != nil || n != 0 || len(failed) != 1 || left != 0 {
+		t.Fatalf("a retry that fails again: %d, %+v, %d, %v", n, failed, left, err)
+	}
+	if n, failed, left, err := rec.ReplayAll(ctx, "owner", "acme", shadow.ReplayBatch, head+1); err != nil || n != 0 || len(failed) != 0 || left != 0 {
+		t.Fatalf("the same cutoff again: %d, %+v, %d, %v", n, failed, left, err)
+	}
+	broken = false
+	head, _ = st.Head(ctx)
+	if n, failed, left, err := rec.ReplayAll(ctx, "owner", "acme", shadow.ReplayBatch, head+1); err != nil || n != 1 || len(failed) != 0 || left != 0 {
+		t.Fatalf("a retry that succeeds: %d, %+v, %d, %v", n, failed, left, err)
+	}
+	classes, _, err = shadow.Report(ctx, st, "acme")
+	if err != nil || classes[0].Failed != 0 || classes[0].Blocked || classes[0].Counts[shadow.Matching] != 2 {
+		t.Fatalf("after the retry: %+v, %v", classes[0], err)
 	}
 }

@@ -2,7 +2,7 @@
 id: runbook-shadow
 title: Shadow mode
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-RUN-012]
 ---
@@ -27,8 +27,11 @@ takes a task class over.
    each task's questions and end, side by side ([how they compare](../tech/shadow.md#compare)).
 4. If a task is not replayed (an import that reported a replay error, or tasks imported by an
    older lucy): `lucy shadow replay [--org <org>]`. It replays in batches until none remain; if it
-   stops on an error, the tasks already replayed are kept, and running it again continues.
+   stops on an error, the tasks already replayed are kept, and running it again continues. A task
+   whose replay fails is named, recorded as failed and skipped, and the command exits 1; its class
+   shows it under `failed` and stays blocked. After fixing the cause, `lucy shadow replay
+   --retry-failed` tries the failed tasks again.
 
 **Check:** `lucy events` shows a `shadow.task_imported` per new task and a `shadow.task_replayed`
-per replay on `shadow/<org>`. A class with a looser task stays blocked: lucy would have merged
+(or `shadow.task_replay_failed`) per replay on `shadow/<org>`. A class with a looser task stays blocked: lucy would have merged
 where the existing supervisor did not.
