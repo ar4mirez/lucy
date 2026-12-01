@@ -475,3 +475,48 @@ func TestANestedRepositoryBypassesTheCache(t *testing.T) {
 		}
 	}
 }
+
+// withSubmodule makes a work tree with a committed submodule at lib, registered under name.
+func withSubmodule(t *testing.T, name string) (dir, lib string) {
+	t.Helper()
+	upstream := committed(t)
+	dir = committed(t)
+	gitIn(t, dir, "-c", "protocol.file.allow=always", "submodule", "add", "-q", "--name", name, upstream, "lib")
+	gitIn(t, dir, "commit", "-q", "-m", "lib")
+	lib = filepath.Join(dir, "lib")
+	gitIn(t, lib, "config", "user.email", "t@example.invalid")
+	gitIn(t, lib, "config", "user.name", "t")
+	return dir, lib
+}
+
+// A submodule named in .gitmodules whose gitlink is not in the work tree's own index is not
+// covered, even though git status calls it clean; one whose name holds a space is read right.
+func TestASubmoduleOutOfTheIndexBypassesTheCache(t *testing.T) {
+	cfg := check.Config{Stages: []check.Stage{sh("build", "exit 0", check.Hard)}}
+	dir, lib := withSubmodule(t, "lib")
+	gitIn(t, dir, "rm", "-q", "--cached", "lib")
+	const why = "nested repository lib is a registered submodule not in the index"
+	cache := &memCache{kept: map[string]check.Result{}}
+	r := &check.Runner{Cache: cache}
+	for _, change := range []string{"", "changed\n"} {
+		if change != "" {
+			write(t, lib, "a.txt", change)
+		}
+		got, err := check.Uncovered(ctx, dir)
+		rs, err2 := r.Run(ctx, dir, cfg)
+		if err != nil || err2 != nil || strings.Join(got, ",") != why || rs[0].Cached || rs[0].CacheBypassed != why || cache.records != 0 {
+			t.Fatalf("change %q: %v, %+v, %d records, %v, %v", change, got, rs, cache.records, err, err2)
+		}
+	}
+
+	dir, _ = withSubmodule(t, "my lib")
+	cache = &memCache{kept: map[string]check.Result{}}
+	r = &check.Runner{Cache: cache}
+	if got, err := check.Uncovered(ctx, dir); err != nil || len(got) != 0 {
+		t.Fatalf("a clean submodule named with a space: %v, %v", got, err)
+	}
+	_, _ = r.Run(ctx, dir, cfg)
+	if rs, err := r.Run(ctx, dir, cfg); err != nil || !rs[0].Cached || cache.records != 1 {
+		t.Fatalf("a clean submodule named with a space did not reuse: %+v, %v", rs, err)
+	}
+}

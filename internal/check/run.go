@@ -279,7 +279,8 @@ func hashTree(ctx context.Context, dir string) (top, tree string, gitlinks []str
 
 // Uncovered lists, each with its reason, what the tree hash of the work tree dir is in does not
 // cover: the hash holds a nested repository only as a gitlink to its commit, which covers it only
-// when it is a registered submodule (named in .gitmodules) that is clean (no uncommitted or
+// when it is a registered submodule (named in .gitmodules, its gitlink in the work tree's own
+// index) that is clean (no uncommitted or
 // untracked changes, at the commit its gitlink records). A result is reused or kept only while this
 // list is empty, and the push gate must refuse to push while it is not.
 func Uncovered(ctx context.Context, dir string) ([]string, error) {
@@ -293,21 +294,34 @@ func Uncovered(ctx context.Context, dir string) ([]string, error) {
 func uncoveredIn(ctx context.Context, top string, gitlinks []string) ([]string, error) {
 	registered := map[string]bool{}
 	if _, err := os.Lstat(filepath.Join(top, ".gitmodules")); err == nil {
-		out, err := git(ctx, top, nil, "", "config", "-f", ".gitmodules", "--get-regexp", `^submodule\..*\.path$`)
+		out, err := git(ctx, top, nil, "", "config", "-z", "-f", ".gitmodules", "--get-regexp", `^submodule\..*\.path$`)
 		var exit *exec.ExitError
 		if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1) {
 			return nil, err
 		}
-		for _, line := range strings.Split(out, "\n") {
-			if _, path, ok := strings.Cut(line, " "); ok {
+		for _, entry := range strings.Split(out, "\x00") {
+			if _, path, ok := strings.Cut(entry, "\n"); ok {
 				registered[path] = true
 			}
 		}
 	}
+	staged, err := git(ctx, top, nil, "", "ls-files", "-s", "-z")
+	if err != nil {
+		return nil, err
+	}
+	inIndex := map[string]bool{}
+	for _, e := range strings.Split(staged, "\x00") {
+		if meta, path, ok := strings.Cut(e, "\t"); ok && strings.HasPrefix(meta, "160000 ") {
+			inIndex[path] = true
+		}
+	}
 	var out []string
 	for _, path := range gitlinks {
-		if !registered[path] {
+		switch {
+		case !registered[path]:
 			out = append(out, "nested repository "+path+" is not a registered submodule")
+		case !inIndex[path]:
+			out = append(out, "nested repository "+path+" is a registered submodule not in the index")
 		}
 	}
 	status, err := git(ctx, top, nil, "", "status", "--porcelain=v2", "-z", "--ignore-submodules=none", "--untracked-files=normal")

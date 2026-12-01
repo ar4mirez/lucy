@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 6
+version: 7
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016]
 ---
@@ -76,10 +76,12 @@ index, git hashes every file's content, so a racy timestamp or an assume-unchang
 flag cannot hide a change; the work tree's own index is only read, never written.
 
 A nested repository is in the tree hash only by its gitlink, the commit it records. A registered
-submodule (named in `.gitmodules`) that is clean is covered by it, so caching stays as it is. Any
+submodule (named in `.gitmodules`, its gitlink in the work tree's own index) that is clean is
+covered by it, so caching stays as it is. Any
 other gitlink the hash holds is not covered: a dirty submodule (uncommitted or untracked changes,
 or checked out at another commit than its gitlink, as `git status` reports it), or a nested
-repository that is not a registered submodule, such as a dependency cloned into `./lib`. While any
+repository that is not a registered submodule, such as a dependency cloned into `./lib`, or one
+named in `.gitmodules` whose gitlink is not in the index (after `git rm --cached`). While any
 is uncovered the cache is bypassed for the whole run: nothing is looked up or kept, every stage
 runs, and `lucy check` prints why, as `cache bypassed: dirty submodule <path>` or
 `cache bypassed: nested repository <path> is not a registered submodule`. `check.Uncovered` lists
