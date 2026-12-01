@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 14
+version: 15
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007, LUCY-VAL-011]
 ---
@@ -158,7 +158,9 @@ still a stub, so against a real forge this waits for the forge slice.
 
 When a gate does not pass, or the push itself is refused, nothing is pushed: each failing gate and
 why is in the run's events, and the run ends `needs_owner` with the need `push_held`. The Tower asks
-the owner in its own words; the owner's answer starts a new Pilot. A run with no repository
+the owner in its own words; the owner's answer starts a new Pilot. The one exception is a
+`public-text` finding only in the run's commit messages, which goes back to the Pilot within the fix
+rounds first ([public text](public-text.md)). A run with no repository
 checkout pushes nothing and ends done with no pull request. A run whose leased worktree is no longer
 a top-level checkout (its `.git` damaged or deleted) is never done: it ends `push_held` with the
 reason `worktree damaged: <what>`. A pull request a Pilot reports (`lucy:pr=<n>`) is never trusted:
