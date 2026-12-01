@@ -21,7 +21,8 @@ Changes since the last release. When a version is cut, its section moves to
   must touch no blocked path, checked again with today's blocked paths. Otherwise the merge holds,
   in every posture and with any approval, and the reason names the gate (policy rule
   `merge.proof`, rule set version 11). A pull request opened outside lucy's push gate never merges
-  through lucy.
+  through lucy. When the gates cannot be evaluated (a store or git read error) the merge holds as
+  "merge gates unavailable", and lucy checks them again on its own with a doubling wait.
 - Every push lucy clears has a signed proof: an in-toto statement about the commit, made from
   lucy's own records (the checks a runner recorded, the review, the push decision and its gates),
   signed by the org's gateway with the org's Ed25519 key from its vault, as a Sigstore bundle that

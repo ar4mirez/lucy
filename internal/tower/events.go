@@ -134,6 +134,9 @@ type Cleared struct {
 	HeadSHA      string         `json:"head_sha"` // the head commit the decision was about
 	ActionSHA256 string         `json:"action_sha256"`
 	FactsSHA256  string         `json:"facts_sha256"`
+	// GatesUnavailable, when the merge gates could not be evaluated (LUCY-VAL-007): why, capped. The
+	// decision holds, and the Tower checks the gates again on its own backoff.
+	GatesUnavailable string `json:"gates_unavailable,omitempty"`
 }
 
 // MergeFailed records a merge the forge refused after a clearance.

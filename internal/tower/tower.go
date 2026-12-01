@@ -66,6 +66,7 @@ const (
 	DefaultMaxRestarts  = 1
 	maxTextBytes        = 1024 // a question or a reason kept in an event
 	MaxMergeErrors      = 3    // consecutive errored merges of one clearance before the flight holds for the owner
+	MaxGateErrors       = 3    // consecutive unavailable merge gates before the Tower stops checking them again on its own
 )
 
 // Config is what a Tower runs with. Store, Runtime, Forge, Clock and ForgeIdentity are required;
@@ -189,7 +190,7 @@ type Status struct {
 	Question   string // when asking
 	PR         int
 	Observed   PullRequest // the pull request's last recorded facts
-	Reason     string      // when grounded; when holding after its merges failed, the last merge error; when outside, the attribution
+	Reason     string      // when grounded; when holding after its merges failed, the last merge error, or its merge gates unavailable, why; when outside, the attribution
 	Since      time.Time   // when the flight entered its state
 	StepError  string      // why its last step failed; empty after a clean step
 
@@ -231,6 +232,8 @@ type flight struct {
 	unmerged   bool      // the last event is a cleared decision whose merge did not reach the forge, or failed with an error
 	mergeErrs  int       // consecutive errored merges since the last clearance or observation
 	mergeAt    time.Time // when the last errored merge was recorded
+	gateErrs   int       // consecutive clearances whose merge gates were unavailable
+	gateAt     time.Time // when the last of them was recorded
 	reason     string
 
 	// The flight's step backoff, kept in memory only: a restarted Tower retries every flight at once.
@@ -603,6 +606,12 @@ func (t *Tower) watchPR(ctx context.Context, f *flight) error {
 		if f.clearanceKey() != f.cleared {
 			return t.clearMerge(ctx, f)
 		}
+		// Merge gates that could not be evaluated are checked again, without the owner, each wait
+		// double the last; gates that ran and failed wait for new facts or approvals.
+		if f.state == StateHolding && f.gateErrs > 0 && f.gateErrs < MaxGateErrors &&
+			!t.cfg.Clock.Now().Before(backoffAt(f.gateAt, f.gateErrs, t.cfg.PollInterval)) {
+			return t.clearMerge(ctx, f)
+		}
 	}
 	// A merge held for the owner past its Pipeline's approval timeout is grounded; a timeout never
 	// approves it.
@@ -618,7 +627,7 @@ func (t *Tower) watchPR(ctx context.Context, f *flight) error {
 	// A clearance whose merge never reached the forge (the daemon stopped in between) or failed
 	// with an error is merged again: the facts are unchanged, and Merge names the cleared head.
 	// Each errored merge doubles the wait before the next; after MaxMergeErrors the flight holds.
-	if f.unmerged && f.decision.HeadSHA == pr.HeadSHA && !t.cfg.Clock.Now().Before(f.retryAt(t.cfg.PollInterval)) {
+	if f.unmerged && f.decision.HeadSHA == pr.HeadSHA && !t.cfg.Clock.Now().Before(backoffAt(f.mergeAt, f.mergeErrs, t.cfg.PollInterval)) {
 		return t.merge(ctx, f, f.decision)
 	}
 	return nil
@@ -633,13 +642,14 @@ func (t *Tower) maxRestarts(f *flight) int {
 	return t.cfg.MaxRestarts
 }
 
-// retryAt is the earliest time an errored merge may be tried again: poll, 2*poll, 4*poll, ...
-// after the last one, from recorded event times so a restart keeps the same schedule.
-func (f *flight) retryAt(poll time.Duration) time.Time {
-	if f.mergeErrs == 0 {
+// backoffAt is the earliest time a step that failed n times in a row, last at at, may be tried
+// again: poll, 2*poll, 4*poll, ... after the last one, from recorded event times so a restart keeps
+// the same schedule.
+func backoffAt(at time.Time, n int, poll time.Duration) time.Time {
+	if n == 0 {
 		return time.Time{}
 	}
-	return f.mergeAt.Add(poll << (f.mergeErrs - 1))
+	return at.Add(poll << (n - 1))
 }
 
 // clearanceKey names the inputs a merge clearance is decided on: the observed facts and the
@@ -673,12 +683,14 @@ func (f *flight) mergeRequest() (policy.Request, policy.Facts) {
 
 func (t *Tower) clearMerge(ctx context.Context, f *flight) error {
 	req, facts := f.mergeRequest()
+	unavailable := ""
 	if t.cfg.Proofs != nil && facts.HeadSHA != "" {
 		gates, err := t.cfg.Proofs.MergeGates(ctx, f.spec.Org, f.spec.Project, facts.HeadSHA)
 		if err != nil {
+			unavailable = capBytes(err.Error(), 512)
 			gates = nil
 			for _, name := range policy.MergeGates {
-				gates = append(gates, policy.Gate{Name: name, Why: capBytes("the proof could not be checked: "+err.Error(), 512)})
+				gates = append(gates, policy.Gate{Name: name, Why: GatesUnavailable + ": " + unavailable})
 			}
 		}
 		facts.Gates = gates
@@ -691,7 +703,7 @@ func (t *Tower) clearMerge(ctx context.Context, f *flight) error {
 			return err
 		}
 		c = Cleared{DecisionSeq: evs[0].Seq, Outcome: d.Outcome, Rule: d.Rule, HeadSHA: facts.HeadSHA,
-			ActionSHA256: d.ActionSHA256, FactsSHA256: d.FactsSHA256}
+			ActionSHA256: d.ActionSHA256, FactsSHA256: d.FactsSHA256, GatesUnavailable: unavailable}
 		return t.appendTx(ctx, tx, f, ActorDaemon, c)
 	})
 	if err != nil {
@@ -718,6 +730,10 @@ func (t *Tower) merge(ctx context.Context, f *flight, c Cleared) error {
 	}
 	return t.record(ctx, f, ActorDaemon, Takeoff{PR: f.pr, HeadSHA: c.HeadSHA, MergeSHA: mergeSHA, DecisionSeq: c.DecisionSeq})
 }
+
+// GatesUnavailable starts the reason a merge holds with when its merge gates could not be
+// evaluated (a store or git read error), not when they ran and failed.
+const GatesUnavailable = "merge gates unavailable"
 
 // MergeError is a MergeFailed reason for an error that is neither a conflict nor a moved head.
 const MergeError = "error"
@@ -858,7 +874,7 @@ func (f *flight) apply(e eventstore.Event, p eventstore.Payload) {
 		}
 	case PRObserved:
 		f.observed, f.observedAt = p.PullRequest, e.Time
-		f.mergeErrs, f.reason = 0, ""
+		f.mergeErrs, f.gateErrs, f.reason = 0, 0, ""
 		enter(StateReview) // a holding clearance was for the old facts
 	case Approved:
 		f.approvals = append(f.approvals, p.Approval)
@@ -873,6 +889,12 @@ func (f *flight) apply(e eventstore.Event, p eventstore.Payload) {
 		f.cleared = f.clearanceKey()
 		f.unmerged = p.Outcome == policy.Cleared
 		f.mergeErrs, f.reason = 0, ""
+		if p.GatesUnavailable == "" {
+			f.gateErrs = 0
+		} else {
+			f.gateErrs, f.gateAt = f.gateErrs+1, e.Time
+			f.reason = GatesUnavailable + ": " + p.GatesUnavailable
+		}
 		if p.Outcome == policy.Holding {
 			enter(StateHolding)
 		} else {
