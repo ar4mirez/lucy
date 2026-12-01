@@ -111,10 +111,8 @@ changes as needing a decision, and every "later" becomes a backlog record.
   loopback or tailnet addresses; TLS 1.3 with a pinned self-signed certificate; every request
   names a paired device, whose credential is stored hashed, scoped (never admin) and revocable;
   rate limits per device and on failed authentications ([remote](../tech/remote.md)). Pairing is
-  next. Formerly deferred: Remote HTTPS with device
-  pairing, scoped credentials (hashed, revocable) and TLS on loopback and tailnet binds lands in m1
-  with remote control (LUCY-VIEW-006, checklist 2.4); the passkey step-up for privileged remote actions in m3 (LUCY-OWN-003). Until then
-  the API cannot be reached from another machine.
+  next (LUCY-VIEW-006, checklist 2.4); the passkey step-up for privileged remote actions is m3
+  (LUCY-OWN-003).
 
 ## Applied in m0 slice 5 (the policy engine)
 
