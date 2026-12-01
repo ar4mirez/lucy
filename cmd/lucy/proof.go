@@ -138,7 +138,9 @@ func runProof(args []string, stdout, stderr io.Writer) int {
 
 // readBounded reads a file of at most max bytes.
 func readBounded(path string, max int) ([]byte, error) {
-	f, err := os.Open(path) // #nosec G304 G703 -- the owner names the bundle file to verify; it is only read
+	f, err := os.Open( // #nosec G703 -- the owner names the bundle file to verify; it is only read
+		path, // #nosec G304 -- the owner names the bundle file to verify; it is only read
+	)
 	if err != nil {
 		return nil, err
 	}
