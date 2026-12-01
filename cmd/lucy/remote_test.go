@@ -79,6 +79,12 @@ func TestPairAndUseARemoteDaemon(t *testing.T) {
 	if code, out, errOut := lucy("--remote", "home", "questions"); code != 0 {
 		t.Fatalf("--remote questions: %d %q %q", code, out, errOut)
 	}
+	code, out, errOut = lucy("--remote", "home", "status")
+	if code != 0 || !strings.Contains(out, "daemon: running\n") || !strings.Contains(out, "remote: home (https://"+addr+")\n") ||
+		!strings.Contains(out, "caller: https/device/") || !strings.Contains(out, "remote_fingerprint: "+fp[1]+"\n") ||
+		strings.Contains(out, "socket: ") || strings.Contains(out, "you: ") {
+		t.Fatalf("--remote status: %d %q %q", code, out, errOut)
+	}
 	if code, _, errOut := lucy("--remote", "home", "devices", "ls"); code == 0 || !strings.Contains(errOut, "forbidden") {
 		t.Fatalf("a device listed devices: %d %q", code, errOut)
 	}
@@ -93,6 +99,9 @@ func TestPairAndUseARemoteDaemon(t *testing.T) {
 	}
 	if code, _, _ := lucy("--remote", "home", "questions"); code == 0 {
 		t.Fatal("a revoked device still called")
+	}
+	if code, _, _ := lucy("--remote", "home", "status"); code == 0 {
+		t.Fatal("a revoked device still read status")
 	}
 	// A wrong fingerprint never sends a code.
 	code, out, _ = lucy("devices", "pair", "--socket", sock, "--name", "laptop")
@@ -128,7 +137,6 @@ func TestRemoteRefusesLocalCommands(t *testing.T) {
 		{[]string{"vault", "ls", "--org", "acme"}, "vault"},
 		{[]string{"gateway", "--org", "acme"}, "gateway"},
 		{[]string{"check", "acme/rw"}, "check"},
-		{[]string{"status"}, "status"},
 		{[]string{"version"}, "version"},
 		{[]string{"--version"}, "--version"},
 		{[]string{"no-such-command"}, "no-such-command"},

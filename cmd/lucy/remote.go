@@ -32,9 +32,9 @@ listens, and its certificate's fingerprint. Here, lucy remote add sends the code
 daemon's certificate matches that fingerprint, and keeps the device's credential and the pinned
 fingerprint in a 0600 file under your config directory (remotes/<name>.json); the credential is
 never printed. Then lucy --remote <name> runs a command that only calls the daemon's API
-against that daemon, for example lucy --remote home flights, lucy --remote home questions or
+against that daemon, for example lucy --remote home status, lucy --remote home questions or
 lucy --remote home mcp, with the device's scopes: never admin. It refuses a command that acts on
-this machine, such as status, config, runner, vault or check.
+this machine, such as config, runner, vault or check.
 `
 
 const devicesPairUsage = `Usage:
@@ -176,7 +176,7 @@ func runRemote(args []string, stdout, stderr io.Writer) int {
 	for i, s := range p.Scopes {
 		scopes[i] = string(s)
 	}
-	fmt.Fprintf(stdout, "paired: %s as device %s (%s)\nscopes: %s\nhelp: run `lucy --remote %s flights`\n", name, p.DeviceID, untrusted(p.Name),
+	fmt.Fprintf(stdout, "paired: %s as device %s (%s)\nscopes: %s\nhelp: run `lucy --remote %s status`\n", name, p.DeviceID, untrusted(p.Name),
 		strings.Join(scopes, " "), name)
 	return 0
 }

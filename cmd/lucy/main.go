@@ -183,9 +183,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 // remoteCommands are the commands lucy --remote runs: each does nothing but call the daemon's API
-// and print, so it acts on the remote daemon and nothing on this machine. status is not one: it
-// reads this machine's config.toml.
-var remoteCommands = []string{"events", "flights", "questions", "answer", "decisions", "approve", "merge", "attach", "mcp",
+// and print, so it acts on the remote daemon and nothing on this machine.
+var remoteCommands = []string{"status", "events", "flights", "questions", "answer", "decisions", "approve", "merge", "attach", "mcp",
 	"tui", "devices", "bench", "shadow", "sandbox", "capability", "worktree", "audit", "proof"}
 
 // localCommand names the command in args when lucy --remote refuses it, and returns "" for one of

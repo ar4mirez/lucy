@@ -54,22 +54,31 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return callFailed(err, c, stderr)
 	}
-	cfg, err := config.LoadDefault()
-	if err != nil {
-		fmt.Fprintf(stderr, "error: %v\nhelp: fix config.toml, or remove it to use the defaults\n", err)
-		return 2
+	var you string
+	if remoteTarget == "" {
+		cfg, err := config.LoadDefault()
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\nhelp: fix config.toml, or remove it to use the defaults\n", err)
+			return 2
+		}
+		you = cfg.You.Label()
 	}
 	fmt.Fprintf(stdout, "daemon: running\nversion: %s\nclient_version: %s\napi_version: %d\npid: %d\n",
 		st.ServerVersion, version, w.APIVersion, st.PID)
-	fmt.Fprintf(stdout, "started_at: %s\nuptime: %s\nevent_head: %d\nrefused_connections: %d\nsocket: %s\ncaller: %s\n",
-		st.StartedAt.Format(time.RFC3339), time.Duration(st.UptimeSeconds)*time.Second, st.EventHead,
-		st.RefusedConnections, c.Socket(), w.Caller.Actor)
-	fmt.Fprintf(stdout, "you: %s\n", cfg.You.Label())
-	if st.Remote.Fingerprint == "" {
-		fmt.Fprint(stdout, "remote: off\n")
+	fmt.Fprintf(stdout, "started_at: %s\nuptime: %s\nevent_head: %d\nrefused_connections: %d\n",
+		st.StartedAt.Format(time.RFC3339), time.Duration(st.UptimeSeconds)*time.Second, st.EventHead, st.RefusedConnections)
+	if remoteTarget != "" {
+		fmt.Fprintf(stdout, "remote: %s (%s)\ncaller: %s\n", remoteTarget, c.Socket(), w.Caller.Actor)
 	} else {
-		fmt.Fprintf(stdout, "remote: %s\nremote_fingerprint: %s\nremote_cert_expires: %s\n", strings.Join(st.Remote.Listen, ", "),
-			st.Remote.Fingerprint, st.Remote.NotAfter.Format(time.RFC3339))
+		fmt.Fprintf(stdout, "socket: %s\ncaller: %s\nyou: %s\n", c.Socket(), w.Caller.Actor, you)
+		if st.Remote.Fingerprint == "" {
+			fmt.Fprint(stdout, "remote: off\n")
+		} else {
+			fmt.Fprintf(stdout, "remote: %s\n", strings.Join(st.Remote.Listen, ", "))
+		}
+	}
+	if st.Remote.Fingerprint != "" {
+		fmt.Fprintf(stdout, "remote_fingerprint: %s\nremote_cert_expires: %s\n", st.Remote.Fingerprint, st.Remote.NotAfter.Format(time.RFC3339))
 	}
 	if len(st.Supervisors) > 0 {
 		fmt.Fprintf(stdout, "supervisors[%d]{org,armed,day,tokens,daily_tokens,route}:\n", len(st.Supervisors))
