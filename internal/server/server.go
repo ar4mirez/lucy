@@ -109,6 +109,10 @@ type Options struct {
 	// Capabilities issues each leased run its capability token and serves capabilities.list and
 	// capability.revoke. Nil means no tokens are issued, so the gateway refuses every request.
 	Capabilities *capability.Issuer
+	// PushFacts gathers a push decision's facts for a leased run's commit from the daemon's own
+	// records and the run's worktree slot, and the branch to push to (LUCY-VAL-005); nil means
+	// push.request refuses every push.
+	PushFacts func(ctx context.Context, ri runner.RunInfo, commit string) (branch string, f policy.Facts, err error)
 	// Checks gives each Runway's lucy check stages; nil means no Runway has any.
 	Checks func(org, runway string) (check.Config, bool)
 	// Shadow records shadow mode's imports; nil means shadow.import refuses every task.

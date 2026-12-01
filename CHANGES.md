@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 60
+version: 61
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,16 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- A run's work is pushed only through lucy's push gate. A Pilot no longer pushes or opens a pull
+  request: it commits, and when its checks pass the runner asks the daemon to clear the commit. The
+  daemon checks every gate itself on the run's own worktree: the Runway has checks, the checked tree
+  is exactly the commit's, every hard stage passed as the runner recorded it under its lease, nothing
+  is uncovered (dirty submodules, nested repositories), the diff touches no blocked path, the branch
+  is the run's own (never the base or default branch), the push is a fast-forward, and the takeover
+  gate allows the remote. Only then does the runner push, without force, and the Tower open the pull
+  request. Otherwise nothing is pushed, and you are asked (`push_held`), with each failing gate in the
+  run's events (OpenRPC revision 31: `push.request`, `runner.finish`'s commit and branch,
+  `checks.record`'s lease).
 - When a Pilot's session ends a turn well, the runner now runs its Runway's checks (`lucy check`) in
   the run's work tree. Failures go back to the same warm session as a new turn, with each failing
   stage and the end of its output, at most two times. When the checks still fail, nothing is

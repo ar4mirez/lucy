@@ -2,7 +2,7 @@
 id: tech-policy
 title: "lucy: the policy engine"
 status: active
-version: 6
+version: 7
 owner: ar4mirez
 requirements: [LUCY-POL-001, LUCY-POL-002, LUCY-POL-003, LUCY-POL-004, LUCY-POL-006, LUCY-POL-007, LUCY-SBX-003]
 ---
@@ -19,8 +19,10 @@ LUCY-SPEC-010) feed them data, not code.
 
 - **Request.** Actor (id, role, org: set by the daemon from the authenticated caller), kind (`read`,
   `write`, `merge`, `delete`, `force_push`, `branch_delete`, `history_rewrite`, `credential_use`,
-  `exec`, `fetch`, `container`; no rule allows `exec` or `fetch` yet; a `container` request names
-  the operation on the org's container, `up`, `restart` or `down`, as its resource),
+  `exec`, `fetch`, `container`, `push`; no rule allows `exec` or `fetch` yet; a `container` request names
+  the operation on the org's container, `up`, `restart` or `down`, as its resource; a `push`, only
+  the daemon's, names the run's own branch and is cleared only when every push gate the daemon
+  checked passed, never onto the base or default branch: see [check](check.md#push), LUCY-VAL-005),
   target (org, project, resource) and inputs, each with its source (`owner`, `config`, `daemon`,
   `task` are trusted; `agent`, `tool_output`, `repo_content`, `issue`, `pr_body`, `pr_comment`,
   `web`, `email` are not). The requester never sets trust (LUCY-POL-004).
@@ -29,8 +31,8 @@ LUCY-SPEC-010) feed them data, not code.
   `internal/autonomy`, LUCY-POL-005), check state,
   unreported required checks, fixed-list categories, a PR's head SHA, base ref and base SHA, the
   credential's scope, default branch, home, declared roots, the symlink-resolved delete target, the
-  sessions live in an org's container (listed, sorted, and whether the daemon could list them) and
-  owner approvals. Approvals come only from decision records and name two digests: the action's
+  sessions live in an org's container (listed, sorted, and whether the daemon could list them), a
+  push's gates (each named, passed or not, and why) and owner approvals. Approvals come only from decision records and name two digests: the action's
   (`action_sha256`, over actor, kind, target), so one cannot be reused for another action, and the
   bound facts' (`facts_sha256`, the SHA-256 of `{"kind":..., "facts":{...}}` holding a merge's head
   SHA, base ref and base SHA, a delete's resolved path, a credential use's scope, or the default
@@ -38,7 +40,7 @@ LUCY-SPEC-010) feed them data, not code.
   operation), so an approval lapses when those
   change: a matching approval made under other facts is a deny, not an escalation (LUCY-POL-002,
   rule set version 2; version 3 renamed the outcomes, roles and postures to the glossary's terms;
-  version 4 only annotated two names for the static analyser; version 5 added `exec` and `fetch`; version 6 added `container`; version 7 added `role.blocked-paths`).
+  version 4 only annotated two names for the static analyser; version 5 added `exec` and `fetch`; version 6 added `container`; version 7 added `role.blocked-paths`; version 8 added `push` and its rules `push.role`, `push.branch` and `push.gates`).
 - **Rules, in order; the first with an opinion decides:** `request.valid`, `facts.valid`,
   `org.isolation` (an org-bound role acts only in its org), `taint.trusted-basis` (a privileged
   request needs a trusted input), `role.blocked-paths` (a Pilot's file write or delete of a path

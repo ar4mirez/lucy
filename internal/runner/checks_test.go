@@ -54,7 +54,7 @@ func (f *fakeChecks) Config(context.Context, string, string) (check.Config, bool
 		Timeout: 10 * time.Second, Enforcement: check.Hard}}}, true, nil
 }
 
-func (f *fakeChecks) Cache(string, string) check.Cache {
+func (f *fakeChecks) Cache(string, string, LeaseRef) check.Cache {
 	if f.lookupFails {
 		return failingCache{}
 	}

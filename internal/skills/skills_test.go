@@ -167,7 +167,7 @@ func TestInstructions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(got, "# lucy ship worker") || strings.Contains(got, "description:") || !strings.Contains(got, "lucy:pr=") {
+	if !strings.HasPrefix(got, "# lucy ship worker") || strings.Contains(got, "description:") || !strings.Contains(got, "Never push and never open a pull request") {
 		t.Fatalf("the worker's instructions: %q", got)
 	}
 	if _, err := Instructions("admin"); err == nil {

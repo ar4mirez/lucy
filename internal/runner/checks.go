@@ -24,6 +24,15 @@ const NeedChecksUnavailable = "checks_unavailable"
 // executor's CheckBackoff between tries, before the run ends for the owner (NeedChecksUnavailable).
 const MaxCheckAttempts = 5
 
+// NeedPush is what a run needs the owner for when lucy's push gate did not clear its commit, or the
+// push itself failed: nothing was pushed (LUCY-VAL-005).
+const NeedPush = "push_held"
+
+// KnownNeed reports whether need is one a run may end needs_owner with.
+func KnownNeed(need string) bool {
+	return need == harness.NeedLogin || need == NeedChecks || need == NeedChecksUnavailable || need == NeedPush
+}
+
 // MaxFixRounds is how many times a Pilot whose work fails lucy check gets the failures back in its
 // warm session before the owner decides (LUCY-VAL-002).
 const MaxFixRounds = 2
@@ -32,8 +41,15 @@ const MaxFixRounds = 2
 type Checks interface {
 	// Config returns the Runway's checks, ok false when the Runway has none.
 	Config(ctx context.Context, org, runway string) (c check.Config, ok bool, err error)
-	// Cache keeps the Runway's check results by tree and stage config.
-	Cache(org, runway string) check.Cache
+	// Cache keeps the Runway's check results by tree and stage config, recorded under lease: only
+	// results a runner recorded under its lease count for the push gate (LUCY-VAL-005).
+	Cache(org, runway string, lease LeaseRef) check.Cache
+}
+
+// LeaseRef names a runner's lease on a run: what its check results are recorded under.
+type LeaseRef struct {
+	Runner, Run string
+	Fence       int64
 }
 
 // checkTurn runs lucy check in the run's work tree after a Pilot's turn ended well. It returns what
@@ -59,7 +75,7 @@ func (pe *processExecution) checkTurn() (next string, prompt string) {
 		pe.note("lucy: the run has no repository checkout, so no checks ran")
 		return "done", ""
 	}
-	r := &check.Runner{Cache: cs.Cache(pe.org, pe.project), Env: check.Scrubbed(pe.env)}
+	r := &check.Runner{Cache: cs.Cache(pe.org, pe.project, LeaseRef{Runner: pe.runner, Run: pe.run, Fence: pe.fence}), Env: check.Scrubbed(pe.env)}
 	var results []check.Result
 	if err := pe.retry("running lucy check", func() (err error) {
 		if results, err = r.Run(pe.ctx, pe.work, cfg); err != nil && results != nil {
@@ -193,12 +209,17 @@ func (pe *processExecution) afterTurn(exit *harness.Exit) {
 		}
 		next, _ = pe.unavailable(fmt.Errorf("the failures could not be sent back to the session: %w", err))
 	}
+	if next == "done" && pe.pusher != nil && check.IsTopLevel(pe.ctx, pe.work, pe.env) {
+		next = pe.pushTurn()
+	}
 	pe.mu.Lock()
 	switch next {
 	case "exhausted":
 		pe.need = NeedChecks
 	case "unavailable":
 		pe.need = NeedChecksUnavailable
+	case "held":
+		pe.need = NeedPush
 	}
 	pe.mu.Unlock()
 	_ = pe.conn.Close() // the session is over: closing its input lets the harness exit

@@ -19,6 +19,8 @@ const (
 	stepCrash
 	stepNeedsLogin
 	stepChecksFail
+	stepPushed
+	stepPushHeld
 	stepChecksUnavailable
 	stepOpenPR
 )
@@ -50,6 +52,14 @@ func Crash() Step { return Step{kind: stepCrash} }
 // NeedsLogin is a session that does not start: its harness has no login in the org's home, so the
 // run is held for the owner (LUCY-RUN-008).
 func NeedsLogin() Step { return Step{kind: stepNeedsLogin} }
+
+// Pushed is a Pilot whose work passed its checks and lucy's push gate: lucy pushed its commit to the
+// run's branch, and the Tower opens the pull request (LUCY-VAL-005).
+func Pushed() Step { return Step{kind: stepPushed} }
+
+// PushHeld is a Pilot whose work lucy's push gate did not clear: nothing was pushed, and the run
+// ends for the owner (LUCY-VAL-005).
+func PushHeld() Step { return Step{kind: stepPushHeld} }
 
 // ChecksFail is a Pilot whose work still fails lucy check after its fix rounds: the runner ends the
 // run for the owner (LUCY-VAL-002).
@@ -183,8 +193,15 @@ func (r *Runtime) advance(s *session) {
 		case stepNeedsLogin:
 			s.report, s.final = tower.PilotReport{State: tower.PilotNeedsOwner, Need: "harness_login", Runner: "sim-runner"}, true
 			return
+		case stepPushed:
+			branch := fmt.Sprintf("lucy/%s-%d", s.req.Flight, s.req.Generation)
+			s.report, s.final = tower.PilotReport{State: tower.PilotDone, Branch: branch, Commit: r.forge.sha()}, true
+			return
 		case stepChecksFail:
 			s.report, s.final = tower.PilotReport{State: tower.PilotNeedsOwner, Need: "checks_failed", Runner: "sim-runner"}, true
+			return
+		case stepPushHeld:
+			s.report, s.final = tower.PilotReport{State: tower.PilotNeedsOwner, Need: "push_held", Runner: "sim-runner"}, true
 			return
 		case stepChecksUnavailable:
 			s.report, s.final = tower.PilotReport{State: tower.PilotNeedsOwner, Need: "checks_unavailable", Runner: "sim-runner"}, true

@@ -261,6 +261,10 @@ type Result struct {
 	// CostMicros is the run's cost as its harness reports it, in millionths of a US dollar; 0
 	// when unreported (LUCY-RUN-011). Untrusted, like everything a runner reports.
 	CostMicros int64 `json:"cost_micros,omitempty"`
+	// Commit and Branch, when done, are what the run pushed: exactly the commit and branch the
+	// daemon cleared it to push (Broker.ClearPush, LUCY-VAL-005).
+	Commit string `json:"commit,omitempty"`
+	Branch string `json:"branch,omitempty"`
 }
 
 // Beat answers a heartbeat.

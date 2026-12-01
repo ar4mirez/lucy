@@ -49,10 +49,13 @@ type PilotReport struct {
 	State    PilotState
 	Activity time.Time // when the session last did something (output, a tool call); zero when unknown
 	Question string    // when asking: the question, untrusted agent output
-	PR       int       // when done: the pull request the Pilot opened
-	Reason   string    // when failed: why, untrusted agent output
-	Need     string    // when needs_owner: what for (harness_login)
-	Runner   string    // when needs_owner: the runner whose org home needs it, as the lease names it
+	PR       int       // when done: the pull request the Pilot opened (a fake Pilot's; a real run pushes instead)
+	// Branch and Commit, when done without a pull request: what lucy pushed for the run, after its
+	// push gate cleared it; the Tower then opens the pull request (LUCY-VAL-005).
+	Branch, Commit string
+	Reason         string // when failed: why, untrusted agent output
+	Need           string // when needs_owner: what for (harness_login)
+	Runner         string // when needs_owner: the runner whose org home needs it, as the lease names it
 }
 
 // Runtime starts and watches Pilot sessions: a harness adapter on a runner (LUCY-RUN-001, m1).
@@ -91,6 +94,9 @@ var (
 type Forge interface {
 	PullRequest(ctx context.Context, repo string, number int) (PullRequest, error)
 	Merge(ctx context.Context, repo string, number int, head string) (mergeSHA string, err error)
+	// OpenPullRequest opens a pull request of branch, at head, onto base, or returns the one
+	// already open for that branch: calling it again never opens a second (LUCY-VAL-005).
+	OpenPullRequest(ctx context.Context, repo, branch, head, base, title string) (number int, err error)
 }
 
 // Supervisor proposes how to settle what the Tower's rules leave to a person (LUCY-RUN-010). It

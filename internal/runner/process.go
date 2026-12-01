@@ -66,6 +66,11 @@ type ProcessExecutor struct {
 	// and gives the failures back to the same warm session, at most MaxFixRounds times, before the
 	// run ends for the owner (NeedChecks, LUCY-VAL-002). Nil runs no checks.
 	Checks Checks
+	// Pusher, with a Harness, is the push gate: when the checks pass (or the Runway has none), the
+	// runner asks it to clear pushing the run's commit, pushes only a cleared commit to the run's
+	// own branch as a fast-forward, and otherwise ends the run for the owner (NeedPush,
+	// LUCY-VAL-005). The Pilot never pushes. Nil pushes nothing.
+	Pusher Pusher
 	// CheckBackoff times the retries of a lucy check step that could not run (converge's Backoff
 	// rule, as for the Pilot's start retries); zero values take converge's defaults. After
 	// MaxCheckAttempts tries the run ends for the owner (NeedChecksUnavailable).
@@ -233,8 +238,9 @@ func (p *ProcessExecutor) Start(_ context.Context, l Lease) (Execution, error) {
 	cmd := exec.Command(p.Command[0], args...) // #nosec G204 -- the runner's own configured program, never text from a task
 	cmd.Dir = work
 	cmd.Env = env
-	if p.Harness != nil && p.Checks != nil {
+	if p.Harness != nil && (p.Checks != nil || p.Pusher != nil) {
 		pe.checks, pe.backoff, pe.org, pe.project, pe.work, pe.env = p.Checks, p.CheckBackoff, l.Org, l.Project, work, slices.Clone(env)
+		pe.pusher, pe.runner, pe.run, pe.fence = p.Pusher, l.Runner, l.Run, l.Fence // checks are recorded under the lease
 	}
 	pe.ctx, pe.cancel = context.WithCancel(context.Background())
 	cmd.Stdout = pe
@@ -294,6 +300,11 @@ type processExecution struct {
 	env          []string
 	rounds       int
 	needReason   string
+	pusher       Pusher
+	runner, run  string
+	fence        int64
+	pushedCommit string // what the run pushed, as the push gate cleared it
+	pushedBranch string
 	asked        bool // the last event buffered was the open question
 	stopped      bool
 	result       *Result
@@ -514,6 +525,8 @@ func (pe *processExecution) wait() {
 		if pe.exit != nil {
 			res.CostMicros = pe.exit.CostMicros
 		}
+	case pe.conn != nil && pe.exit != nil && pe.exit.OK && pe.pushedCommit != "":
+		res = &Result{Outcome: OutcomeDone, Commit: pe.pushedCommit, Branch: pe.pushedBranch, CostMicros: pe.exit.CostMicros}
 	case pe.conn != nil && pe.exit != nil && pe.exit.OK:
 		res = &Result{Outcome: OutcomeDone, PR: pe.exit.PR, CostMicros: pe.exit.CostMicros}
 	case pe.conn != nil && pe.exit != nil:

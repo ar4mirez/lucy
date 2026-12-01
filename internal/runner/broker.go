@@ -578,12 +578,20 @@ func (b *Broker) Finish(ctx context.Context, runner, run string, fence int64, re
 	if res.CostMicros < 0 || res.CostMicros > maxCostMicros {
 		return fmt.Errorf("%w: a cost of %d millionths of a dollar", ErrInvalid, res.CostMicros)
 	}
-	if (res.Outcome == OutcomeNeedsOwner) != (res.Need != "") || (res.Need != "" && res.Need != harness.NeedLogin && res.Need != NeedChecks && res.Need != NeedChecksUnavailable) {
-		return fmt.Errorf("%w: a needs_owner run, and only one, names a known need (%s, %s or %s), not %q", ErrInvalid, harness.NeedLogin, NeedChecks, NeedChecksUnavailable, res.Need)
+	if (res.Outcome == OutcomeNeedsOwner) != (res.Need != "") || (res.Need != "" && !KnownNeed(res.Need)) {
+		return fmt.Errorf("%w: a needs_owner run, and only one, names a known need (%s, %s, %s or %s), not %q", ErrInvalid,
+			harness.NeedLogin, NeedChecks, NeedChecksUnavailable, NeedPush, res.Need)
+	}
+	if (res.Commit != "" || res.Branch != "") && (res.Outcome != OutcomeDone || res.PR != 0) {
+		return fmt.Errorf("%w: only a done run without a pull request reports a pushed commit", ErrInvalid)
 	}
 	err := b.held(ctx, runner, run, fence, func(tx *eventstore.Tx, ri RunInfo) error {
+		if res.Commit != "" && (ri.PushCommit == "" || res.Commit != ri.PushCommit || res.Branch != ri.PushBranch) {
+			return fmt.Errorf("%w: the run reports a push the daemon did not clear for it", ErrInvalid)
+		}
 		_, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, runnerActor(runner),
-			Finished{Fence: fence, Outcome: res.Outcome, PR: res.PR, Reason: capText(res.Reason), Need: res.Need, CostMicros: res.CostMicros})
+			Finished{Fence: fence, Outcome: res.Outcome, PR: res.PR, Reason: capText(res.Reason), Need: res.Need, CostMicros: res.CostMicros,
+				Pushed: res.Commit != ""})
 		return err
 	})
 	if err == nil {
@@ -787,4 +795,15 @@ func (b *Broker) FlightsUsage(ctx context.Context) (map[string]FlightUsage, erro
 		out[org+"/"+flight] = u
 	}
 	return out, rows.Err()
+}
+
+// ClearPush records, on the run's stream, that the daemon cleared runner's run under fence to push
+// commit to branch by the policy decision at decisionSeq (LUCY-VAL-005). The run must still be
+// leased to runner under fence.
+func (b *Broker) ClearPush(ctx context.Context, runner, run string, fence int64, commit, branch string, decisionSeq int64) error {
+	return b.held(ctx, runner, run, fence, func(tx *eventstore.Tx, ri RunInfo) error {
+		_, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, "daemon",
+			PushCleared{Fence: fence, Commit: commit, Branch: branch, DecisionSeq: decisionSeq})
+		return err
+	})
 }

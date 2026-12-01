@@ -286,7 +286,7 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 	r, err := runner.New(runner.Config{
 		ID: *id, Placement: runner.Placement(*placement), Org: *org, Protocol: runner.Remote{Client: c},
 		Executor: &runner.ProcessExecutor{Root: dir, Command: command, Harness: adapter, Permitter: runner.Remote{Client: c}, Log: log,
-			GatewayDir: gwDir, Checks: apiChecks{c: c}},
+			GatewayDir: gwDir, Checks: apiChecks{c: c}, Pusher: runner.Remote{Client: c}},
 		TTL: time.Duration(*ttl) * time.Second, Log: log,
 	})
 	if err != nil {

@@ -122,3 +122,36 @@ func TestChecksThatCouldNotRunAreTheOwnersToDecide(t *testing.T) {
 	}
 	checkInvariants(t, w)
 }
+
+// A run lucy pushed after its push gate cleared it reports the branch, not a pull request: the
+// Tower opens the pull request from that branch, exactly once, and the flight flies on to takeoff
+// under its posture (LUCY-VAL-005).
+func TestTheTowerOpensThePullRequestLucyPushed(t *testing.T) {
+	w := newWorld(t, 73)
+	w.Runtime.Script("f1", Work(10*time.Minute), Pushed())
+	dispatch(t, w, spec("f1", policy.PostureGreen))
+	run(t, w, RunOptions{})
+	wantState(t, w, "f1", tower.StateTakeoff, "")
+	if st := state(t, w, "f1"); st.PR <= 0 || len(w.Forge.Merges()) != 1 || w.Forge.Merges()[0].PR != st.PR {
+		t.Fatalf("flight %+v, merges %+v", st, w.Forge.Merges())
+	}
+	checkInvariants(t, w)
+}
+
+// A run whose push gate did not clear it is held for the owner: nothing was pushed, no pull request
+// is opened, and the Tower asks in its own words, pointing at the run's events.
+func TestAPushHeldIsTheOwnersToDecide(t *testing.T) {
+	w := newWorld(t, 74)
+	w.Runtime.Script("f1", Work(10*time.Minute), PushHeld())
+	dispatch(t, w, spec("f1", policy.PostureGreen))
+	run(t, w, RunOptions{})
+	st := state(t, w, "f1")
+	if st.State != tower.StateAsking || st.PR != 0 || len(w.Forge.Merges()) != 0 {
+		t.Fatalf("flight %+v", st)
+	}
+	for _, want := range []string{"push gate did not clear", "nothing was pushed", "lucy events --run acme/", "lucy-check binding"} {
+		if !strings.Contains(st.Question, want) {
+			t.Errorf("the question lacks %q: %s", want, st.Question)
+		}
+	}
+}

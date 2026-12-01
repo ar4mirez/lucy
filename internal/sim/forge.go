@@ -52,6 +52,9 @@ type Forge struct {
 	Identity string
 	// HideMerger makes the forge report no merging account, as a forge that cannot say.
 	HideMerger bool
+	// DefaultChecks are the checks a pull request lucy opens runs (OpenPullRequest): one passing
+	// check when nil.
+	DefaultChecks []Check
 
 	clock  *Clock
 	rng    *rand.Rand
@@ -87,7 +90,8 @@ type pullRequest struct {
 const DefaultIdentity = "lucy[bot]"
 
 func newForge(clock *Clock, rng *rand.Rand) *Forge {
-	return &Forge{Identity: DefaultIdentity, clock: clock, rng: rng, repos: map[string]*repo{}}
+	return &Forge{Identity: DefaultIdentity, clock: clock, rng: rng, repos: map[string]*repo{},
+		DefaultChecks: []Check{Passing("ci", 5*time.Minute)}}
 }
 
 func (f *Forge) sha() string {
@@ -128,6 +132,25 @@ func (f *Forge) OpenPR(name, branch, base string, checks []Check, at time.Time) 
 	r.next++
 	r.prs[n] = &pullRequest{number: n, branch: branch, base: base, head: head, checks: checks, started: at}
 	return n
+}
+
+// OpenPullRequest implements tower.Forge: the pull request lucy opens from the branch it pushed,
+// with the forge's default checks; the one already open for the branch, when there is one.
+func (f *Forge) OpenPullRequest(_ context.Context, name, branch, head, base, _ string) (int, error) {
+	f.calls++
+	if r, ok := f.repos[name]; ok {
+		for n, p := range r.prs {
+			if p.branch == branch && !p.merged {
+				return n, nil
+			}
+		}
+	}
+	n := f.OpenPR(name, branch, base, f.DefaultChecks, f.clock.Now())
+	if head != "" {
+		r := f.repos[name]
+		r.prs[n].head, r.branches[branch] = head, head
+	}
+	return n, nil
 }
 
 func (f *Forge) required(name string) []string {

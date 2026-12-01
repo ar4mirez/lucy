@@ -55,6 +55,7 @@ var privileged = map[Kind]bool{
 	KindExec:           true,
 	KindFetch:          true,
 	KindContainer:      true,
+	KindPush:           true,
 }
 
 // Privileged reports whether k is a privileged action kind. Unknown kinds are.

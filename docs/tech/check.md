@@ -2,9 +2,9 @@
 id: tech-check
 title: lucy check
 status: active
-version: 9
+version: 10
 owner: ar4mirez
-requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002]
+requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005]
 ---
 
 # lucy check
@@ -122,3 +122,34 @@ event's kind and text, escaped as untrusted. Each time the checks
 fail, every failing hard stage is there as an output event: how it failed and the end of its output
 (the event kept to 1 KiB, tool output, not instructions), next to lucy's note of the fix round. When the
 checks could not run, lucy's note there says why.
+
+## Push
+
+A Pilot never pushes and never opens a pull request: it commits on the run's branch and ends its
+turn (LUCY-VAL-005). When the checks pass, or the Runway has none, the runner asks the daemon's push
+gate to clear the work tree's HEAD (`push.request`). The daemon checks every gate itself, on the
+run's own worktree slot and its own records, never on what a runner or Pilot says:
+
+| Gate | Passes when |
+|---|---|
+| `checks-configured` | the Runway has a lucy-check binding |
+| `tree-exact` | the commit is the slot's HEAD, and the work tree's hash is exactly the commit's tree |
+| `checks-passed` | every hard stage has a kept pass on that tree that a runner recorded under its lease (`checks.record` with runner, run and fence); a result `lucy check` recorded does not count |
+| `tree-covered` | `check.Uncovered` is empty: no dirty submodule, unregistered nested repository or unstaged gitlink |
+| `blocked-paths` | the diff from the run's base touches no path the worker role's AgentRole blocks, so a write made through the shell to a protected path fails |
+| `own-branch` | the target is the run's own branch, never the base or the default branch |
+| `fast-forward` | the commit descends from the run's base |
+| `takeover-gate` | the takeover gate allows the Runway's remote (until #36, only local fixtures) |
+
+The push policy decision (kind `push`, only the daemon's) is recorded with every gate's result, and a
+cleared push as `run.push_cleared` on the run. The runner then pushes exactly that commit to that
+branch with an explicit refspec and no `+` or `--force`, so git refuses anything but a fast-forward,
+and reports it; the broker accepts a run's pushed commit only when it is the one cleared under the
+same lease. The Tower then opens the pull request from that branch through its forge (once per
+branch), and watches its checks by polling the forge: no model, no tokens. The daemon's forge is
+still a stub, so against a real forge this waits for the forge slice.
+
+When a gate does not pass, or the push itself is refused, nothing is pushed: each failing gate and
+why is in the run's events, and the run ends `needs_owner` with the need `push_held`. The Tower asks
+the owner in its own words; the owner's answer starts a new Pilot. A run with no repository
+checkout pushes nothing and ends as before.

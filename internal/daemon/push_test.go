@@ -1,0 +1,277 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ar4mirez/lucy/internal/api"
+	"github.com/ar4mirez/lucy/internal/api/client"
+	"github.com/ar4mirez/lucy/internal/check"
+	"github.com/ar4mirez/lucy/internal/eventstore"
+	"github.com/ar4mirez/lucy/internal/runner"
+	"github.com/ar4mirez/lucy/internal/server"
+)
+
+// The oracle is LUCY-VAL-005: a run's commit is pushed only once every push gate passed on that
+// exact commit, as the daemon checks them itself on the run's worktree slot and its records; only
+// results a runner recorded under its lease count; only the run's own branch is pushed, as a
+// fast-forward; and only the commit cleared counts as the run's work. The remote is a local fixture.
+
+type pushFixture struct {
+	t      *testing.T
+	c      *client.Client
+	wt     string // the run's worktree
+	remote string
+	fence  int64
+	branch string
+}
+
+func (f pushFixture) git(args ...string) string {
+	f.t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = f.wt
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + f.wt, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@localhost", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@localhost"}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		f.t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func (f pushFixture) write(name, body string) {
+	f.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(f.wt, name)), 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.wt, name), []byte(body), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f pushFixture) commit(msg string) string {
+	f.git("add", "-A")
+	f.git("commit", "--quiet", "-m", msg)
+	return f.git("rev-parse", "HEAD")
+}
+
+func (f pushFixture) request(commit string) api.PushDecision {
+	f.t.Helper()
+	var d api.PushDecision
+	if err := f.c.Call(context.Background(), api.MethodPushReq, api.PushParams{Runner: "acme-host-1", Run: "f1#1", Fence: f.fence, Commit: commit}, &d); err != nil {
+		f.t.Fatal(err)
+	}
+	return d
+}
+
+// check runs the Runway's checks in the worktree, recorded under lease when underLease.
+func (f pushFixture) check(underLease bool) {
+	f.t.Helper()
+	var cfg api.ChecksConfig
+	if err := f.c.Call(context.Background(), api.MethodChConfig, api.ChecksParams{Org: "acme", Runway: "web"}, &cfg); err != nil {
+		f.t.Fatal(err)
+	}
+	conf := check.Config{Org: "acme", Runway: "web"}
+	for _, s := range cfg.Stages {
+		conf.Stages = append(conf.Stages, check.Stage{Name: s.Name, Run: s.Run, Timeout: time.Duration(s.TimeoutSeconds) * time.Second, Enforcement: s.Enforcement})
+	}
+	lease := runner.LeaseRef{}
+	if underLease {
+		lease = runner.LeaseRef{Runner: "acme-host-1", Run: "f1#1", Fence: f.fence}
+	}
+	rs, err := (&check.Runner{Cache: recorder{c: f.c, lease: lease}}).Run(context.Background(), f.wt, conf)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if !check.Passed(rs) {
+		f.t.Fatalf("the checks failed: %+v", rs)
+	}
+}
+
+// recorder keeps results through the API, as lucy check and the runner do.
+type recorder struct {
+	c     *client.Client
+	lease runner.LeaseRef
+}
+
+func (recorder) Lookup(context.Context, []string) (map[string]check.Result, error) { return nil, nil }
+
+func (r recorder) Record(ctx context.Context, rs []check.Result) error {
+	p := api.ChecksRecordParams{Org: "acme", Runway: "web", Runner: r.lease.Runner, Run: r.lease.Run, Fence: r.lease.Fence}
+	for _, x := range rs {
+		p.Results = append(p.Results, server.CheckResultOf(x))
+	}
+	return r.c.Call(ctx, api.MethodChRecord, p, &api.ChecksRecorded{})
+}
+
+func failed(d api.PushDecision) []string {
+	var out []string
+	for _, g := range d.Gates {
+		if !g.Passed {
+			out = append(out, g.Name)
+		}
+	}
+	return out
+}
+
+func newPushFixture(t *testing.T, withChecks bool) pushFixture {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	dir := shortTempDir(t)
+	o := opts(dir)
+	src, remote := filepath.Join(dir, "src"), filepath.Join(dir, "remote.git")
+	if err := os.MkdirAll(src, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, dir, "init", "--quiet", "--bare", "--initial-branch=main", remote)
+	gitRun(t, src, "init", "--quiet", "--initial-branch=main")
+	if err := os.WriteFile(filepath.Join(src, "README"), []byte("web\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, src, "add", "README")
+	gitRun(t, src, "commit", "--quiet", "-m", "start")
+	gitRun(t, src, "push", "--quiet", remote, "HEAD:main")
+	if err := os.MkdirAll(o.ResourcesDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	docs := map[string]string{
+		"airspace.yaml": "apiVersion: lucy/v1alpha1\nkind: Airspace\nmetadata: { name: acme, namespace: acme }\nspec: {}\n",
+		"runway.yaml":   "apiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: { name: web, namespace: acme }\nspec: { repository: acme/web, defaultBranch: main }\n",
+		"worker.yaml": "apiVersion: ai-sdlc.io/v1alpha1\nkind: AgentRole\nmetadata: { name: worker, namespace: acme }\n" +
+			"spec: { role: ship worker, goal: land changes, tools: [read, write], constraints: { blockedPaths: [\"**/secrets/**\"] } }\n",
+	}
+	if withChecks {
+		docs["checks.yaml"] = "apiVersion: ai-sdlc.io/v1alpha1\nkind: AdapterBinding\nmetadata: { name: web-checks, namespace: acme }\n" +
+			"spec:\n  interface: CodeAnalysis\n  type: lucy-check\n  version: 1.0.0\n  config:\n    runway: web\n    stages:\n      - { name: test, run: [sh, -c, 'test -f ok.txt'] }\n"
+	}
+	for name, doc := range docs {
+		if err := os.WriteFile(filepath.Join(o.ResourcesDir, name), []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o.WorktreeRoot = filepath.Join(dir, "worktrees")
+	o.WorktreeRemote = func(string) string { return remote }
+	ctx := context.Background()
+	reg, err := Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := eventstore.Open(ctx, o.DBPath, eventstore.Options{Registry: reg, Projectors: Projectors(), SnapshotDir: o.SnapshotDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.NewBroker(store, nil).Submit(ctx, runner.Task{Run: "f1#1", Org: "acme", Project: "web", Flight: "f1", Generation: 1, Goal: "g", Base: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c := clientFor(t, startDaemon(t, o))
+	l, err := c.RunnerLease(ctx, api.LeaseParams{Runner: "acme-host-1", Org: "acme"})
+	if err != nil || !l.Leased {
+		t.Fatalf("lease: %+v, %v", l, err)
+	}
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		beat, err := c.RunnerHeartbeat(ctx, api.HeartbeatParams{Runner: "acme-host-1", Run: "f1#1", Fence: l.Run.Fence})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if beat.WorktreeState == "ready" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the worktree is not ready: %+v", beat)
+		}
+	}
+	return pushFixture{t: t, c: c, wt: l.Run.Worktree, remote: remote, fence: l.Run.Fence, branch: l.Run.Branch}
+}
+
+func TestThePushGate(t *testing.T) {
+	f := newPushFixture(t, true)
+	f.write("ok.txt", "ok\n")
+	commit := f.commit("the work")
+
+	// No check recorded yet: refused, and the decision is recorded.
+	if d := f.request(commit); d.Cleared || strings.Join(failed(d), ",") != "checks-passed" || d.Decision == 0 {
+		t.Fatalf("before the checks: %+v", d)
+	}
+	// Passes recorded by lucy check, not under the run's lease, do not count.
+	f.check(false)
+	if d := f.request(commit); d.Cleared || strings.Join(failed(d), ",") != "checks-passed" {
+		t.Fatalf("with passes lucy check recorded: %+v", d)
+	}
+	// An uncommitted change: the tree the checks would see is not the commit's.
+	f.write("extra.txt", "x\n")
+	if d := f.request(commit); d.Cleared || !strings.Contains(strings.Join(failed(d), ","), "tree-exact") {
+		t.Fatalf("with an uncommitted change: %+v", d)
+	}
+	if err := os.Remove(filepath.Join(f.wt, "extra.txt")); err != nil {
+		t.Fatal(err)
+	}
+	// Passes the runner recorded under its lease: every gate passes, and the push is cleared to the
+	// run's own branch.
+	f.check(true)
+	d := f.request(commit)
+	if !d.Cleared || d.Branch != f.branch || d.Commit != commit || len(failed(d)) != 0 || len(d.Gates) != 8 {
+		t.Fatalf("cleared: %+v", d)
+	}
+	ctx := context.Background()
+	// Only the cleared commit counts as the run's work.
+	var ae *api.Error
+	if _, err := f.c.RunnerFinish(ctx, api.FinishParams{Runner: "acme-host-1", Run: "f1#1", Fence: f.fence, Outcome: "done",
+		Commit: strings.Repeat("a", 40), Branch: f.branch}); !errors.As(err, &ae) {
+		t.Fatalf("a finish with another commit: %v", err)
+	}
+	f.git("push", "--quiet", "origin", commit+":refs/heads/"+d.Branch)
+	if got := strings.TrimSpace(gitOutput(t, f.remote, "rev-parse", "refs/heads/"+d.Branch)); got != commit {
+		t.Fatalf("the remote's branch is at %q", got)
+	}
+	if _, err := f.c.RunnerFinish(ctx, api.FinishParams{Runner: "acme-host-1", Run: "f1#1", Fence: f.fence, Outcome: "done",
+		Commit: commit, Branch: d.Branch}); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := runEvents(t, f.c); code != 0 || !strings.Contains(out, "run.push_cleared") {
+		t.Fatalf("events: %s", out)
+	}
+}
+
+func TestThePushGateRefusesBlockedPathsAndRunwaysWithoutChecks(t *testing.T) {
+	f := newPushFixture(t, false)
+	f.write("ok.txt", "ok\n")
+	f.write("config/secrets/token.txt", "x\n")
+	commit := f.commit("the work")
+	got := strings.Join(failed(f.request(commit)), ",")
+	if !strings.Contains(got, "checks-configured") || !strings.Contains(got, "blocked-paths") {
+		t.Fatalf("failed gates %s", got)
+	}
+}
+
+func gitOutput(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+func runEvents(t *testing.T, c *client.Client) (int, string, error) {
+	t.Helper()
+	page, err := c.Events(context.Background(), api.EventsParams{Limit: 500})
+	if err != nil {
+		return 1, "", err
+	}
+	var b strings.Builder
+	for _, e := range page.Events {
+		b.WriteString(e.Type + "\n")
+	}
+	return 0, b.String(), nil
+}

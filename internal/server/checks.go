@@ -9,6 +9,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/eventstore"
+	"github.com/ar4mirez/lucy/internal/runner"
 )
 
 func (s *Server) checkConfig(org, runway string) (check.Config, error) {
@@ -58,6 +59,20 @@ func (s *Server) checksRecord(ctx context.Context, p *api.ChecksRecordParams) (a
 		return api.ChecksRecorded{}, err
 	}
 	caller, _ := api.CallerFrom(ctx)
+	actor := caller.Actor()
+	if p.Run != "" || p.Runner != "" || p.Fence != 0 {
+		b, err := s.broker()
+		if err != nil {
+			return api.ChecksRecorded{}, err
+		}
+		ri, err := b.Run(ctx, p.Run)
+		if err != nil || ri.State != runner.StateLeased || ri.Runner != p.Runner || ri.Fence != p.Fence || p.Runner == "" ||
+			ri.Org != p.Org || ri.Project != p.Runway {
+			return api.ChecksRecorded{}, api.FieldError(api.CodeInvalidParams, "run",
+				"the results are not checked under a lease the runner holds on a run of this Runway")
+		}
+		actor = "runner/" + p.Runner
+	}
 	evs := make([]eventstore.Payload, 0, len(p.Results))
 	for i, ar := range p.Results {
 		r := ResultOf(ar)
@@ -72,7 +87,7 @@ func (s *Server) checksRecord(ctx context.Context, p *api.ChecksRecordParams) (a
 		}
 		evs = append(evs, check.Ran{Runway: p.Runway, Result: r})
 	}
-	if _, err := s.opts.Store.Append(ctx, check.Stream(p.Org), eventstore.AnyVersion, caller.Actor(), evs...); err != nil {
+	if _, err := s.opts.Store.Append(ctx, check.Stream(p.Org), eventstore.AnyVersion, actor, evs...); err != nil {
 		return api.ChecksRecorded{}, err
 	}
 	return api.ChecksRecorded{Recorded: len(evs)}, nil
