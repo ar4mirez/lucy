@@ -56,7 +56,7 @@ func runTUI(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
-	m := newTUI(c, func(run string) *exec.Cmd { return tuiAttachCmd(self, c.Socket(), run) })
+	m := newTUI(c, func(run string) *exec.Cmd { return tuiAttachCmd(self, c.Socket(), remoteTarget, run) })
 	if _, err := tea.NewProgram(m).Run(); err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
@@ -66,8 +66,12 @@ func runTUI(args []string, stdout, stderr io.Writer) int {
 
 // tuiAttachCmd is the hand-off to lucy attach: this lucy, the same socket, view-only (no --input),
 // so a keystroke in the dashboard's terminal never answers a question.
-func tuiAttachCmd(self, sock, run string) *exec.Cmd {
-	return exec.Command(self, "attach", "--socket", sock, run) // #nosec G204 -- lucy itself, attaching view-only to a run the daemon listed
+func tuiAttachCmd(self, sock, remote, run string) *exec.Cmd {
+	args := []string{"attach", "--socket", sock, run}
+	if remote != "" {
+		args = []string{"--remote", remote, "attach", run}
+	}
+	return exec.Command(self, args...) // #nosec G204 -- lucy itself, attaching view-only to a run the daemon listed, over the socket or the same paired remote
 }
 
 // tuiSnapshot is what one refresh read. gen is the load that read it.

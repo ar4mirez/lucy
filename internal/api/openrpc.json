@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.42.0"
+    "version": "1.43.0"
   },
   "servers": [
     {
@@ -2333,6 +2333,11 @@
                   "id": {
                     "type": "string"
                   },
+                  "last_used": {
+                    "description": "When it last called the API, UTC, recorded at most once an hour; absent when never.",
+                    "format": "date-time",
+                    "type": "string"
+                  },
                   "name": {
                     "description": "The name the owner gave it.",
                     "type": "string"
@@ -2340,6 +2345,11 @@
                   "paired": {
                     "description": "The sequence of the event that paired it.",
                     "type": "integer"
+                  },
+                  "paired_at": {
+                    "description": "When it was paired, UTC.",
+                    "format": "date-time",
+                    "type": "string"
                   },
                   "revoked": {
                     "type": "boolean"
@@ -2356,7 +2366,8 @@
                   "name",
                   "scopes",
                   "revoked",
-                  "paired"
+                  "paired",
+                  "paired_at"
                 ],
                 "type": "object"
               },
@@ -2405,6 +2416,84 @@
           "required": [
             "id",
             "already"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "admin",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
+    },
+    {
+      "name": "devices.pair_offer",
+      "summary": "Offer, as the owner, a one-time code that pairs one device with the remote transport (LUCY-VIEW-006): single-use, working for 5 minutes, recorded only as its SHA-256, replacing any outstanding code; 5 wrong codes cancel it. The device pins the certificate's fingerprint returned here and pairs over HTTPS at /pair/v1 with the code. Never admin: a device holds at most read, decide, steer, attach-view and attach-input.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "name",
+          "description": "The device's name, as lucy devices ls will show it.",
+          "required": true,
+          "schema": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "scopes",
+          "description": "Its scopes, from read, decide, steer, attach-view and attach-input; read, decide and attach-view when empty.",
+          "required": false,
+          "schema": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 5,
+            "type": "array"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "code": {
+              "description": "The one-time code, as XXXXX-XXXXX. Shown once; only its SHA-256 is recorded.",
+              "type": "string"
+            },
+            "expires": {
+              "description": "When the code stops working, UTC.",
+              "format": "date-time",
+              "type": "string"
+            },
+            "fingerprint": {
+              "description": "The certificate's fingerprint, which the device pins before it sends the code.",
+              "type": "string"
+            },
+            "listen": {
+              "description": "Where the remote transport listens.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "name": {
+              "type": "string"
+            },
+            "scopes": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "code",
+            "expires",
+            "fingerprint",
+            "listen",
+            "name",
+            "scopes"
           ],
           "type": "object"
         }

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/api"
+	"github.com/ar4mirez/lucy/internal/api/client"
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/remote"
 )
@@ -35,11 +36,6 @@ type remoteFixture struct {
 
 func startRemote(t *testing.T, now func() time.Time) *remoteFixture {
 	t.Helper()
-	f := start(t, os.Geteuid(), 0, func(o *Options) {
-		if now != nil {
-			o.Now = now
-		}
-	})
 	dir := filepath.Join(shortTempDir(t), "remote")
 	cert, err := remote.LoadOrCreate(dir, []netip.Addr{netip.MustParseAddr("127.0.0.1")}, time.Now())
 	if err != nil {
@@ -49,6 +45,13 @@ func startRemote(t *testing.T, now func() time.Time) *remoteFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	info := &api.RemoteInfo{Listen: []string{ln.Addr().String()}, Fingerprint: cert.Fingerprint, NotAfter: cert.NotAfter}
+	f := start(t, os.Geteuid(), 0, func(o *Options) {
+		if now != nil {
+			o.Now = now
+		}
+		o.Remote = func() *api.RemoteInfo { return info }
+	})
 	rl := NewRemoteListener(ln, cert.TLS, 8)
 	hs := f.srv.HTTPServer()
 	go hs.Serve(rl) //nolint:errcheck // returns ErrServerClosed at cleanup
@@ -186,5 +189,115 @@ func TestRemoteRateLimits(t *testing.T) {
 	at = at.Add(time.Minute)
 	if code, _ := r.call(t, cred2, api.MethodStatus, ""); code != http.StatusOK {
 		t.Fatalf("a minute later: %d", code)
+	}
+}
+
+// Pairing end to end: the owner offers a code over the socket; the device pins the fingerprint,
+// pairs over TLS with the code, and then calls as itself; revoked, it is refused at once.
+func TestPairingOverTheRemoteTransport(t *testing.T) {
+	r := startRemote(t, nil)
+	var offer api.PairOffer
+	if err := r.client.Call(ctx, api.MethodPairOffer, api.PairOfferParams{Name: " phone "}, &offer); err != nil {
+		t.Fatal(err)
+	}
+	if offer.Name != "phone" || offer.Fingerprint != r.fingerprint || len(offer.Listen) != 1 || len(offer.Code) != 11 || offer.Code[5] != '-' {
+		t.Fatalf("offer %+v", offer)
+	}
+	base := strings.TrimSuffix(r.url, api.Path)
+	// A device that pinned another fingerprint never sends the code: nothing is tried or spent.
+	if _, err := client.Pair(ctx, base, "sha256:"+strings.Repeat("1", 64), offer.Code); err == nil {
+		t.Fatal("paired with a daemon whose certificate is not the pinned one")
+	}
+	p, err := client.Pair(ctx, base, offer.Fingerprint, offer.Code)
+	if err != nil || p.Name != "phone" || !strings.HasPrefix(p.Credential, remote.CredentialPrefix) {
+		t.Fatalf("pair %+v %v", p, err)
+	}
+	evs, err := r.store.ReadStream(ctx, remote.Stream, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range evs {
+		if e.Type == (remote.PairFailed{}).EventType() {
+			t.Fatal("the mispinned attempt was counted as a wrong code: it should never have sent one")
+		}
+		if strings.Contains(string(e.Payload), p.Credential) {
+			t.Fatal("the credential was recorded")
+		}
+	}
+	// The same code does not pair twice.
+	if _, err := client.Pair(ctx, base, offer.Fingerprint, offer.Code); err == nil {
+		t.Fatal("a code paired twice")
+	}
+	dev := client.NewRemote(base, offer.Fingerprint, p.Credential, "test", "0")
+	defer dev.Close()
+	if _, err := dev.Status(ctx); err != nil {
+		t.Fatalf("status.get as the paired device: %v", err)
+	}
+	if err := dev.Call(ctx, api.MethodPairOffer, api.PairOfferParams{Name: "another"}, &api.PairOffer{}); err == nil {
+		t.Fatal("a device offered a pairing code")
+	}
+	var list api.DeviceList
+	if err := r.client.Call(ctx, api.MethodDevices, api.NoParams{}, &list); err != nil || len(list.Devices) != 1 {
+		t.Fatalf("devices %+v %v", list, err)
+	}
+	if d := list.Devices[0]; d.Name != "phone" || d.PairedAt.IsZero() || d.LastUsed.IsZero() || d.Revoked {
+		t.Fatalf("the device as listed %+v", d)
+	}
+	// Revoked over the socket, its next call is refused.
+	if err := r.client.Call(ctx, api.MethodDevRevoke, api.DeviceRevokeParams{ID: p.DeviceID}, &api.DeviceRevokeResult{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dev.Status(ctx); err == nil {
+		t.Fatal("a revoked device still calls")
+	}
+	// Pairing is served on the remote transport only.
+	if code, _, _ := r.raw(t, http.MethodPost, api.PairPath, "application/json", []byte(`{"code":"x"}`)); code != http.StatusNotFound {
+		t.Fatalf("pairing over the socket: %d", code)
+	}
+}
+
+// Every refusal of a code looks the same: no offer, a wrong code and an expired one get the same
+// status and the same bytes, so a refusal says nothing about why.
+func TestPairingRefusalsOfACodeLookTheSame(t *testing.T) {
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	r := startRemote(t, func() time.Time { return at })
+	pair := func(code string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, strings.TrimSuffix(r.url, api.Path)+api.PairPath,
+			strings.NewReader(`{"code":"`+code+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		hc := pinned(r.fingerprint)
+		defer hc.CloseIdleConnections()
+		resp, err := hc.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, data
+	}
+	noOfferStatus, noOffer := pair("ABCDE-FGHIJ")
+	var offer api.PairOffer
+	if err := r.client.Call(ctx, api.MethodPairOffer, api.PairOfferParams{Name: "phone"}, &offer); err != nil {
+		t.Fatal(err)
+	}
+	wrong := "AAAAA-AAAAA"
+	if offer.Code == wrong {
+		wrong = "BBBBB-BBBBB"
+	}
+	wrongStatus, wrongBody := pair(wrong)
+	at = at.Add(remote.OfferTTL)
+	expiredStatus, expired := pair(offer.Code)
+	if noOfferStatus != http.StatusForbidden || wrongStatus != noOfferStatus || expiredStatus != noOfferStatus {
+		t.Fatalf("statuses: no offer %d, wrong %d, expired %d", noOfferStatus, wrongStatus, expiredStatus)
+	}
+	if !bytes.Equal(noOffer, wrongBody) || !bytes.Equal(noOffer, expired) {
+		t.Fatalf("refusals differ:\nno offer %s\nwrong    %s\nexpired  %s", noOffer, wrongBody, expired)
 	}
 }

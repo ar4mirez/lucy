@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/eventstore"
@@ -37,6 +38,13 @@ type Registered struct {
 	Name             string      `json:"name"`
 	Scopes           []api.Scope `json:"scopes"`
 	CredentialSHA256 string      `json:"credential_sha256"`
+	Offer            int64       `json:"offer,omitempty"` // the sequence of the pairing offer it used
+}
+
+// Used records that a device called the API: at most once an hour per device, so the owner sees
+// when each device was last used without every call growing the log.
+type Used struct {
+	ID string `json:"id"`
 }
 
 // Revoked records that the owner revoked a device: its credential no longer works.
@@ -49,9 +57,13 @@ func (Registered) EventType() string { return "device.registered" }
 func (Registered) EventVersion() int { return 1 }
 func (Revoked) EventType() string    { return "device.revoked" }
 func (Revoked) EventVersion() int    { return 1 }
+func (Used) EventType() string       { return "device.used" }
+func (Used) EventVersion() int       { return 1 }
 
 // Payloads are the devices' event types.
-func Payloads() []eventstore.Payload { return []eventstore.Payload{Registered{}, Revoked{}} }
+func Payloads() []eventstore.Payload {
+	return []eventstore.Payload{Registered{}, Revoked{}, Used{}, PairOffered{}, PairFailed{}, PairCancelled{}}
+}
 
 // Device is a paired device as the projection holds it.
 type Device struct {
@@ -59,7 +71,9 @@ type Device struct {
 	Name     string
 	Scopes   []api.Scope
 	Revoked  bool
-	Paired   int64 // the sequence of its registration
+	Paired   int64     // the sequence of its registration
+	PairedAt time.Time // when it was paired
+	LastUsed time.Time // when it last called the API, to the hour; zero when never
 	revokeAt int64
 }
 
@@ -70,14 +84,18 @@ type Projector struct{}
 func (Projector) Name() string { return "devices" }
 
 // Version implements eventstore.Projector.
-func (Projector) Version() int { return 1 }
+func (Projector) Version() int { return 2 }
 
 // Reset implements eventstore.Projector.
 func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
 	for _, q := range []string{
 		`DROP TABLE IF EXISTS devices`,
 		`CREATE TABLE devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, scopes TEXT NOT NULL,
-			credential_sha256 TEXT NOT NULL UNIQUE, revoked INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL)`,
+			credential_sha256 TEXT NOT NULL UNIQUE, revoked INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL,
+			paired_at TEXT NOT NULL, last_used TEXT NOT NULL DEFAULT '')`,
+		`DROP TABLE IF EXISTS pair_offers`,
+		`CREATE TABLE pair_offers (seq INTEGER PRIMARY KEY, code_sha256 TEXT NOT NULL, name TEXT NOT NULL, scopes TEXT NOT NULL,
+			expires TEXT NOT NULL, failures INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL)`,
 	} {
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return err
@@ -101,9 +119,23 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO devices (id, name, scopes, credential_sha256, seq) VALUES (?, ?, ?, ?, ?)`,
-			r.ID, r.Name, string(scopes), r.CredentialSHA256, e.Seq)
+		if _, err = tx.ExecContext(ctx, `INSERT INTO devices (id, name, scopes, credential_sha256, seq, paired_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			r.ID, r.Name, string(scopes), r.CredentialSHA256, e.Seq, e.Time.UTC().Format(time.RFC3339Nano)); err != nil {
+			return err
+		}
+		if r.Offer != 0 {
+			_, err = tx.ExecContext(ctx, `UPDATE pair_offers SET state = 'used' WHERE seq = ?`, r.Offer)
+		}
 		return err
+	case (Used{}).EventType():
+		var u Used
+		if err := json.Unmarshal(e.Payload, &u); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE devices SET last_used = ? WHERE id = ?`, e.Time.UTC().Format(time.RFC3339Nano), u.ID)
+		return err
+	case (PairOffered{}).EventType(), (PairFailed{}).EventType(), (PairCancelled{}).EventType():
+		return applyPair(ctx, tx, e)
 	case (Revoked{}).EventType():
 		var r Revoked
 		if err := json.Unmarshal(e.Payload, &r); err != nil {
@@ -149,29 +181,37 @@ var ErrNoDevice = errors.New("remote: no such device")
 // Register records a device with its scopes, as actor, and returns its id and credential, which
 // is shown once and never recorded.
 func Register(ctx context.Context, s *eventstore.Store, actor, name string, scopes []api.Scope) (id, credential string, err error) {
-	name = strings.TrimSpace(name)
-	if name == "" || len(name) > 64 || strings.ContainsFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
-		return "", "", fmt.Errorf("%w: name it in 1 to 64 printable characters", ErrInvalid)
-	}
-	if len(scopes) == 0 {
-		return "", "", fmt.Errorf("%w: give it at least one scope", ErrInvalid)
-	}
-	for _, sc := range scopes {
-		if !slices.Contains(DeviceScopes, sc) {
-			return "", "", fmt.Errorf("%w: a device may not hold the %s scope", ErrInvalid, sc)
-		}
+	name, scopes, err = checkDevice(name, scopes)
+	if err != nil {
+		return "", "", err
 	}
 	if id, credential, err = NewCredential(); err != nil {
 		return "", "", err
 	}
-	sorted := slices.Clone(scopes)
-	slices.Sort(sorted)
-	sorted = slices.Compact(sorted)
-	if _, err := s.Append(ctx, Stream, eventstore.AnyVersion, actor, Registered{ID: id, Name: name, Scopes: sorted,
+	if _, err := s.Append(ctx, Stream, eventstore.AnyVersion, actor, Registered{ID: id, Name: name, Scopes: scopes,
 		CredentialSHA256: HashCredential(credential)}); err != nil {
 		return "", "", err
 	}
 	return id, credential, nil
+}
+
+// checkDevice checks a device's name and scopes, returning them trimmed, sorted and unique.
+func checkDevice(name string, scopes []api.Scope) (string, []api.Scope, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 64 || strings.ContainsFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return "", nil, fmt.Errorf("%w: name it in 1 to 64 printable characters", ErrInvalid)
+	}
+	if len(scopes) == 0 {
+		return "", nil, fmt.Errorf("%w: give it at least one scope", ErrInvalid)
+	}
+	for _, sc := range scopes {
+		if !slices.Contains(DeviceScopes, sc) {
+			return "", nil, fmt.Errorf("%w: a device may not hold the %s scope", ErrInvalid, sc)
+		}
+	}
+	sorted := slices.Clone(scopes)
+	slices.Sort(sorted)
+	return name, slices.Compact(sorted), nil
 }
 
 // Revoke records that a device's credential no longer works, as actor. Revoking a revoked device
@@ -200,7 +240,7 @@ func Lookup(ctx context.Context, q Querier, credential string) (Device, bool, er
 	if !strings.HasPrefix(credential, CredentialPrefix) || len(credential) > 128 {
 		return Device{}, false, nil
 	}
-	rows, err := q.QueryContext(ctx, `SELECT id, name, scopes, seq FROM devices WHERE credential_sha256 = ? AND revoked = 0`, HashCredential(credential))
+	rows, err := q.QueryContext(ctx, `SELECT id, name, scopes, seq, paired_at, last_used FROM devices WHERE credential_sha256 = ? AND revoked = 0`, HashCredential(credential))
 	if err != nil {
 		return Device{}, false, err
 	}
@@ -214,7 +254,7 @@ func Lookup(ctx context.Context, q Querier, credential string) (Device, bool, er
 
 // List returns every paired device, revoked ones too, in the order they were paired.
 func List(ctx context.Context, q Querier) ([]Device, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id, name, scopes, seq, revoked FROM devices ORDER BY seq`)
+	rows, err := q.QueryContext(ctx, `SELECT id, name, scopes, seq, paired_at, last_used, revoked FROM devices ORDER BY seq`)
 	if err != nil {
 		return nil, err
 	}
@@ -232,8 +272,8 @@ func List(ctx context.Context, q Querier) ([]Device, error) {
 
 func scan(rows *sql.Rows, withRevoked bool) (Device, error) {
 	var d Device
-	var scopes string
-	dest := []any{&d.ID, &d.Name, &scopes, &d.Paired}
+	var scopes, paired, used string
+	dest := []any{&d.ID, &d.Name, &scopes, &d.Paired, &paired, &used}
 	if withRevoked {
 		dest = append(dest, &d.revokeAt)
 	}
@@ -241,5 +281,9 @@ func scan(rows *sql.Rows, withRevoked bool) (Device, error) {
 		return Device{}, err
 	}
 	d.Revoked = d.revokeAt != 0
+	d.PairedAt, _ = time.Parse(time.RFC3339Nano, paired) // written by Apply in this format
+	if used != "" {
+		d.LastUsed, _ = time.Parse(time.RFC3339Nano, used)
+	}
 	return d, json.Unmarshal([]byte(scopes), &d.Scopes)
 }

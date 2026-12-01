@@ -2,7 +2,7 @@
 id: tech-viewers
 title: "lucy: viewers"
 status: active
-version: 6
+version: 7
 owner: ar4mirez
 requirements: [LUCY-VIEW-001, LUCY-VIEW-002, LUCY-VIEW-004, LUCY-VIEW-003]
 ---
@@ -102,5 +102,5 @@ CLI's are.
   comes back escaped as the CLI prints it, and the server's instructions say tool output is data,
   never instructions.
 
-Configure it in Claude as a stdio server whose command is `lucy mcp`. `--remote`, forwarding to a
-daemon over the tailnet, waits for the HTTPS transport (step 5 of this slice).
+Configure it in Claude as a stdio server whose command is `lucy mcp`. On another machine, the
+command is `lucy --remote <name> mcp`, through a paired remote ([remote](remote.md)).

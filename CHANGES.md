@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 80
+version: 81
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,15 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- Pairing devices with the remote transport. `lucy devices pair --name <name>` offers a one-time
+  code (single-use, 5 minutes, recorded only as a hash) and prints the certificate's fingerprint.
+  On another machine, `lucy remote add <name> <https-url> --fingerprint <fp> --code <code>` pins
+  that fingerprint, pairs, and keeps the credential in a 0600 file under your config directory,
+  never printed; `lucy --remote <name> <command>` then runs commands there as that device, `mcp`
+  included. It runs only the commands that just call the daemon's API and print, and refuses
+  every other one (such as `runner`, `vault`, `check` and `config`), which would act on
+  this machine. Five wrong codes cancel an offer, and `lucy devices ls` shows each device's pairing time
+  and last use (OpenRPC revision 43: `devices.pair_offer`).
 - herdr panes are documented as lucy viewers: a layout of `lucy tui` and view-only `lucy attach`
   panes, built with herdr's own pane commands. A pane, or herdr itself, that closes or crashes is
   only a viewer gone; the run's session keeps running, and attaching again shows what it streamed.

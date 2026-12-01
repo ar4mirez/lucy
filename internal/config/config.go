@@ -331,3 +331,16 @@ func checkValue(v string) string {
 	}
 	return ""
 }
+
+// RemotesDirName is the directory, inside lucy's config directory, that holds the remote daemons
+// this machine paired with, one 0600 file each.
+const RemotesDirName = "remotes"
+
+// RemotesDir returns the directory of this machine's paired remote daemons (LUCY-VIEW-006).
+func RemotesDir() (string, error) {
+	d, err := dir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(d, RemotesDirName), nil
+}

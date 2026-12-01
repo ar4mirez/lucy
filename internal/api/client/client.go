@@ -8,6 +8,9 @@ package client
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,6 +38,8 @@ const DefaultTimeout = 15 * time.Second
 // Client calls the API over one unix socket. It is safe for concurrent use.
 type Client struct {
 	socket string
+	base   string // the remote transport's https://host:port; empty over the socket
+	bearer string // a paired device's credential, sent on every remote call
 	hc     *http.Client
 	nextID atomic.Int64
 	name   string
@@ -57,8 +62,89 @@ func New(socketPath, name, version string) *Client {
 	return &Client{socket: socketPath, hc: &http.Client{Transport: tr, Timeout: DefaultTimeout}, name: name, ver: version}
 }
 
-// Socket is the socket path the client dials.
-func (c *Client) Socket() string { return c.socket }
+// Socket is the socket path the client dials, or the remote transport's address.
+func (c *Client) Socket() string {
+	if c.base != "" {
+		return c.base
+	}
+	return c.socket
+}
+
+// NewRemote returns a client for a daemon's remote transport at base (https://host:port), as the
+// paired device whose credential this is (LUCY-VIEW-006). It trusts exactly the certificate whose
+// fingerprint (sha256:<hex>) the device pinned when it paired, on every connection, resumed ones
+// included, and nothing else: no certificate authority, no name.
+func NewRemote(base, fingerprint, credential, name, version string) *Client {
+	return &Client{base: base, bearer: credential, hc: &http.Client{Transport: pinnedTransport(fingerprint), Timeout: DefaultTimeout},
+		name: name, ver: version}
+}
+
+// pinnedTransport is an HTTPS transport that accepts only the certificate with fingerprint.
+func pinnedTransport(fingerprint string) *http.Transport {
+	return &http.Transport{
+		TLSClientConfig: &tls.Config{
+			MinVersion:         tls.VersionTLS13,
+			InsecureSkipVerify: true, // #nosec G402 -- replaced by VerifyConnection's pin of the daemon's own certificate
+			VerifyConnection: func(cs tls.ConnectionState) error {
+				if len(cs.PeerCertificates) == 0 || Fingerprint(cs.PeerCertificates[0].Raw) != fingerprint {
+					return ErrNotPinned
+				}
+				return nil
+			},
+		},
+		MaxIdleConns:          2,
+		IdleConnTimeout:       30 * time.Second,
+		ResponseHeaderTimeout: DefaultTimeout,
+		DisableCompression:    true,
+	}
+}
+
+// ErrNotPinned refuses a daemon whose certificate is not the one the device pinned.
+var ErrNotPinned = errors.New("lucy api: the daemon's certificate is not the one this device pinned")
+
+// Fingerprint is a certificate's pinned identity: "sha256:" and the hex SHA-256 of its DER.
+func Fingerprint(der []byte) string {
+	d := sha256.Sum256(der)
+	return "sha256:" + hex.EncodeToString(d[:])
+}
+
+// Pair pairs this device with the daemon's remote transport at base, sending the owner's one-time
+// code only after the daemon's certificate matched fingerprint, and returns the device's id and
+// credential, which the caller keeps 0600 and never shows.
+func Pair(ctx context.Context, base, fingerprint, code string) (api.Pairing, error) {
+	body, err := json.Marshal(map[string]string{"code": code})
+	if err != nil {
+		return api.Pairing{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+api.PairPath, bytes.NewReader(body))
+	if err != nil {
+		return api.Pairing{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	hc := &http.Client{Transport: pinnedTransport(fingerprint), Timeout: DefaultTimeout}
+	defer hc.CloseIdleConnections()
+	resp, err := hc.Do(req)
+	if err != nil {
+		return api.Pairing{}, fmt.Errorf("lucy api: pair: %w", err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return api.Pairing{}, err
+	}
+	var r api.Response
+	if err := json.Unmarshal(data, &r); err != nil {
+		return api.Pairing{}, fmt.Errorf("lucy api: pair: malformed response (HTTP %d)", resp.StatusCode)
+	}
+	if r.Error != nil {
+		return api.Pairing{}, r.Error
+	}
+	var p api.Pairing
+	if err := json.Unmarshal(r.Result, &p); err != nil || p.Credential == "" {
+		return api.Pairing{}, fmt.Errorf("lucy api: pair: malformed result")
+	}
+	return p, nil
+}
 
 // Close releases idle connections.
 func (c *Client) Close() { c.hc.CloseIdleConnections() }
@@ -77,15 +163,22 @@ func (c *Client) Call(ctx context.Context, method string, params, result any) er
 	if err != nil {
 		return err
 	}
-	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://lucy"+api.Path, bytes.NewReader(body))
+	url := "http://lucy" + api.Path
+	if c.base != "" {
+		url = c.base + api.Path
+	}
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	hreq.Header.Set("Content-Type", "application/json")
+	if c.bearer != "" {
+		hreq.Header.Set("Authorization", "Bearer "+c.bearer)
+	}
 	resp, err := c.hc.Do(hreq)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT) {
-			return fmt.Errorf("%w (no daemon at %s)", ErrNotRunning, c.socket)
+			return fmt.Errorf("%w (no daemon at %s)", ErrNotRunning, c.Socket())
 		}
 		return fmt.Errorf("lucy api: %s: %w", method, err)
 	}

@@ -2,7 +2,7 @@
 id: tech-remote
 title: "lucy: the remote transport"
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-VIEW-006, LUCY-SEC-006]
 ---
@@ -11,8 +11,8 @@ requirements: [LUCY-VIEW-006, LUCY-SEC-006]
 
 The same API as the unix socket, over HTTPS, for the owner's other devices: a phone, another
 machine, Claude desktop (LUCY-VIEW-006). The code is `internal/remote` and the server's
-`RemoteListener`; the next step of slice 14 adds device pairing, and the one after it the
-phone-first page that uses it ([viewers](viewers.md)).
+`RemoteListener`; the phone-first page that uses it is the next step of slice 14
+([viewers](viewers.md)).
 
 ## Off until the owner turns it on
 
@@ -49,6 +49,46 @@ device once when it is paired and recorded only as its SHA-256 (`device.register
 - **Rate limits** (LUCY-SEC-006). Each device: a burst of 50 calls, then 10 a second. Failed
   authentications from one address: 10, then one a minute; once they run out, the address is
   refused before its credential is even looked at (HTTP 429, `rate_limited`).
-- **Pairing.** TODO(LUCY-VIEW-006): single-use, short-lived pairing codes with attempt limits, which
-  register a device and give it its credential and the fingerprint to pin. Until then no device can
-  be paired, so an enabled transport answers every request as unauthorized.
+- **Last use.** `lucy devices ls` shows each device's name, scopes, pairing time and when it last
+  called the API, recorded at most once an hour (`device.used`) so reads do not grow the log.
+
+## Pairing
+
+1. **The owner offers a code.** On the daemon's machine, `lucy devices pair --name phone
+   [--scopes read,decide,attach-view]` (`devices.pair_offer`, scope `admin`) prints a one-time code
+   (`XXXXX-XXXXX`, 50 random bits), when it expires (5 minutes), where the transport listens, and
+   the certificate's fingerprint. The default scopes are read, decide and attach-view; a device can
+   never be offered admin. Only the code's SHA-256 is recorded (`device.pair_offered`), and a new
+   offer replaces the outstanding one (`device.pair_cancelled`, replaced).
+2. **The device pins, then pairs.** The device connects over TLS and refuses any certificate whose
+   fingerprint is not the one it was given, on every connection, so the code is never sent to
+   another server. It posts the code to `/pair/v1`, the one request that needs no credential and
+   is served only on the remote transport. lucy checks the code in one transaction (outstanding,
+   unexpired, unused), records the device (`device.registered`, naming the offer), and answers
+   with the device's id and credential, once.
+3. **Attempt limits** (LUCY-SEC-006). Every refusal of a code looks the same (403): a wrong,
+   expired or missing code gets the same answer, byte for byte, and spends one of its address's
+   failure tokens (above). The other answers say nothing about any code: 400 for a malformed body
+   (which also spends a token), 405 for a method other than POST, and 429 for an address out of
+   failure tokens. Wrong codes are recorded
+   (`device.pair_failed`), and the fifth cancels the offer (`device.pair_cancelled`, failures), so a
+   code cannot be guessed.
+
+## Clients
+
+- **Another machine.** `lucy remote add <name> https://ip:port --fingerprint sha256:... --code
+  XXXXX-XXXXX` pairs and keeps the device's URL, pinned fingerprint, id and credential in
+  `remotes/<name>.json` under the user's config directory: a new file, 0600, in a 0700 directory.
+  The credential is never printed. `lucy remote ls` lists them. `lucy --remote <name> <command>` then
+  runs a command against that daemon as the device, with its scopes only. It runs only the
+  commands that do nothing but call the daemon's API and print (`status`, `events`, `flights`, `questions`,
+  `answer`, `decisions`, `approve`, `merge`, `attach`, `mcp`, `tui`, `devices`, `bench`, `shadow`,
+  `sandbox`, `capability`, `worktree`, `audit` and `proof`) and refuses every other one, since it
+  would act on this machine: `daemon`, `config`, `runner`, `gateway`, `vault`, `check`, `remote`,
+  `self-update`, `version` and `help` act here. `status` through a remote reads no local state: it
+  prints `remote: <name> (<url>)` in place of the socket, and no `you:` line. For example
+  `lucy --remote home status`, `lucy --remote home questions`, `lucy --remote home attach --input acme/f1#2`, or
+  `lucy --remote home mcp`, the MCP server for Claude desktop on that machine.
+- **A browser.** A browser cannot pin a certificate, so the phone page (the next step) shows the
+  fingerprint it connected with before the code is entered: compare it with what
+  `lucy devices pair` printed, and enter the code only when they match.

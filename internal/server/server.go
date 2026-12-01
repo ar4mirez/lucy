@@ -233,6 +233,10 @@ func (s *Server) HTTPServer() *http.Server {
 // ServeHTTP implements http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	nullID := json.RawMessage("null")
+	if caller, ok := api.CallerFrom(r.Context()); ok && caller.Transport == "https" && r.URL.Path == api.PairPath {
+		s.pairDevice(w, r)
+		return
+	}
 	if r.URL.Path != api.Path {
 		s.write(w, http.StatusNotFound, api.NewErrorResponse(nullID, api.NewError(api.CodeMethodNotFound, "POST requests to "+api.Path)))
 		return

@@ -2,7 +2,7 @@
 id: sast-baseline
 title: "SAST baseline: reviewed gosec suppressions"
 status: active
-version: 24
+version: 25
 owner: ar4mirez
 requirements: [LUCY-SEC-002]
 ---
@@ -26,7 +26,7 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 | File | Rule | Why it is safe |
 |---|---|---|
 | `cmd/lucy/bench.go` | G703 | Opens the benchmark file the owner named to `lucy bench import`, only to read and parse it through the format's allowlist; nothing is written or executed |
-| `cmd/lucy/tui.go` | G204 | Runs lucy itself (its own executable path) as `lucy attach --socket <socket> <org>/<run>` for a run the daemon listed: fixed arguments, view-only (no `--input`), no shell |
+| `cmd/lucy/tui.go` | G204 | Runs lucy itself (its own executable path) as `lucy attach --socket <socket> <org>/<run>`, or `lucy --remote <name> attach <org>/<run>` through the same paired remote, for a run the daemon listed: fixed arguments, view-only (no `--input`), no shell |
 | `cmd/lucy/proof.go` | G304 | Opens the bundle file the owner named to `lucy proof verify`, only to read at most 128 KiB of it; nothing is written or executed |
 | `cmd/lucy/proof.go` | G703 | The same open, for the same path: the bundle file the owner named to `lucy proof verify`, only read, at most 128 KiB; nothing is written or executed |
 | `internal/check/run.go` | G204 | Runs a check stage the owner configured in a Runway's lucy-check binding: an argv array read through an allowlist, never a shell string or text from a task; a scrubbed environment (no token, no lucy socket), its own process group, and a timeout of at most 1 h |
@@ -57,6 +57,9 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 | `cmd/lucy/passphrase.go` | G703 | Opens that passphrase file after those checks and after checking it is outside the vault and lucy's data directory |
 | `cmd/lucy/passphrase.go` | G304 | The same open: the path is the passphrase file the owner named with `--passphrase-file`, checked as above |
 | `internal/worktree/git.go` | G204 | Runs git with the worktree pool's own arguments: subcommands are constants, org and repository names are labels, a base is checked as a branch name, a remote may not start with `-` or name a `::` transport, a proof's commits are full object ids passed after `--end-of-options`, and paths follow `--`; no shell, and only the https, ssh and file transports |
+| `cmd/lucy/remote.go` | G304 | Reads a paired remote's file, `remotes/<name>.json` under lucy's own config directory, with the name checked against `[a-z0-9-]` so it cannot leave that directory, and only after checking it is a regular 0600 file |
+| `cmd/lucy/remote.go` | G304 | Creates that file with O_EXCL, 0600, in a 0700 directory, so it never follows or replaces an existing file |
+| `internal/api/client/client.go` | G402 | The remote client turns off name verification only to pin the daemon's certificate by its SHA-256 fingerprint instead, in VerifyConnection, on every connection including resumed ones; a test checks another fingerprint is refused before any code or credential is sent |
 | `internal/remote/cert.go` | G304 | Reads the remote transport's certificate from lucy's own data directory (`remote/cert.pem`), a 0700 directory it checks before reading; only parsed as PEM |
 | `internal/remote/cert.go` | G304 | Reads the remote transport's private key from the same 0700 directory (`remote/key.pem`, written 0600); only parsed as PEM, never logged |
 | `internal/remote/cert.go` | G304 | Creates the certificate or key file in that directory with O_EXCL, 0600, so it never follows or replaces an existing file |
