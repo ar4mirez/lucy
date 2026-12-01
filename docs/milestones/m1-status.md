@@ -2,7 +2,7 @@
 id: m1-status
 title: "m1: requirement status"
 status: active
-version: 6
+version: 7
 owner: ar4mirez
 requirements: []
 ---
@@ -58,7 +58,7 @@ Slices 1 to 7a. "Built" means merged with its tests; "partial" names what is sti
 | LUCY-VAL-009 | Built: one merge function ([merge](../tech/merge.md)), closing references ([closing](../tech/closing.md)) |
 | LUCY-VAL-011 | Built: the public-text push gate ([public text](../tech/public-text.md)) |
 | LUCY-VAL-010 | Met by lucy's own pipeline; the no-mistakes import is m2: it pushes, which the push gate forbids |
-| LUCY-VIEW-001 | Built: `lucy attach <org>/<run>` follows a run's session live in any terminal, escaped, with Ctrl-C to detach and an open question answered as `lucy answer` would ([viewers](../tech/viewers.md)) |
+| LUCY-VIEW-001 | Built: `lucy attach <org>/<run>` follows a run's session live in any terminal, escaped, with Ctrl-C to detach, view-only by default, and with `--input` an open question answered as `lucy answer` would ([viewers](../tech/viewers.md)) |
 
 No corpus scenario became executable with slice 1: those that name runner leases also need
 session ownership (slice 5) or converge loops (slice 7b). Slice 7b made `retry-05` executable.

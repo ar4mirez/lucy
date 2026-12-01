@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 76
+version: 77
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -18,5 +18,5 @@ Changes since the last release. When a version is cut, its section moves to
 
 - `lucy attach <org>/<run>` shows a run's live session in any terminal: what its Pilot streams and
   what lucy records about the run, escaped, as it happens. Ctrl-C detaches and the session keeps
-  running; a line typed while the run asks a question answers it as `lucy answer` would
-  (`attach.read`, scope `attach-view`; OpenRPC revision 41).
+  running. It is view-only by default; with `--input`, a line typed while the run asks a question
+  answers it as `lucy answer` would (`attach.read`, scope `attach-view`; OpenRPC revision 41).
