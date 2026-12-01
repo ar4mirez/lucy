@@ -159,6 +159,7 @@ func newPushFixture(t *testing.T, withChecks bool) pushFixture {
 		"airspace.yaml": "apiVersion: lucy/v1alpha1\nkind: Airspace\nmetadata: { name: acme, namespace: acme }\nspec: { public: { deny: [Jane Doe] } }\n",
 		"globex.yaml":   "apiVersion: lucy/v1alpha1\nkind: Airspace\nmetadata: { name: globex, namespace: globex }\nspec: { displayName: Globex Corp }\n",
 		"runway.yaml":   "apiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: { name: web, namespace: acme }\nspec: { repository: acme/web, defaultBranch: main }\n",
+		"api.yaml":      "apiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: { name: api, namespace: acme }\nspec: { repository: acme/api, defaultBranch: main }\n",
 		"worker.yaml": "apiVersion: ai-sdlc.io/v1alpha1\nkind: AgentRole\nmetadata: { name: worker, namespace: acme }\n" +
 			"spec: { role: ship worker, goal: land changes, tools: [read, write], constraints: { blockedPaths: [\"**/secrets/**\"] } }\n",
 	}
@@ -764,6 +765,7 @@ func TestTheBenchImportReadsOnlyLucysClone(t *testing.T) {
 	refused("a commit the clone does not hold", func(k *api.BenchCase) { k.Case, k.Head = "pr-13", strings.Repeat("c", 40) }, "head")
 	refused("a base the clone does not hold", func(k *api.BenchCase) { k.Case, k.Base = "pr-16", strings.Repeat("d", 40) }, "base")
 	refused("a Runway with no clone yet", func(k *api.BenchCase) { k.Case, k.Runway = "pr-17", "api" }, "head")
+	refused("a Runway the org does not configure", func(k *api.BenchCase) { k.Case, k.Runway = "pr-18", "mobile" }, "runway")
 	refused("an org without an Airspace", func(k *api.BenchCase) { k.Case, k.Org = "pr-14", "initech" }, "org")
 	refused("a path outside", func(k *api.BenchCase) { k.Case, k.Catches[0].File = "pr-15", "../x" }, "")
 	var list api.BenchList

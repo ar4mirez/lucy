@@ -292,6 +292,12 @@ func (s *Source) spawn(what, run string, f func(ctx context.Context) error) {
 	})
 }
 
+// Runway says whether org configures a Runway named project.
+func (s *Source) Runway(org, project string) bool {
+	_, ok := s.runwayMap()[org+"/"+project]
+	return ok
+}
+
 // GitDir returns the bare clone of org's project's repository, which holds every commit a run of it
 // pushed from a slot, whether or not the slot is still held; ok is false when there is none yet.
 func (s *Source) GitDir(org, project string) (string, bool) {

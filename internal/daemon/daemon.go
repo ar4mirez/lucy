@@ -747,6 +747,9 @@ func (p *publicOrgs) get(org string) publictext.Org {
 // touches a working copy.
 func benchCommits(worktrees *worktree.Source) bench.Commits {
 	return func(ctx context.Context, org, runway, c string) error {
+		if !worktrees.Runway(org, runway) {
+			return bench.ErrUnknownRunway
+		}
 		dir, ok := worktrees.GitDir(org, runway)
 		if !ok {
 			return fmt.Errorf("the Runway %s/%s has no clone of its repository yet", org, runway)

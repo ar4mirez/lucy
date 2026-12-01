@@ -92,13 +92,15 @@ const (
 
 // Errors from Import.
 var (
-	ErrConflict   = errors.New("bench: the case was imported before with other contents")
-	ErrUnknownOrg = errors.New("bench: no admitted Airspace for the org")
-	ErrNoCommit   = errors.New("bench: lucy's clone of the Runway's repository does not hold the case's commits")
+	ErrConflict      = errors.New("bench: the case was imported before with other contents")
+	ErrUnknownOrg    = errors.New("bench: no admitted Airspace for the org")
+	ErrNoCommit      = errors.New("bench: lucy's clone of the Runway's repository does not hold the case's commits")
+	ErrUnknownRunway = errors.New("bench: the org has no such Runway")
 )
 
-// Commits says whether lucy's own bare clone of org's Runway holds commit. It reads only that clone:
-// it never fetches, pushes or touches a working copy.
+// Commits says whether lucy's own bare clone of org's Runway holds commit, and is ErrUnknownRunway
+// when org configures no such Runway. It reads only that clone: it never fetches, pushes or touches
+// a working copy.
 type Commits func(ctx context.Context, org, runway, commit string) error
 
 // NoCommitError is ErrNoCommit for one of a case's commits: Field is "head" or "base", and Err says
@@ -122,7 +124,8 @@ type Recorder struct {
 }
 
 // Import validates c again and records it, once: the same case again is Unchanged, a case id
-// imported before with other contents is ErrConflict, and a case whose commits lucy's clone of the
+// imported before with other contents is ErrConflict, a case naming a Runway the org does not
+// configure is ErrUnknownRunway, and a case whose commits lucy's clone of the
 // Runway's repository does not hold is a *NoCommitError naming the head first, then the base.
 func (r *Recorder) Import(ctx context.Context, actor string, c Case) (Outcome, error) {
 	if err := Validate(c); err != nil {
@@ -146,7 +149,9 @@ func (r *Recorder) Import(ctx context.Context, actor string, c Case) (Outcome, e
 		return "", &NoCommitError{Field: "head", Err: errors.New("this daemon reads no clones")}
 	}
 	for _, k := range []struct{ field, commit string }{{"head", c.Head}, {"base", c.Base}} {
-		if err := r.Commits(ctx, c.Org, c.Runway, k.commit); err != nil {
+		if err := r.Commits(ctx, c.Org, c.Runway, k.commit); errors.Is(err, ErrUnknownRunway) {
+			return "", fmt.Errorf("%w %q", ErrUnknownRunway, c.Runway)
+		} else if err != nil {
 			return "", &NoCommitError{Field: k.field, Err: err}
 		}
 	}

@@ -25,6 +25,8 @@ func (s *Server) benchImport(ctx context.Context, p *api.BenchCase) (api.BenchIm
 		return api.BenchImported{}, api.FieldError(api.CodeInvalidParams, "org", "the daemon's config has no admitted Airspace for this org")
 	case errors.Is(err, bench.ErrConflict):
 		return api.BenchImported{}, api.FieldError(api.CodeInvalidParams, "case", "a case with this id was imported before with other contents; give it a new id")
+	case errors.Is(err, bench.ErrUnknownRunway):
+		return api.BenchImported{}, api.FieldError(api.CodeInvalidParams, "runway", "the org has no Runway "+c.Runway)
 	case errors.As(err, &nc):
 		return api.BenchImported{}, api.FieldError(api.CodeInvalidParams, nc.Field,
 			"lucy's clone of the Runway's repository does not hold the case's "+nc.Field+" commit: "+nc.Err.Error()+"; lucy fetches nothing for the benchmark")
