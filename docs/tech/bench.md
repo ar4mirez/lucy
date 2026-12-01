@@ -102,7 +102,7 @@ with the blockers lucy reported (`internal/bench/match.go`):
   listed (up to 20, as `case file:line title`).
 - **Per org and task class:** cases, replayed, failed and pending; the blocking catches of the
   replayed cases, how many were caught, and each one missed (up to 20, as `case file:line title`);
-  the extras; and how many replays a reviewer of the implementer's family made.
+  how many of the missed are check catches (`unmeasurable`; see [the file](#the-file)); the extras; and how many replays a reviewer of the implementer's family made.
 - **Matching.** A class matches only when every case replayed (none failed, none pending), its
   replayed cases hold at least one blocking catch, and every blocking catch was caught; otherwise
   the report says why (with no blocking catch, "no blocking catches to measure").
