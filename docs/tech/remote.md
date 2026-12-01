@@ -80,10 +80,13 @@ device once when it is paired and recorded only as its SHA-256 (`device.register
   XXXXX-XXXXX` pairs and keeps the device's URL, pinned fingerprint, id and credential in
   `remotes/<name>.json` under the user's config directory: a new file, 0600, in a 0700 directory.
   The credential is never printed. `lucy remote ls` lists them. `lucy --remote <name> <command>` then
-  runs any command that calls the daemon's API against that daemon as the device, with its scopes
-  only; it refuses the commands that act on this machine (`daemon` other than `daemon stop`,
-  `config validate`, `runner`, `remote`, `self-update`, `version` and `help`). For example
-  `lucy --remote home questions`, `lucy --remote home attach --input acme/f1#2`, or
+  runs a command against that daemon as the device, with its scopes only. It runs only the
+  commands that do nothing but call the daemon's API and print (`events`, `flights`, `questions`,
+  `answer`, `decisions`, `approve`, `merge`, `attach`, `mcp`, `tui`, `devices`, `bench`, `shadow`,
+  `sandbox`, `capability`, `worktree`, `audit` and `proof`) and refuses every other one, since it
+  would act on this machine: `status` reads this machine's config.toml, and `daemon`, `config`,
+  `runner`, `gateway`, `vault`, `check`, `remote`, `self-update`, `version` and `help` act here.
+  For example `lucy --remote home questions`, `lucy --remote home attach --input acme/f1#2`, or
   `lucy --remote home mcp`, the MCP server for Claude desktop on that machine.
 - **A browser.** A browser cannot pin a certificate, so the phone page (the next step) shows the
   fingerprint it connected with before the code is entered: compare it with what

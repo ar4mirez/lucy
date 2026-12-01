@@ -56,7 +56,7 @@ func runTUI(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
-	m := newTUI(c, func(run string) *exec.Cmd { return tuiAttachCmd(self, c.Socket(), run) })
+	m := newTUI(c, func(run string) *exec.Cmd { return tuiAttachCmd(self, c.Socket(), remoteTarget, run) })
 	if _, err := tea.NewProgram(m).Run(); err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
@@ -66,7 +66,10 @@ func runTUI(args []string, stdout, stderr io.Writer) int {
 
 // tuiAttachCmd is the hand-off to lucy attach: this lucy, the same socket, view-only (no --input),
 // so a keystroke in the dashboard's terminal never answers a question.
-func tuiAttachCmd(self, sock, run string) *exec.Cmd {
+func tuiAttachCmd(self, sock, remote, run string) *exec.Cmd {
+	if remote != "" {
+		return exec.Command(self, "--remote", remote, "attach", run) // #nosec G204 -- lucy itself, attaching view-only through the same paired remote
+	}
 	return exec.Command(self, "attach", "--socket", sock, run) // #nosec G204 -- lucy itself, attaching view-only to a run the daemon listed
 }
 

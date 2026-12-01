@@ -26,7 +26,7 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 | File | Rule | Why it is safe |
 |---|---|---|
 | `cmd/lucy/bench.go` | G703 | Opens the benchmark file the owner named to `lucy bench import`, only to read and parse it through the format's allowlist; nothing is written or executed |
-| `cmd/lucy/tui.go` | G204 | Runs lucy itself (its own executable path) as `lucy attach --socket <socket> <org>/<run>` for a run the daemon listed: fixed arguments, view-only (no `--input`), no shell |
+| `cmd/lucy/tui.go` | G204 | Runs lucy itself (its own executable path) as `lucy attach --socket <socket> <org>/<run>`, or `lucy --remote <name> attach <org>/<run>` through the same paired remote, for a run the daemon listed: fixed arguments, view-only (no `--input`), no shell |
 | `cmd/lucy/proof.go` | G304 | Opens the bundle file the owner named to `lucy proof verify`, only to read at most 128 KiB of it; nothing is written or executed |
 | `cmd/lucy/proof.go` | G703 | The same open, for the same path: the bundle file the owner named to `lucy proof verify`, only read, at most 128 KiB; nothing is written or executed |
 | `internal/check/run.go` | G204 | Runs a check stage the owner configured in a Runway's lucy-check binding: an argv array read through an allowlist, never a shell string or text from a task; a scrubbed environment (no token, no lucy socket), its own process group, and a timeout of at most 1 h |

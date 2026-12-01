@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/ar4mirez/lucy/internal/selfupdate"
@@ -104,7 +105,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			name, args = args[0], args[1:]
 		}
 		if cmd := localCommand(args); cmd != "" {
-			fmt.Fprintf(stderr, "error: lucy %s runs on this machine, not through --remote\nhelp: run `lucy %s` without --remote, on the daemon's machine for its daemon\n", cmd, cmd)
+			fmt.Fprintf(stderr, "error: lucy %s runs on this machine, not through --remote\nhelp: run it without --remote; --remote runs only %s\n", cmd, strings.Join(remoteCommands, ", "))
 			return 2
 		}
 		remoteTarget = name
@@ -181,28 +182,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-// localCommand names the command in args when it acts on this machine rather than through the
-// daemon's API, so lucy --remote refuses it; it returns "" for a command that calls the API.
+// remoteCommands are the commands lucy --remote runs: each does nothing but call the daemon's API
+// and print, so it acts on the remote daemon and nothing on this machine. status is not one: it
+// reads this machine's config.toml.
+var remoteCommands = []string{"events", "flights", "questions", "answer", "decisions", "approve", "merge", "attach", "mcp",
+	"tui", "devices", "bench", "shadow", "sandbox", "capability", "worktree", "audit", "proof"}
+
+// localCommand names the command in args when lucy --remote refuses it, and returns "" for one of
+// remoteCommands.
 func localCommand(args []string) string {
 	if len(args) == 0 {
 		return "help"
 	}
-	switch args[0] {
-	case "-h", "--help", "help":
-		return "help"
-	case "-v", "--version", "version":
-		return "version"
-	case "self-update", "runner", "remote":
-		return args[0]
-	case "daemon":
-		if len(args) > 1 && args[1] == "stop" {
-			return ""
-		}
-		return "daemon"
-	case "config":
-		if len(args) > 1 && args[1] == "validate" {
-			return "config validate"
-		}
+	if slices.Contains(remoteCommands, args[0]) {
+		return ""
 	}
-	return ""
+	return args[0]
 }

@@ -121,10 +121,17 @@ func TestRemoteRefusesLocalCommands(t *testing.T) {
 		name string
 	}{
 		{[]string{"runner", "drain"}, "runner"},
-		{[]string{"config", "validate"}, "config validate"},
+		{[]string{"config", "validate"}, "config"},
 		{[]string{"daemon"}, "daemon"},
+		{[]string{"daemon", "stop"}, "daemon"},
 		{[]string{"remote", "ls"}, "remote"},
+		{[]string{"vault", "ls", "--org", "acme"}, "vault"},
+		{[]string{"gateway", "--org", "acme"}, "gateway"},
+		{[]string{"check", "acme/rw"}, "check"},
+		{[]string{"status"}, "status"},
 		{[]string{"version"}, "version"},
+		{[]string{"--version"}, "--version"},
+		{[]string{"no-such-command"}, "no-such-command"},
 		{nil, "help"},
 	} {
 		code, out, errOut := lucy(append([]string{"--remote", "x"}, tc.args...)...)
@@ -136,8 +143,9 @@ func TestRemoteRefusesLocalCommands(t *testing.T) {
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("a refused command touched %s: %v %v", dir, entries, err)
 	}
-	// A command that calls the daemon's API goes to the named remote, here one never added.
-	if code, _, errOut := lucy("--remote", "x", "daemon", "stop"); code == 0 || strings.Contains(errOut, "runs on this machine") {
-		t.Fatalf("daemon stop through --remote: %d %q", code, errOut)
+	// A command that only calls the daemon's API reaches the dial, which looks for the named
+	// remote, here one never added.
+	if code, _, errOut := lucy("--remote", "x", "questions"); code == 0 || strings.Contains(errOut, "runs on this machine") || !strings.Contains(errOut, `no remote "x"`) {
+		t.Fatalf("questions through --remote: %d %q", code, errOut)
 	}
 }

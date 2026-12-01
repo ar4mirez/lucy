@@ -110,9 +110,13 @@ func TestTUIHandsOffToAttachViewOnly(t *testing.T) {
 
 // The attach the TUI hands off to is this lucy's attach on the run, on the same socket, view-only.
 func TestTUIAttachCommandIsViewOnly(t *testing.T) {
-	cmd := tuiAttachCmd("/opt/lucy", "/run/lucy.sock", "acme/f1#2")
+	cmd := tuiAttachCmd("/opt/lucy", "/run/lucy.sock", "", "acme/f1#2")
 	if !slices.Equal(cmd.Args, []string{"/opt/lucy", "attach", "--socket", "/run/lucy.sock", "acme/f1#2"}) || slices.Contains(cmd.Args, "--input") {
 		t.Fatalf("attach command %v", cmd.Args)
+	}
+	cmd = tuiAttachCmd("/opt/lucy", "https://127.0.0.1:7443", "home", "acme/f1#2")
+	if !slices.Equal(cmd.Args, []string{"/opt/lucy", "--remote", "home", "attach", "acme/f1#2"}) {
+		t.Fatalf("attach command through a remote %v", cmd.Args)
 	}
 }
 
