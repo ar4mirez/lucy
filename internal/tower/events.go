@@ -22,6 +22,8 @@ type Dispatched struct {
 	// Pipeline is how the flight is flown; nil for a flight dispatched before Pipelines were
 	// read, which the Tower flies on its own defaults.
 	Pipeline *Pipeline `json:"pipeline,omitempty"`
+	// Closes are the issues the flight's pull request closes (LUCY-VAL-009).
+	Closes []int `json:"closes,omitempty"`
 }
 
 // Pipeline is what the Tower takes from a flight's ai-sdlc Pipeline (LUCY-SPEC-014).
@@ -228,5 +230,38 @@ func Payloads() []eventstore.Payload {
 	return []eventstore.Payload{
 		Dispatched{}, PilotStarted{}, PilotAsked{}, PilotAnswered{}, PilotExited{}, PRObserved{},
 		Approved{}, Cleared{}, MergeFailed{}, Takeoff{}, Grounded{}, MergedOutside{}, PilotStartFailed{}, PostureTightened{}, AnswerProposed{},
+		IssueReopened{}, IssuesChecked{}, ReopenAcknowledged{},
 	}
 }
+
+// IssueReopened records lucy reopening an issue the flight's merge closed though the flight did not
+// name it (LUCY-VAL-009), by the policy decision at DecisionSeq; Error says why it is still closed
+// when the decision or the reopen failed. The owner acknowledges the report.
+type IssueReopened struct {
+	PR          int    `json:"pr"`
+	Issue       int    `json:"issue"`
+	DecisionSeq int64  `json:"decision_seq"`
+	Error       string `json:"error,omitempty"`
+}
+
+// IssuesChecked records that the issues the flight's merge closed were checked: those it closed,
+// and those of them the flight did not name.
+type IssuesChecked struct {
+	PR         int   `json:"pr"`
+	Closed     []int `json:"closed,omitempty"`
+	Unintended []int `json:"unintended,omitempty"`
+}
+
+// ReopenAcknowledged records the owner's acknowledgement of a reopened issue's report: their word,
+// which changes nothing else.
+type ReopenAcknowledged struct {
+	Issue int `json:"issue"`
+}
+
+// EventType and EventVersion implement eventstore.Payload.
+func (IssueReopened) EventType() string      { return "task.issue_reopened" }
+func (IssueReopened) EventVersion() int      { return 1 }
+func (IssuesChecked) EventType() string      { return "task.issues_checked" }
+func (IssuesChecked) EventVersion() int      { return 1 }
+func (ReopenAcknowledged) EventType() string { return "task.reopen_acknowledged" }
+func (ReopenAcknowledged) EventVersion() int { return 1 }

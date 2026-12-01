@@ -268,3 +268,36 @@ func TestAProposalNeverAnswersAQuestion(t *testing.T) {
 		t.Fatalf("after the owner's answer: %+v", d)
 	}
 }
+
+// A reopened issue's report (LUCY-VAL-009) opens a decision per issue that only the owner's
+// acknowledgement closes; one lucy could not reopen says the issue is still closed.
+func TestReopenedIssuesAreReportedToTheOwner(t *testing.T) {
+	st := open(t)
+	stream := "task/acme/f1"
+	appendAs(t, st, stream, "daemon", tower.Takeoff{PR: 7, HeadSHA: strings.Repeat("a", 40), MergeSHA: strings.Repeat("b", 40), DecisionSeq: 1})
+	s9 := appendAs(t, st, stream, "daemon", tower.IssueReopened{PR: 7, Issue: 9, DecisionSeq: 2})
+	s10 := appendAs(t, st, stream, "daemon", tower.IssueReopened{PR: 7, Issue: 10, DecisionSeq: 3, Error: "forge: 403"})
+	open := list(t, st, false)
+	r9, r10 := open[Row{Seq: s9}.ID()], open[Row{Seq: s10}.ID()]
+	if r9.Kind != KindReopened || r9.Scope() != "flight:acme/f1" || !strings.Contains(r9.Summary, "lucy reopened #9") || r9.Ref != 2 ||
+		!strings.Contains(r10.Summary, "#10 is still closed") || r10.Body != "forge: 403" {
+		t.Fatalf("open %+v", open)
+	}
+	if f, n, ok := ParseReopened(r9.Subject); !ok || f != "f1" || n != 9 {
+		t.Fatalf("subject %q", r9.Subject)
+	}
+	if o := r9.Resource().Spec.Options; len(o) != 1 || o[0].ID != "ack" {
+		t.Fatalf("options %+v", o)
+	}
+	appendAs(t, st, stream, tower.ActorOwner, tower.ReopenAcknowledged{Issue: 9})
+	after := list(t, st, true)
+	if r := after[r9.ID()]; r.Lifecycle != Answered || r.AnsweredBy != tower.ActorOwner || *r.Resource().Status.AnsweredOptionID != "ack" {
+		t.Fatalf("acknowledged %+v", r)
+	}
+	if r := after[r10.ID()]; r.Lifecycle != Open {
+		t.Fatalf("the other report %+v", r)
+	}
+	if got, ok, err := Get(ctx, st, s10); err != nil || !ok || got.Subject != "f1#10" {
+		t.Fatalf("get %+v %v %v", got, ok, err)
+	}
+}

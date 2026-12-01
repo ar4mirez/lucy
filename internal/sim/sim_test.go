@@ -147,7 +147,7 @@ func TestTakeoffGreenPosture(t *testing.T) {
 	run(t, w, RunOptions{})
 	wantState(t, w, "f1", tower.StateTakeoff, "")
 	wantOutcomes(t, w, "cleared:merge.posture")
-	if got := strings.Join(types(t, w, "f1"), " "); got != "dispatched pilot_started pilot_exited pr_observed pr_observed clearance takeoff" {
+	if got := strings.Join(types(t, w, "f1"), " "); got != "dispatched pilot_started pilot_exited pr_observed pr_observed clearance takeoff issues_checked" {
 		t.Fatalf("events %s", got)
 	}
 	if m := w.Forge.Merges(); len(m) != 1 || m[0].HeadSHA != state(t, w, "f1").Observed.HeadSHA {
@@ -410,7 +410,7 @@ func TestRestartMidMerge(t *testing.T) {
 		return nil
 	}})
 	wantState(t, w, "f1", tower.StateTakeoff, "")
-	if got := strings.Join(types(t, w, "f1"), " "); !strings.HasSuffix(got, "clearance merge_failed pr_observed takeoff") {
+	if got := strings.Join(types(t, w, "f1"), " "); !strings.HasSuffix(got, "clearance merge_failed pr_observed takeoff issues_checked") {
 		t.Fatalf("events %s", got)
 	}
 	if m := w.Forge.Merges(); len(m) != 1 || m[0].By != w.Forge.Identity {
@@ -445,7 +445,7 @@ func TestMergeErrorRetriedAfterRestart(t *testing.T) {
 	}})
 	wantState(t, w, "f1", tower.StateTakeoff, "")
 	wantOutcomes(t, w, "cleared:merge.posture")
-	if got := strings.Join(types(t, w, "f1"), " "); !restarted || !strings.HasSuffix(got, "clearance merge_failed takeoff") {
+	if got := strings.Join(types(t, w, "f1"), " "); !restarted || !strings.HasSuffix(got, "clearance merge_failed takeoff issues_checked") {
 		t.Fatalf("restarted %v, events %s", restarted, got)
 	}
 	if m := w.Forge.Merges(); len(m) != 1 || m[0].HeadSHA != state(t, w, "f1").Observed.HeadSHA {

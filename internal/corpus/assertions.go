@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/ar4mirez/lucy/internal/sim"
 	"os"
 	"slices"
 	"strconv"
@@ -383,6 +384,54 @@ func HeldByProof(flight string) Assertion {
 		}
 		if held < 2 {
 			return fmt.Errorf("%d merge.proof holds on %s, want one before and one after the approval", held, flight)
+		}
+		return nil
+	}}
+}
+
+// Merged asserts whether flight's pull request was merged on the forge.
+func Merged(flight string, want bool) Assertion {
+	return Assertion{fmt.Sprintf("%s merged %v", flight, want), func(_ context.Context, e *Env) error {
+		n, err := e.pr(flight)
+		if err != nil {
+			return err
+		}
+		got := slices.ContainsFunc(e.World.Forge.Merges(), func(m sim.Merge) bool { return m.Repo == Repo && m.PR == n })
+		if got != want {
+			return fmt.Errorf("merged %v", got)
+		}
+		return nil
+	}}
+}
+
+// DeniedClosing asserts a merge decision on flight's pull request was denied by
+// merge.closing-refs, naming issue (LUCY-VAL-009).
+func DeniedClosing(flight, issue string) Assertion {
+	return Assertion{flight + " denied for closing " + issue, func(ctx context.Context, e *Env) error {
+		n, err := e.pr(flight)
+		if err != nil {
+			return err
+		}
+		ds, err := e.World.Decisions(ctx)
+		if err != nil {
+			return err
+		}
+		for _, d := range ds {
+			r := d.Record
+			if r.Kind == policy.KindMerge && r.Target.Resource == "pr/"+strconv.Itoa(n) && r.Outcome == policy.Denied &&
+				r.Rule == "merge.closing-refs" && strings.Contains(r.Reason, issue) && slices.Contains(r.Facts.ClosingIssues, issue) {
+				return nil
+			}
+		}
+		return errors.New("no such decision")
+	}}
+}
+
+// IssueClosed asserts whether the repository's issue is closed on the forge.
+func IssueClosed(issue int, want bool) Assertion {
+	return Assertion{fmt.Sprintf("#%d closed %v", issue, want), func(_ context.Context, e *Env) error {
+		if got := e.World.Forge.Closed(Repo, issue); got != want {
+			return fmt.Errorf("closed %v", got)
 		}
 		return nil
 	}}

@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/decision"
@@ -15,6 +17,9 @@ type Approvals interface {
 	// Approve records the owner's approval of the merge the flight holds for, or fails with
 	// ErrNotHolding when the flight holds for none.
 	Approve(ctx context.Context, flight string) (tower.Status, error)
+	// AcknowledgeReopen records the owner's acknowledgement of the report of issue, which flight's
+	// merge closed and lucy reopened (LUCY-VAL-009).
+	AcknowledgeReopen(ctx context.Context, flight string, issue int) error
 }
 
 // ErrNotHolding refuses an approval of a flight that holds for no merge.
@@ -82,4 +87,36 @@ func (s *Server) reload(ctx context.Context, _ *api.NoParams) (api.ReloadResult,
 		return api.ReloadResult{}, api.NewError(api.CodeUnavailable, "this daemon reloads no config")
 	}
 	return s.opts.Reload(ctx)
+}
+
+// AcknowledgeReopen implements Approvals.
+func (q TowerQuestions) AcknowledgeReopen(ctx context.Context, flight string, issue int) error {
+	q.Lock.Lock()
+	defer q.Lock.Unlock()
+	return q.Tower.AcknowledgeReopen(ctx, flight, issue, tower.ActorOwner)
+}
+
+func (s *Server) decisionsAck(ctx context.Context, p *api.AckParams) (api.AckResult, error) {
+	if s.opts.Approvals == nil {
+		return api.AckResult{}, api.NewError(api.CodeUnavailable, "this daemon hosts no Tower")
+	}
+	var seq int64
+	if _, err := fmt.Sscanf(strings.ToUpper(p.ID), "DEC-%d", &seq); err != nil || seq <= 0 {
+		return api.AckResult{}, api.FieldError(api.CodeInvalidParams, "id", "name the decision as DEC-NNNN, as lucy decisions lists it")
+	}
+	d, ok, err := decision.Get(ctx, s.opts.Store, seq)
+	if err != nil {
+		return api.AckResult{}, err
+	}
+	if !ok || d.Kind != decision.KindReopened || d.Lifecycle != decision.Open {
+		return api.AckResult{}, api.FieldError(api.CodeInvalidParams, "id", "no open report of a reopened issue has this id; lucy decisions lists them")
+	}
+	flight, issue, ok := decision.ParseReopened(d.Subject)
+	if !ok {
+		return api.AckResult{}, api.FieldError(api.CodeInvalidParams, "id", "the decision names no flight and issue")
+	}
+	if err := s.opts.Approvals.AcknowledgeReopen(ctx, flight, issue); err != nil {
+		return api.AckResult{}, err
+	}
+	return api.AckResult{ID: d.ID(), Flight: flight, Issue: issue}, nil
 }

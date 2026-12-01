@@ -91,14 +91,17 @@ func invariants(ctx context.Context, e *Env) []error {
 		}
 	}
 	for stream, evs := range streams {
-		final, outside := false, false
+		final, outside, tookOff := false, false, false
 		gen, live := 0, false
 		for _, ev := range evs {
-			if final {
+			// After a takeoff only the check of the issues its merge closed follows (LUCY-VAL-009).
+			afterTakeoff := ev.Type == "task.issue_reopened" || ev.Type == "task.issues_checked" || ev.Type == "task.reopen_acknowledged"
+			if final && !(afterTakeoff && tookOff) {
 				fail("%s: %s at seq %d after the flight ended", stream, ev.Type, ev.Seq)
 			}
 			switch ev.Type {
 			case "task.takeoff":
+				tookOff = true
 				t, err := eventstore.DecodeAs[tower.Takeoff](reg, ev)
 				if err != nil {
 					return append(errs, err)

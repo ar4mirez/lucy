@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/ar4mirez/lucy/internal/closing"
 	"math/rand/v2"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/policy"
@@ -59,6 +62,8 @@ type Forge struct {
 	repos  map[string]*repo
 	merges []Merge
 	calls  int
+
+	reopened []int // every issue reopened, in order
 }
 
 type repo struct {
@@ -66,6 +71,7 @@ type repo struct {
 	required []string          // check names the base branch requires
 	prs      map[int]*pullRequest
 	next     int
+	closed   map[int]bool // issues closed, as a merge's closing keywords closed them
 }
 
 type pullRequest struct {
@@ -82,6 +88,10 @@ type pullRequest struct {
 	loseReply bool
 	failMerge int   // merges still to fail before they happen; -1 for every one
 	failErr   error // what they fail with
+	body      string
+	commits   []string // the commit messages on the pull request
+	closed    []int    // the issues its merge closed
+	alsoClose []int    // issues its merge closes besides its keywords, as a link made on the forge would
 }
 
 // DefaultIdentity is the forge account lucy merges as in a World.
@@ -134,7 +144,7 @@ func (f *Forge) OpenPR(name, branch, base string, checks []Check, at time.Time) 
 
 // OpenPullRequest implements tower.Forge: the pull request lucy opens from the branch it pushed,
 // with one passing check; the one already open for the branch, when there is one.
-func (f *Forge) OpenPullRequest(_ context.Context, name, branch, head, base, _, _ string) (int, error) {
+func (f *Forge) OpenPullRequest(_ context.Context, name, branch, head, base, _, body string) (int, error) {
 	f.calls++
 	if head != "" {
 		f.proofs.Prove(head) // the commit lucy's push gate cleared
@@ -147,6 +157,7 @@ func (f *Forge) OpenPullRequest(_ context.Context, name, branch, head, base, _, 
 		}
 	}
 	n := f.OpenPR(name, branch, base, []Check{Passing("ci", 5*time.Minute)}, f.clock.Now())
+	f.repos[name].prs[n].body = body
 	if head != "" {
 		r := f.repos[name]
 		r.prs[n].head, r.branches[branch] = head, head
@@ -322,6 +333,82 @@ func (f *Forge) MergeAs(name string, number int, account string) error {
 
 func (f *Forge) land(name string, r *repo, p *pullRequest, account string) {
 	p.merged, p.mergeSHA, p.mergedBy = true, f.sha(), account
+	// As the forge does: every closing keyword in the body or a commit closes its issue.
+	for _, ref := range closing.Refs(name, append([]string{p.body}, p.commits...)...) {
+		if n, err := strconv.Atoi(strings.TrimPrefix(ref, "#")); err == nil && strings.HasPrefix(ref, "#") {
+			if r.closed == nil {
+				r.closed = map[int]bool{}
+			}
+			r.closed[n] = true
+			p.closed = append(p.closed, n)
+		}
+	}
+	for _, n := range p.alsoClose {
+		if r.closed == nil {
+			r.closed = map[int]bool{}
+		}
+		r.closed[n] = true
+		p.closed = append(p.closed, n)
+	}
 	r.branches[p.base] = p.mergeSHA
 	f.merges = append(f.merges, Merge{Repo: name, PR: p.number, HeadSHA: p.head, MergeSHA: p.mergeSHA, By: account, Time: f.clock.Now()})
+}
+
+// SetText sets the pull request's body and its commits' messages, as a Pilot or a person wrote them.
+func (f *Forge) SetText(name string, number int, body string, commits ...string) error {
+	_, p, err := f.pr(name, number)
+	if err != nil {
+		return err
+	}
+	p.body, p.commits = body, append([]string(nil), commits...)
+	return nil
+}
+
+// Texts implements tower.Forge.
+func (f *Forge) Texts(_ context.Context, name string, number int) (string, []string, error) {
+	_, p, err := f.pr(name, number)
+	if err != nil {
+		return "", nil, err
+	}
+	return p.body, append([]string(nil), p.commits...), nil
+}
+
+// ClosedIssues implements tower.Forge.
+func (f *Forge) ClosedIssues(_ context.Context, name string, number int) ([]int, error) {
+	_, p, err := f.pr(name, number)
+	if err != nil {
+		return nil, err
+	}
+	return append([]int(nil), p.closed...), nil
+}
+
+// ReopenIssue implements tower.Forge.
+func (f *Forge) ReopenIssue(_ context.Context, name string, issue int) error {
+	r, ok := f.repos[name]
+	if !ok {
+		return fmt.Errorf("forge: no repository %q", name)
+	}
+	delete(r.closed, issue)
+	f.reopened = append(f.reopened, issue)
+	return nil
+}
+
+// Closed reports whether the repository's issue is closed.
+func (f *Forge) Closed(name string, issue int) bool {
+	r, ok := f.repos[name]
+	return ok && r.closed[issue]
+}
+
+// Reopened returns every issue reopened, in order.
+func (f *Forge) Reopened() []int { return append([]int(nil), f.reopened...) }
+
+// AlsoCloses makes the pull request's merge close issues besides those its closing keywords name,
+// as an issue someone linked to it on the forge would be.
+func (f *Forge) AlsoCloses(name string, number int, issues ...int) error {
+	_, p, err := f.pr(name, number)
+	if err != nil {
+		return err
+	}
+	p.alsoClose = append(p.alsoClose, issues...)
+	return nil
 }

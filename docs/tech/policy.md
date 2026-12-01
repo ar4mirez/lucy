@@ -2,7 +2,7 @@
 id: tech-policy
 title: "lucy: the policy engine"
 status: active
-version: 10
+version: 11
 owner: ar4mirez
 requirements: [LUCY-POL-001, LUCY-POL-002, LUCY-POL-003, LUCY-POL-004, LUCY-POL-006, LUCY-POL-007, LUCY-SBX-003]
 ---
@@ -19,10 +19,12 @@ LUCY-SPEC-010) feed them data, not code.
 
 - **Request.** Actor (id, role, org: set by the daemon from the authenticated caller), kind (`read`,
   `write`, `merge`, `delete`, `force_push`, `branch_delete`, `history_rewrite`, `credential_use`,
-  `exec`, `fetch`, `container`, `push`; no rule allows `exec` or `fetch` yet; a `container` request names
+  `exec`, `fetch`, `container`, `push`, `reopen`; no rule allows `exec` or `fetch` yet; a `container` request names
   the operation on the org's container, `up`, `restart` or `down`, as its resource; a `push`, only
   the daemon's, names the run's own branch and is cleared only when every push gate the daemon
-  checked passed, never onto the base or default branch: see [check](check.md#push), LUCY-VAL-005),
+  checked passed, never onto the base or default branch: see [check](check.md#push), LUCY-VAL-005;
+  a `reopen`, only the daemon's, names an issue, such as `#12`, its flight's merge closed: see
+  [closing](closing.md)),
   target (org, project, resource) and inputs, each with its source (`owner`, `config`, `daemon`,
   `task` are trusted; `agent`, `tool_output`, `repo_content`, `issue`, `pr_body`, `pr_comment`,
   `web`, `email` are not). The requester never sets trust (LUCY-POL-004).
@@ -32,7 +34,9 @@ LUCY-SPEC-010) feed them data, not code.
   unreported required checks, fixed-list categories, a PR's head SHA, base ref and base SHA, the
   credential's scope, default branch, home, declared roots, the symlink-resolved delete target, the
   sessions live in an org's container (listed, sorted, and whether the daemon could list them), a
-  push's gates (each named, passed or not, and why) and owner approvals. Approvals come only from decision records and name two digests: the action's
+  push's gates (each named, passed or not, and why), the closing issues (for a merge, those it
+  would close that its flight does not name; for a reopen, those the flight's merge closed that it
+  did not name) and owner approvals. Approvals come only from decision records and name two digests: the action's
   (`action_sha256`, over actor, kind, target), so one cannot be reused for another action, and the
   bound facts' (`facts_sha256`, the SHA-256 of `{"kind":..., "facts":{...}}` holding a merge's head
   SHA, base ref and base SHA, a delete's resolved path, a credential use's scope, or the default
@@ -40,7 +44,7 @@ LUCY-SPEC-010) feed them data, not code.
   operation), so an approval lapses when those
   change: a matching approval made under other facts is a deny, not an escalation (LUCY-POL-002,
   rule set version 2; version 3 renamed the outcomes, roles and postures to the glossary's terms;
-  version 4 only annotated two names for the static analyser; version 5 added `exec` and `fetch`; version 6 added `container`; version 7 added `role.blocked-paths`; version 8 added `push` and its rules `push.role`, `push.branch` and `push.gates`; version 9 added the push gates `scans-configured` and `review-passed`; version 10 added `proof-signable`; version 11 added `merge.proof`; version 12 added the push gate `public-text`).
+  version 4 only annotated two names for the static analyser; version 5 added `exec` and `fetch`; version 6 added `container`; version 7 added `role.blocked-paths`; version 8 added `push` and its rules `push.role`, `push.branch` and `push.gates`; version 9 added the push gates `scans-configured` and `review-passed`; version 10 added `proof-signable`; version 11 added `merge.proof`; version 12 added the push gate `public-text`; version 13 added `reopen` and its rule `reopen.daemon`, and names the closing issues in `merge.closing-refs`).
 - **Rules, in order; the first with an opinion decides:** `request.valid`, `facts.valid`,
   `org.isolation` (an org-bound role acts only in its org), `taint.trusted-basis` (a privileged
   request needs a trusted input), `role.blocked-paths` (a Pilot's file write or delete of a path
@@ -49,7 +53,7 @@ LUCY-SPEC-010) feed them data, not code.
   number of segments; a shell command is an exec request, refused by default, and is not checked
   against them), `read.in-org`, `write.worker-only`, `credential.gateway-only`,
   `merge.role`, `merge.head-known` (deny when the PR's head SHA is unknown), `merge.checks-green` (never red, pending, unknown or with a required check
-  unreported), `merge.closing-refs`, `merge.proof` (holds without lucy's verified proof of the exact head and a diff with no blocked path), `merge.fixed-list` (needs the owner's approval, then lets
+  unreported), `merge.closing-refs` (denies a pull request that would close an issue its flight does not name, naming them: [closing](closing.md)), `merge.proof` (holds without lucy's verified proof of the exact head and a diff with no blocked path), `merge.fixed-list` (needs the owner's approval, then lets
   the posture decide, so a client-posture fixed-list merge needs both the owner's approval and
   the relayed client confirmation), `merge.posture`, `destructive.role`, `delete.path-guard`,
   `delete.scratch` (cleared), `delete.project` (owner), `git.default-branch` (denied; the target
@@ -57,7 +61,7 @@ LUCY-SPEC-010) feed them data, not code.
   `git.owner`, `container.role` (only the owner and the daemon start, restart or stop an org's
   container), `container.live-sessions` (denied when the live sessions are unknown, cleared when
   there are none, else the owner's confirmation of exactly those sessions:
-  [sandbox](sandbox.md), LUCY-SBX-003), and `default.deny`.
+  [sandbox](sandbox.md), LUCY-SBX-003), `reopen.daemon` (only the daemon reopens an issue, and only one its flight's merge closed unintended), and `default.deny`.
 - **Decision** (a clearance). `cleared`, `denied` or `holding` (waiting on the owner), with the
   rule, a reason, every approval it rested on (`approvals_used`, in the order the rules used them;
   empty unless cleared), whether any input was untrusted, and the rule set's version and SHA-256 (LUCY-POL-006). The hash

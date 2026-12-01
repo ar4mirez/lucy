@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 67
+version: 68
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,14 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- A merge closes only the issues its flight names. A Flight names them in `spec.closes`; lucy writes
+  `Closes #<n>` for each in the pull request's body. Before a merge, lucy reads every closing
+  keyword in the body and every commit, quoted prose included, and a pull request that would close
+  any other issue never merges (`merge.closing-refs`, naming the issues). After a merge, an issue
+  the merge closed anyway (for example one linked on the forge) is reopened through the policy
+  engine (`reopen.daemon`) and reported in `lucy decisions`; `lucy decisions ack <id>` records your
+  acknowledgement and changes nothing else (OpenRPC revision 34: `decisions.ack`; policy rule set
+  version 13).
 - lucy lints what it publishes before any push: every commit message of the run and the pull
   request's title and body. A local path, a bare `@handle` outside code, anything that looks like a
   secret, an internal note, another org's name, or one of the org's own deny terms (`spec.public.deny`

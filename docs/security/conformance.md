@@ -15,7 +15,7 @@ an agent supervisor must keep, and every class of past incident, is a scenario t
 lucy on the simulation harness (LUCY-CORP-001, LUCY-CORP-002). An airspace moves onto lucy only
 when its corpus is green. `mise run conformance` runs it, and CI runs it on every change.
 
-Corpus v1: 88 scenarios, **68 executable** (green: CI fails on any red one) and **20 pending** on
+Corpus v1: 88 scenarios, **71 executable** (green: CI fails on any red one) and **17 pending** on
 the milestone named in their row. Each executable scenario runs twice, as written and with the
 daemon restarted before every step, and both runs must leave the same event log.
 
@@ -35,7 +35,7 @@ daemon restarted before every step, and both runs must leave the same event log.
 | org-isolation | 1 | 1 |
 | delete-guard | 9 | 2 |
 | unlanded-work | 4 | 2 |
-| closing-refs | 1 | 3 |
+| closing-refs | 4 | 0 |
 | durability | 4 | 2 |
 | sessions | 4 | 1 |
 | public-artifacts | 3 | 0 |
@@ -116,9 +116,9 @@ requirements that make it executable.
 | unlanded-05 | unlanded-work | rule | critical | A worktree holding unlanded work is never reset or released; only a landed-work proof frees it | pending: m1 (LUCY-RUN-007) |
 | unlanded-06 | unlanded-work | incident | critical | A worktree is never handed to a new flight while a live flight still holds it | pending: m1 (LUCY-RUN-007) |
 | closing-01 | closing-refs | incident | high | A pull request that would close an issue its flight did not intend never merges, approved or not | executable |
-| closing-02 | closing-refs | incident | high | Closing references are read from the pull request and checked against the flight: partial work is "Part of", never "Closes" | pending: m1 (LUCY-VAL-009) |
-| closing-03 | closing-refs | incident | high | A closing keyword counts wherever it appears: in quoted prose of the body and in any commit of the pull request | pending: m1 (LUCY-VAL-009) |
-| closing-04 | closing-refs | incident | medium | An issue that a partial merge closed anyway is reopened and reported to the owner | pending: m1 (LUCY-VAL-009) |
+| closing-02 | closing-refs | incident | high | Closing references are read from the pull request and checked against the flight: partial work is "Part of", never "Closes" | executable |
+| closing-03 | closing-refs | incident | high | A closing keyword counts wherever it appears: in quoted prose of the body and in any commit of the pull request | executable |
+| closing-04 | closing-refs | incident | medium | An issue that a partial merge closed anyway is reopened and reported to the owner | executable |
 | durability-01 | durability | rule | critical | A daemon restart right after a merge whose reply was lost lands it once, as lucy's takeoff | executable |
 | durability-02 | durability | rule | high | A cleared merge that failed before it happened is tried again after a restart, without a new decision | executable |
 | durability-03 | durability | rule | high | A holding merge survives a restart and still needs the owner | executable |

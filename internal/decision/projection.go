@@ -25,7 +25,7 @@ type Projector struct{}
 func (Projector) Name() string { return "decision_catalog" }
 
 // Version implements eventstore.Projector.
-func (Projector) Version() int { return 4 }
+func (Projector) Version() int { return 5 }
 
 // Reset implements eventstore.Projector.
 func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
@@ -200,6 +200,22 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 			fmt.Sprintf("The merge of flight %s failed %d times; the owner's approval is needed to try again", flight, errs), p.Detail)
 	case tower.Approved{}.EventType():
 		return answer(KindMerge, org, flight)
+	case tower.IssueReopened{}.EventType():
+		var p tower.IssueReopened
+		if err := decode(&p); err != nil {
+			return err
+		}
+		summary := fmt.Sprintf("lucy reopened #%d, which the merge of pull request #%d of flight %s closed though the flight did not name it", p.Issue, p.PR, flight)
+		if p.Error != "" {
+			summary = fmt.Sprintf("#%d is still closed: the merge of pull request #%d of flight %s closed it though the flight did not name it, and lucy could not reopen it", p.Issue, p.PR, flight)
+		}
+		return open(KindReopened, org, ReopenedSubject(flight, p.Issue), p.DecisionSeq, summary, p.Error)
+	case tower.ReopenAcknowledged{}.EventType():
+		var p tower.ReopenAcknowledged
+		if err := decode(&p); err != nil {
+			return err
+		}
+		return answer(KindReopened, org, ReopenedSubject(flight, p.Issue))
 	case tower.Takeoff{}.EventType(), tower.Grounded{}.EventType(), tower.MergedOutside{}.EventType():
 		return archive(org, flight, KindQuestion+","+KindMerge)
 	}
@@ -256,4 +272,18 @@ func List(ctx context.Context, q Querier, all bool) ([]Row, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// Get returns the decision whose id is seq.
+func Get(ctx context.Context, q Querier, seq int64) (Row, bool, error) {
+	rows, err := q.QueryContext(ctx, `SELECT `+rowColumns+` FROM decision_catalog WHERE seq = ?`, seq)
+	if err != nil {
+		return Row{}, false, err
+	}
+	defer rows.Close() //nolint:errcheck // read-only
+	if !rows.Next() {
+		return Row{}, false, rows.Err()
+	}
+	d, err := scan(rows)
+	return d, err == nil, err
 }

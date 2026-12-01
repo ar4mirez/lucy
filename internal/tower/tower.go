@@ -28,6 +28,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/ar4mirez/lucy/internal/closing"
 	"github.com/ar4mirez/lucy/internal/converge"
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/policy"
@@ -110,6 +111,7 @@ type Spec struct {
 	Acceptance string             // the acceptance test: what must hold for the flight to be done
 	Exceptions []policy.Exception // fixed-list categories the change touches
 	Pipeline   *Pipeline          // how the flight is flown; nil flies it on the Tower's own defaults
+	Closes     []int              // the issues its pull request closes (LUCY-VAL-009); none when empty
 }
 
 // strictness orders the postures: a stricter one needs more human word before a merge.
@@ -181,19 +183,22 @@ func Readiness(s Spec) []string {
 // Status is a flight as the Tower sees it.
 type Status struct {
 	Acceptance string // the flight's acceptance test, for a review's context (LUCY-VAL-003)
-	ID         string
-	Org        string
-	Project    string
-	Posture    policy.Posture // the posture it was dispatched under, as recorded in its task.dispatched
-	State      State
-	Session    string
-	Generation int
-	Question   string // when asking
-	PR         int
-	Observed   PullRequest // the pull request's last recorded facts
-	Reason     string      // when grounded; when holding after its merges failed, the last merge error, or its merge gates unavailable, why; when outside, the attribution
-	Since      time.Time   // when the flight entered its state
-	StepError  string      // why its last step failed; empty after a clean step
+	Closes     []int  // the issues its pull request closes (LUCY-VAL-009)
+	// IssuesPending is set after its takeoff until the issues its merge closed are checked.
+	IssuesPending bool
+	ID            string
+	Org           string
+	Project       string
+	Posture       policy.Posture // the posture it was dispatched under, as recorded in its task.dispatched
+	State         State
+	Session       string
+	Generation    int
+	Question      string // when asking
+	PR            int
+	Observed      PullRequest // the pull request's last recorded facts
+	Reason        string      // when grounded; when holding after its merges failed, the last merge error, or its merge gates unavailable, why; when outside, the attribution
+	Since         time.Time   // when the flight entered its state
+	StepError     string      // why its last step failed; empty after a clean step
 
 	// ProposalID, ProposedBy and Proposed are a supervisor's proposed answer to the open question:
 	// a suggestion, waiting on the owner's answer (LUCY-RUN-010). The id is "p" and the stream
@@ -230,11 +235,13 @@ type flight struct {
 	approvals  []policy.Approval
 	cleared    string // the inputs the last clearance was decided on
 	decision   Cleared
-	unmerged   bool      // the last event is a cleared decision whose merge did not reach the forge, or failed with an error
-	mergeErrs  int       // consecutive errored merges since the last clearance or observation
-	mergeAt    time.Time // when the last errored merge was recorded
-	gateErrs   int       // consecutive clearances whose merge gates were unavailable
-	gateAt     time.Time // when the last of them was recorded
+	unmerged   bool         // the last event is a cleared decision whose merge did not reach the forge, or failed with an error
+	mergeErrs  int          // consecutive errored merges since the last clearance or observation
+	mergeAt    time.Time    // when the last errored merge was recorded
+	gateErrs   int          // consecutive clearances whose merge gates were unavailable
+	checked    bool         // after its takeoff: the issues its merge closed were checked (LUCY-VAL-009)
+	reopened   map[int]bool // the issues lucy reopened, or tried to, after its merge
+	gateAt     time.Time    // when the last of them was recorded
 	reason     string
 
 	// The flight's step backoff, kept in memory only: a restarted Tower retries every flight at once.
@@ -315,7 +322,7 @@ func streamID(stream string) string {
 func (t *Tower) add(id string, d Dispatched) *flight {
 	f := &flight{
 		spec: Spec{ID: id, Org: d.Org, Project: d.Project, Goal: d.Goal, Base: d.Base, Posture: d.Posture,
-			Exceptions: d.Exceptions, Delivery: d.Delivery, Acceptance: d.Acceptance, Pipeline: d.Pipeline},
+			Exceptions: d.Exceptions, Delivery: d.Delivery, Acceptance: d.Acceptance, Pipeline: d.Pipeline, Closes: d.Closes},
 		stream: streamPrefix + d.Org + "/" + id,
 	}
 	t.flights[id] = f
@@ -354,7 +361,7 @@ func (t *Tower) Dispatch(ctx context.Context, s Spec) error {
 		}
 	}
 	d := Dispatched{Org: s.Org, Project: s.Project, Goal: s.Goal, Base: s.Base, Posture: s.Posture, Exceptions: s.Exceptions,
-		Delivery: s.Delivery, Acceptance: capText(s.Acceptance), Pipeline: s.Pipeline}
+		Delivery: s.Delivery, Acceptance: capText(s.Acceptance), Pipeline: s.Pipeline, Closes: s.Closes}
 	evs, err := t.cfg.Store.Append(ctx, streamPrefix+s.Org+"/"+s.ID, eventstore.NoStream, ActorDaemon, d)
 	if err != nil {
 		return err
@@ -384,8 +391,8 @@ func (t *Tower) Flights() []Status {
 }
 
 func (f *flight) status(b converge.Options) Status {
-	s := Status{Acceptance: f.spec.Acceptance, ID: f.spec.ID, Org: f.spec.Org, Project: f.spec.Project, Posture: f.spec.Posture, State: f.state, Session: f.session, Generation: f.generation, Question: f.question,
-		PR: f.pr, Observed: f.observed, Reason: f.reason, Since: f.since, Failures: f.failures, RetryAt: f.stepAt}
+	s := Status{Acceptance: f.spec.Acceptance, Closes: f.spec.Closes, ID: f.spec.ID, Org: f.spec.Org, Project: f.spec.Project, Posture: f.spec.Posture, State: f.state, Session: f.session, Generation: f.generation, Question: f.question,
+		PR: f.pr, Observed: f.observed, Reason: f.reason, Since: f.since, Failures: f.failures, RetryAt: f.stepAt, IssuesPending: f.issuesPending()}
 	if f.stepErr != nil {
 		s.StepError = f.stepErr.Error()
 	}
@@ -414,7 +421,7 @@ func (t *Tower) NextWake() (time.Time, bool) {
 	next, active := now.Add(t.cfg.PollInterval), false
 	for _, id := range t.order {
 		f := t.flights[id]
-		if f.state.Final() {
+		if f.state.Final() && !f.issuesPending() {
 			continue
 		}
 		active = true
@@ -452,7 +459,7 @@ func (t *Tower) Step(ctx context.Context) error {
 	var errs []error
 	for _, id := range t.order {
 		f := t.flights[id]
-		if f.state.Final() || t.cfg.Clock.Now().Before(f.stepAt) {
+		if f.state.Final() && !f.issuesPending() || t.cfg.Clock.Now().Before(f.stepAt) {
 			continue
 		}
 		err := t.step(ctx, f)
@@ -482,6 +489,10 @@ func (t *Tower) step(ctx context.Context, f *flight) error {
 		return t.watchPilot(ctx, f)
 	case StateReview, StateHolding:
 		return t.watchPR(ctx, f)
+	case StateTakeoff:
+		if f.issuesPending() {
+			return t.checkIssues(ctx, f)
+		}
 	}
 	return nil
 }
@@ -549,7 +560,7 @@ func (t *Tower) watchPilot(ctx context.Context, f *flight) error {
 			if base == "" {
 				base = "main"
 			}
-			title, body := PullRequestText(f.spec.Goal, f.spec.Acceptance, rep.Commit)
+			title, body := PullRequestText(f.spec.Goal, f.spec.Acceptance, rep.Commit, f.spec.Closes)
 			pr, err := t.cfg.Forge.OpenPullRequest(ctx, f.repo(), rep.Branch, rep.Commit, base, title, body)
 			if err != nil {
 				return err
@@ -685,6 +696,15 @@ func (f *flight) mergeRequest() (policy.Request, policy.Facts) {
 
 func (t *Tower) clearMerge(ctx context.Context, f *flight) error {
 	req, facts := f.mergeRequest()
+	// Closing references (LUCY-VAL-009): every closing keyword in the body and every commit; an
+	// issue the flight does not name denies the merge. Unread, nothing is decided.
+	body, commits, err := t.cfg.Forge.Texts(ctx, f.repo(), f.pr)
+	if err != nil {
+		return err
+	}
+	if extra := closing.Unintended(closing.Refs(f.repo(), append([]string{body}, commits...)...), f.spec.Closes); len(extra) > 0 {
+		facts.UnintendedClosing, facts.ClosingIssues = true, extra[:min(len(extra), policy.MaxFactItems)]
+	}
 	unavailable := ""
 	if t.cfg.Proofs != nil && facts.HeadSHA != "" {
 		gates, err := t.cfg.Proofs.MergeGates(ctx, f.spec.Org, f.spec.Project, facts.HeadSHA)
@@ -699,7 +719,7 @@ func (t *Tower) clearMerge(ctx context.Context, f *flight) error {
 	}
 	d := policy.Evaluate(req, facts)
 	var c Cleared
-	err := t.cfg.Store.Update(ctx, func(tx *eventstore.Tx) error {
+	err = t.cfg.Store.Update(ctx, func(tx *eventstore.Tx) error {
 		evs, err := tx.Append(ctx, policy.Stream, eventstore.AnyVersion, ActorDaemon, policy.NewRecord(req, facts, d))
 		if err != nil {
 			return err
@@ -918,6 +938,13 @@ func (f *flight) apply(e eventstore.Event, p eventstore.Payload) {
 		enter(StateReview)
 	case Takeoff:
 		enter(StateTakeoff)
+	case IssueReopened:
+		if f.reopened == nil {
+			f.reopened = map[int]bool{}
+		}
+		f.reopened[p.Issue] = p.Error == ""
+	case IssuesChecked:
+		f.checked = true
 	case MergedOutside:
 		f.reason = p.Attribution
 		enter(StateOutside)
@@ -1017,7 +1044,7 @@ func (t *Tower) supervise(ctx context.Context, f *flight) error {
 // PullRequestText is the title and body lucy opens a flight's pull request with, from the flight's
 // goal and acceptance test and the commit its push gate cleared: lucy's own words, never a Pilot's.
 // The push gate lints exactly this text before the push (LUCY-VAL-011).
-func PullRequestText(goal, acceptance, commit string) (title, body string) {
+func PullRequestText(goal, acceptance, commit string, closes []int) (title, body string) {
 	title = capBytes(strings.Join(strings.Fields(goal), " "), 256)
 	body = "Goal: " + strings.TrimSpace(goal)
 	if a := strings.TrimSpace(acceptance); a != "" {
@@ -1028,5 +1055,78 @@ func PullRequestText(goal, acceptance, commit string) (title, body string) {
 		short = short[:12] // a full object id reads as a token to the secret redaction
 	}
 	body += "\n\nPushed by lucy after its push gate cleared " + short + "."
+	for _, n := range closes {
+		body += fmt.Sprintf("\n\nCloses #%d", n)
+	}
 	return title, capText(body)
+}
+
+// issuesPending reports whether f took off and the issues its merge closed are not checked yet.
+func (f *flight) issuesPending() bool { return f.state == StateTakeoff && !f.checked && f.pr != 0 }
+
+// checkIssues reads the issues the flight's merge closed and reopens each the flight did not name,
+// through the policy engine, recording the decision and the reopen on the flight, then records the
+// check (LUCY-VAL-009). An issue already reopened is not reopened again after a restart.
+func (t *Tower) checkIssues(ctx context.Context, f *flight) error {
+	closed, err := t.cfg.Forge.ClosedIssues(ctx, f.repo(), f.pr)
+	if err != nil {
+		return err
+	}
+	var extra []int
+	for _, n := range closed {
+		if !slices.Contains(f.spec.Closes, n) {
+			extra = append(extra, n)
+		}
+	}
+	var names []string
+	for _, n := range extra {
+		names = append(names, fmt.Sprintf("#%d", n))
+	}
+	for _, n := range extra {
+		if f.reopened[n] {
+			continue
+		}
+		name := fmt.Sprintf("#%d", n)
+		req := policy.Request{Actor: policy.Actor{ID: ActorDaemon, Role: policy.RoleDaemon}, Kind: policy.KindReopen,
+			Target: policy.Target{Org: f.spec.Org, Project: f.spec.Project, Resource: name},
+			Inputs: []policy.Input{{Source: policy.SourceTask, Ref: f.stream}}}
+		facts := policy.Facts{ClosingIssues: names[:min(len(names), policy.MaxFactItems)]}
+		d := policy.Evaluate(req, facts)
+		var seq int64
+		if err := t.cfg.Store.Update(ctx, func(tx *eventstore.Tx) error {
+			evs, err := tx.Append(ctx, policy.Stream, eventstore.AnyVersion, ActorDaemon, policy.NewRecord(req, facts, d))
+			if err == nil {
+				seq = evs[0].Seq
+			}
+			return err
+		}); err != nil {
+			return err
+		}
+		r := IssueReopened{PR: f.pr, Issue: n, DecisionSeq: seq}
+		switch {
+		case d.Outcome != policy.Cleared:
+			r.Error = capText("the policy engine did not clear reopening it: " + d.Reason)
+		default:
+			if err := t.cfg.Forge.ReopenIssue(ctx, f.repo(), n); err != nil {
+				r.Error = capText(err.Error())
+			}
+		}
+		if err := t.record(ctx, f, ActorDaemon, r); err != nil {
+			return err
+		}
+	}
+	return t.record(ctx, f, ActorDaemon, IssuesChecked{PR: f.pr, Closed: closed, Unintended: extra})
+}
+
+// AcknowledgeReopen records the owner's acknowledgement of a reopened issue's report: their words,
+// and nothing else changes (no merge, no reopen).
+func (t *Tower) AcknowledgeReopen(ctx context.Context, id string, issue int, by string) error {
+	f, ok := t.flights[id]
+	if !ok {
+		return fmt.Errorf("tower: no flight %q", id)
+	}
+	if _, ok := f.reopened[issue]; !ok {
+		return fmt.Errorf("tower: flight %s reopened no issue #%d", id, issue)
+	}
+	return t.record(ctx, f, by, ReopenAcknowledged{Issue: issue})
 }

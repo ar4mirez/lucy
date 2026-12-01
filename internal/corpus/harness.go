@@ -57,6 +57,12 @@ func Fly(id string, posture policy.Posture, steps ...sim.Step) Flight {
 	return f
 }
 
+// Closing names the issues the flight's pull request closes (LUCY-VAL-009).
+func (f Flight) Closing(issues ...int) Flight {
+	f.Spec.Closes = issues
+	return f
+}
+
 // Then scripts the flight's next Pilot generation.
 func (f Flight) Then(steps ...sim.Step) Flight {
 	f.Scripts = append(slices.Clone(f.Scripts), steps)

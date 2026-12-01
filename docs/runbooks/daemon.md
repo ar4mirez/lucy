@@ -2,7 +2,7 @@
 id: runbook-daemon
 title: The daemon and its API
 status: active
-version: 36
+version: 37
 owner: ar4mirez
 requirements: [LUCY-RUN-001, LUCY-RUN-005, LUCY-OPS-005, LUCY-API-001, LUCY-API-003, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-002, LUCY-POL-003, LUCY-SPEC-003, LUCY-SPEC-007, LUCY-SPEC-009]
 ---
@@ -240,6 +240,7 @@ resource (RFC-0035) and closed only by your recorded word:
 ```sh
 lucy decisions                 # what waits on you, oldest first, with the command that settles each
 lucy decisions --all --json    # every decision, answered, superseded and archived ones too, as spec resources
+lucy decisions ack DEC-0042    # acknowledge the report of an issue lucy reopened after a merge
 lucy approve fix-login         # approve, as you, the merge a flight holds for
 ```
 

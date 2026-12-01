@@ -56,6 +56,7 @@ const (
 	KindFetch          Kind = "fetch"           // fetch a URL or search the network
 	KindContainer      Kind = "container"       // start, restart or stop an org's container: its resource is the operation
 	KindPush           Kind = "push"            // push a run's commit to the run's own branch, as a fast-forward (LUCY-VAL-005)
+	KindReopen         Kind = "reopen"          // reopen an issue a merge closed: its resource is the issue, such as #12 (LUCY-VAL-009)
 )
 
 // Source is where an input to a request came from. It is set by lucy where the text enters the
@@ -167,24 +168,28 @@ type Approval struct {
 // forge's authenticated API, lucy's own records and the filesystem. A requester never supplies
 // them. A missing fact is the safe value: unknown checks never merge, no roots delete nothing.
 type Facts struct {
-	Posture            Posture          `json:"posture,omitempty"`
-	Checks             CheckState       `json:"checks,omitempty"`
-	RequiredUnreported bool             `json:"required_unreported,omitempty"` // a required check has not reported
-	UnintendedClosing  bool             `json:"unintended_closing,omitempty"`  // the PR closes issues the task did not intend
-	Exceptions         []Exception      `json:"exceptions,omitempty"`          // fixed-list categories the change touches
-	HeadSHA            string           `json:"head_sha,omitempty"`            // the pull request's head commit
-	BaseRef            string           `json:"base_ref,omitempty"`            // the pull request's base branch
-	BaseSHA            string           `json:"base_sha,omitempty"`            // the base branch's commit
-	CredentialScope    string           `json:"credential_scope,omitempty"`    // the scope the credential grants
-	DefaultBranch      string           `json:"default_branch,omitempty"`      // the project's default branch
-	Home               string           `json:"home,omitempty"`                // the user's resolved home directory
-	Roots              []pathguard.Root `json:"roots,omitempty"`               // resolved roots this request may delete in
-	ResolvedPath       string           `json:"resolved_path,omitempty"`       // the delete target after symlink resolution
-	SessionsKnown      bool             `json:"sessions_known,omitempty"`      // the daemon listed the org container's live sessions
-	LiveSessions       []string         `json:"live_sessions,omitempty"`       // the runs live in the org's container, sorted
-	BlockedPaths       []string         `json:"blocked_paths,omitempty"`       // the actor role's AgentRole blockedPaths globs (LUCY-SPEC-015)
-	WorkRoot           string           `json:"work_root,omitempty"`           // the checkout blocked paths are relative to
-	Approvals          []Approval       `json:"approvals,omitempty"`
+	Posture            Posture    `json:"posture,omitempty"`
+	Checks             CheckState `json:"checks,omitempty"`
+	RequiredUnreported bool       `json:"required_unreported,omitempty"` // a required check has not reported
+	UnintendedClosing  bool       `json:"unintended_closing,omitempty"`  // the PR closes issues the task did not intend
+	// ClosingIssues names the issues at stake (LUCY-VAL-009): for a merge, those the pull request
+	// would close that its flight does not name; for a reopen, those the flight's merge closed that
+	// it did not name, which the daemon may reopen.
+	ClosingIssues   []string         `json:"closing_issues,omitempty"`
+	Exceptions      []Exception      `json:"exceptions,omitempty"`       // fixed-list categories the change touches
+	HeadSHA         string           `json:"head_sha,omitempty"`         // the pull request's head commit
+	BaseRef         string           `json:"base_ref,omitempty"`         // the pull request's base branch
+	BaseSHA         string           `json:"base_sha,omitempty"`         // the base branch's commit
+	CredentialScope string           `json:"credential_scope,omitempty"` // the scope the credential grants
+	DefaultBranch   string           `json:"default_branch,omitempty"`   // the project's default branch
+	Home            string           `json:"home,omitempty"`             // the user's resolved home directory
+	Roots           []pathguard.Root `json:"roots,omitempty"`            // resolved roots this request may delete in
+	ResolvedPath    string           `json:"resolved_path,omitempty"`    // the delete target after symlink resolution
+	SessionsKnown   bool             `json:"sessions_known,omitempty"`   // the daemon listed the org container's live sessions
+	LiveSessions    []string         `json:"live_sessions,omitempty"`    // the runs live in the org's container, sorted
+	BlockedPaths    []string         `json:"blocked_paths,omitempty"`    // the actor role's AgentRole blockedPaths globs (LUCY-SPEC-015)
+	WorkRoot        string           `json:"work_root,omitempty"`        // the checkout blocked paths are relative to
+	Approvals       []Approval       `json:"approvals,omitempty"`
 	// Gates are the gates the daemon checked itself on the exact commit: a push is cleared only when
 	// every push gate passed (LUCY-VAL-005), a merge only when every merge gate did (LUCY-VAL-007).
 	Gates []Gate `json:"gates,omitempty"`
