@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/ar4mirez/lucy/internal/gateway"
 	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/proof"
@@ -683,5 +684,49 @@ func TestThePushGateLintsPublicText(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(failed(d), ","), "public-text") {
 		t.Fatalf("a commit message with a local path passed: %+v", d)
+	}
+}
+
+// A commit message full of findings still holds the push on the public-text gate, its reason
+// listing what fits and counting the rest as commit findings.
+func TestThePublicTextGateCapsItsFindings(t *testing.T) {
+	f := newPushFixture(t, true)
+	f.write("ok.txt", "ok\n")
+	var msg strings.Builder
+	msg.WriteString("Trace the crash\n")
+	for i := range 60 {
+		fmt.Fprintf(&msg, "\nat /home/alice/app/f%d.go", i)
+	}
+	commit := f.commit(msg.String())
+	f.check(true)
+	if info := f.review(commit); !info.Passed {
+		t.Fatalf("the review: %+v", info)
+	}
+	d := f.request(commit)
+	if strings.Join(failed(d), ",") != "public-text" || !strings.Contains(d.Reason, "push gates did not pass: public-text") {
+		t.Fatalf("the decision: %+v", d)
+	}
+	var why string
+	for _, g := range d.Gates {
+		if g.Name == "public-text" {
+			why = g.Why
+		}
+	}
+	if len(why) > 512 || !strings.HasSuffix(why, " more in commit messages") || strings.Contains(why, "alice") {
+		t.Fatalf("the reason (%d bytes): %s", len(why), why)
+	}
+}
+
+// The pull request's own findings come first; when some of them do not fit, the tail does not
+// claim the rest are in commit messages.
+func TestListFindingsKeepsThePullRequestsFirst(t *testing.T) {
+	pr := strings.Repeat("x", 100)
+	got := listFindings([]string{pr, pr, pr, pr, pr, "commit 1a2b3c4 line 1: a local path (local-path)"}, 5)
+	if !strings.HasSuffix(got, "; and 2 more") {
+		t.Fatalf("%s", got)
+	}
+	got = listFindings([]string{"pull request title line 1: an internal note (internal-note)", "commit 1a2b3c4 line 1: a local path (local-path)"}, 1)
+	if got != "pull request title line 1: an internal note (internal-note); commit 1a2b3c4 line 1: a local path (local-path)" {
+		t.Fatalf("%s", got)
 	}
 }

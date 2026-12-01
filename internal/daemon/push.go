@@ -232,6 +232,13 @@ func (g *pushGate) publicText(ctx context.Context, dir string, ri runner.RunInfo
 		return "", err
 	}
 	var findings []string
+	if g.prText != nil {
+		title, body := g.prText(ri, commit)
+		for _, f := range append(publictext.Lint(PullRequestTitle, title, org), publictext.Lint(PullRequestBody, body, org)...) {
+			findings = append(findings, f.String())
+		}
+	}
+	prFindings := len(findings)
 	for _, entry := range strings.Split(out, "\x1e") {
 		sha, msg, ok := strings.Cut(strings.TrimLeft(entry, "\n"), "\x00")
 		if !ok || len(sha) < 7 {
@@ -241,13 +248,34 @@ func (g *pushGate) publicText(ctx context.Context, dir string, ri runner.RunInfo
 			findings = append(findings, f.String())
 		}
 	}
-	if g.prText != nil {
-		title, body := g.prText(ri, commit)
-		for _, f := range append(publictext.Lint(PullRequestTitle, title, org), publictext.Lint(PullRequestBody, body, org)...) {
-			findings = append(findings, f.String())
+	return listFindings(findings, prFindings), nil
+}
+
+// publicTextRoom is how much of the gate's reason the listed findings may take, leaving room for
+// the "and K more" tail within capWhy's limit.
+const publicTextRoom = 448
+
+// listFindings joins the findings, the pull request's own (its first pr) before the commits', up to
+// publicTextRoom bytes, then "and K more", which says "in commit messages" only when every
+// pull request finding was listed.
+func listFindings(findings []string, pr int) string {
+	var listed []string
+	n := 0
+	for _, f := range findings {
+		if n+len(f)+2 > publicTextRoom {
+			break
 		}
+		listed = append(listed, f)
+		n += len(f) + 2
 	}
-	return strings.Join(findings, "; "), nil
+	if k := len(findings) - len(listed); k > 0 {
+		tail := fmt.Sprintf("and %d more", k)
+		if len(listed) >= pr {
+			tail += " in commit messages"
+		}
+		listed = append(listed, tail)
+	}
+	return strings.Join(listed, "; ")
 }
 
 // Where the public-text lint names the pull request's own text.

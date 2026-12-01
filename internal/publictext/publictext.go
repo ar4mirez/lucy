@@ -69,14 +69,14 @@ func Lint(where, text string, org Org) []Finding {
 	for i, line := range strings.Split(text, "\n") {
 		n := i + 1
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+		fence := strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~")
+		if fence {
 			inFence = !inFence
-			continue
 		}
 		if localPath.MatchString(line) {
 			add(RuleLocalPath, n, "a local path")
 		}
-		if !inFence && handle.MatchString(codeSpan.ReplaceAllString(line, "")) {
+		if !fence && !inFence && handle.MatchString(codeSpan.ReplaceAllString(line, "")) {
 			add(RuleBareHandle, n, "an @handle outside code: write it in backticks unless it should notify someone")
 		}
 		if policy.Redact(line) != line {

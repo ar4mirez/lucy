@@ -172,3 +172,18 @@ func TestPublicTextFindingsAfterTheFixRoundsHold(t *testing.T) {
 		t.Fatalf("result %+v, pushes %d; events %q", res, len(p.asked), lines)
 	}
 }
+
+// A capped reason whose tail counts the rest in commit messages is still a fix round; a tail
+// that may hide pull request findings is not.
+func TestCappedPublicTextFindings(t *testing.T) {
+	p := &fakePusher{cleared: true, branch: "lucy/f1-2-x", first: [][]string{{"public-text: commit 1a2b3c4 line 2: a local path (local-path); and 56 more in commit messages"}}}
+	res, lines := runWithReview(t, "fix-once", nil, p)
+	if res.Outcome != OutcomeDone || len(p.asked) != 2 {
+		t.Fatalf("result %+v, pushes %d; events %q", res, len(p.asked), lines)
+	}
+	p = &fakePusher{cleared: true, branch: "lucy/f1-2-x", first: [][]string{{"public-text: pull request body line 2: a local path (local-path); and 3 more"}}}
+	res, lines = runWithReview(t, "fix-once", nil, p)
+	if res.Outcome != OutcomeNeedsOwner || len(p.asked) != 1 {
+		t.Fatalf("result %+v, pushes %d; events %q", res, len(p.asked), lines)
+	}
+}

@@ -66,3 +66,16 @@ func TestAFindingNamesWhereNotWhat(t *testing.T) {
 		t.Fatalf("%+v", fs)
 	}
 }
+
+// A fence line opens or closes a code block, but is linted by every rule but the bare-handle one.
+func TestAFenceLineIsStillLinted(t *testing.T) {
+	for text, want := range map[string]string{
+		"```sh /home/alice/app\nls\n```":   "local-path",
+		"intro\n~~~" + fakeToken + "\n~~~": "secret",
+		"```sh @scope/pkg\nnpm i\n```":     "",
+	} {
+		if got := rules(publictext.Lint("body", text, org)); got != want {
+			t.Errorf("%q: got %q, want %q", text, got, want)
+		}
+	}
+}

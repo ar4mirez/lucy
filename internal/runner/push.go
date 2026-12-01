@@ -109,7 +109,7 @@ func commitTextOnly(failed []string) (string, bool) {
 		return "", false
 	}
 	for _, f := range strings.Split(why, "; ") {
-		if !strings.HasPrefix(f, "commit ") {
+		if !strings.HasPrefix(f, "commit ") && !(strings.HasPrefix(f, "and ") && strings.HasSuffix(f, " more in commit messages")) {
 			return "", false
 		}
 	}

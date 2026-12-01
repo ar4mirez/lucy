@@ -39,7 +39,10 @@ spec:
 
 A finding names where (`commit <sha>`, `pull request title`, `pull request body`), the line and
 the rule, never the text that matched, so a secret is not echoed into the gate's reason, the run's
-events or the policy record.
+events or the policy record. The pull request's findings come first, then the commits'; the reason
+lists what fits in the gate's reason and counts the rest ("and K more in commit messages" when
+every pull request finding is listed, plain "and K more" otherwise). A fence line (```` ``` ````
+or `~~~`) is linted by every rule but `bare-handle`.
 
 When the only failing gate is `public-text` and every finding is in the run's commit messages, the
 runner gives the findings back to the same warm session as a fix round, shared with the check and
