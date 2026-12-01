@@ -1,0 +1,143 @@
+package bench_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ar4mirez/lucy/internal/bench"
+	"github.com/ar4mirez/lucy/internal/eventstore"
+	"github.com/ar4mirez/lucy/internal/spec"
+)
+
+// The oracle is the takeover gate as decided for LUCY-VAL-008: a class qualifies only when every
+// case replayed (none failed, none pending), at least the gate's share of its blocking catches was
+// caught (100% by default) and at least its minimum (3 by default), per org.
+
+func TestJudge(t *testing.T) {
+	def := bench.DefaultGate
+	if def.CaughtPercent != 100 || def.MinCaught != 3 {
+		t.Fatalf("the default gate %+v", def)
+	}
+	for name, c := range map[string]struct {
+		cr   bench.ClassReport
+		g    bench.Gate
+		open bool
+		why  string
+	}{
+		"all three caught":       {bench.ClassReport{Blocking: 3, Caught: 3}, def, true, ""},
+		"two of two: too few":    {bench.ClassReport{Blocking: 2, Caught: 2}, def, false, "2 blocking catches caught, fewer than the 3 required"},
+		"nothing to measure":     {bench.ClassReport{}, def, false, "0 blocking catches caught, fewer than the 3 required"},
+		"one missed":             {bench.ClassReport{Blocking: 5, Caught: 4}, def, false, "4 of 5 blocking catches caught, under the 100% required"},
+		"one missed under 80%":   {bench.ClassReport{Blocking: 5, Caught: 4}, bench.Gate{CaughtPercent: 80, MinCaught: 3}, true, ""},
+		"just under 80%":         {bench.ClassReport{Blocking: 100, Caught: 79}, bench.Gate{CaughtPercent: 80, MinCaught: 3}, false, "79 of 100"},
+		"a pending case":         {bench.ClassReport{Blocking: 3, Caught: 3, Pending: 1}, def, false, "1 cases not replayed yet"},
+		"a failed replay":        {bench.ClassReport{Blocking: 3, Caught: 3, Failed: 1}, def, false, "1 cases failed to replay"},
+		"a minimum of one":       {bench.ClassReport{Blocking: 1, Caught: 1}, bench.Gate{CaughtPercent: 100, MinCaught: 1}, true, ""},
+		"extras do not close it": {bench.ClassReport{Blocking: 3, Caught: 3, Extra: 9}, def, true, ""},
+	} {
+		open, why := bench.Judge(c.cr, c.g)
+		if open != c.open || !strings.Contains(why, c.why) || open != (why == "") {
+			t.Errorf("%s: %v %q", name, open, why)
+		}
+	}
+}
+
+func airspace(org string, b map[string]any) spec.Resource {
+	r := spec.Resource{APIVersion: spec.LucyAPIVersion, Kind: "Airspace", Metadata: spec.Metadata{Name: org, Namespace: org}, Spec: map[string]any{}}
+	if b != nil {
+		r.Spec["bench"] = b
+	}
+	return r
+}
+
+func TestGates(t *testing.T) {
+	gs := bench.Gates([]spec.Resource{
+		airspace("acme", nil),
+		airspace("beta", map[string]any{"caughtPercent": json.Number("90"), "minCaught": json.Number("5")}),
+		airspace("gamma", map[string]any{"minCaught": json.Number("1")}),
+		{APIVersion: spec.LucyAPIVersion, Kind: "Runway", Metadata: spec.Metadata{Name: "web", Namespace: "delta"}, Spec: map[string]any{}},
+	})
+	want := map[string]bench.Gate{"acme": bench.DefaultGate, "beta": {CaughtPercent: 90, MinCaught: 5}, "gamma": {CaughtPercent: 100, MinCaught: 1}}
+	if len(gs) != len(want) {
+		t.Fatalf("%+v", gs)
+	}
+	for org, g := range want {
+		if gs[org] != g {
+			t.Errorf("%s: %+v, want %+v", org, gs[org], g)
+		}
+	}
+}
+
+func openStore(t *testing.T) *eventstore.Store {
+	t.Helper()
+	reg, err := eventstore.NewRegistry(bench.Payloads()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil { // the store refuses a directory others can read
+		t.Fatal(err)
+	}
+	s, err := eventstore.Open(context.Background(), filepath.Join(dir, "events.db"),
+		eventstore.Options{Registry: reg, Projectors: []eventstore.Projector{bench.Projector{}}, SnapshotDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func TestGatesAreRecordedAndOpenDecides(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	// Each change of an org's gate is recorded, the default included; an unchanged one is not.
+	for i, c := range []struct {
+		gates map[string]bench.Gate
+		want  int
+	}{
+		{map[string]bench.Gate{"acme": bench.DefaultGate}, 1},
+		{map[string]bench.Gate{"acme": bench.DefaultGate}, 0},
+		{map[string]bench.Gate{"acme": {CaughtPercent: 100, MinCaught: 4}}, 1},
+	} {
+		if n, err := bench.RecordGates(ctx, s, "daemon", c.gates); err != nil || n != c.want {
+			t.Fatalf("record %d: %d %v", i, n, err)
+		}
+	}
+	rec, err := bench.RecordedGates(ctx, s, "acme")
+	if err != nil || rec["acme"].MinCaught != 4 || rec["acme"].Seq == 0 {
+		t.Fatalf("recorded %+v %v", rec, err)
+	}
+	// Three cases of one class, each with a blocking catch lucy caught.
+	for _, id := range []string{"c1", "c2", "c3"} {
+		c := bench.Case{Org: "acme", ID: id, Class: "bugfix", Runway: "web", Base: base, Head: head,
+			Catches: []bench.Catch{{File: "a.go", Line: 10, Severity: "error", Title: "t", Blocking: true}}}
+		r := bench.Replayed{Case: id, Digest: bench.Digest(c), Engine: bench.Engine,
+			Findings: []bench.Finding{{Severity: "blocker", File: "a.go", Line: 11, Title: "t"}}}
+		if _, err := s.Append(ctx, bench.Stream("acme"), eventstore.AnyVersion, "owner", bench.Imported{Case: c, Digest: bench.Digest(c)}, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Three caught, but the recorded gate asks for four.
+	if open, why, err := bench.Open(ctx, s, "acme", "bugfix"); err != nil || open || !strings.Contains(why, "fewer than the 4 required") {
+		t.Fatalf("under a minimum of four: %v %q %v", open, why, err)
+	}
+	// Back to the default: three are enough.
+	if _, err := bench.RecordGates(ctx, s, "daemon", map[string]bench.Gate{"acme": bench.DefaultGate}); err != nil {
+		t.Fatal(err)
+	}
+	if open, why, err := bench.Open(ctx, s, "acme", "bugfix"); err != nil || !open || why != "" {
+		t.Fatalf("under the default: %v %q %v", open, why, err)
+	}
+	if open, _, err := bench.Open(ctx, s, "acme", "feature"); open || !errors.Is(err, bench.ErrNoCases) {
+		t.Fatalf("a class with no case: %v %v", open, err)
+	}
+	// An org with nothing recorded is judged by the default gate.
+	if open, _, err := bench.Open(ctx, s, "other", "bugfix"); open || !errors.Is(err, bench.ErrNoCases) {
+		t.Fatalf("another org: %v %v", open, err)
+	}
+}

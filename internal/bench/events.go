@@ -68,7 +68,7 @@ func (Replayed) EventType() string { return "bench.replayed" }
 func (Replayed) EventVersion() int { return 1 }
 
 // Payloads are the benchmark's events.
-func Payloads() []eventstore.Payload { return []eventstore.Payload{Imported{}, Replayed{}} }
+func Payloads() []eventstore.Payload { return []eventstore.Payload{Imported{}, Replayed{}, GateSet{}} }
 
 // Digest is a case's digest: what an import compares to know the same case again.
 func Digest(c Case) string {
@@ -84,7 +84,7 @@ type Projector struct{}
 func (Projector) Name() string { return "bench" }
 
 // Version implements eventstore.Projector.
-func (Projector) Version() int { return 2 }
+func (Projector) Version() int { return 3 }
 
 // Reset implements eventstore.Projector.
 func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
@@ -95,6 +95,8 @@ func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
 		`DROP TABLE IF EXISTS bench_replays`,
 		`CREATE TABLE bench_replays (org TEXT NOT NULL, id TEXT NOT NULL, digest TEXT NOT NULL, engine INTEGER NOT NULL,
 			record TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (org, id))`,
+		`DROP TABLE IF EXISTS bench_gates`,
+		`CREATE TABLE bench_gates (org TEXT NOT NULL PRIMARY KEY, record TEXT NOT NULL, seq INTEGER NOT NULL)`,
 	} {
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return err
@@ -117,6 +119,11 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		_, err := tx.ExecContext(ctx, `INSERT INTO bench_replays (org, id, digest, engine, record, seq) VALUES (?, ?, ?, ?, ?, ?)
 			ON CONFLICT (org, id) DO UPDATE SET digest = excluded.digest, engine = excluded.engine, record = excluded.record, seq = excluded.seq`,
 			org, r.Case, r.Digest, r.Engine, string(e.Payload), e.Seq)
+		return err
+	}
+	if e.Type == (GateSet{}).EventType() {
+		_, err := tx.ExecContext(ctx, `INSERT INTO bench_gates (org, record, seq) VALUES (?, ?, ?)
+			ON CONFLICT (org) DO UPDATE SET record = excluded.record, seq = excluded.seq`, org, string(e.Payload), e.Seq)
 		return err
 	}
 	if e.Type != (Imported{}).EventType() {

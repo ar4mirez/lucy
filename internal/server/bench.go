@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/ar4mirez/lucy/internal/api"
@@ -89,11 +91,34 @@ func (s *Server) benchReport(ctx context.Context, p *api.ShadowListParams) (api.
 	if err != nil {
 		return api.BenchReport{}, err
 	}
-	out := api.BenchReport{Classes: []api.BenchClass{}}
+	recorded, err := bench.RecordedGates(ctx, s.opts.Store, p.Org)
+	if err != nil {
+		return api.BenchReport{}, err
+	}
+	gate := func(org string) bench.RecordedGate {
+		if g, ok := recorded[org]; ok {
+			return g
+		}
+		return bench.RecordedGate{Gate: bench.DefaultGate}
+	}
+	out := api.BenchReport{Gates: []api.BenchGate{}, Classes: []api.BenchClass{}}
+	orgs := map[string]bool{}
+	for org := range recorded {
+		orgs[org] = true
+	}
+	for _, c := range cases {
+		orgs[c.Org] = true
+	}
+	for _, org := range slices.Sorted(maps.Keys(orgs)) {
+		g := gate(org)
+		out.Gates = append(out.Gates, api.BenchGate{Org: org, CaughtPercent: g.CaughtPercent, MinCaught: g.MinCaught, Seq: g.Seq})
+	}
 	for _, r := range bench.Report(cases, replays) {
+		open, why := bench.Judge(r, gate(r.Org).Gate)
 		out.Classes = append(out.Classes, api.BenchClass{Org: r.Org, Class: r.Class, Cases: r.Cases, Replayed: r.Replayed, Failed: r.Failed,
 			Pending: r.Pending, Blocking: r.Blocking, Caught: r.Caught, Missed: r.MissedN, Misses: append([]string{}, r.Missed...),
-			Extra: r.Extra, Extras: append([]string{}, r.Extras...), SameFamily: r.SameFamily, Matching: r.Matching, Why: r.Why})
+			Extra: r.Extra, Extras: append([]string{}, r.Extras...), SameFamily: r.SameFamily, Matching: r.Matching, Why: r.Why,
+			GateOpen: open, GateWhy: why})
 	}
 	return out, nil
 }

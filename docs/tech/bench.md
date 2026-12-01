@@ -2,7 +2,7 @@
 id: tech-bench
 title: The validation benchmark
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-VAL-008]
 ---
@@ -100,7 +100,30 @@ with the blockers lucy reported (`internal/bench/match.go`):
   replayed cases hold at least one blocking catch, and every blocking catch was caught; otherwise
   the report says why (with no blocking catch, "no blocking catches to measure").
 
+## Takeover gate
+
+A task class may be taken over only when its org's takeover gate is open for it
+(`internal/bench/gate.go`):
+
+- **Every case replayed:** none of the class's cases failed to replay or is pending.
+- **Caught share:** at least `caughtPercent` of its blocking catches were caught; 100 by default.
+- **Minimum caught:** at least `minCaught` blocking catches were caught; 3 by default, so a few
+  lucky catches cannot qualify a class.
+
+Each org sets its gate in its Airspace, as `spec.bench`:
+
+```yaml
+spec:
+  bench:
+    caughtPercent: 100
+    minCaught: 3
+```
+
+The daemon records the gate in force for each org (`bench.gate_set`, the default included) when it
+starts and on each reload that changes it. `lucy bench report` lists each org's recorded gate and,
+per class, whether the gate is open and why not. `bench.Open` gives the same verdict from the
+recorded cases, replays and gate, for takeover (step 13) to check before it takes a class over.
+
 ## Not yet
 
-- TODO(LUCY-VAL-008): the takeover gate (every blocking catch caught by default, recorded and
-  visible); lucy-check stages in a bench run, off by default.
+- TODO(LUCY-VAL-008): lucy-check stages in a bench run, off by default.

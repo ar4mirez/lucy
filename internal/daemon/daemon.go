@@ -346,6 +346,10 @@ func Run(ctx context.Context, opts Options) error {
 	revs.set(set.Admitted())
 	public := &publicOrgs{}
 	public.set(set.Admitted())
+	// The takeover gate each org's Airspace sets is recorded whenever it changes (LUCY-VAL-008).
+	if _, err := bench.RecordGates(ctx, store, "daemon", bench.Gates(set.Admitted())); err != nil {
+		return err
+	}
 	benchRuns := &benches{ctx: ctx, store: store, worktrees: worktrees, reviews: revs, public: public.get, log: log}
 	if opts.onBenches != nil {
 		opts.onBenches(benchRuns)
@@ -377,6 +381,9 @@ func Run(ctx context.Context, opts Options) error {
 		checks.set(next)
 		revs.set(next.Admitted())
 		public.set(next.Admitted())
+		if _, err := bench.RecordGates(ctx, store, "daemon", bench.Gates(next.Admitted())); err != nil {
+			return fmt.Errorf("daemon: record the takeover gates: %w", err)
+		}
 		sup.SetOrgs(supervise.Configs(next.Admitted()))
 		hosted.mu.Lock()
 		hosted.supervision = supervise.Configs(next.Admitted())

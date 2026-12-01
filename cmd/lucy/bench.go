@@ -43,6 +43,10 @@ repository, and refuses a case whose commits that clone does not hold.
            caught, each miss, each of lucy's extra blockers, failed and pending cases, and whether
            the class matches: every case replayed, some blocking catch to measure, and every one
            caught.
+           Each class also shows whether its org's takeover gate is open: every case replayed, at
+           least the gate's share of its blocking catches caught (100% by default) and at least its
+           minimum (3 by default). An org's Airspace sets its gate (spec.bench: caughtPercent,
+           minCaught); each change is recorded, and the report lists each org's gate.
 `
 
 func runBench(args []string, stdout, stderr io.Writer) int {
@@ -102,14 +106,20 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 		if err := c.Call(ctx, api.MethodBenchReport, api.ShadowListParams{Org: *org}, &rep); err != nil {
 			return callFailed(err, c, stderr)
 		}
+		if len(rep.Gates) > 0 {
+			fmt.Fprintf(stdout, "gates[%d]{org,caught_percent,min_caught,recorded_seq}:\n", len(rep.Gates))
+			for _, g := range rep.Gates {
+				fmt.Fprintf(stdout, "  %s,%d,%d,%d\n", csv(g.Org), g.CaughtPercent, g.MinCaught, g.Seq)
+			}
+		}
 		if len(rep.Classes) == 0 {
 			fmt.Fprint(stdout, "classes[0]: none\n")
 			return 0
 		}
-		fmt.Fprintf(stdout, "classes[%d]{org,class,matching,cases,replayed,failed,pending,blocking,caught,missed,extra,same_family,why}:\n", len(rep.Classes))
+		fmt.Fprintf(stdout, "classes[%d]{org,class,gate_open,matching,cases,replayed,failed,pending,blocking,caught,missed,extra,same_family,gate_why,why}:\n", len(rep.Classes))
 		for _, k := range rep.Classes {
-			fmt.Fprintf(stdout, "  %s,%s,%t,%d,%d,%d,%d,%d,%d,%d,%d,%d,%s\n", csv(k.Org), csv(k.Class), k.Matching, k.Cases, k.Replayed, k.Failed,
-				k.Pending, k.Blocking, k.Caught, k.Missed, k.Extra, k.SameFamily, csv(k.Why))
+			fmt.Fprintf(stdout, "  %s,%s,%t,%t,%d,%d,%d,%d,%d,%d,%d,%d,%d,%s,%s\n", csv(k.Org), csv(k.Class), k.GateOpen, k.Matching, k.Cases, k.Replayed,
+				k.Failed, k.Pending, k.Blocking, k.Caught, k.Missed, k.Extra, k.SameFamily, csv(k.GateWhy), csv(k.Why))
 		}
 		for _, k := range rep.Classes {
 			for _, m := range k.Misses {

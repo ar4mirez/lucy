@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 72
+version: 73
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,11 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- The validation benchmark's takeover gate: a task class may be taken over only when every case
+  replayed, at least the gate's share of its blocking catches was caught (100% by default) and at
+  least its minimum was (3 by default). An org sets its gate in its Airspace (`spec.bench`:
+  `caughtPercent`, `minCaught`); each change is recorded, and `lucy bench report` shows each org's
+  gate and, per class, whether it is open and why not (OpenRPC revision 39).
 - `lucy bench report` matches each replayed benchmark case's blocking catches with lucy's blockers
   (same file, within 10 lines, or anywhere in it when either names no line) and reports per org and
   task class: caught, each miss, each of lucy's extra blockers (listed and counted), failed and
