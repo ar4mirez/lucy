@@ -13,6 +13,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/pathguard"
 	"github.com/ar4mirez/lucy/internal/policy"
+	"github.com/ar4mirez/lucy/internal/publictext"
 	"github.com/ar4mirez/lucy/internal/review"
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/worktree"
@@ -21,6 +22,8 @@ import (
 // pushGate gathers the facts a push decision needs, itself, from the run's own worktree slot and
 // the daemon's records (LUCY-VAL-005): never from what a runner or a Pilot says.
 type pushGate struct {
+	public    func(org string) publictext.Org // the org's public-text lint config
+	prText    func(ri runner.RunInfo, commit string) (title, body string)
 	proofs    *proofs
 	reviews   *reviews
 	store     *eventstore.Store
@@ -125,6 +128,14 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 	}
 
 	if !resolved {
+		set(policy.GatePublicText, false, unresolved)
+	} else if why, err := g.publicText(ctx, dir, ri, slot.BaseSHA, full); err != nil {
+		set(policy.GatePublicText, false, "the commit messages could not be read")
+	} else {
+		set(policy.GatePublicText, why == "", why)
+	}
+
+	if !resolved {
 		set(policy.GateFastForward, false, unresolved)
 	} else {
 		_, err = git("merge-base", "--is-ancestor", "--end-of-options", slot.BaseSHA, full)
@@ -207,3 +218,68 @@ func gitOut(ctx context.Context, dir string, args ...string) (string, error) {
 	}
 	return strings.TrimRight(string(out), "\n"), nil
 }
+
+// publicText lints the text lucy publishes for the push (LUCY-VAL-011): each commit message from
+// the run's base to the commit, and the pull request's title and body as the Tower opens it. It
+// returns the findings, each naming where and the rule, or "" when there is none.
+func (g *pushGate) publicText(ctx context.Context, dir string, ri runner.RunInfo, base, commit string) (string, error) {
+	var org publictext.Org
+	if g.public != nil {
+		org = g.public(ri.Org)
+	}
+	out, err := gitOut(ctx, dir, "log", "--format=%H%x00%B%x1e", "--end-of-options", base+".."+commit, "--")
+	if err != nil {
+		return "", err
+	}
+	var findings []string
+	if g.prText != nil {
+		title, body := g.prText(ri, commit)
+		for _, f := range append(publictext.Lint(PullRequestTitle, title, org), publictext.Lint(PullRequestBody, body, org)...) {
+			findings = append(findings, f.String())
+		}
+	}
+	prFindings := len(findings)
+	for _, entry := range strings.Split(out, "\x1e") {
+		sha, msg, ok := strings.Cut(strings.TrimLeft(entry, "\n"), "\x00")
+		if !ok || len(sha) < 7 {
+			continue
+		}
+		for _, f := range publictext.Lint("commit "+sha[:7], msg, org) {
+			findings = append(findings, f.String())
+		}
+	}
+	return listFindings(findings, prFindings), nil
+}
+
+// publicTextRoom is how much of the gate's reason the listed findings may take, leaving room for
+// the "and K more" tail within capWhy's limit.
+const publicTextRoom = 448
+
+// listFindings joins the findings, the pull request's own (its first pr) before the commits', up to
+// publicTextRoom bytes, then "and K more", which says "in commit messages" only when every
+// pull request finding was listed.
+func listFindings(findings []string, pr int) string {
+	var listed []string
+	n := 0
+	for _, f := range findings {
+		if n+len(f)+2 > publicTextRoom {
+			break
+		}
+		listed = append(listed, f)
+		n += len(f) + 2
+	}
+	if k := len(findings) - len(listed); k > 0 {
+		tail := fmt.Sprintf("and %d more", k)
+		if len(listed) >= pr {
+			tail += " in commit messages"
+		}
+		listed = append(listed, tail)
+	}
+	return strings.Join(listed, "; ")
+}
+
+// Where the public-text lint names the pull request's own text.
+const (
+	PullRequestTitle = "pull request title"
+	PullRequestBody  = "pull request body"
+)

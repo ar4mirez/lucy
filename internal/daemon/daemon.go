@@ -35,6 +35,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/pipeline"
 	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/proof"
+	"github.com/ar4mirez/lucy/internal/publictext"
 	"github.com/ar4mirez/lucy/internal/review"
 	"github.com/ar4mirez/lucy/internal/role"
 	"github.com/ar4mirez/lucy/internal/runner"
@@ -340,6 +341,8 @@ func Run(ctx context.Context, opts Options) error {
 		revs.reviewer.Transport = opts.ReviewTransport
 	}
 	revs.set(set.Admitted())
+	public := &publicOrgs{}
+	public.set(set.Admitted())
 	hosted, err := startTower(ctx, store, broker, &set, pipelines, poll, log, opts.Dispatch, gate, sup, prfs)
 	if err == nil {
 		revs.acceptance = func(flight string) string {
@@ -366,6 +369,7 @@ func Run(ctx context.Context, opts Options) error {
 		worktrees.SetRunways(next.Admitted())
 		checks.set(next)
 		revs.set(next.Admitted())
+		public.set(next.Admitted())
 		sup.SetOrgs(supervise.Configs(next.Admitted()))
 		hosted.mu.Lock()
 		hosted.supervision = supervise.Configs(next.Admitted())
@@ -390,7 +394,13 @@ func Run(ctx context.Context, opts Options) error {
 		Checks:       checks.get,
 		Reviews:      revs,
 		Proofs:       prfs,
-		PushFacts: (&pushGate{proofs: prfs, reviews: revs, store: store, worktrees: worktrees, checks: checks, takeover: takeoverGate,
+		PushFacts: (&pushGate{public: public.get, prText: func(ri runner.RunInfo, commit string) (string, string) {
+			acceptance := ""
+			if revs.acceptance != nil {
+				acceptance = revs.acceptance(ri.Flight)
+			}
+			return tower.PullRequestText(ri.Goal, acceptance, commit)
+		}, proofs: prfs, reviews: revs, store: store, worktrees: worktrees, checks: checks, takeover: takeoverGate,
 			blocked: func(org string) []string { return roles.BlockedPaths(org, string(policy.RoleWorker)) }}).Facts,
 		Shadow:      shadowRecorder(store, opts.DBPath, hosted.admitsOrg, log),
 		Worktrees:   worktrees,
@@ -710,4 +720,23 @@ func (c *checkSet) get(org, runway string) (check.Config, bool) {
 	defer c.mu.Unlock()
 	cfg, ok := c.by[org+"/"+runway]
 	return cfg, ok
+}
+
+// publicOrgs holds each org's public-text lint config, from the admitted Airspaces (LUCY-VAL-011).
+type publicOrgs struct {
+	mu   sync.RWMutex
+	orgs map[string]publictext.Org
+}
+
+func (p *publicOrgs) set(rs []spec.Resource) {
+	orgs := publictext.Orgs(rs)
+	p.mu.Lock()
+	p.orgs = orgs
+	p.mu.Unlock()
+}
+
+func (p *publicOrgs) get(org string) publictext.Org {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.orgs[org]
 }

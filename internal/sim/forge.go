@@ -134,7 +134,7 @@ func (f *Forge) OpenPR(name, branch, base string, checks []Check, at time.Time) 
 
 // OpenPullRequest implements tower.Forge: the pull request lucy opens from the branch it pushed,
 // with one passing check; the one already open for the branch, when there is one.
-func (f *Forge) OpenPullRequest(_ context.Context, name, branch, head, base, _ string) (int, error) {
+func (f *Forge) OpenPullRequest(_ context.Context, name, branch, head, base, _, _ string) (int, error) {
 	f.calls++
 	if head != "" {
 		f.proofs.Prove(head) // the commit lucy's push gate cleared

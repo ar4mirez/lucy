@@ -96,7 +96,7 @@ type Forge interface {
 	Merge(ctx context.Context, repo string, number int, head string) (mergeSHA string, err error)
 	// OpenPullRequest opens a pull request of branch, at head, onto base, or returns the one
 	// already open for that branch: calling it again never opens a second (LUCY-VAL-005).
-	OpenPullRequest(ctx context.Context, repo, branch, head, base, title string) (number int, err error)
+	OpenPullRequest(ctx context.Context, repo, branch, head, base, title, body string) (number int, err error)
 }
 
 // Proofs checks, before the Tower merges a pull request, lucy's signed proof of its exact head
