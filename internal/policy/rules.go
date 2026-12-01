@@ -322,7 +322,7 @@ var rules = []Rule{
 		}
 		return pass()
 	}},
-	{"push.gates", "A push is cleared only when every push gate passed on the exact commit: checks configured, the checked tree exactly the commit's, every hard stage passed as a runner recorded it, the tree fully covered, no blocked path in the final diff, the run's own branch, a fast-forward, and the takeover gate open.", func(c *evalCtx) (verdict, bool) {
+	{"push.gates", "A push is cleared only when every push gate passed on the exact commit: checks configured with a SAST and a dependency scan, the checked tree exactly the commit's, every hard stage passed as a runner recorded it, the tree fully covered, no blocked path in the final diff, a review the daemon recorded with no blocker, the run's own branch, a fast-forward, and the takeover gate open.", func(c *evalCtx) (verdict, bool) {
 		if !c.kindIs(KindPush) {
 			return pass()
 		}

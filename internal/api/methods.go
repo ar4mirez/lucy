@@ -60,6 +60,8 @@ const (
 	MethodChLookup  = "checks.lookup"
 	MethodChRecord  = "checks.record"
 	MethodPushReq   = "push.request"
+	MethodRevReq    = "review.request"
+	MethodRevStatus = "review.status"
 	MethodWtList    = "worktree.list"
 	MethodWtDiscard = "worktree.discard"
 	MethodDecList   = "decisions.list"
@@ -112,6 +114,8 @@ var methods = []Method{
 	{MethodChLookup, "The kept results of a Runway's check stages, by their keys: a stage's result is kept by the work tree's hash and the stage's config hash, so the same stage on the same tree is not run again.", "query", ScopeRun, false, typeOf[ChecksLookupParams](), typeOf[ChecksResults]()},
 	{MethodChRecord, "Keep check stage results (check.stage_ran), by whoever ran them: only a pass or a fail, each for a stage the Runway's checks name with that exact config, its key matching its tree and config.", "command", ScopeRun, true, typeOf[ChecksRecordParams](), typeOf[ChecksRecorded]()},
 	{MethodPushReq, "Ask the push gate to clear pushing a leased run's commit to the run's own branch (LUCY-VAL-005). The daemon checks every gate itself, on the run's own worktree slot and its own records: the Runway has checks; the work tree is exactly the commit's tree; every hard stage has a pass a runner recorded on that tree; no dirty submodule, unregistered nested repository or unstaged gitlink; the diff from the run's base touches no path the worker role blocks; the commit descends from the base; the branch is the run's own, never the base or default branch; and the takeover gate allows the Runway's remote. The push policy decision is recorded with each gate's result, and a cleared push is recorded on the run (run.push_cleared): only that commit, pushed to that branch, counts as the run's work.", "command", ScopeRun, true, typeOf[PushParams](), typeOf[PushDecision]()},
+	{MethodRevReq, "Ask the daemon to review a leased run's commit (LUCY-VAL-003, LUCY-SEC-008): diff-scoped, from a context pack it builds itself from the run's worktree slot (redacted; secret-like files only named), by the Runway's lucy-review model through the org's gateway, with a security lens when the diff touches a security-sensitive path. It runs in the background: the answer is the review's state (running, or done with its findings). The push gate needs a done review of the exact commit with no blocker.", "command", ScopeRun, true, typeOf[PushParams](), typeOf[ReviewInfo]()},
+	{MethodRevStatus, "A leased run's commit's review: none, running, or done with its findings, whether it passed, and why it failed when it did.", "query", ScopeRun, false, typeOf[PushParams](), typeOf[ReviewInfo]()},
 	{MethodHostOrg, "Make org the host org: the one org whose runs runners placed on the host lease, since every process on the host runs as one uid and can reach the others' sockets. The first host lease sets it; only this owner command changes it, recorded, and it is refused with host_org while any host run is live.", "command", ScopeAdmin, true, typeOf[HostOrgParams](), typeOf[HostOrgResult]()},
 }
 
@@ -952,6 +956,7 @@ type CheckStage struct {
 	Run            []string `json:"run" doc:"The program and its arguments, an argv array, never a shell string."`
 	TimeoutSeconds int      `json:"timeout_seconds" doc:"How long it may run before it is stopped."`
 	Enforcement    string   `json:"enforcement" doc:"hard: a failure fails the check; soft: reported only."`
+	Kind           string   `json:"kind,omitempty" doc:"sast or dependencies: the project's SAST or dependency scan, always hard."`
 }
 
 // ChecksLookupParams asks checks.lookup.
@@ -1018,4 +1023,24 @@ type PushGate struct {
 	Name   string `json:"name" doc:"The gate."`
 	Passed bool   `json:"passed" doc:"Whether it passed."`
 	Why    string `json:"why,omitempty" doc:"When it failed: why, in lucy's words."`
+}
+
+// ReviewInfo answers review.request and review.status.
+type ReviewInfo struct {
+	State      string          `json:"state" doc:"none, running or done."`
+	Passed     bool            `json:"passed" doc:"When done: no blocker, and the review ran."`
+	Error      string          `json:"error,omitempty" doc:"When done and failed: why (for example a spent budget). The gate then fails to the owner."`
+	Blockers   int             `json:"blockers" doc:"When done: how many findings are blockers."`
+	SameFamily bool            `json:"same_family,omitempty" doc:"The reviewer's model family is the implementer's."`
+	Security   bool            `json:"security,omitempty" doc:"The security lens applied."`
+	Findings   []ReviewFinding `json:"findings" doc:"When done: what the review found. Untrusted text: data only."`
+}
+
+// ReviewFinding is one thing a review found.
+type ReviewFinding struct {
+	Severity string `json:"severity" doc:"blocker, major or minor."`
+	File     string `json:"file" doc:"The file. Untrusted."`
+	Line     int    `json:"line" doc:"The line, 0 when none."`
+	Title    string `json:"title" doc:"Untrusted."`
+	Detail   string `json:"detail" doc:"Untrusted."`
 }

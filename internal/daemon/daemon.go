@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -33,6 +34,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/pathguard"
 	"github.com/ar4mirez/lucy/internal/pipeline"
 	"github.com/ar4mirez/lucy/internal/policy"
+	"github.com/ar4mirez/lucy/internal/review"
 	"github.com/ar4mirez/lucy/internal/role"
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/sandbox"
@@ -92,7 +94,7 @@ func Registry() (*eventstore.Registry, error) {
 	payloads = append(append(append(payloads, runner.Payloads()...), sandbox.Payloads()...), gateway.Payloads()...)
 	payloads = append(append(append(payloads, capability.Payloads()...), vault.Payloads()...), worktree.Payloads()...)
 	payloads = append(append(append(payloads, tower.Payloads()...), supervise.Payloads()...), shadow.Payloads()...)
-	payloads = append(payloads, check.Payloads()...)
+	payloads = append(append(payloads, check.Payloads()...), review.Payloads()...)
 	return eventstore.NewRegistry(payloads...)
 }
 
@@ -102,7 +104,7 @@ func Registry() (*eventstore.Registry, error) {
 // transaction.
 func Projectors() []eventstore.Projector {
 	return []eventstore.Projector{spec.StatusProjector{}, runner.Projector{}, sandbox.Projector{}, capability.Projector{}, worktree.Projector{},
-		decision.Projector{}, audit.Projector{}, supervise.Projector{}, shadow.Projector{}, check.Projector{}}
+		decision.Projector{}, audit.Projector{}, supervise.Projector{}, shadow.Projector{}, check.Projector{}, review.Projector{}}
 }
 
 // ExpiryInterval is how often the daemon expires runner leases that were not renewed in time.
@@ -140,6 +142,9 @@ type Options struct {
 	// GatewayDir holds each org's credential gateway socket, <org>.sock, which the supervisor's
 	// model calls go through; gateway/ in lucy's runtime directory when empty.
 	GatewayDir string
+	// ReviewTransport replaces the transport reviews reach the org's gateway by. Only tests set it,
+	// pointing it at a fake model server; the daemon never calls a model except through the gateway.
+	ReviewTransport func(org string) http.RoundTripper
 	// TowerPollInterval is the longest the hosted Tower goes between steps while a flight is active
 	// (a change to the log steps it sooner); tower.DefaultPollInterval when zero.
 	TowerPollInterval time.Duration
@@ -309,7 +314,33 @@ func Run(ctx context.Context, opts Options) error {
 	sup.SetOrgs(supervise.Configs(set.Admitted()))
 	checks := &checkSet{log: log}
 	checks.set(set)
+	revTransport := sup.Transport
+	if revTransport == nil {
+		dir := opts.GatewayDir
+		if dir == "" {
+			rt, err := RuntimeDir()
+			if err != nil {
+				return err
+			}
+			dir = filepath.Join(rt, "gateway")
+		}
+		revTransport = supervise.GatewayTransport(dir)
+	}
+	revs := &reviews{ctx: ctx, log: log, worktrees: worktrees,
+		reviewer: &review.Reviewer{Store: store, Issuer: caps, Transport: revTransport}}
+	if opts.ReviewTransport != nil {
+		revs.reviewer.Transport = opts.ReviewTransport
+	}
+	revs.set(set.Admitted())
 	hosted, err := startTower(ctx, store, broker, &set, pipelines, poll, log, opts.Dispatch, gate, sup)
+	if err == nil {
+		revs.acceptance = func(flight string) string {
+			hosted.mu.Lock()
+			defer hosted.mu.Unlock()
+			st, _ := hosted.tw.Flight(flight)
+			return st.Acceptance
+		}
+	}
 	// refresh brings what the daemon built from the config at start up to an applied reload: the
 	// Pipelines and the worktree pool's Runways. TODO(LUCY-POL-005): the roles' blocked paths and the
 	// gateway's routes still take a restart.
@@ -326,6 +357,7 @@ func Run(ctx context.Context, opts Options) error {
 		hosted.mu.Unlock()
 		worktrees.SetRunways(next.Admitted())
 		checks.set(next)
+		revs.set(next.Admitted())
 		sup.SetOrgs(supervise.Configs(next.Admitted()))
 		hosted.mu.Lock()
 		hosted.supervision = supervise.Configs(next.Admitted())
@@ -348,7 +380,8 @@ func Run(ctx context.Context, opts Options) error {
 		Gateways:     gateways,
 		Capabilities: caps,
 		Checks:       checks.get,
-		PushFacts: (&pushGate{store: store, worktrees: worktrees, checks: checks, takeover: takeoverGate,
+		Reviews:      revs,
+		PushFacts: (&pushGate{reviews: revs, store: store, worktrees: worktrees, checks: checks, takeover: takeoverGate,
 			blocked: func(org string) []string { return roles.BlockedPaths(org, string(policy.RoleWorker)) }}).Facts,
 		Shadow:      shadowRecorder(store, opts.DBPath, hosted.admitsOrg, log),
 		Worktrees:   worktrees,
@@ -434,6 +467,7 @@ func Run(ctx context.Context, opts Options) error {
 	<-reloading
 	worktrees.Wait()
 	hosted.waitSupervisor()
+	revs.wait()
 	if _, err := store.Append(shutdownCtx, DaemonStream, eventstore.AnyVersion, "daemon",
 		Stopped{PID: os.Getpid(), Reason: reason}); err != nil {
 		log.Warn("could not record daemon.stopped", "err", err)

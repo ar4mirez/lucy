@@ -175,6 +175,7 @@ func Readiness(s Spec) []string {
 
 // Status is a flight as the Tower sees it.
 type Status struct {
+	Acceptance string // the flight's acceptance test, for a review's context (LUCY-VAL-003)
 	ID         string
 	Org        string
 	Project    string
@@ -376,7 +377,7 @@ func (t *Tower) Flights() []Status {
 }
 
 func (f *flight) status(b converge.Options) Status {
-	s := Status{ID: f.spec.ID, Org: f.spec.Org, Project: f.spec.Project, Posture: f.spec.Posture, State: f.state, Session: f.session, Generation: f.generation, Question: f.question,
+	s := Status{Acceptance: f.spec.Acceptance, ID: f.spec.ID, Org: f.spec.Org, Project: f.spec.Project, Posture: f.spec.Posture, State: f.state, Session: f.session, Generation: f.generation, Question: f.question,
 		PR: f.pr, Observed: f.observed, Reason: f.reason, Since: f.since, Failures: f.failures, RetryAt: f.stepAt}
 	if f.stepErr != nil {
 		s.StepError = f.stepErr.Error()
@@ -936,6 +937,10 @@ func ownerNeedQuestion(org, runner, session, need string) string {
 		return "lucy check could not run on the Pilot's work, so nothing was pushed. " +
 			"Why is in the run's events: " + events + ". " +
 			"Answer here (for example: retry, once it can run) and lucy starts a new Pilot on the flight."
+	case "review_failed":
+		return "lucy's review of the Pilot's work still finds blockers after two fix rounds, or could not run (for example the org's " +
+			"daily model token budget is spent), so nothing was pushed. Each finding, and why, is in the run's events: " + events + ". " +
+			"Answer here (for example: retry, once it is fixed) and lucy starts a new Pilot on the flight."
 	case "push_held":
 		return "lucy's push gate did not clear the Pilot's work, so nothing was pushed and no pull request was opened. " +
 			"Each gate that did not pass, and why, is in the run's events: " + events + ". " +

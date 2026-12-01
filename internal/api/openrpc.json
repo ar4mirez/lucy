@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.31.0"
+    "version": "1.32.0"
   },
   "servers": [
     {
@@ -3885,6 +3885,10 @@
                     "description": "hard: a failure fails the check; soft: reported only.",
                     "type": "string"
                   },
+                  "kind": {
+                    "description": "sast or dependencies: the project's SAST or dependency scan, always hard.",
+                    "type": "string"
+                  },
                   "name": {
                     "description": "The stage's name.",
                     "type": "string"
@@ -4313,6 +4317,254 @@
       "x-lucy-scope": "run",
       "x-lucy-mutating": true,
       "x-lucy-group": "command"
+    },
+    {
+      "name": "review.request",
+      "summary": "Ask the daemon to review a leased run's commit (LUCY-VAL-003, LUCY-SEC-008): diff-scoped, from a context pack it builds itself from the run's worktree slot (redacted; secret-like files only named), by the Runway's lucy-review model through the org's gateway, with a security lens when the diff touches a security-sensitive path. It runs in the background: the answer is the review's state (running, or done with its findings). The push gate needs a done review of the exact commit with no blocker.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "runner",
+          "description": "The runner holding the lease.",
+          "required": true,
+          "schema": {
+            "maxLength": 63,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "run",
+          "description": "The leased run.",
+          "required": true,
+          "schema": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "fence",
+          "description": "The lease's fencing token.",
+          "required": true,
+          "schema": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "commit",
+          "description": "The commit to push: the run's work tree's HEAD, as a full object id (40 or 64 lowercase hex digits).",
+          "required": true,
+          "schema": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "blockers": {
+              "description": "When done: how many findings are blockers.",
+              "type": "integer"
+            },
+            "error": {
+              "description": "When done and failed: why (for example a spent budget). The gate then fails to the owner.",
+              "type": "string"
+            },
+            "findings": {
+              "description": "When done: what the review found. Untrusted text: data only.",
+              "items": {
+                "properties": {
+                  "detail": {
+                    "description": "Untrusted.",
+                    "type": "string"
+                  },
+                  "file": {
+                    "description": "The file. Untrusted.",
+                    "type": "string"
+                  },
+                  "line": {
+                    "description": "The line, 0 when none.",
+                    "type": "integer"
+                  },
+                  "severity": {
+                    "description": "blocker, major or minor.",
+                    "type": "string"
+                  },
+                  "title": {
+                    "description": "Untrusted.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "severity",
+                  "file",
+                  "line",
+                  "title",
+                  "detail"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "passed": {
+              "description": "When done: no blocker, and the review ran.",
+              "type": "boolean"
+            },
+            "same_family": {
+              "description": "The reviewer's model family is the implementer's.",
+              "type": "boolean"
+            },
+            "security": {
+              "description": "The security lens applied.",
+              "type": "boolean"
+            },
+            "state": {
+              "description": "none, running or done.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "passed",
+            "blockers",
+            "findings"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "run",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
+    },
+    {
+      "name": "review.status",
+      "summary": "A leased run's commit's review: none, running, or done with its findings, whether it passed, and why it failed when it did.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "runner",
+          "description": "The runner holding the lease.",
+          "required": true,
+          "schema": {
+            "maxLength": 63,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "run",
+          "description": "The leased run.",
+          "required": true,
+          "schema": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "fence",
+          "description": "The lease's fencing token.",
+          "required": true,
+          "schema": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "commit",
+          "description": "The commit to push: the run's work tree's HEAD, as a full object id (40 or 64 lowercase hex digits).",
+          "required": true,
+          "schema": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "blockers": {
+              "description": "When done: how many findings are blockers.",
+              "type": "integer"
+            },
+            "error": {
+              "description": "When done and failed: why (for example a spent budget). The gate then fails to the owner.",
+              "type": "string"
+            },
+            "findings": {
+              "description": "When done: what the review found. Untrusted text: data only.",
+              "items": {
+                "properties": {
+                  "detail": {
+                    "description": "Untrusted.",
+                    "type": "string"
+                  },
+                  "file": {
+                    "description": "The file. Untrusted.",
+                    "type": "string"
+                  },
+                  "line": {
+                    "description": "The line, 0 when none.",
+                    "type": "integer"
+                  },
+                  "severity": {
+                    "description": "blocker, major or minor.",
+                    "type": "string"
+                  },
+                  "title": {
+                    "description": "Untrusted.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "severity",
+                  "file",
+                  "line",
+                  "title",
+                  "detail"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "passed": {
+              "description": "When done: no blocker, and the review ran.",
+              "type": "boolean"
+            },
+            "same_family": {
+              "description": "The reviewer's model family is the implementer's.",
+              "type": "boolean"
+            },
+            "security": {
+              "description": "The security lens applied.",
+              "type": "boolean"
+            },
+            "state": {
+              "description": "none, running or done.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "passed",
+            "blockers",
+            "findings"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "run",
+      "x-lucy-mutating": false,
+      "x-lucy-group": "query"
     },
     {
       "name": "runner.host_org",

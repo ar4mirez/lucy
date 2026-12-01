@@ -2,9 +2,9 @@
 id: tech-check
 title: lucy check
 status: active
-version: 10
+version: 11
 owner: ar4mirez
-requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005]
+requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008]
 ---
 
 # lucy check
@@ -41,6 +41,7 @@ spec:
 | `stages[].run` | the program and its arguments: a list of 1 to 64 strings, never a shell string |
 | `stages[].timeout` | a whole number of seconds, written as a duration (`90s`, `20m`), up to `1h`; `10m` when left out |
 | `stages[].enforcement` | `hard` (a failure fails the check; the default) or `soft` (reported only) |
+| `stages[].kind` | `sast` or `dependencies`: the project's SAST or dependency scan, always hard; the push gate needs one of each (LUCY-SEC-008) |
 
 At most 16 stages. The config is read through an allowlist: any other key, a run that is a single
 command line, a stage named twice or a value out of bounds (a timeout of `500ms` included) refuses
@@ -134,9 +135,11 @@ run's own worktree slot and its own records, never on what a runner or Pilot say
 | Gate | Passes when |
 |---|---|
 | `checks-configured` | the Runway has a lucy-check binding |
+| `scans-configured` | its stages hold one of kind `sast` and one of kind `dependencies`, so the scans cannot be configured away |
 | `tree-exact` | the commit is the slot's HEAD, and the work tree's hash is exactly the commit's tree |
 | `checks-passed` | every hard stage has a kept pass on that tree that a runner recorded under its lease (`checks.record` with runner, run and fence); a result `lucy check` recorded does not count |
 | `tree-covered` | `check.Uncovered` is empty: no dirty submodule, unregistered nested repository or unstaged gitlink |
+| `review-passed` | a review the daemon recorded of the exact commit ran and found no blocker ([review](#review)) |
 | `blocked-paths` | the diff from the run's base touches no path the worker role's AgentRole blocks, so a write made through the shell to a protected path fails |
 | `own-branch` | the target is the run's own branch, never the base or the default branch |
 | `fast-forward` | the commit descends from the run's base |
@@ -157,3 +160,36 @@ checkout pushes nothing and ends done with no pull request. A run whose leased w
 a top-level checkout (its `.git` damaged or deleted) is never done: it ends `push_held` with the
 reason `worktree damaged: <what>`. A pull request a Pilot reports (`lucy:pr=<n>`) is never trusted:
 the runner ignores it and notes it in the run's events, and `runner.finish` refuses any `pr`.
+
+## Review
+
+The daemon reviews a run's commit before it is pushed (LUCY-VAL-003, LUCY-SEC-008), never the runner
+or the Pilot, so the result cannot be forged. A Runway's reviewer is a CodeAnalysis AdapterBinding of
+type `lucy-review` (`internal/review`): the org's gateway route for model calls, the model and its
+family, a daily token budget, security-sensitive path globs and a context cap, read through the same
+allowlist as lucy-check. Once the checks pass, the runner asks for the review (`review.request`)
+and waits for it (`review.status`), asking again when a daemon restart lost it; a refused request
+is not retried. The daemon reviews in the background and records `review.completed`.
+
+- **Context pack.** Built by the daemon from the run's worktree slot: the diff from the base to the
+  commit, each touched file's text at the commit, the repository's agent instructions, the flight's
+  goal and acceptance test, within the cap, every part fenced as untrusted data. Every text goes
+  through the same redaction as policy records, and a secret-like file (`.env*`, `*.pem`, `*.key`,
+  `id_*` and the like) is never included, only named as "omitted: secret-like file".
+- **Security lens.** When the diff touches a security-sensitive path (built-in: auth, crypto, secrets,
+  CI workflows, dependency manifests and lockfiles, Dockerfiles, policies; plus the binding's; and
+  every secret-like file, though its text stays out of the pack), the
+  prompt adds injection, secrets in code, authorisation, unsafe deserialisation, weakened
+  cryptography and supply-chain risks, each a blocker.
+- **Model call.** Only through the org's credential gateway, with a short-lived capability bound to
+  the review route; the daemon holds no key. Its tokens count with the supervisor's under the org's
+  daily budget; a spent budget fails the review, to the owner, and never skips it.
+- **Findings.** The answer must be one JSON object, `{"findings": [{severity, file, line, title,
+  detail}]}`, severities `blocker`, `major` or `minor`; anything else is a failed review. A
+  reviewer of the implementer's family (Claude Code's: `anthropic`) is allowed and recorded as
+  same-family. What the reviewer says can never run or act: it is data, recorded in the run's
+  events and given to the Pilot only inside a fix-round message.
+- **Outcome.** No blocker: the push gate's `review-passed` passes. Blockers go back to the same warm
+  session within the same two fix rounds as check failures; after them, or when the review could
+  not run, the run ends `needs_owner` with `review_failed`, and nothing is pushed. A Runway without
+  a reviewer fails the gate, and its work waits for the owner.

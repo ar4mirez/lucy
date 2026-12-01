@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -28,9 +29,14 @@ const MaxCheckAttempts = 5
 // push itself failed: nothing was pushed (LUCY-VAL-005).
 const NeedPush = "push_held"
 
+// NeedReview is what a run needs the owner for when the daemon's review of its commit still finds
+// blockers after the fix rounds, or could not run (a spent budget, a failed call): nothing was
+// pushed (LUCY-VAL-003).
+const NeedReview = "review_failed"
+
 // KnownNeed reports whether need is one a run may end needs_owner with.
 func KnownNeed(need string) bool {
-	return need == harness.NeedLogin || need == NeedChecks || need == NeedChecksUnavailable || need == NeedPush
+	return need == harness.NeedLogin || need == NeedChecks || need == NeedChecksUnavailable || need == NeedPush || need == NeedReview
 }
 
 // MaxFixRounds is how many times a Pilot whose work fails lucy check gets the failures back in its
@@ -113,11 +119,12 @@ func (pe *processExecution) checkTurn() (next string, prompt string) {
 }
 
 // retry runs step until it succeeds, at most MaxCheckAttempts times, waiting the executor's
-// CheckBackoff between tries, on the run's context so a stop ends it.
+// CheckBackoff between tries, on the run's context so a stop ends it. A review the daemon refuses
+// is not tried again.
 func (pe *processExecution) retry(what string, step func() error) error {
 	for attempt := 1; ; attempt++ {
 		err := step()
-		if err == nil || attempt >= MaxCheckAttempts || pe.ctx.Err() != nil {
+		if err == nil || attempt >= MaxCheckAttempts || pe.ctx.Err() != nil || errors.Is(err, ErrNoReviewer) || errors.Is(err, ErrReviewRefused) {
 			return err
 		}
 		wait := pe.backoff.Backoff(attempt)
@@ -204,6 +211,9 @@ func (pe *processExecution) afterTurn(exit *harness.Exit) {
 	} else if pe.checks != nil {
 		next, prompt = pe.checkTurn()
 	}
+	if next == "done" && pe.reviewer != nil && pe.leased {
+		next, prompt = pe.reviewTurn()
+	}
 	if next == "fix" {
 		err := pe.retry("sending the failures back to the session", func() error { return pe.conn.Continue(prompt) })
 		if err == nil {
@@ -222,6 +232,8 @@ func (pe *processExecution) afterTurn(exit *harness.Exit) {
 		pe.need = NeedChecksUnavailable
 	case "held":
 		pe.need = NeedPush
+	case "review_failed":
+		pe.need = NeedReview
 	}
 	pe.mu.Unlock()
 	_ = pe.conn.Close() // the session is over: closing its input lets the harness exit

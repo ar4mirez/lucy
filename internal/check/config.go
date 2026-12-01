@@ -18,6 +18,8 @@
 //	      - { name: build, run: [go, build, ./...] }
 //	      - { name: test, run: [go, test, ./...], timeout: 20m }
 //	      - { name: lint, run: [golangci-lint, run], enforcement: soft }
+//	      - { name: gosec, run: [gosec, ./...], kind: sast }
+//	      - { name: vulns, run: [govulncheck, ./...], kind: dependencies }
 //
 // Each stage runs an argv array, never a shell string. The config is read through an allowlist:
 // anything else refuses the binding, and a refused binding is not used, so its Runway has no checks.
@@ -66,7 +68,16 @@ type Stage struct {
 	Run         []string      `json:"run"`
 	Timeout     time.Duration `json:"timeout"`
 	Enforcement string        `json:"enforcement"`
+	// Kind tags a project's SAST or dependency scan (LUCY-SEC-008): such a stage is always hard, and
+	// the push gate needs at least one of each.
+	Kind string `json:"kind,omitempty"`
 }
+
+// Stage kinds.
+const (
+	KindSAST         = "sast"
+	KindDependencies = "dependencies"
+)
 
 // ConfigHash is the stage's own config hash: a result is reused only for the same stage config.
 func (s Stage) ConfigHash() string {
@@ -154,7 +165,7 @@ func stageFrom(item any) (Stage, error) {
 		return Stage{}, fmt.Errorf("not a mapping")
 	}
 	for k := range m {
-		if !slices.Contains([]string{"name", "run", "timeout", "enforcement"}, k) {
+		if !slices.Contains([]string{"name", "run", "timeout", "enforcement", "kind"}, k) {
 			return Stage{}, fmt.Errorf("%s is not read by lucy-check", k)
 		}
 	}
@@ -189,6 +200,15 @@ func stageFrom(item any) (Stage, error) {
 		s.Enforcement, _ = v.(string)
 		if s.Enforcement != Hard && s.Enforcement != Soft {
 			return Stage{}, fmt.Errorf("enforcement is hard or soft")
+		}
+	}
+	if v, ok := m["kind"]; ok {
+		s.Kind, _ = v.(string)
+		if s.Kind != KindSAST && s.Kind != KindDependencies {
+			return Stage{}, fmt.Errorf("kind is sast or dependencies")
+		}
+		if s.Enforcement != Hard {
+			return Stage{}, fmt.Errorf("a %s stage is a hard gate: it cannot be soft", s.Kind)
 		}
 	}
 	return s, nil

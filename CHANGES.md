@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 61
+version: 62
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,15 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- lucy reviews a run's work before it is pushed. A Runway's reviewer is a `lucy-review` binding: a
+  model of another family than the implementer's (or recorded as same-family), reached only through
+  the org's gateway, within the org's daily token budget. The daemon builds the review's context
+  from the run's commit (the diff, the touched files, the repository's instructions, the goal), with
+  secrets redacted and secret-like files left out, and adds a security lens when sensitive paths
+  change. Blockers go back to the Pilot's warm session within the same two fix rounds; after them,
+  or when the review cannot run, you are asked (`review_failed`) and nothing is pushed. lucy-check
+  stages can be tagged `kind: sast` or `kind: dependencies`, always hard, and the push gate needs
+  one of each (OpenRPC revision 32: `review.request`, `review.status`).
 - A run's work is pushed only through lucy's push gate. A Pilot no longer pushes or opens a pull
   request: it commits, and when its checks pass the runner asks the daemon to clear the commit. The
   daemon checks every gate itself on the run's own worktree: the Runway has checks, the checked tree
