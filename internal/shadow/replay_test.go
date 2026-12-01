@@ -30,7 +30,13 @@ func replayer(t *testing.T) (string, *pathguard.Guard) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return dir, g
+	// The replays are handed the directory through a symlink, as on macOS, where a temp or data
+	// directory under /var resolves to /private/var: the guard must still remove each replay.
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	return link, g
 }
 
 var at0 = time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)

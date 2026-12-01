@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/pathguard"
@@ -98,6 +99,12 @@ func (ReplayFailed) EventVersion() int { return 1 }
 // existing supervisor's at each question and at the end.
 func Replay(ctx context.Context, dir string, guard *pathguard.Guard, t Task) (Replayed, error) {
 	if err := Validate(t); err != nil {
+		return Replayed{}, err
+	}
+	// The guard holds its roots resolved, so the replay's directory is spelled resolved too (on
+	// macOS a temp or data directory under /var resolves to /private/var), or its removal is refused.
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
 		return Replayed{}, err
 	}
 	tmp, err := os.MkdirTemp(dir, "replay-")

@@ -610,6 +610,7 @@ func shadowRecorder(store *eventstore.Store, dbPath string, known func(string) b
 		log.Warn("shadow replays are off: their directory cannot be set up", "err", err)
 		return rec
 	}
+	dir = guard.Roots()[0].Path // resolved, as the guard checks what it removes against it
 	if left, err := filepath.Glob(filepath.Join(dir, "replay-*")); err == nil {
 		for _, p := range left {
 			if err := guard.RemoveAll(p); err != nil {
