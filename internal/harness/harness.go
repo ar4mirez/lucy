@@ -66,7 +66,7 @@ type Exit struct {
 	// 0 when it reports none (LUCY-RUN-011).
 	CostMicros int64
 	OK         bool
-	PR         int    // when OK: the pull request the Pilot reported; 0 when none
+	PR         int    // when OK: the pull request the Pilot claimed, untrusted and ignored; 0 when none
 	Reason     string // when not OK: why, untrusted
 }
 
@@ -101,7 +101,8 @@ const (
 // an Access.
 type Permit func(tool string, access Access, resource string) (allowed bool, why string)
 
-// PRDirective starts the line a Pilot writes to report its pull request: "lucy:pr=<number>".
+// PRDirective starts the line a Pilot may write to claim a pull request: "lucy:pr=<number>". The
+// claim is never trusted: the runner ignores it and notes it in the run's events (LUCY-VAL-005).
 const PRDirective = "lucy:pr="
 
 // Errors.

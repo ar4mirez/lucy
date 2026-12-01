@@ -55,7 +55,7 @@ type State string
 const (
 	StateQueued  State = "queued"  // waiting for a runner
 	StateLeased  State = "leased"  // a runner holds it under a fence
-	StateDone    State = "done"    // finished; a Pilot run reports its pull request
+	StateDone    State = "done"    // finished; a run with a repository reports the commit it pushed
 	StateFailed  State = "failed"  // the work gave up or could not start
 	StateStopped State = "stopped" // stopped on request
 	StateLost    State = "lost"    // its lease expired, or its runner lost it
