@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.38.0"
+    "version": "1.39.0"
   },
   "servers": [
     {
@@ -3839,7 +3839,7 @@
     },
     {
       "name": "bench.report",
-      "summary": "The validation benchmark's report (LUCY-VAL-008), per org and task class: cases, replayed, failed and pending; the blocking catches of the replayed cases, how many lucy caught (a blocker on the same file within 10 lines, or anywhere in it when either names no line) and each one it missed; lucy's blockers that caught none (extras, never misses), counted and each listed; replays by a reviewer of the implementer's family; and whether the class matches: every case replayed, some blocking catch to measure, and every one caught.",
+      "summary": "The validation benchmark's report (LUCY-VAL-008), per org and task class: cases, replayed, failed and pending; the blocking catches of the replayed cases, how many lucy caught (a blocker on the same file within 10 lines, or anywhere in it when either names no line) and each one it missed; lucy's blockers that caught none (extras, never misses), counted and each listed; replays by a reviewer of the implementer's family; and whether the class matches: every case replayed, some blocking catch to measure, and every one caught. Each class also shows whether its org's takeover gate is open (every case replayed, at least the gate's share of the blocking catches caught, 100% by default, and at least its minimum, 3 by default), and the report lists each org's gate, recorded whenever its Airspace changes it.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -3888,6 +3888,14 @@
                     "description": "Cases whose replay failed: not comparable.",
                     "type": "integer"
                   },
+                  "gate_open": {
+                    "description": "Whether the org's takeover gate lets the class be taken over: every case replayed, at least the gate's share of its blocking catches caught, and at least its minimum.",
+                    "type": "boolean"
+                  },
+                  "gate_why": {
+                    "description": "When the gate is closed: why.",
+                    "type": "string"
+                  },
                   "matching": {
                     "description": "Every case replayed, some blocking catch to measure, and every one caught.",
                     "type": "boolean"
@@ -3935,7 +3943,38 @@
                   "extra",
                   "extras",
                   "same_family",
-                  "matching"
+                  "matching",
+                  "gate_open"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "gates": {
+              "description": "The takeover gate of each org the report covers.",
+              "items": {
+                "properties": {
+                  "caught_percent": {
+                    "description": "The share of a class's blocking catches lucy must catch, in percent.",
+                    "type": "integer"
+                  },
+                  "min_caught": {
+                    "description": "The fewest blocking catches lucy must catch in a class.",
+                    "type": "integer"
+                  },
+                  "org": {
+                    "type": "string"
+                  },
+                  "seq": {
+                    "description": "The sequence of the event that recorded this gate; 0 when none is recorded yet and the default applies.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "org",
+                  "caught_percent",
+                  "min_caught",
+                  "seq"
                 ],
                 "type": "object"
               },
@@ -3943,6 +3982,7 @@
             }
           },
           "required": [
+            "gates",
             "classes"
           ],
           "type": "object"

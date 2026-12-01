@@ -346,6 +346,10 @@ func Run(ctx context.Context, opts Options) error {
 	revs.set(set.Admitted())
 	public := &publicOrgs{}
 	public.set(set.Admitted())
+	// The takeover gate each org's Airspace sets is recorded whenever it changes (LUCY-VAL-008).
+	if _, err := bench.RecordGates(ctx, store, "daemon", bench.Gates(set.Admitted())); err != nil {
+		return err
+	}
 	benchRuns := &benches{ctx: ctx, store: store, worktrees: worktrees, reviews: revs, public: public.get, log: log}
 	if opts.onBenches != nil {
 		opts.onBenches(benchRuns)
@@ -369,6 +373,9 @@ func Run(ctx context.Context, opts Options) error {
 		}
 		for org, err := range worktree.PoolErrors(next.Results) {
 			log.Warn("an org's WorktreePool is refused: its Flights are held", "org", org, "err", err)
+		}
+		if _, err := bench.RecordGates(ctx, store, "daemon", bench.Gates(next.Admitted())); err != nil {
+			return fmt.Errorf("daemon: record the takeover gates: %w", err)
 		}
 		hosted.mu.Lock()
 		hosted.pipelines = p

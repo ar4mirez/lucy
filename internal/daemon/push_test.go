@@ -907,6 +907,14 @@ func TestTheBenchReplaysCasesThroughLucysPipeline(t *testing.T) {
 		k.Missed != 1 || len(k.Misses) != 1 || !strings.HasPrefix(k.Misses[0], "pr-13 ok.txt:1 ") || k.Matching || !strings.Contains(k.Why, "1 blocking catches missed") {
 		t.Fatalf("the class %+v", k)
 	}
+	// The takeover gate: the org's default, recorded when the daemon started, and closed for the
+	// class, with one catch missed and fewer than three caught.
+	if len(rep.Gates) != 1 || rep.Gates[0].Org != "acme" || rep.Gates[0].CaughtPercent != 100 || rep.Gates[0].MinCaught != 3 || rep.Gates[0].Seq == 0 {
+		t.Fatalf("the gates %+v", rep.Gates)
+	}
+	if k := rep.Classes[0]; k.GateOpen || !strings.Contains(k.GateWhy, "fewer than the 3 required") || !strings.Contains(k.GateWhy, "under the 100% required") {
+		t.Fatalf("the class's gate %+v", k)
+	}
 }
 
 // A replay that fails for a passing reason (here the org's daily budget, spent by the replay's own
