@@ -2,7 +2,7 @@
 id: sast-baseline
 title: "SAST baseline: reviewed gosec suppressions"
 status: active
-version: 13
+version: 14
 owner: ar4mirez
 requirements: [LUCY-SEC-002]
 ---
@@ -26,8 +26,7 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 | File | Rule | Why it is safe |
 |---|---|---|
 | `internal/check/run.go` | G204 | Runs a check stage the owner configured in a Runway's lucy-check binding: an argv array read through an allowlist, never a shell string or text from a task; a scrubbed environment (no token, no lucy socket), its own process group, and a timeout of at most 1 h |
-| `internal/check/run.go` | G204 | Runs git with fixed subcommands (`rev-parse`, `read-tree HEAD`, `ls-files -v -z`, `update-index --no-assume-unchanged`/`--no-skip-worktree -z --stdin`, `add -A -- .`, `write-tree`) in the work tree being checked, through a throwaway index file, with a scrubbed environment; no shell |
-| `internal/check/run.go` | G304 | Reads the work tree's own git index, at the path `git rev-parse --git-path index` names, only to copy it into the throwaway index; the work tree's index is never written |
+| `internal/check/run.go` | G204 | Runs git with fixed subcommands (`rev-parse --show-toplevel`, `ls-files -z`, `add -A -- .`, `add -f --pathspec-from-file=- --pathspec-file-nul` with literal pathspecs, `write-tree`) at the top of the work tree being checked, through a fresh throwaway index file, with a scrubbed environment; no shell |
 | `internal/config/config.go` | G304 | Reads the owner's own settings file, from the path the owner's environment names |
 | `internal/daemon/runtime.go` | G304 | Opens a constant lock-file name inside the runtime dir, already checked to be 0700 and the user's |
 | `internal/doccheck/doccheck.go` | G304 | A test helper reading a constant path under the repository root it is given |

@@ -185,23 +185,23 @@ func TestTreeHashKeepsTrackedIgnoredFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, _ := os.ReadFile(filepath.Join(dir, ".git", "index"))
+	idx := filepath.Join(dir, ".git", "index")
+	before, _ := os.ReadFile(idx)
+	fi, _ := os.Stat(idx)
 	write(t, dir, ".env.example", "A=2\n")
 	h2, err := check.TreeHash(ctx, dir)
 	if err != nil || h2 == h1 {
 		t.Fatalf("a change to a tracked, ignored file: %q, %q, %v", h1, h2, err)
 	}
-	if after, _ := os.ReadFile(filepath.Join(dir, ".git", "index")); string(after) != string(before) {
+	after, _ := os.ReadFile(idx)
+	if fi2, err := os.Stat(idx); err != nil || !fi2.ModTime().Equal(fi.ModTime()) || string(after) != string(before) {
 		t.Fatal("the work tree's own index was written")
 	}
-	if err := os.Remove(filepath.Join(dir, ".git", "index")); err != nil {
+	if err := os.Remove(filepath.Join(dir, ".env.example")); err != nil {
 		t.Fatal(err)
 	}
-	write(t, dir, ".env.example", "A=3\n")
-	h3, err := check.TreeHash(ctx, dir)
-	write(t, dir, ".env.example", "A=4\n")
-	if h4, err4 := check.TreeHash(ctx, dir); err != nil || err4 != nil || h4 == h3 {
-		t.Fatalf("without an index, from HEAD: %q, %q, %v, %v", h3, h4, err, err4)
+	if h3, err := check.TreeHash(ctx, dir); err != nil || h3 == h2 || h3 == h1 {
+		t.Fatalf("a deleted tracked, ignored file: %q, %v", h3, err)
 	}
 }
 
@@ -258,18 +258,44 @@ func TestTreeHashRehashesARacyFile(t *testing.T) {
 	}
 }
 
-// A file the work tree's index marks assume-unchanged or skip-worktree is hashed as it stands.
+// A file the work tree's index marks assume-unchanged or skip-worktree is hashed as it stands,
+// changed or deleted.
 func TestTreeHashIgnoresIndexFlags(t *testing.T) {
-	for _, flag := range []string{"--assume-unchanged", "--skip-worktree"} {
+	for _, tc := range []struct {
+		flag   string
+		delete bool
+	}{{"--assume-unchanged", false}, {"--skip-worktree", false}, {"--assume-unchanged", true}} {
 		dir := committed(t, "b.txt")
-		gitIn(t, dir, "update-index", flag, "b.txt")
-		write(t, dir, "b.txt", "v2\n")
+		gitIn(t, dir, "update-index", tc.flag, "b.txt")
+		if tc.delete {
+			if err := os.Remove(filepath.Join(dir, "b.txt")); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			write(t, dir, "b.txt", "v2\n")
+		}
 		if h, err := check.TreeHash(ctx, dir); err != nil || h == gitIn(t, dir, "rev-parse", "HEAD^{tree}") {
-			t.Errorf("%s: a changed file was not hashed: %q, %v", flag, h, err)
+			t.Errorf("%s (deleted %v): the change was not hashed: %q, %v", tc.flag, tc.delete, h, err)
 		}
-		if out := gitIn(t, dir, "ls-files", "-v", "b.txt"); strings.ToUpper(out[:1]) == out[:1] && out[:1] != "S" {
-			t.Errorf("%s: the work tree's own index lost the flag: %q", flag, out)
-		}
+	}
+}
+
+// From a subdirectory, the hash is the whole work tree's, and sees a change outside it.
+func TestTreeHashCoversTheWholeWorkTree(t *testing.T) {
+	dir := committed(t)
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(t, sub, "b.txt", "b\n")
+	top, err1 := check.TreeHash(ctx, dir)
+	below, err2 := check.TreeHash(ctx, sub)
+	if err1 != nil || err2 != nil || top != below {
+		t.Fatalf("top %q, sub %q: %v, %v", top, below, err1, err2)
+	}
+	write(t, dir, "a.txt", "changed\n")
+	if h, err := check.TreeHash(ctx, sub); err != nil || h == below {
+		t.Fatalf("a change outside the subdirectory: %q, %v", h, err)
 	}
 }
 

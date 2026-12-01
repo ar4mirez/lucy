@@ -203,12 +203,11 @@ func Scrubbed(env []string) []string {
 	return out
 }
 
-// TreeHash is the git tree hash of the work tree at dir as it stands, tracked and untracked files
-// alike, ignored ones left out (a tracked file is kept even when an ignore pattern matches it). It
-// is computed through a throwaway index, seeded from the work tree's own index (or from HEAD when it
-// has none), so that index is left as it is. The copy keeps the index's mtime, so git rehashes a
-// file changed in the same tick the index was written, and loses the assume-unchanged and
-// skip-worktree flags of the files the work tree has, so those are hashed as they stand.
+// TreeHash is the git tree hash of the whole work tree dir is in, as it stands: tracked and
+// untracked files alike, ignored ones left out, but a tracked file kept even when an ignore pattern
+// matches it. It is computed from the top of the work tree through a fresh, empty throwaway index,
+// so every file's content is hashed (no stat cache, no index flags to trust), and the work tree's
+// own index is only read, never written.
 func TreeHash(ctx context.Context, dir string) (string, error) {
 	f, err := os.CreateTemp("", "lucy-check-index-")
 	if err != nil {
@@ -218,74 +217,46 @@ func TreeHash(ctx context.Context, dir string) (string, error) {
 	_ = f.Close()
 	_ = os.Remove(index) // git wants to create the index itself
 	defer func() { _ = os.Remove(index) }()
-	run := func(env []string, stdin string, args ...string) (string, error) {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) // #nosec G204 -- fixed git subcommands
-		cmd.Env = append(Scrubbed(os.Environ()), env...)
+	run := func(in string, env []string, stdin string, args ...string) (string, error) {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", in}, args...)...) // #nosec G204 -- fixed git subcommands
+		cmd.Env = append(append(Scrubbed(os.Environ()), "GIT_OPTIONAL_LOCKS=0"), env...)
 		cmd.Stdin = strings.NewReader(stdin)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
 		if err != nil {
-			return "", fmt.Errorf("check: git %s in %s: %v: %s", args[0], dir, err, strings.TrimSpace(stderr.String()))
+			return "", fmt.Errorf("check: git %s in %s: %v: %s", args[0], in, err, strings.TrimSpace(stderr.String()))
 		}
-		return strings.TrimSpace(string(out)), nil
+		return string(out), nil
 	}
-	withIndex := func(stdin string, args ...string) (string, error) {
-		return run([]string{"GIT_INDEX_FILE=" + index, "GIT_OPTIONAL_LOCKS=0"}, stdin, args...)
-	}
-	git := func(args ...string) (string, error) { return withIndex("", args...) }
-	own, err := run(nil, "", "rev-parse", "--git-path", "index")
+	top, err := run(dir, nil, "", "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", err
 	}
-	if !filepath.IsAbs(own) {
-		own = filepath.Join(dir, own)
-	}
-	switch b, err := os.ReadFile(own); { // #nosec G304 -- the work tree's own index, where git names it
-	case err == nil:
-		if err := os.WriteFile(index, b, 0o600); err != nil {
-			return "", err
-		}
-		fi, err := os.Stat(own)
-		if err != nil {
-			return "", err
-		}
-		if err := os.Chtimes(index, fi.ModTime(), fi.ModTime()); err != nil {
-			return "", err
-		}
-		list, err := git("ls-files", "-v", "-z")
-		if err != nil {
-			return "", err
-		}
-		var flagged []string
-		for _, e := range strings.Split(list, "\x00") {
-			tag, path, ok := strings.Cut(e, " ")
-			if !ok || len(tag) != 1 || (tag != "S" && strings.ToUpper(tag) == tag) {
-				continue
-			}
-			if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(path))); err == nil {
-				flagged = append(flagged, path+"\x00")
-			}
-		}
-		for _, flag := range []string{"--no-assume-unchanged", "--no-skip-worktree"} {
-			if len(flagged) == 0 {
-				break
-			}
-			if _, err := withIndex(strings.Join(flagged, ""), "update-index", flag, "-z", "--stdin"); err != nil {
-				return "", err
-			}
-		}
-	case !errors.Is(err, os.ErrNotExist):
-		return "", fmt.Errorf("check: read the index of %s: %w", dir, err)
-	default:
-		if _, err := git("rev-parse", "--verify", "--quiet", "HEAD^{tree}"); err == nil {
-			if _, err := git("read-tree", "HEAD"); err != nil {
-				return "", err
-			}
-		}
-	}
-	if _, err := git("add", "-A", "--", "."); err != nil {
+	top = strings.TrimSpace(top)
+	tracked, err := run(top, nil, "", "ls-files", "-z")
+	if err != nil {
 		return "", err
 	}
-	return git("write-tree")
+	throwaway := []string{"GIT_INDEX_FILE=" + index}
+	if _, err := run(top, throwaway, "", "add", "-A", "--", "."); err != nil {
+		return "", err
+	}
+	var present strings.Builder
+	for _, path := range strings.Split(tracked, "\x00") {
+		if path == "" {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(top, filepath.FromSlash(path))); err == nil {
+			present.WriteString(path + "\x00")
+		}
+	}
+	if present.Len() > 0 {
+		if _, err := run(top, append(throwaway, "GIT_LITERAL_PATHSPECS=1"), present.String(),
+			"add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+			return "", err
+		}
+	}
+	tree, err := run(top, throwaway, "", "write-tree")
+	return strings.TrimSpace(tree), err
 }
