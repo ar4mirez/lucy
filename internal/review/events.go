@@ -19,16 +19,17 @@ func Stream(org string) string { return StreamPrefix + org }
 
 // Completed records a review of a run's commit: its findings, or why it failed.
 type Completed struct {
-	Run        string    `json:"run"`
-	Commit     string    `json:"commit"`
-	Model      string    `json:"model"`
-	Family     string    `json:"family"`
-	SameFamily bool      `json:"same_family,omitempty"` // the reviewer's family is the implementer's
-	Security   bool      `json:"security,omitempty"`    // the security lens applied
-	Findings   []Finding `json:"findings,omitempty"`
-	Blockers   int       `json:"blockers"`
-	Tokens     int64     `json:"tokens"`
-	Error      string    `json:"error,omitempty"` // when the review failed: why; the gate fails to the owner
+	Run        string     `json:"run"`
+	Commit     string     `json:"commit"`
+	Model      string     `json:"model"`
+	Family     string     `json:"family"`
+	SameFamily bool       `json:"same_family,omitempty"` // the reviewer's family is the implementer's
+	Security   bool       `json:"security,omitempty"`    // the security lens applied
+	Findings   []Finding  `json:"findings,omitempty"`
+	Blockers   int        `json:"blockers"`
+	Tokens     int64      `json:"tokens"`
+	Error      string     `json:"error,omitempty"` // when the review failed: why; the gate fails to the owner
+	Docs       *DocsCheck `json:"docs,omitempty"`  // the docs check, when the Runway has one; its stale documents are findings
 }
 
 // EventType and EventVersion implement eventstore.Payload.

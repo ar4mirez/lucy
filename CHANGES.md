@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 62
+version: 63
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,12 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- lucy checks a run's documentation as part of its review. A `lucy-review` binding can declare
+  documented surfaces (code globs and the documents that describe them) and a cheaper model; when a
+  change touches a surface's code, that model reports documents the change made wrong or
+  incomplete. Stale documents are blockers that go back to the Pilot within the same fix rounds,
+  or minor findings for a surface marked `enforcement: soft`. The check uses the same gateway,
+  sanitized context and daily token budget as the review.
 - lucy reviews a run's work before it is pushed. A Runway's reviewer is a `lucy-review` binding: a
   model of another family than the implementer's (or recorded as same-family), reached only through
   the org's gateway, within the org's daily token budget. The daemon builds the review's context

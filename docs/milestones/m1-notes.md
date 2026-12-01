@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 47
+version: 48
 owner: ar4mirez
 requirements: []
 ---
@@ -171,7 +171,7 @@ slice table, requirement status and exit tests stay in the plan.
   (built: [push](../tech/check.md#push)); review with SAST and dependency scans as hard gates (built:
   [review](../tech/check.md#review)); the push gate on the exact tree, with the blocked-paths
   check on the final diff, refusing to push while any nested repository is not covered by the tree hash (`check.Uncovered`, [check](../tech/check.md#cache)); review by another model family with a security lens, SAST and dependency
-  scans as hard gates; the docs check; signed proof bundles (DSSE with in-toto, a per-org vault key,
+  scans as hard gates; the docs check (built: [docs check](../tech/check.md#docs-check)); signed proof bundles (DSSE with in-toto, a per-org vault key,
   no network), verified before merge, also checking blocked paths; the optional no-mistakes skill.
 - **13.** Hard prerequisite: [#36](https://github.com/ar4mirez/lucy/issues/36), runs with an OS boundary of their own. No Pilot runs real
   work on the host before it lands, since a host Pilot shares the daemon's uid and API authority.
