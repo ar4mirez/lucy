@@ -202,3 +202,44 @@ func TestAttachWaitEndsWithinTheCallDeadline(t *testing.T) {
 		t.Fatalf("a quiet run %+v after %v", page, time.Since(began))
 	}
 }
+
+// A viewer that dies mid-read, as a herdr pane or a terminal that crashes or is killed, is only a
+// viewer gone (LUCY-VIEW-003, D5): the run's session keeps streaming and ends on its own, and the
+// next viewer sees everything it streamed meanwhile.
+func TestAViewerThatDiesLeavesTheSessionRunning(t *testing.T) {
+	f := start(t, os.Geteuid(), 0, withBroker)
+	if err := f.srv.opts.Runs.Submit(ctx, runner.Task{Run: "f3#1", Org: "acme", Project: "web", Flight: "f3", Generation: 1, Goal: "g"}); err != nil {
+		t.Fatal(err)
+	}
+	// The viewer waits on the run, then dies: its request is cut off mid-wait.
+	vctx, die := context.WithCancel(ctx)
+	gone := make(chan error, 1)
+	go func() {
+		gone <- f.client.Call(vctx, api.MethodAttach, api.AttachParams{Run: "acme/f3#1", WaitMS: 15000}, &api.AttachPage{})
+	}()
+	time.Sleep(100 * time.Millisecond)
+	die()
+	if err := <-gone; err == nil {
+		t.Fatal("the dead viewer's read returned no error")
+	}
+	// The session goes on without it: the runner leases, streams and finishes the run.
+	r, err := runner.New(runner.Config{ID: "local", Org: "acme", Protocol: runner.Remote{Client: f.client}, Executor: oneShotExecutor{},
+		Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if err := r.Step(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A new viewer attaches and sees all of it, and the run's own end.
+	page := attachRead(t, f, api.AttachParams{Run: "acme/f3#1"})
+	var shown []string
+	for _, e := range page.Events {
+		shown = append(shown, e.Kind+": "+e.Text)
+	}
+	if !page.Final || page.State != "done" || strings.Join(shown, " | ") != "output: one | output: two | lucy: the run finished: done" {
+		t.Fatalf("after the viewer died %+v: %v", page, shown)
+	}
+}

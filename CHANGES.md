@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 78
+version: 79
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,9 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- herdr panes are documented as lucy viewers: a layout of `lucy tui` and view-only `lucy attach`
+  panes, built with herdr's own pane commands. A pane, or herdr itself, that closes or crashes is
+  only a viewer gone; the run's session keeps running, and attaching again shows what it streamed.
 - `lucy mcp` serves lucy to Claude chat as a stdio MCP server over the daemon's socket: nine tools
   (status, flights, events, questions, decisions, the bench and shadow reports, answer, approve) in
   under 2k tokens of schema. Answer and approve are the owner's recorded actions with the same
