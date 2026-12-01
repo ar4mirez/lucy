@@ -46,3 +46,36 @@ func TestAFlightNeedingALoginIsHeldForTheOwner(t *testing.T) {
 	}
 	checkInvariants(t, w)
 }
+
+// A Pilot whose work still fails lucy check after its fix rounds is held for the owner
+// (LUCY-VAL-002): the Tower asks in its own words, nothing is pushed or merged meanwhile, and the
+// owner's answer starts a new Pilot, which gets its own fix rounds.
+func TestChecksThatStillFailAreTheOwnersToDecide(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t, 72)
+	w.Runtime.Script("f1", Work(10*time.Minute), ChecksFail())
+	w.Runtime.Script("f1", DefaultScript()...)
+	dispatch(t, w, spec("f1", policy.PostureGreen))
+	run(t, w, RunOptions{})
+	st := state(t, w, "f1")
+	if st.State != tower.StateAsking || st.Generation != 1 || st.PR != 0 {
+		t.Fatalf("flight %+v, want asking after generation 1, with no pull request", st)
+	}
+	for _, want := range []string{"still fails lucy check after two fix rounds", "nothing was pushed", "lucy events", "Answer here"} {
+		if !strings.Contains(st.Question, want) {
+			t.Errorf("the question lacks %q: %s", want, st.Question)
+		}
+	}
+	if len(w.Forge.Merges()) != 0 {
+		t.Fatal("a merge while the checks failed")
+	}
+	if err := w.Tower.Answer(ctx, "f1", "retry: the login test needs the fixture"); err != nil {
+		t.Fatal(err)
+	}
+	run(t, w, RunOptions{})
+	wantState(t, w, "f1", tower.StateTakeoff, "")
+	if st := state(t, w, "f1"); st.Generation != 2 {
+		t.Fatalf("flight %+v; want the answer to start generation 2", st)
+	}
+	checkInvariants(t, w)
+}

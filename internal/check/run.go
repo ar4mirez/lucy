@@ -372,3 +372,12 @@ func git(ctx context.Context, dir string, env []string, stdin string, args ...st
 	}
 	return string(out), nil
 }
+
+// IsWorkTree reports whether dir is inside a git work tree: a run with no repository has nothing
+// to check.
+func IsWorkTree(ctx context.Context, dir string) bool {
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--is-inside-work-tree") // #nosec G204 -- a fixed git subcommand
+	cmd.Env = Scrubbed(os.Environ())
+	out, err := cmd.Output()
+	return err == nil && strings.TrimSpace(string(out)) == "true"
+}

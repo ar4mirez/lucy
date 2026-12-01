@@ -2,9 +2,9 @@
 id: tech-check
 title: lucy check
 status: active
-version: 8
+version: 9
 owner: ar4mirez
-requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016]
+requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002]
 ---
 
 # lucy check
@@ -92,3 +92,16 @@ reused. A timeout or a stage that could not start is never kept. Results are rec
 daemon keeps only a pass or a fail, for a stage the Runway's checks name with that exact config,
 its key matching its tree and config. `checks.lookup` returns kept results with who recorded them,
 so a later gate can trust only the results the runner recorded.
+
+## After a Pilot's turn
+
+The runner runs the same checks itself (LUCY-VAL-002). When a Pilot's session ends a turn well, the
+runner runs its Runway's checks in the run's work tree, with the run's own environment scrubbed the
+same way, and keeps the results through the daemon. When they pass, the session ends and the run is
+done. When a hard stage fails, the runner sends each failing stage and the end of its output back
+to the same warm session as a new turn, and checks again when that turn ends: at most two fix
+rounds. When the checks still fail after the second, the session ends and the run finishes
+`needs_owner` with the need `checks_failed`: nothing is pushed, and the Tower asks the owner, in
+its own words, what next; the owner's answer starts a new Pilot on the flight, which gets two fix
+rounds of its own. A Runway without checks, or a run with no repository checkout, ends as before,
+with a note in the run's events.

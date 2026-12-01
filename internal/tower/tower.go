@@ -912,6 +912,10 @@ func ownerNeedQuestion(org, runner, need string) string {
 			"for Claude Code, run claude there with HOME set to the runner's --root followed by /home, and complete its login. "+
 			"Then answer here (for example: done) and lucy starts the Pilot again. "+
 			"Do not paste a password, token or key into this answer: lucy never needs one here.", org, where)
+	case "checks_failed":
+		return "The Pilot's work still fails lucy check after two fix rounds in its session, so nothing was pushed. " +
+			"Each failing stage and the end of its output are in the run's events (lucy events). " +
+			"Answer here (for example: retry, with any guidance for the Pilot) and lucy starts a new Pilot on the flight, which gets two fix rounds of its own."
 	}
 	return fmt.Sprintf("The Pilot could not start: its harness needs you first (%s). Answer here once it is done.", need)
 }
