@@ -34,6 +34,7 @@ type benches struct {
 	running   bool
 	queue     []bench.Case
 	replaying string // the case under replay, "org/case", until its replay is recorded
+	afterRead func() // in tests, called once Run has read the cases and their replays
 	wg        sync.WaitGroup
 }
 
@@ -46,6 +47,8 @@ func (b *benches) Run(ctx context.Context, org, class string, limit int, retryFa
 	if limit <= 0 || limit > MaxBenchRun {
 		limit = MaxBenchRun
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	cases, err := bench.List(ctx, b.store, org)
 	if err != nil {
 		return 0, 0, err
@@ -54,8 +57,9 @@ func (b *benches) Run(ctx context.Context, org, class string, limit int, retryFa
 	if err != nil {
 		return 0, 0, err
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	if b.afterRead != nil {
+		b.afterRead()
+	}
 	queuedAlready := map[string]bool{b.replaying: true}
 	for _, c := range b.queue {
 		queuedAlready[c.Org+"/"+c.ID] = true

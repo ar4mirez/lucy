@@ -35,15 +35,16 @@ import (
 // fast-forward; and only the commit cleared counts as the run's work. The remote is a local fixture.
 
 type pushFixture struct {
-	proofs *proofs      // the daemon's proof checker, for its merge gates
-	gw     *http.Server // the org's gateway, signing proofs with a fixed test key
-	model  *fakeReviewModel
-	t      *testing.T
-	c      *client.Client
-	wt     string // the run's worktree
-	remote string
-	fence  int64
-	branch string
+	proofs  *proofs      // the daemon's proof checker, for its merge gates
+	benches *benches     // the daemon's benchmark replays
+	gw      *http.Server // the org's gateway, signing proofs with a fixed test key
+	model   *fakeReviewModel
+	t       *testing.T
+	c       *client.Client
+	wt      string // the run's worktree
+	remote  string
+	fence   int64
+	branch  string
 }
 
 func (f pushFixture) git(args ...string) string {
@@ -186,6 +187,8 @@ func newPushFixture(t *testing.T, withChecks bool) pushFixture {
 	o.GatewayDir = filepath.Join(dir, "gw")
 	var prfs *proofs
 	o.onProofs = func(p *proofs) { prfs = p }
+	var benchRuns *benches
+	o.onBenches = func(b *benches) { benchRuns = b }
 	ctx := context.Background()
 	reg, err := Registry()
 	if err != nil {
@@ -218,7 +221,7 @@ func newPushFixture(t *testing.T, withChecks bool) pushFixture {
 			t.Fatalf("the worktree is not ready: %+v", beat)
 		}
 	}
-	return pushFixture{proofs: prfs, gw: startProofGateway(t, c, o.GatewayDir), model: model, t: t, c: c, wt: l.Run.Worktree, remote: remote, fence: l.Run.Fence, branch: l.Run.Branch}
+	return pushFixture{proofs: prfs, benches: benchRuns, gw: startProofGateway(t, c, o.GatewayDir), model: model, t: t, c: c, wt: l.Run.Worktree, remote: remote, fence: l.Run.Fence, branch: l.Run.Branch}
 }
 
 func TestThePushGate(t *testing.T) {
@@ -960,5 +963,45 @@ func TestTheBenchQueuesACaseUnderReplayOnce(t *testing.T) {
 	benchIdle(t, f)
 	if run := benchRun(t, f, api.BenchRunParams{Org: "acme"}); run.Queued != 0 {
 		t.Fatalf("a run after the replay %+v", run)
+	}
+}
+
+// A run that reads the replays while a case's replay is being recorded does not queue the case
+// again: by the time the run decides, the replay is either read as recorded or still under way.
+func TestTheBenchQueuesACaseBeingRecordedOnce(t *testing.T) {
+	f, _ := benchFixture(t, "pr-12")
+	hold := make(chan struct{})
+	var release sync.Once
+	t.Cleanup(func() { release.Do(func() { close(hold) }) })
+	f.model.mu.Lock()
+	f.model.hold, f.model.reply = hold, `{"findings": []}`
+	calls := f.model.calls
+	f.model.mu.Unlock()
+	if run := benchRun(t, f, api.BenchRunParams{Org: "acme"}); run.Queued != 1 {
+		t.Fatalf("run %+v", run)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		f.model.mu.Lock()
+		asked := f.model.calls > calls
+		f.model.mu.Unlock()
+		if asked {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the replay never asked the model")
+		}
+	}
+	// The second run has read pr-12 as not replayed; the replay then finishes and is recorded, and
+	// the drain is given time to move on before the run decides.
+	var once sync.Once
+	f.benches.afterRead = func() {
+		once.Do(func() {
+			release.Do(func() { close(hold) })
+			benchReplays(t, f, map[string]string{"pr-12": "replayed"})
+			time.Sleep(300 * time.Millisecond)
+		})
+	}
+	if run := benchRun(t, f, api.BenchRunParams{Org: "acme"}); run.Queued != 0 {
+		t.Fatalf("a run while the replay was recorded %+v", run)
 	}
 }
