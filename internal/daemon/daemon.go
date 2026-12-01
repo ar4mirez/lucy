@@ -24,6 +24,7 @@ import (
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/audit"
+	"github.com/ar4mirez/lucy/internal/bench"
 	"github.com/ar4mirez/lucy/internal/capability"
 	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/config"
@@ -95,7 +96,7 @@ func Registry() (*eventstore.Registry, error) {
 	payloads := append(spec.Payloads(), Started{}, Stopped{}, ConfigReloadFailed{}, server.CommandEvent{}, policy.DecisionRecord{})
 	payloads = append(append(append(payloads, runner.Payloads()...), sandbox.Payloads()...), gateway.Payloads()...)
 	payloads = append(append(append(payloads, capability.Payloads()...), vault.Payloads()...), worktree.Payloads()...)
-	payloads = append(append(append(payloads, tower.Payloads()...), supervise.Payloads()...), shadow.Payloads()...)
+	payloads = append(append(append(append(payloads, tower.Payloads()...), supervise.Payloads()...), shadow.Payloads()...), bench.Payloads()...)
 	payloads = append(append(append(payloads, check.Payloads()...), review.Payloads()...), proof.Payloads()...)
 	return eventstore.NewRegistry(payloads...)
 }
@@ -106,7 +107,7 @@ func Registry() (*eventstore.Registry, error) {
 // transaction.
 func Projectors() []eventstore.Projector {
 	return []eventstore.Projector{spec.StatusProjector{}, runner.Projector{}, sandbox.Projector{}, capability.Projector{}, worktree.Projector{},
-		decision.Projector{}, audit.Projector{}, supervise.Projector{}, shadow.Projector{}, check.Projector{}, review.Projector{}, proof.Projector{}}
+		decision.Projector{}, audit.Projector{}, supervise.Projector{}, shadow.Projector{}, check.Projector{}, review.Projector{}, proof.Projector{}, bench.Projector{}}
 }
 
 // ExpiryInterval is how often the daemon expires runner leases that were not renewed in time.
@@ -402,6 +403,7 @@ func Run(ctx context.Context, opts Options) error {
 		}, proofs: prfs, reviews: revs, store: store, worktrees: worktrees, checks: checks, takeover: takeoverGate,
 			blocked: func(org string) []string { return roles.BlockedPaths(org, string(policy.RoleWorker)) }}).Facts,
 		Shadow:      shadowRecorder(store, opts.DBPath, hosted.admitsOrg, log),
+		Bench:       &bench.Recorder{Store: store, Known: hosted.admitsOrg, Commits: benchCommits(worktrees)},
 		Worktrees:   worktrees,
 		CallTimeout: opts.CallTimeout,
 		Questions:   server.TowerQuestions{Tower: hosted.tw, Lock: &hosted.mu},
@@ -738,4 +740,26 @@ func (p *publicOrgs) get(org string) publictext.Org {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.orgs[org]
+}
+
+// benchCommits says whether lucy's own bare clone of a Runway's repository holds a commit, for the
+// validation benchmark (LUCY-VAL-008): it reads only that clone, and never fetches, pushes or
+// touches a working copy.
+func benchCommits(worktrees *worktree.Source) bench.Commits {
+	return func(ctx context.Context, org, runway, c string) error {
+		if !worktrees.Runway(org, runway) {
+			return bench.ErrUnknownRunway
+		}
+		dir, ok := worktrees.GitDir(org, runway)
+		if !ok {
+			return fmt.Errorf("the Runway %s/%s has no clone of its repository yet", org, runway)
+		}
+		if !fullSHA.MatchString(c) {
+			return fmt.Errorf("%q is not a full commit id", c)
+		}
+		if _, err := gitOut(ctx, dir, "cat-file", "-e", "--end-of-options", c+"^{commit}"); err != nil {
+			return fmt.Errorf("the clone has no commit %s", c[:12])
+		}
+		return nil
+	}
 }

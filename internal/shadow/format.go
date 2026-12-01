@@ -89,6 +89,9 @@ var (
 // holding one is refused whole.
 var credential = regexp.MustCompile(`(?:^|[^A-Za-z0-9])(?:(?i:gh[pousr]_[a-z0-9]{16,}|github_pat_|glpat-|xox[abprs]-|sk-[a-z0-9_-]{16,}|sk_(?:live|test)_|rk_(?:live|test)_|lcap_|eyJ[a-z0-9_-]{8,}\.eyJ[a-z0-9_-]{8,}|npm_[a-z0-9]{36})|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY|AIza[0-9A-Za-z_-]{35})`)
 
+// LooksLikeCredential reports whether s holds what looks like a credential, as an import refuses.
+func LooksLikeCredential(s string) bool { return credential.MatchString(s) }
+
 // ErrRefused wraps every reason a file, a line or a task is refused.
 var ErrRefused = errors.New("shadow: refused")
 

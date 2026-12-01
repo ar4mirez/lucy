@@ -1,0 +1,70 @@
+package bench_test
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/ar4mirez/lucy/internal/bench"
+)
+
+// The oracle is docs/tech/bench.md's format (LUCY-VAL-008): versioned JSON Lines read through an
+// allowlist, a case line before its catches, every field named and bounded, and no value that looks
+// like a credential; one refused line refuses the whole file, naming the line.
+
+var (
+	base = strings.Repeat("a", 40)
+	head = strings.Repeat("b", 40)
+)
+
+func caseLine(id string) string {
+	return `{"v":1,"type":"case","org":"acme","case":"` + id + `","class":"bugfix","runway":"web","base":"` + base + `","head":"` + head + `"}`
+}
+
+const catchLine = `{"v":1,"type":"catch","case":"pr-12","file":"internal/auth/login.go","line":42,"severity":"error","title":"nil deref on a failed login","blocking":true}`
+
+func TestParse(t *testing.T) {
+	file := strings.Join([]string{caseLine("pr-12"), catchLine,
+		`{"v":1,"type":"catch","case":"pr-12","file":"README.md","severity":"info","title":"typo","blocking":false}`, "", caseLine("pr-13")}, "\n")
+	cs, err := bench.Parse(strings.NewReader(file))
+	if err != nil || len(cs) != 2 || len(cs[0].Catches) != 2 || len(cs[0].Blocking()) != 1 || cs[0].Catches[1].Line != 0 || len(cs[1].Catches) != 0 {
+		t.Fatalf("%+v %v", cs, err)
+	}
+	if b := cs[0].Blocking()[0]; b.File != "internal/auth/login.go" || b.Line != 42 {
+		t.Fatalf("blocking %+v", b)
+	}
+}
+
+func TestParseRefuses(t *testing.T) {
+	token := "gh" + "p_" + strings.Repeat("Ab12", 9) // built at run time, so no scanner takes it for a leak
+	for name, file := range map[string]string{
+		"an unknown field":        strings.Replace(caseLine("pr-12"), `"v":1,`, `"v":1,"diff":"x",`, 1),
+		"another version":         strings.Replace(caseLine("pr-12"), `"v":1`, `"v":2`, 1),
+		"a case twice":            caseLine("pr-12") + "\n" + caseLine("pr-12"),
+		"a catch before its case": catchLine + "\n" + caseLine("pr-12"),
+		"a short commit":          strings.Replace(caseLine("pr-12"), base, "abc1234", 1),
+		"base is head":            strings.Replace(caseLine("pr-12"), base, head, 1),
+		"a path outside":          caseLine("pr-12") + "\n" + strings.Replace(catchLine, "internal/auth/login.go", "../etc/passwd", 1),
+		"an absolute path":        caseLine("pr-12") + "\n" + strings.Replace(catchLine, "internal/auth/login.go", "/etc/passwd", 1),
+		"a credential":            caseLine("pr-12") + "\n" + strings.Replace(catchLine, "nil deref on a failed login", "token "+token, 1),
+		"no blocking field":       caseLine("pr-12") + "\n" + strings.Replace(catchLine, `,"blocking":true`, "", 1),
+		"a negative line":         caseLine("pr-12") + "\n" + strings.Replace(catchLine, `"line":42`, `"line":-1`, 1),
+		"not JSON":                "case pr-12",
+	} {
+		_, err := bench.Parse(strings.NewReader(file))
+		if !errors.Is(err, bench.ErrRefused) || !strings.HasPrefix(err.Error(), "line ") {
+			t.Errorf("%s: %v", name, err)
+		}
+		if err != nil && strings.Contains(err.Error(), token) {
+			t.Errorf("%s: the refusal echoes the credential", name)
+		}
+	}
+	var many []string
+	many = append(many, caseLine("pr-12"))
+	for range bench.MaxCatches + 1 {
+		many = append(many, catchLine)
+	}
+	if _, err := bench.Parse(strings.NewReader(strings.Join(many, "\n"))); !errors.Is(err, bench.ErrRefused) {
+		t.Fatalf("too many catches: %v", err)
+	}
+}

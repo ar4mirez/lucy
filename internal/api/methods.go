@@ -54,6 +54,8 @@ const (
 	MethodHostOrg     = "runner.host_org"
 	MethodShImport    = "shadow.import"
 	MethodShList      = "shadow.list"
+	MethodBenchImport = "bench.import"
+	MethodBenchList   = "bench.list"
 	MethodShReplay    = "shadow.replay"
 	MethodShReport    = "shadow.report"
 	MethodChConfig    = "checks.config"
@@ -114,6 +116,8 @@ var methods = []Method{
 	{MethodWtList, "The worktree pool's slots, by org, repository and number: each with its state, the run that holds or last held it, its branch, and why it is held when quarantined or broken.", "query", ScopeRead, false, typeOf[WorktreeListParams](), typeOf[WorktreeList]()},
 	{MethodWtDiscard, "Discard a quarantined or broken slot of the worktree pool: recorded first, then its directory is removed through the path guard. Its branch stays in the repository's clone, so its commits are recoverable until git gc. Refused unless confirm repeats slot exactly, and for a free or leased slot.", "command", ScopeAdmin, true, typeOf[WorktreeDiscardParams](), typeOf[WorktreeSlot]()},
 	{MethodShImport, "Record one task of the existing supervisor, as an offline import file holds it (shadow mode, LUCY-RUN-012): its org, class, goal, repository, posture and actions. The daemon checks it against the import format again and refuses a task of an org it has no admitted Airspace for, or one with any value that looks like a credential. The same task again records nothing; a task id imported before with other contents is refused. The task is then replayed in simulation and its verdict returned; a replay that does not succeed leaves the task recorded and returns replay_error, with replay_failed when the failure is recorded as failed, which shadow.replay retries only with retry_failed_before. Nothing is fetched and nothing acts.", "command", ScopeAdmin, true, typeOf[ShadowTask](), typeOf[ShadowImported]()},
+	{MethodBenchImport, "Record one case of the validation benchmark (LUCY-VAL-008), as an offline import file holds it: a past pull request's org, class, Runway, base and head commits, and the findings no-mistakes made on it, each with whether it blocked. The daemon checks it against the import format again and refuses a case of an org it has no admitted Airspace for, one with any value that looks like a credential, one naming a Runway the org does not configure, and one whose commits lucy's own bare clone of the Runway's repository does not hold; it fetches nothing, pushes nothing and touches no working copy. The same case again records nothing; a case id imported before with other contents is refused.", "command", ScopeAdmin, true, typeOf[BenchCase](), typeOf[BenchImported]()},
+	{MethodBenchList, "The validation benchmark's imported cases, by org and id, with their blocking catches.", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[BenchList]()},
 	{MethodShList, "The imported tasks of the existing supervisor, by org, class and task.", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[ShadowList]()},
 	{MethodShReplay, "Replay, through lucy's Tower in simulation only (no Pilot, no forge, no network), each imported task that no replay by this lucy covers, and record what lucy would have done (shadow.task_replayed). shadow.import replays each task it records; this replays the rest, such as tasks imported by an older lucy. One call replays at most 20 tasks and says how many remain; call again while any do. Tasks replayed before an error stay recorded. A task whose replay fails is recorded as failed (shadow.task_replay_failed), named in the result and skipped from then on, until its record or this lucy's replay engine changes, or a call retries failures recorded before retry_failed_before; meanwhile its class is not comparable and stays blocked.", "command", ScopeAdmin, true, typeOf[ShadowReplayParams](), typeOf[ShadowReplayed]()},
 	{MethodShReport, "Shadow mode's comparison: for each task class, how lucy's replayed decisions compare with the existing supervisor's (matching, stricter, different or looser, the worst task deciding), and whether takeover of the class is blocked: by a looser task, a task not yet replayed, or a task whose replay failed (not comparable).", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[ShadowReport]()},
@@ -1121,4 +1125,48 @@ type MergeResult struct {
 	Outcome string `json:"outcome" doc:"The merge decision: cleared, denied or holding."`
 	Rule    string `json:"rule" doc:"The rule that decided."`
 	Reason  string `json:"reason" doc:"Why, in lucy's words."`
+}
+
+// BenchCase is one case of the validation benchmark, as bench.import records it (docs/tech/bench.md).
+type BenchCase struct {
+	Org     string       `json:"org" lucy:"required,maxlen=63" doc:"The org, which must have an admitted Airspace."`
+	Case    string       `json:"case" lucy:"required,maxlen=64" doc:"The case's id in the import file."`
+	Class   string       `json:"class" lucy:"required,maxlen=32" doc:"The task class the benchmark is matched by."`
+	Runway  string       `json:"runway" lucy:"required,maxlen=32" doc:"The Runway whose repository holds the case's commits."`
+	Base    string       `json:"base" lucy:"required,maxlen=64" doc:"The commit the pull request was based on, in full."`
+	Head    string       `json:"head" lucy:"required,maxlen=64" doc:"The pull request's head commit, in full."`
+	Catches []BenchCatch `json:"catches" lucy:"maxitems=50" doc:"What no-mistakes found on it."`
+}
+
+// BenchCatch is one finding no-mistakes made on a case.
+type BenchCatch struct {
+	File     string `json:"file" lucy:"required,maxlen=512" doc:"The file, relative to the repository."`
+	Line     int    `json:"line" doc:"The line; 0 when it names none."`
+	Severity string `json:"severity" lucy:"required,maxlen=16" doc:"Its severity, as no-mistakes named it."`
+	Title    string `json:"title" lucy:"required,maxlen=200" doc:"Its title. Untrusted."`
+	Blocking bool   `json:"blocking" doc:"Whether it blocked the pull request."`
+}
+
+// BenchImported answers bench.import.
+type BenchImported struct {
+	Org      string `json:"org"`
+	Case     string `json:"case"`
+	Outcome  string `json:"outcome" doc:"recorded, or unchanged when the same case was imported before."`
+	Blocking int    `json:"blocking" doc:"How many of its catches blocked."`
+}
+
+// BenchList answers bench.list.
+type BenchList struct {
+	Cases []BenchCaseInfo `json:"cases"`
+}
+
+// BenchCaseInfo is one imported case.
+type BenchCaseInfo struct {
+	Org      string `json:"org"`
+	Case     string `json:"case"`
+	Class    string `json:"class"`
+	Runway   string `json:"runway"`
+	Head     string `json:"head"`
+	Catches  int    `json:"catches"`
+	Blocking int    `json:"blocking"`
 }

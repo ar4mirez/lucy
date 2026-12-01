@@ -159,6 +159,7 @@ func newPushFixture(t *testing.T, withChecks bool) pushFixture {
 		"airspace.yaml": "apiVersion: lucy/v1alpha1\nkind: Airspace\nmetadata: { name: acme, namespace: acme }\nspec: { public: { deny: [Jane Doe] } }\n",
 		"globex.yaml":   "apiVersion: lucy/v1alpha1\nkind: Airspace\nmetadata: { name: globex, namespace: globex }\nspec: { displayName: Globex Corp }\n",
 		"runway.yaml":   "apiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: { name: web, namespace: acme }\nspec: { repository: acme/web, defaultBranch: main }\n",
+		"api.yaml":      "apiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: { name: api, namespace: acme }\nspec: { repository: acme/api, defaultBranch: main }\n",
 		"worker.yaml": "apiVersion: ai-sdlc.io/v1alpha1\nkind: AgentRole\nmetadata: { name: worker, namespace: acme }\n" +
 			"spec: { role: ship worker, goal: land changes, tools: [read, write], constraints: { blockedPaths: [\"**/secrets/**\"] } }\n",
 	}
@@ -728,5 +729,48 @@ func TestListFindingsKeepsThePullRequestsFirst(t *testing.T) {
 	got = listFindings([]string{"pull request title line 1: an internal note (internal-note)", "commit 1a2b3c4 line 1: a local path (local-path)"}, 1)
 	if got != "pull request title line 1: an internal note (internal-note); commit 1a2b3c4 line 1: a local path (local-path)" {
 		t.Fatalf("%s", got)
+	}
+}
+
+// The validation benchmark's import (LUCY-VAL-008): a case is recorded only when lucy's own bare
+// clone of the Runway's repository holds its commits, once; the same case again changes nothing, a
+// reused id with other contents, an unknown head or base, a Runway with no clone and an org without
+// an Airspace are refused, naming the field at fault.
+func TestTheBenchImportReadsOnlyLucysClone(t *testing.T) {
+	f := newPushFixture(t, true)
+	f.write("ok.txt", "ok\n")
+	head := f.commit("the work")
+	base := strings.TrimSpace(f.git("rev-parse", "HEAD~1"))
+	ctx := context.Background()
+	c := api.BenchCase{Org: "acme", Case: "pr-12", Class: "bugfix", Runway: "web", Base: base, Head: head,
+		Catches: []api.BenchCatch{{File: "ok.txt", Line: 1, Severity: "error", Title: "wrong", Blocking: true}, {File: "ok.txt", Severity: "info", Title: "nit"}}}
+	var res api.BenchImported
+	if err := f.c.Call(ctx, api.MethodBenchImport, c, &res); err != nil || res.Outcome != "recorded" || res.Blocking != 1 {
+		t.Fatalf("import %+v %v", res, err)
+	}
+	if err := f.c.Call(ctx, api.MethodBenchImport, c, &res); err != nil || res.Outcome != "unchanged" {
+		t.Fatalf("again %+v %v", res, err)
+	}
+	refused := func(name string, edit func(*api.BenchCase), field string) {
+		t.Helper()
+		k := c
+		k.Catches = append([]api.BenchCatch(nil), c.Catches...)
+		edit(&k)
+		var ae *api.Error
+		if err := f.c.Call(ctx, api.MethodBenchImport, k, &res); !errors.As(err, &ae) || ae.Code != api.CodeInvalidParams || field != "" && (ae.Data == nil || ae.Data.Field != field) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	refused("other contents", func(k *api.BenchCase) { k.Catches[0].Title = "other" }, "case")
+	refused("a commit the clone does not hold", func(k *api.BenchCase) { k.Case, k.Head = "pr-13", strings.Repeat("c", 40) }, "head")
+	refused("a base the clone does not hold", func(k *api.BenchCase) { k.Case, k.Base = "pr-16", strings.Repeat("d", 40) }, "base")
+	refused("a Runway with no clone yet", func(k *api.BenchCase) { k.Case, k.Runway = "pr-17", "api" }, "head")
+	refused("a Runway the org does not configure", func(k *api.BenchCase) { k.Case, k.Runway = "pr-18", "mobile" }, "runway")
+	refused("an org without an Airspace", func(k *api.BenchCase) { k.Case, k.Org = "pr-14", "initech" }, "org")
+	refused("a path outside", func(k *api.BenchCase) { k.Case, k.Catches[0].File = "pr-15", "../x" }, "")
+	var list api.BenchList
+	if err := f.c.Call(ctx, api.MethodBenchList, api.ShadowListParams{Org: "acme"}, &list); err != nil || len(list.Cases) != 1 ||
+		list.Cases[0].Case != "pr-12" || list.Cases[0].Blocking != 1 || list.Cases[0].Catches != 2 {
+		t.Fatalf("list %+v %v", list, err)
 	}
 }

@@ -64,6 +64,7 @@ func TestUsageErrors(t *testing.T) {
 		{"sandbox", "confirm", "acme", "restart", "x"}, {"sandbox", "confirm", "acme", "restart", "0"},
 		{"gateway"}, {"gateway", "--nope"}, {"gateway", "--org", "acme", "extra"},
 		{"capability"}, {"capability", "nope"}, {"capability", "ls", "x"}, {"capability", "revoke"},
+		{"bench"}, {"bench", "nope"}, {"bench", "import"}, {"bench", "ls", "x"},
 		{"proof"}, {"proof", "nope"}, {"proof", "show"}, {"proof", "show", "acme"}, {"proof", "verify", "b.json"}, {"proof", "key"},
 		{"proof", "key", "ls"}, {"proof", "key", "revoke", "acme"},
 		{"worktree"}, {"worktree", "nope"}, {"worktree", "ls", "x"}, {"worktree", "discard"}, {"worktree", "discard", "acme/web/1"},
@@ -74,7 +75,7 @@ func TestUsageErrors(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{{"status", "--help"}, {"events", "-h"}, {"daemon", "--help"}, {"runner", "--help"}, {"questions", "--help"}, {"answer", "-h"},
-		{"sandbox", "--help"}, {"sandbox", "held", "--help"}, {"sandbox", "confirm", "-h"}, {"gateway", "--help"}, {"vault", "-h"}, {"capability", "--help"}, {"proof", "--help"}, {"merge", "--help"}, {"worktree", "--help"}} {
+		{"sandbox", "--help"}, {"sandbox", "held", "--help"}, {"sandbox", "confirm", "-h"}, {"gateway", "--help"}, {"vault", "-h"}, {"capability", "--help"}, {"proof", "--help"}, {"merge", "--help"}, {"bench", "--help"}, {"worktree", "--help"}} {
 		if code, out, _ := lucy(args...); code != 0 || !strings.Contains(out, "Usage:") {
 			t.Errorf("%v: code %d stdout %q", args, code, out)
 		}

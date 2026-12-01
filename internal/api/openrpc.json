@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.35.0"
+    "version": "1.36.0"
   },
   "servers": [
     {
@@ -3619,6 +3619,222 @@
       "x-lucy-scope": "admin",
       "x-lucy-mutating": true,
       "x-lucy-group": "command"
+    },
+    {
+      "name": "bench.import",
+      "summary": "Record one case of the validation benchmark (LUCY-VAL-008), as an offline import file holds it: a past pull request's org, class, Runway, base and head commits, and the findings no-mistakes made on it, each with whether it blocked. The daemon checks it against the import format again and refuses a case of an org it has no admitted Airspace for, one with any value that looks like a credential, one naming a Runway the org does not configure, and one whose commits lucy's own bare clone of the Runway's repository does not hold; it fetches nothing, pushes nothing and touches no working copy. The same case again records nothing; a case id imported before with other contents is refused.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "The org, which must have an admitted Airspace.",
+          "required": true,
+          "schema": {
+            "maxLength": 63,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "case",
+          "description": "The case's id in the import file.",
+          "required": true,
+          "schema": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "class",
+          "description": "The task class the benchmark is matched by.",
+          "required": true,
+          "schema": {
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "runway",
+          "description": "The Runway whose repository holds the case's commits.",
+          "required": true,
+          "schema": {
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "base",
+          "description": "The commit the pull request was based on, in full.",
+          "required": true,
+          "schema": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "head",
+          "description": "The pull request's head commit, in full.",
+          "required": true,
+          "schema": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "catches",
+          "description": "What no-mistakes found on it.",
+          "required": true,
+          "schema": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "blocking": {
+                  "description": "Whether it blocked the pull request.",
+                  "type": "boolean"
+                },
+                "file": {
+                  "description": "The file, relative to the repository.",
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "line": {
+                  "description": "The line; 0 when it names none.",
+                  "type": "integer"
+                },
+                "severity": {
+                  "description": "Its severity, as no-mistakes named it.",
+                  "maxLength": 16,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "title": {
+                  "description": "Its title. Untrusted.",
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "file",
+                "line",
+                "severity",
+                "title",
+                "blocking"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "blocking": {
+              "description": "How many of its catches blocked.",
+              "type": "integer"
+            },
+            "case": {
+              "type": "string"
+            },
+            "org": {
+              "type": "string"
+            },
+            "outcome": {
+              "description": "recorded, or unchanged when the same case was imported before.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "org",
+            "case",
+            "outcome",
+            "blocking"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "admin",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
+    },
+    {
+      "name": "bench.list",
+      "summary": "The validation benchmark's imported cases, by org and id, with their blocking catches.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "Only this org's tasks; every org's when empty.",
+          "required": false,
+          "schema": {
+            "maxLength": 63,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "cases": {
+              "items": {
+                "properties": {
+                  "blocking": {
+                    "type": "integer"
+                  },
+                  "case": {
+                    "type": "string"
+                  },
+                  "catches": {
+                    "type": "integer"
+                  },
+                  "class": {
+                    "type": "string"
+                  },
+                  "head": {
+                    "type": "string"
+                  },
+                  "org": {
+                    "type": "string"
+                  },
+                  "runway": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "org",
+                  "case",
+                  "class",
+                  "runway",
+                  "head",
+                  "catches",
+                  "blocking"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "cases"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "read",
+      "x-lucy-mutating": false,
+      "x-lucy-group": "query"
     },
     {
       "name": "shadow.list",
