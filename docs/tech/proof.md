@@ -2,7 +2,7 @@
 id: tech-proof
 title: Signed proofs
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-VAL-007, LUCY-CRED-003]
 ---
@@ -84,12 +84,13 @@ why, in lucy's words.
 
 When the gates cannot be evaluated at all (a store read error, a missing Runway clone, or a final
 diff git cannot read), the merge holds too, with the reason `merge gates unavailable: <error>` (the
-error on one line), and the clearance records why (`task.clearance`'s `gates_unavailable`). The
-Tower then checks the gates again on its own, without the owner: once one poll interval after the
-first unavailable check, and once more two poll intervals after the second, timed from the
-recorded events so a restart keeps the schedule. After `tower.MaxGateErrors` (3) unavailable checks
-in a row it waits for new facts or the owner. Gates that ran and failed are never checked again on their own: only new
-pull request facts or an approval decide the merge again.
+error on one line), and the clearance records why (`task.clearance`'s `gates_unavailable`). An
+earlier merge rule that decides first, such as red checks, keeps its own reason and schedules no
+check. The Tower then checks the gates again on its own, without the owner: once one poll interval
+after the first unavailable check, and once more two poll intervals after the second, timed from
+the recorded events so a restart keeps the schedule. After `tower.MaxGateErrors` (3) unavailable
+checks in a row it waits for new facts or the owner. Gates that ran and failed are never checked
+again on their own: only new pull request facts or an approval decide the merge again.
 
 ## Commands
 
