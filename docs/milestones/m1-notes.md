@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 39
+version: 40
 owner: ar4mirez
 requirements: []
 ---
@@ -160,9 +160,11 @@ slice table, requirement status and exit tests stay in the plan.
   offline file the owner gives it ([format](../tech/shadow.md)): versioned JSON Lines read through
   an allowlist that refuses unknown fields (transcripts, diffs, file contents, answers) and values
   that look like credentials, the whole file at the first refused line. `lucy shadow import` records
-  each task once (`shadow.task_imported`), for orgs with an admitted Airspace only. Next: replay each
-  task through the Tower in simulation and report each class as matching, stricter, looser or
-  different; looser blocks takeover of the class. lucy builds no exporter for any other tool.
+  each task once (`shadow.task_imported`), for orgs with an admitted Airspace only, and replays it
+  through the Tower in simulation (`shadow.task_replayed`): the recorded Pilot's questions and pull
+  request, lucy's decisions compared at each. `lucy shadow report` gives each class matching,
+  stricter, different or looser; a looser or unreplayed task blocks takeover of its class. lucy
+  builds no exporter for any other tool.
 - **13.** Hard prerequisite: [#36](https://github.com/ar4mirez/lucy/issues/36), runs with an OS boundary of their own. No Pilot runs real
   work on the host before it lands, since a host Pilot shares the daemon's uid and API authority.
   Shadow mode (slice 10) runs no Pilot and is unaffected.

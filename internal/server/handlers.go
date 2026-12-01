@@ -53,6 +53,8 @@ func (s *Server) bindAll() map[string]handler {
 		api.MethodHostOrg:   bind(s.runnerHostOrg),
 		api.MethodShImport:  bind(s.shadowImport),
 		api.MethodShList:    bind(s.shadowList),
+		api.MethodShReplay:  bind(s.shadowReplay),
+		api.MethodShReport:  bind(s.shadowReport),
 		api.MethodWtList:    bind(s.worktreeList),
 		api.MethodWtDiscard: bind(s.worktreeDiscard),
 	}

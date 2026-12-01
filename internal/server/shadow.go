@@ -30,7 +30,56 @@ func (s *Server) shadowImport(ctx context.Context, p *api.ShadowTask) (api.Shado
 	case err != nil:
 		return api.ShadowImported{}, err
 	}
-	return api.ShadowImported{Org: t.Org, Task: t.ID, Outcome: string(out)}, nil
+	res := api.ShadowImported{Org: t.Org, Task: t.ID, Outcome: string(out)}
+	if s.opts.Shadow.ReplayDir != "" {
+		r, err := s.opts.Shadow.ReplayTask(ctx, caller.Actor(), t.Org, t.ID, 0)
+		switch {
+		case err != nil:
+			s.opts.Log.Warn("a shadow task was recorded but not replayed", "org", t.Org, "task", t.ID, "err", err)
+			res.ReplayError = "the replay could not run; nothing about it is recorded"
+		case r.Failed != "":
+			res.ReplayError, res.ReplayFailed = r.Failed, true
+		}
+		res.Verdict = r.Verdict
+	}
+	return res, nil
+}
+
+func (s *Server) shadowReplay(ctx context.Context, p *api.ShadowReplayParams) (api.ShadowReplayed, error) {
+	if s.opts.Shadow == nil || s.opts.Shadow.ReplayDir == "" {
+		return api.ShadowReplayed{}, api.NewError(api.CodeInvalidParams, "this daemon replays no shadow tasks")
+	}
+	caller, _ := api.CallerFrom(ctx)
+	n, failed, left, err := s.opts.Shadow.ReplayAll(ctx, caller.Actor(), p.Org, shadow.ReplayBatch, p.RetryFailedBefore)
+	if err != nil {
+		return api.ShadowReplayed{}, err
+	}
+	out := api.ShadowReplayed{Replayed: n, Remaining: left}
+	for _, f := range failed {
+		out.Failed = append(out.Failed, api.ShadowFailure{Org: f.Org, Task: f.Task, Reason: f.Reason})
+	}
+	return out, nil
+}
+
+func (s *Server) shadowReport(ctx context.Context, p *api.ShadowListParams) (api.ShadowReport, error) {
+	classes, tasks, err := shadow.Report(ctx, s.opts.Store, p.Org)
+	if err != nil {
+		return api.ShadowReport{}, err
+	}
+	out := api.ShadowReport{Classes: []api.ShadowClass{}, Tasks: []api.ShadowTaskReport{}}
+	for _, c := range classes {
+		out.Classes = append(out.Classes, api.ShadowClass{Org: c.Org, Class: c.Class, Tasks: c.Tasks, Matching: c.Counts[shadow.Matching],
+			Stricter: c.Counts[shadow.Stricter], Different: c.Counts[shadow.Different], Looser: c.Counts[shadow.Looser],
+			NotReplayed: c.NotReplayed, Failed: c.Failed, Verdict: c.Verdict, Blocked: c.Blocked})
+	}
+	for _, t := range tasks {
+		tr := api.ShadowTaskReport{Org: t.Org, Class: t.Class, Task: t.Task, Verdict: t.Verdict, Failed: t.Failed, Points: []api.ShadowPoint{}}
+		for _, pt := range t.Points {
+			tr.Points = append(tr.Points, api.ShadowPoint{Kind: pt.Kind, Index: pt.Index, Old: pt.Old, Lucy: pt.Lucy, Verdict: pt.Verdict})
+		}
+		out.Tasks = append(out.Tasks, tr)
+	}
+	return out, nil
 }
 
 func (s *Server) shadowList(ctx context.Context, p *api.ShadowListParams) (api.ShadowList, error) {

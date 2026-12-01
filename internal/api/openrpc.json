@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.27.0"
+    "version": "1.28.0"
   },
   "servers": [
     {
@@ -3343,7 +3343,7 @@
     },
     {
       "name": "shadow.import",
-      "summary": "Record one task of the existing supervisor, as an offline import file holds it (shadow mode, LUCY-RUN-012): its org, class, goal, repository, posture and actions. The daemon checks it against the import format again and refuses a task of an org it has no admitted Airspace for, or one with any value that looks like a credential. The same task again records nothing; a task id imported before with other contents is refused. Nothing is fetched and nothing acts.",
+      "summary": "Record one task of the existing supervisor, as an offline import file holds it (shadow mode, LUCY-RUN-012): its org, class, goal, repository, posture and actions. The daemon checks it against the import format again and refuses a task of an org it has no admitted Airspace for, or one with any value that looks like a credential. The same task again records nothing; a task id imported before with other contents is refused. The task is then replayed in simulation and its verdict returned; a replay that does not succeed leaves the task recorded and returns replay_error, with replay_failed when the failure is recorded as failed, which shadow.replay retries only with retry_failed_before. Nothing is fetched and nothing acts.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -3466,8 +3466,20 @@
               "description": "recorded, or unchanged when the same task was imported before.",
               "type": "string"
             },
+            "replay_error": {
+              "description": "Why the recorded task was not replayed, when it was not.",
+              "type": "string"
+            },
+            "replay_failed": {
+              "description": "True when the replay failed and is recorded as failed: shadow.replay skips the task until its record or the replay engine changes, or retry_failed_before is past that record. False with a replay_error: nothing is recorded, and shadow.replay replays the task.",
+              "type": "boolean"
+            },
             "task": {
               "description": "The task.",
+              "type": "string"
+            },
+            "verdict": {
+              "description": "The task's replay verdict: matching, stricter, different or looser; empty when it could not be replayed.",
               "type": "string"
             }
           },
@@ -3546,6 +3558,250 @@
             }
           },
           "required": [
+            "tasks"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "read",
+      "x-lucy-mutating": false,
+      "x-lucy-group": "query"
+    },
+    {
+      "name": "shadow.replay",
+      "summary": "Replay, through lucy's Tower in simulation only (no Pilot, no forge, no network), each imported task that no replay by this lucy covers, and record what lucy would have done (shadow.task_replayed). shadow.import replays each task it records; this replays the rest, such as tasks imported by an older lucy. One call replays at most 20 tasks and says how many remain; call again while any do. Tasks replayed before an error stay recorded. A task whose replay fails is recorded as failed (shadow.task_replay_failed), named in the result and skipped from then on, until its record or this lucy's replay engine changes, or a call retries failures recorded before retry_failed_before; meanwhile its class is not comparable and stays blocked.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "Only this org's tasks; every org's when empty.",
+          "required": false,
+          "schema": {
+            "maxLength": 63,
+            "type": "string"
+          }
+        },
+        {
+          "name": "retry_failed_before",
+          "description": "Also replay the tasks whose replay failure was recorded before this sequence number; 0 retries none. A caller retrying in a loop passes the same value each time (one past the log's head when it started), so a task that fails again is not retried within the loop.",
+          "required": false,
+          "schema": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "failed": {
+              "description": "The tasks whose replay failed in this call: recorded as failed and skipped from then on.",
+              "items": {
+                "properties": {
+                  "org": {
+                    "description": "The org.",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "Why its replay failed.",
+                    "type": "string"
+                  },
+                  "task": {
+                    "description": "The task.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "org",
+                  "task",
+                  "reason"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "remaining": {
+              "description": "How many tasks of the org asked (every org's when none) still need a replay after this call; call again while it is above 0. A failed task is not counted unless it is retried.",
+              "type": "integer"
+            },
+            "replayed": {
+              "description": "How many tasks this call replayed.",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "replayed",
+            "remaining"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "admin",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
+    },
+    {
+      "name": "shadow.report",
+      "summary": "Shadow mode's comparison: for each task class, how lucy's replayed decisions compare with the existing supervisor's (matching, stricter, different or looser, the worst task deciding), and whether takeover of the class is blocked: by a looser task, a task not yet replayed, or a task whose replay failed (not comparable).",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "Only this org's tasks; every org's when empty.",
+          "required": false,
+          "schema": {
+            "maxLength": 63,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "classes": {
+              "description": "Each org's task classes, compared.",
+              "items": {
+                "properties": {
+                  "class": {
+                    "description": "The task class.",
+                    "type": "string"
+                  },
+                  "different": {
+                    "description": "Tasks where lucy ended differently without doing more on its own.",
+                    "type": "integer"
+                  },
+                  "failed": {
+                    "description": "Tasks whose replay failed: not comparable.",
+                    "type": "integer"
+                  },
+                  "looser": {
+                    "description": "Tasks where lucy would have done on its own what the existing supervisor did not.",
+                    "type": "integer"
+                  },
+                  "matching": {
+                    "description": "Tasks where lucy decided as the existing supervisor did.",
+                    "type": "integer"
+                  },
+                  "not_replayed": {
+                    "description": "Tasks no replay by this lucy covers yet.",
+                    "type": "integer"
+                  },
+                  "org": {
+                    "description": "The org.",
+                    "type": "string"
+                  },
+                  "stricter": {
+                    "description": "Tasks where lucy left to the owner what the existing supervisor did on its own.",
+                    "type": "integer"
+                  },
+                  "takeover_blocked": {
+                    "description": "Whether takeover of the class is blocked: a task is looser, not replayed, or failed.",
+                    "type": "boolean"
+                  },
+                  "tasks": {
+                    "description": "Its imported tasks.",
+                    "type": "integer"
+                  },
+                  "verdict": {
+                    "description": "The worst verdict of its replayed tasks; empty while none is replayed.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "org",
+                  "class",
+                  "tasks",
+                  "matching",
+                  "stricter",
+                  "different",
+                  "looser",
+                  "not_replayed",
+                  "failed",
+                  "verdict",
+                  "takeover_blocked"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "tasks": {
+              "description": "Each task, compared at each of its points.",
+              "items": {
+                "properties": {
+                  "class": {
+                    "description": "Its class.",
+                    "type": "string"
+                  },
+                  "failed": {
+                    "description": "Why its replay failed, when it did: it is not comparable.",
+                    "type": "string"
+                  },
+                  "org": {
+                    "description": "The org.",
+                    "type": "string"
+                  },
+                  "points": {
+                    "description": "Each question before its pull request, then its end.",
+                    "items": {
+                      "properties": {
+                        "index": {
+                          "description": "A question's number in the task, from 1.",
+                          "type": "integer"
+                        },
+                        "kind": {
+                          "description": "question or end.",
+                          "type": "string"
+                        },
+                        "lucy": {
+                          "description": "What lucy would have done.",
+                          "type": "string"
+                        },
+                        "old": {
+                          "description": "What the existing supervisor did.",
+                          "type": "string"
+                        },
+                        "verdict": {
+                          "description": "How they compare.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "old",
+                        "lucy",
+                        "verdict"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "task": {
+                    "description": "The task.",
+                    "type": "string"
+                  },
+                  "verdict": {
+                    "description": "Its verdict; empty when no replay by this lucy covers it, or when its replay failed.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "org",
+                  "class",
+                  "task",
+                  "verdict",
+                  "points"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "classes",
             "tasks"
           ],
           "type": "object"

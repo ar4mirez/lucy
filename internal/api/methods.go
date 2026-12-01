@@ -54,6 +54,8 @@ const (
 	MethodHostOrg   = "runner.host_org"
 	MethodShImport  = "shadow.import"
 	MethodShList    = "shadow.list"
+	MethodShReplay  = "shadow.replay"
+	MethodShReport  = "shadow.report"
 	MethodWtList    = "worktree.list"
 	MethodWtDiscard = "worktree.discard"
 	MethodDecList   = "decisions.list"
@@ -98,8 +100,10 @@ var methods = []Method{
 	{MethodVaultRec, "Record one phase of a change to an org's vault, by name only: before the change (requested) and after it (applied or failed).", "command", ScopeAdmin, true, typeOf[VaultRecordParams](), typeOf[VaultRecorded]()},
 	{MethodWtList, "The worktree pool's slots, by org, repository and number: each with its state, the run that holds or last held it, its branch, and why it is held when quarantined or broken.", "query", ScopeRead, false, typeOf[WorktreeListParams](), typeOf[WorktreeList]()},
 	{MethodWtDiscard, "Discard a quarantined or broken slot of the worktree pool: recorded first, then its directory is removed through the path guard. Its branch stays in the repository's clone, so its commits are recoverable until git gc. Refused unless confirm repeats slot exactly, and for a free or leased slot.", "command", ScopeAdmin, true, typeOf[WorktreeDiscardParams](), typeOf[WorktreeSlot]()},
-	{MethodShImport, "Record one task of the existing supervisor, as an offline import file holds it (shadow mode, LUCY-RUN-012): its org, class, goal, repository, posture and actions. The daemon checks it against the import format again and refuses a task of an org it has no admitted Airspace for, or one with any value that looks like a credential. The same task again records nothing; a task id imported before with other contents is refused. Nothing is fetched and nothing acts.", "command", ScopeAdmin, true, typeOf[ShadowTask](), typeOf[ShadowImported]()},
+	{MethodShImport, "Record one task of the existing supervisor, as an offline import file holds it (shadow mode, LUCY-RUN-012): its org, class, goal, repository, posture and actions. The daemon checks it against the import format again and refuses a task of an org it has no admitted Airspace for, or one with any value that looks like a credential. The same task again records nothing; a task id imported before with other contents is refused. The task is then replayed in simulation and its verdict returned; a replay that does not succeed leaves the task recorded and returns replay_error, with replay_failed when the failure is recorded as failed, which shadow.replay retries only with retry_failed_before. Nothing is fetched and nothing acts.", "command", ScopeAdmin, true, typeOf[ShadowTask](), typeOf[ShadowImported]()},
 	{MethodShList, "The imported tasks of the existing supervisor, by org, class and task.", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[ShadowList]()},
+	{MethodShReplay, "Replay, through lucy's Tower in simulation only (no Pilot, no forge, no network), each imported task that no replay by this lucy covers, and record what lucy would have done (shadow.task_replayed). shadow.import replays each task it records; this replays the rest, such as tasks imported by an older lucy. One call replays at most 20 tasks and says how many remain; call again while any do. Tasks replayed before an error stay recorded. A task whose replay fails is recorded as failed (shadow.task_replay_failed), named in the result and skipped from then on, until its record or this lucy's replay engine changes, or a call retries failures recorded before retry_failed_before; meanwhile its class is not comparable and stays blocked.", "command", ScopeAdmin, true, typeOf[ShadowReplayParams](), typeOf[ShadowReplayed]()},
+	{MethodShReport, "Shadow mode's comparison: for each task class, how lucy's replayed decisions compare with the existing supervisor's (matching, stricter, different or looser, the worst task deciding), and whether takeover of the class is blocked: by a looser task, a task not yet replayed, or a task whose replay failed (not comparable).", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[ShadowReport]()},
 	{MethodHostOrg, "Make org the host org: the one org whose runs runners placed on the host lease, since every process on the host runs as one uid and can reach the others' sockets. The first host lease sets it; only this owner command changes it, recorded, and it is refused with host_org while any host run is live.", "command", ScopeAdmin, true, typeOf[HostOrgParams](), typeOf[HostOrgResult]()},
 }
 
@@ -831,6 +835,71 @@ type ShadowImported struct {
 	Org     string `json:"org" doc:"The task's org."`
 	Task    string `json:"task" doc:"The task."`
 	Outcome string `json:"outcome" doc:"recorded, or unchanged when the same task was imported before."`
+	Verdict string `json:"verdict,omitempty" doc:"The task's replay verdict: matching, stricter, different or looser; empty when it could not be replayed."`
+	// ReplayError says why the task, recorded, was not replayed; ReplayFailed tells which retry applies.
+	ReplayError string `json:"replay_error,omitempty" doc:"Why the recorded task was not replayed, when it was not."`
+	// ReplayFailed says the replay failed and is recorded as failed (shadow.task_replay_failed).
+	ReplayFailed bool `json:"replay_failed,omitempty" doc:"True when the replay failed and is recorded as failed: shadow.replay skips the task until its record or the replay engine changes, or retry_failed_before is past that record. False with a replay_error: nothing is recorded, and shadow.replay replays the task."`
+}
+
+// ShadowReplayed answers shadow.replay.
+type ShadowReplayed struct {
+	Replayed  int             `json:"replayed" doc:"How many tasks this call replayed."`
+	Remaining int             `json:"remaining" doc:"How many tasks of the org asked (every org's when none) still need a replay after this call; call again while it is above 0. A failed task is not counted unless it is retried."`
+	Failed    []ShadowFailure `json:"failed,omitempty" doc:"The tasks whose replay failed in this call: recorded as failed and skipped from then on."`
+}
+
+// ShadowReplayParams asks shadow.replay.
+type ShadowReplayParams struct {
+	Org               string `json:"org,omitempty" lucy:"maxlen=63" doc:"Only this org's tasks; every org's when empty."`
+	RetryFailedBefore int64  `json:"retry_failed_before,omitempty" lucy:"min=0" doc:"Also replay the tasks whose replay failure was recorded before this sequence number; 0 retries none. A caller retrying in a loop passes the same value each time (one past the log's head when it started), so a task that fails again is not retried within the loop."`
+}
+
+// ShadowFailure is a task whose replay failed.
+type ShadowFailure struct {
+	Org    string `json:"org" doc:"The org."`
+	Task   string `json:"task" doc:"The task."`
+	Reason string `json:"reason" doc:"Why its replay failed."`
+}
+
+// ShadowReport answers shadow.report.
+type ShadowReport struct {
+	Classes []ShadowClass      `json:"classes" doc:"Each org's task classes, compared."`
+	Tasks   []ShadowTaskReport `json:"tasks" doc:"Each task, compared at each of its points."`
+}
+
+// ShadowClass is one task class, compared.
+type ShadowClass struct {
+	Org         string `json:"org" doc:"The org."`
+	Class       string `json:"class" doc:"The task class."`
+	Tasks       int    `json:"tasks" doc:"Its imported tasks."`
+	Matching    int    `json:"matching" doc:"Tasks where lucy decided as the existing supervisor did."`
+	Stricter    int    `json:"stricter" doc:"Tasks where lucy left to the owner what the existing supervisor did on its own."`
+	Different   int    `json:"different" doc:"Tasks where lucy ended differently without doing more on its own."`
+	Looser      int    `json:"looser" doc:"Tasks where lucy would have done on its own what the existing supervisor did not."`
+	NotReplayed int    `json:"not_replayed" doc:"Tasks no replay by this lucy covers yet."`
+	Failed      int    `json:"failed" doc:"Tasks whose replay failed: not comparable."`
+	Verdict     string `json:"verdict" doc:"The worst verdict of its replayed tasks; empty while none is replayed."`
+	Blocked     bool   `json:"takeover_blocked" doc:"Whether takeover of the class is blocked: a task is looser, not replayed, or failed."`
+}
+
+// ShadowTaskReport is one task, compared.
+type ShadowTaskReport struct {
+	Org     string        `json:"org" doc:"The org."`
+	Class   string        `json:"class" doc:"Its class."`
+	Task    string        `json:"task" doc:"The task."`
+	Verdict string        `json:"verdict" doc:"Its verdict; empty when no replay by this lucy covers it, or when its replay failed."`
+	Failed  string        `json:"failed,omitempty" doc:"Why its replay failed, when it did: it is not comparable."`
+	Points  []ShadowPoint `json:"points" doc:"Each question before its pull request, then its end."`
+}
+
+// ShadowPoint is one decision both sides took.
+type ShadowPoint struct {
+	Kind    string `json:"kind" doc:"question or end."`
+	Index   int    `json:"index,omitempty" doc:"A question's number in the task, from 1."`
+	Old     string `json:"old" doc:"What the existing supervisor did."`
+	Lucy    string `json:"lucy" doc:"What lucy would have done."`
+	Verdict string `json:"verdict" doc:"How they compare."`
 }
 
 // ShadowListParams asks shadow.list.
