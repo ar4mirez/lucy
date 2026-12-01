@@ -64,7 +64,7 @@ func TestUsageErrors(t *testing.T) {
 		{"sandbox", "confirm", "acme", "restart", "x"}, {"sandbox", "confirm", "acme", "restart", "0"},
 		{"gateway"}, {"gateway", "--nope"}, {"gateway", "--org", "acme", "extra"},
 		{"capability"}, {"capability", "nope"}, {"capability", "ls", "x"}, {"capability", "revoke"},
-		{"bench"}, {"bench", "nope"}, {"bench", "import"}, {"bench", "ls", "x"}, {"bench", "run", "x"}, {"bench", "report", "x"}, {"bench", "report", "--limit", "2"}, {"bench", "run", "--limit", "-1"}, {"attach"}, {"attach", "f1#1"}, {"attach", "acme/f1#1", "x"}, {"attach", "--after", "1", "acme/f1#1"}, {"attach", "--no-input", "acme/f1#1"},
+		{"bench"}, {"bench", "nope"}, {"bench", "import"}, {"bench", "ls", "x"}, {"bench", "run", "x"}, {"bench", "report", "x"}, {"bench", "report", "--limit", "2"}, {"bench", "run", "--limit", "-1"}, {"devices"}, {"devices", "nope"}, {"devices", "ls", "x"}, {"devices", "revoke"}, {"attach"}, {"attach", "f1#1"}, {"attach", "acme/f1#1", "x"}, {"attach", "--after", "1", "acme/f1#1"}, {"attach", "--no-input", "acme/f1#1"},
 		{"proof"}, {"proof", "nope"}, {"proof", "show"}, {"proof", "show", "acme"}, {"proof", "verify", "b.json"}, {"proof", "key"},
 		{"proof", "key", "ls"}, {"proof", "key", "revoke", "acme"},
 		{"worktree"}, {"worktree", "nope"}, {"worktree", "ls", "x"}, {"worktree", "discard"}, {"worktree", "discard", "acme/web/1"},
@@ -136,7 +136,7 @@ func TestDaemonAndClients(t *testing.T) {
 	if err := os.WriteFile(cfgFile, []byte("[you]\ntitle = \"Commander\"\nname = \"Ada\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code, out, errOut := lucy("status", "--socket", sock); code != 0 || !strings.HasSuffix(out, "you: Ada (Commander)\n") {
+	if code, out, errOut := lucy("status", "--socket", sock); code != 0 || !strings.HasSuffix(out, "you: Ada (Commander)\nremote: off\n") {
 		t.Errorf("status with a title and name: code %d stdout %q stderr %q", code, out, errOut)
 	}
 	if err := os.WriteFile(cfgFile, []byte("[you]\ntitel = \"Commander\"\n"), 0o600); err != nil {

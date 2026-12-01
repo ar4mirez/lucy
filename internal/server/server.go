@@ -29,6 +29,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/gateway"
 	"github.com/ar4mirez/lucy/internal/policy"
+	"github.com/ar4mirez/lucy/internal/remote"
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/shadow"
 	"github.com/ar4mirez/lucy/internal/worktree"
@@ -133,6 +134,8 @@ type Options struct {
 	// finishes, and serves worktree.list and worktree.discard (LUCY-RUN-007). Nil means runs get no
 	// checkout and the pool has no slots.
 	Worktrees Worktrees
+	// Remote reports the remote transport for status.get; nil, or a nil result, when it is off.
+	Remote func() *api.RemoteInfo
 }
 
 // Worktrees places runs in the worktree pool: a *worktree.Source.
@@ -155,6 +158,7 @@ type Server struct {
 	opts     Options
 	started  time.Time
 	handlers map[string]handler
+	limits   remoteLimits
 }
 
 type handler struct {
@@ -176,7 +180,7 @@ func New(opts Options) (*Server, error) {
 		return nil, errors.New("server: Options.Store is required")
 	}
 	if opts.Authorizer == nil {
-		opts.Authorizer = OwnerOnly{UID: os.Getuid()}
+		opts.Authorizer = OwnerAndDevices{UID: os.Getuid()}
 	}
 	if opts.Log == nil {
 		opts.Log = slog.Default()
@@ -187,7 +191,9 @@ func New(opts Options) (*Server, error) {
 	if opts.CallTimeout <= 0 {
 		opts.CallTimeout = DefaultCallTimeout
 	}
-	s := &Server{opts: opts, started: opts.Now()}
+	s := &Server{opts: opts, started: opts.Now(), limits: remoteLimits{
+		device: remote.NewLimiter(remote.DeviceRate, remote.DeviceBurst, opts.Now),
+		fails:  remote.NewLimiter(remote.FailRate, remote.FailBurst, opts.Now)}}
 	s.handlers = s.bindAll()
 	for _, m := range api.Methods() {
 		h, ok := s.handlers[m.Name]
@@ -236,6 +242,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.write(w, http.StatusMethodNotAllowed, api.NewErrorResponse(nullID, api.NewError(api.CodeInvalidRequest, "use POST")))
 		return
 	}
+	// A remote request names its device before any of its body is read (LUCY-VIEW-006).
+	ctx := r.Context()
+	if caller, ok := api.CallerFrom(ctx); ok && caller.Transport == "https" {
+		if ctx, ok = s.authenticate(w, r, caller); !ok {
+			return
+		}
+	}
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
 		s.write(w, http.StatusUnsupportedMediaType, api.NewErrorResponse(nullID, api.NewError(api.CodeInvalidRequest, "Content-Type must be application/json")))
 		return
@@ -255,7 +268,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.write(w, http.StatusOK, api.NewErrorResponse(id, derr))
 		return
 	}
-	s.write(w, http.StatusOK, s.dispatch(r.Context(), req))
+	s.write(w, http.StatusOK, s.dispatch(ctx, req))
 }
 
 // dispatch runs one decoded request: authorize, decode params, record if mutating, call.

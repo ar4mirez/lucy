@@ -22,7 +22,7 @@ func TestDefaults(t *testing.T) {
 	if got := y.Holding("the change touches the fixed list (security)"); got != "holding: waiting on the Owner: the change touches the fixed list (security)" {
 		t.Errorf("Holding = %q", got)
 	}
-	if c != (Config{}) {
+	if c.You != (You{}) || c.Remote.Listen != nil {
 		t.Error("the defaults are not the zero Config")
 	}
 }
@@ -151,4 +151,24 @@ func mustParse(t *testing.T, in string) Config {
 		t.Fatalf("Parse(%q): %v", in, err)
 	}
 	return c
+}
+
+// The oracle is the [remote] section as config.toml documents it: listen is a comma-separated list
+// of addresses, off when absent; any other key in it is an error naming the line.
+func TestRemoteListen(t *testing.T) {
+	c, err := Parse([]byte("[you]\ntitle = \"Commander\"\n[remote]\nlisten = \"127.0.0.1:7443, 100.101.102.103:7443 ,\" # tailnet\n"))
+	if err != nil || len(c.Remote.Listen) != 2 || c.Remote.Listen[0] != "127.0.0.1:7443" || c.Remote.Listen[1] != "100.101.102.103:7443" {
+		t.Fatalf("%+v %v", c.Remote, err)
+	}
+	for name, file := range map[string]string{
+		"an unknown key":      "[remote]\nport = \"7443\"\n",
+		"title under remote":  "[remote]\ntitle = \"x\"\n",
+		"listen under you":    "[you]\nlisten = \"127.0.0.1:1\"\n",
+		"listen twice":        "[remote]\nlisten = \"a\"\nlisten = \"b\"\n",
+		"a control character": "[remote]\nlisten = \"127.0.0.1:1\\u0007\"\n",
+	} {
+		if _, err := Parse([]byte(file)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
 }

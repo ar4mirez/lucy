@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 79
+version: 80
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -19,6 +19,14 @@ Changes since the last release. When a version is cut, its section moves to
 - herdr panes are documented as lucy viewers: a layout of `lucy tui` and view-only `lucy attach`
   panes, built with herdr's own pane commands. A pane, or herdr itself, that closes or crashes is
   only a viewer gone; the run's session keeps running, and attaching again shows what it streamed.
+- The remote transport: the same API over HTTPS, off until `config.toml` names its addresses under
+  `[remote] listen`, loopback or tailnet only (never `0.0.0.0`). It uses TLS 1.3 with a
+  self-signed certificate lucy makes once, whose fingerprint `lucy status` shows for devices to
+  pin. Every request names a paired device by its credential, kept only as its SHA-256, holding
+  only the scopes recorded for it and never admin; `lucy devices ls` and `lucy devices revoke <id>`
+  list and revoke them. Calls are rate limited per device and per address that fails to
+  authenticate (OpenRPC revision 42: `devices.list`, `devices.revoke`, `status.get`'s `remote`).
+  Pairing devices comes next.
 - `lucy mcp` serves lucy to Claude chat as a stdio MCP server over the daemon's socket: nine tools
   (status, flights, events, questions, decisions, the bench and shadow reports, answer, approve) in
   under 2k tokens of schema. Answer and approve are the owner's recorded actions with the same

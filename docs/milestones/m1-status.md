@@ -2,7 +2,7 @@
 id: m1-status
 title: "m1: requirement status"
 status: active
-version: 9
+version: 10
 owner: ar4mirez
 requirements: []
 ---
@@ -62,6 +62,8 @@ Slices 1 to 7a. "Built" means merged with its tests; "partial" names what is sti
 | LUCY-VIEW-002 | Built: `lucy tui`, a bubbletea dashboard of orgs, flights, runs, decisions and events that only reads and hands a run off to `lucy attach`, view-only ([viewers](../tech/viewers.md)) |
 | LUCY-VIEW-003 | Built: herdr panes run `lucy attach` and `lucy tui`, view-only, with a documented layout; a viewer that dies mid-read leaves the run's session running, and the next viewer sees what it streamed meanwhile ([viewers](../tech/viewers.md)) |
 | LUCY-VIEW-004 | Built: `lucy mcp`, a stdio MCP server for Claude chat over the daemon's socket: nine tools in under 2k tokens of schema, read-mostly, answer and approve as the owner's recorded actions with the CLI's rules ([viewers](../tech/viewers.md)). TODO(LUCY-VIEW-004): `--remote` over the HTTPS transport |
+| LUCY-VIEW-006 | Partial: the remote transport, off until config.toml names loopback or tailnet addresses (never 0.0.0.0), TLS 1.3 with a self-signed certificate whose fingerprint `lucy status` shows, and paired devices' credentials stored hashed, scoped and revocable (`lucy devices`), checked on every call ([remote](../tech/remote.md)). TODO(LUCY-VIEW-006): pairing |
+| LUCY-SEC-006 | Partial: the remote transport's rate limits, per device and on failed authentications from an address ([remote](../tech/remote.md)). TODO(LUCY-SEC-006): pairing-attempt limits, with pairing |
 
 No corpus scenario became executable with slice 1: those that name runner leases also need
 session ownership (slice 5) or converge loops (slice 7b). Slice 7b made `retry-05` executable.

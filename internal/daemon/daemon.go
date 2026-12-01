@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -37,6 +38,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/proof"
 	"github.com/ar4mirez/lucy/internal/publictext"
+	"github.com/ar4mirez/lucy/internal/remote"
 	"github.com/ar4mirez/lucy/internal/review"
 	"github.com/ar4mirez/lucy/internal/role"
 	"github.com/ar4mirez/lucy/internal/runner"
@@ -97,7 +99,7 @@ func Registry() (*eventstore.Registry, error) {
 	payloads = append(append(append(payloads, runner.Payloads()...), sandbox.Payloads()...), gateway.Payloads()...)
 	payloads = append(append(append(payloads, capability.Payloads()...), vault.Payloads()...), worktree.Payloads()...)
 	payloads = append(append(append(append(payloads, tower.Payloads()...), supervise.Payloads()...), shadow.Payloads()...), bench.Payloads()...)
-	payloads = append(append(append(payloads, check.Payloads()...), review.Payloads()...), proof.Payloads()...)
+	payloads = append(append(append(append(payloads, check.Payloads()...), review.Payloads()...), proof.Payloads()...), remote.Payloads()...)
 	return eventstore.NewRegistry(payloads...)
 }
 
@@ -107,7 +109,8 @@ func Registry() (*eventstore.Registry, error) {
 // transaction.
 func Projectors() []eventstore.Projector {
 	return []eventstore.Projector{spec.StatusProjector{}, runner.Projector{}, sandbox.Projector{}, capability.Projector{}, worktree.Projector{},
-		decision.Projector{}, audit.Projector{}, supervise.Projector{}, shadow.Projector{}, check.Projector{}, review.Projector{}, proof.Projector{}, bench.Projector{}}
+		decision.Projector{}, audit.Projector{}, supervise.Projector{}, shadow.Projector{}, check.Projector{}, review.Projector{}, proof.Projector{}, bench.Projector{},
+		remote.Projector{}}
 }
 
 // ExpiryInterval is how often the daemon expires runner leases that were not renewed in time.
@@ -132,6 +135,12 @@ type Options struct {
 	WorktreePrepareTimeout time.Duration
 	// WorktreeGit is the git program the pool runs; "git" on PATH when empty (tests wrap it).
 	WorktreeGit string
+	// RemoteListen turns the remote transport on (LUCY-VIEW-006): the loopback or tailnet ip:port
+	// addresses it listens on, from config.toml's [remote] listen; off when empty. Any other
+	// address refuses the start. RemoteDir keeps its certificate; remote/ in lucy's data directory
+	// when empty.
+	RemoteListen []string
+	RemoteDir    string
 	// CallTimeout bounds one API call; server.DefaultCallTimeout when zero.
 	CallTimeout time.Duration
 	// Dispatch lets the hosted Tower dispatch the Ready Flights it loads; off by default, so the
@@ -396,7 +405,17 @@ func Run(ctx context.Context, opts Options) error {
 	if err := recordResources(ctx, store, set, log); err != nil {
 		return err
 	}
+	remoteLns, remoteInfo, err := openRemote(opts, log)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		for _, rl := range remoteLns {
+			_ = rl.Close() // closed by the shutdown already, or never served
+		}
+	}()
 	srv, err := server.New(server.Options{
+		Remote:       func() *api.RemoteInfo { return remoteInfo },
 		Store:        store,
 		Version:      opts.Version,
 		Log:          log,
@@ -441,6 +460,16 @@ func Run(ctx context.Context, opts Options) error {
 	hs := srv.HTTPServer()
 	served := make(chan error, 1)
 	go func() { served <- hs.Serve(pl) }()
+	var remotes []*http.Server
+	for _, rl := range remoteLns {
+		rs := srv.HTTPServer()
+		remotes = append(remotes, rs)
+		go func() {
+			if err := rs.Serve(rl); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Error("the remote transport stopped serving", "addr", rl.Addr().String(), "err", err)
+			}
+		}()
+	}
 	// SIGHUP reloads the config, as lucy config reload does (LUCY-POL-005).
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
@@ -492,6 +521,9 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
+	for _, rs := range remotes {
+		_ = rs.Shutdown(shutdownCtx) // the socket's shutdown below reports a timeout
+	}
 	if err := hs.Shutdown(shutdownCtx); err != nil {
 		log.Warn("graceful shutdown timed out", "err", err)
 	}
@@ -777,4 +809,48 @@ func benchCommits(worktrees *worktree.Source) bench.Commits {
 		}
 		return nil
 	}
+}
+
+// openRemote opens the remote transport's listeners when the owner named addresses (LUCY-VIEW-006):
+// each must be loopback or a tailnet address, and the daemon's certificate is made once and kept.
+// It returns none, and no info, when the transport is off.
+func openRemote(opts Options, log *slog.Logger) ([]*server.RemoteListener, *api.RemoteInfo, error) {
+	if len(opts.RemoteListen) == 0 {
+		return nil, nil, nil
+	}
+	binds, err := remote.Binds(opts.RemoteListen)
+	if err != nil {
+		return nil, nil, fmt.Errorf("daemon: config.toml [remote] listen: %w", err)
+	}
+	dir := opts.RemoteDir
+	if dir == "" {
+		data, err := eventstore.DataDir()
+		if err != nil {
+			return nil, nil, err
+		}
+		dir = filepath.Join(data, "remote")
+	}
+	var ips []netip.Addr
+	for _, b := range binds {
+		ips = append(ips, b.Addr())
+	}
+	cert, err := remote.LoadOrCreate(dir, ips, time.Now())
+	if err != nil {
+		return nil, nil, fmt.Errorf("daemon: the remote transport's certificate: %w", err)
+	}
+	info := &api.RemoteInfo{Fingerprint: cert.Fingerprint, NotAfter: cert.NotAfter.UTC(), Listen: []string{}}
+	var lns []*server.RemoteListener
+	for _, b := range binds {
+		ln, err := net.Listen("tcp", b.String())
+		if err != nil {
+			for _, l := range lns {
+				_ = l.Close() // the start failed; nothing was served
+			}
+			return nil, nil, fmt.Errorf("daemon: the remote transport cannot listen on %s: %w", b, err)
+		}
+		lns = append(lns, server.NewRemoteListener(ln, cert.TLS, server.DefaultMaxConns))
+		info.Listen = append(info.Listen, ln.Addr().String())
+	}
+	log.Info("remote transport listening", "addresses", info.Listen, "fingerprint", cert.Fingerprint)
+	return lns, info, nil
 }

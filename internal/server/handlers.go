@@ -49,6 +49,8 @@ func (s *Server) bindAll() map[string]handler {
 		api.MethodAnswer:      bind(s.answer),
 		api.MethodRuns:        bind(s.runs),
 		api.MethodAttach:      bind(s.attach),
+		api.MethodDevices:     bind(s.devices),
+		api.MethodDevRevoke:   bind(s.devRevoke),
 		api.MethodHeld:        bind(s.sandboxHeld),
 		api.MethodConfirm:     bind(s.sandboxConfirm),
 		api.MethodGwRoutes:    bind(s.gatewayRoutes),
@@ -140,6 +142,11 @@ func (s *Server) status(ctx context.Context, _ *api.NoParams) (api.Status, error
 	}
 	if s.opts.Refused != nil {
 		st.RefusedConnections = s.opts.Refused()
+	}
+	if s.opts.Remote != nil {
+		if r := s.opts.Remote(); r != nil {
+			st.Remote = *r
+		}
 	}
 	st.Supervisors = []api.SupervisorUsage{}
 	if s.opts.Supervisors != nil {

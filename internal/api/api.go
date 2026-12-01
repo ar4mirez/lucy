@@ -89,8 +89,9 @@ const Version = 1
 // 36 added bench.import and bench.list: the validation benchmark's cases. Revision 37 added bench.run
 // and each case's replay in bench.list. Revision 38 added bench.report.
 // Revision 39 added the takeover gate to bench.report. Revision 40 added check catches.
-// Revision 41 added attach.read.
-const SchemaRevision = 41
+// Revision 41 added attach.read. Revision 42 added the remote transport: devices.list,
+// devices.revoke and status.get's remote.
+const SchemaRevision = 42
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

@@ -2,7 +2,7 @@
 id: sast-baseline
 title: "SAST baseline: reviewed gosec suppressions"
 status: active
-version: 23
+version: 24
 owner: ar4mirez
 requirements: [LUCY-SEC-002]
 ---
@@ -57,5 +57,9 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 | `cmd/lucy/passphrase.go` | G703 | Opens that passphrase file after those checks and after checking it is outside the vault and lucy's data directory |
 | `cmd/lucy/passphrase.go` | G304 | The same open: the path is the passphrase file the owner named with `--passphrase-file`, checked as above |
 | `internal/worktree/git.go` | G204 | Runs git with the worktree pool's own arguments: subcommands are constants, org and repository names are labels, a base is checked as a branch name, a remote may not start with `-` or name a `::` transport, a proof's commits are full object ids passed after `--end-of-options`, and paths follow `--`; no shell, and only the https, ssh and file transports |
+| `internal/remote/cert.go` | G304 | Reads the remote transport's certificate from lucy's own data directory (`remote/cert.pem`), a 0700 directory it checks before reading; only parsed as PEM |
+| `internal/remote/cert.go` | G304 | Reads the remote transport's private key from the same 0700 directory (`remote/key.pem`, written 0600); only parsed as PEM, never logged |
+| `internal/remote/cert.go` | G304 | Creates the certificate or key file in that directory with O_EXCL, 0600, so it never follows or replaces an existing file |
+| `internal/server/remote_test.go` | G402 | A test client turns off name verification only to pin the daemon's certificate by its SHA-256 fingerprint instead, as a paired device does; a test checks that another fingerprint is refused |
 | `internal/vault/vault.go` | G115 | Writes the PBKDF2 iteration count, a small positive constant (600,000; lowered only in tests), as a uint32 in the vault's key-encryption parameters |
 | `cmd/lucy/shadow.go` | G703 | `lucy shadow import` opens the export file the owner named on its command line, only to read it; the parser caps its size and checks every line against the format's allowlist, and nothing in it is written or executed |
