@@ -21,6 +21,10 @@ Changes since the last release. When a version is cut, its section moves to
   under 2k tokens of schema. Answer and approve are the owner's recorded actions with the same
   rules as `lucy answer` and `lucy approve`; no tool merges, pushes or touches config, and text a
   run or forge wrote comes back escaped.
+- `lucy tui` is a dashboard of lucy in the terminal: each org's flights and live runs, then views
+  of flights, runs, the decisions that wait on you and the latest events, refreshed every two
+  seconds. It only reads; Enter on a run hands off to `lucy attach`, view-only, and comes back when
+  you detach. It adds the bubbletea and lipgloss terminal libraries.
 - `lucy attach <org>/<run>` shows a run's live session in any terminal: what its Pilot streams and
   what lucy records about the run, escaped, as it happens. Ctrl-C detaches and the session keeps
   running. It is view-only by default; with `--input`, a line typed while the run asks a question

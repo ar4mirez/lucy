@@ -2,7 +2,7 @@
 id: tech
 title: "lucy: technical specification"
 status: active
-version: 42
+version: 43
 owner: ar4mirez
 requirements: [LUCY-EVT-001, LUCY-EVT-002, LUCY-EVT-003, LUCY-EVT-004, LUCY-EVT-005, LUCY-EVT-006, LUCY-API-001, LUCY-API-002, LUCY-API-003, LUCY-API-004, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-001, LUCY-POL-002, LUCY-POL-003, LUCY-POL-004, LUCY-POL-005, LUCY-POL-006, LUCY-POL-007, LUCY-SPEC-004, LUCY-SPEC-009, LUCY-SIM-001, LUCY-SIM-002, LUCY-RUN-001, LUCY-RUN-002, LUCY-RUN-003, LUCY-RUN-013, LUCY-CRED-001, LUCY-OPS-001, LUCY-REPO-007, LUCY-SEC-002]
 ---
@@ -211,6 +211,8 @@ gateway, pipeline, TUI, dashboard and MCP server. lucy's own Go dependencies are
   config loading, read only as a node tree (section 10), and the workflow test
   (`internal/workflowcheck`), which parses the workflows so their permission and pinning rules, a
   security baseline (LUCY-REL, checklist area 5), do not pass or fail on formatting.
+- `charm.land/bubbletea/v2` and `charm.land/lipgloss/v2` (with their terminal helpers): the TUI,
+  `lucy tui` (LUCY-VIEW-002, [D5](docs/decisions/D5-session-ownership.md)).
 
 ## 8. Repository layout
 

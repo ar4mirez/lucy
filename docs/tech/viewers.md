@@ -2,9 +2,9 @@
 id: tech-viewers
 title: "lucy: viewers"
 status: active
-version: 4
+version: 5
 owner: ar4mirez
-requirements: [LUCY-VIEW-001, LUCY-VIEW-004]
+requirements: [LUCY-VIEW-001, LUCY-VIEW-002, LUCY-VIEW-004]
 ---
 
 # lucy: viewers
@@ -39,6 +39,22 @@ structured-protocol process, and what it streams is already in the run's stream 
 - **Untrusted text.** Everything the run streamed, its question and its reason are escaped as every
   CLI row is: a control, format or bidi character prints as a `\uXXXX` escape, so the terminal shows
   the text as recorded and cannot be steered by it.
+
+## lucy tui
+
+`lucy tui` is a dashboard in the terminal (LUCY-VIEW-002), a bubbletea program, not a terminal
+emulator: each org's flights and live runs, and how many decisions wait on the owner, on one
+line, then four views, switched with tab or 1-4.
+
+- **Views.** Flights (state, readiness, runs, goal); runs, newest first (state, asking, placement,
+  last activity, pull request or reason); the decisions that wait on the owner; the latest 20
+  events. It reads the daemon every two seconds, with queries only (`status.get`, `flights.list`,
+  `runs.list`, `decisions.list`, `events.list`): answering and approving stay with `lucy answer`
+  and `lucy approve`.
+- **Hand-off.** Enter on a run hands the terminal to `lucy attach` on that run, the same lucy on the
+  same socket, view-only (no `--input`), and the dashboard comes back when it detaches. Quitting
+  the dashboard, or the hand-off, touches no session.
+- **Untrusted text.** Everything a run, forge or config wrote is escaped as the CLI escapes it.
 
 ## lucy mcp
 
