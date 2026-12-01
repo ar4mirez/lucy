@@ -2,9 +2,9 @@
 id: tech-harness
 title: Harness adapters
 status: active
-version: 6
+version: 7
 owner: ar4mirez
-requirements: [LUCY-RUN-002, LUCY-RUN-003, LUCY-RUN-008, LUCY-RUN-011, LUCY-RUN-013]
+requirements: [LUCY-RUN-002, LUCY-RUN-003, LUCY-RUN-008, LUCY-RUN-011, LUCY-RUN-013, LUCY-VAL-002]
 ---
 
 # Harness adapters
@@ -29,6 +29,11 @@ Claude Code adapter is `internal/harness/claudecode`; `lucy runner --harness cla
   every repeat. The broker records `run.answered` (id and digest) and resends the text in each
   heartbeat reply until the runner acknowledges the id; an asking event for an answered id is
   activity, and an answer a restart lost was never acknowledged, so the runner asks again.
+- **Turns** (LUCY-VAL-002). A failed result ends the session: the adapter closes its input. After a
+  successful result the input stays open: the runner runs lucy check, then either closes it, ending
+  the session, or continues the same warm session with the checks' failures as a new user turn
+  (`Conn.Continue`), at most two times. This multi-turn use of stream-json input is tested against
+  protocol transcripts only, like the hooks below.
 - **Hooks.** The adapter registers lucy, the session's host, for a callback on every lifecycle hook
   over stream-json; each callback is recorded as a `hook` run event naming it and is never acted
   on. No settings file loads, so these callbacks are the session's only hooks. The hook events

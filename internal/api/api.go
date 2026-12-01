@@ -77,7 +77,8 @@ const Version = 1
 // fails is recorded as failed, skipped, reported, and retried with retry_failed_before.
 // Revision 29 added checks.config, checks.lookup and checks.record: a Runway's lucy check stages and
 // their results, kept by tree and stage config.
-const SchemaRevision = 29
+// Revision 30 added events.list's run: only the events of one run, <org>/<run>.
+const SchemaRevision = 30
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

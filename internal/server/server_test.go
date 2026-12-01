@@ -16,6 +16,7 @@ import (
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/eventstore"
+	"github.com/ar4mirez/lucy/internal/runner"
 )
 
 var ctx = context.Background()
@@ -74,6 +75,27 @@ func TestRoundTrip(t *testing.T) {
 	empty, err := f.client.Events(ctx, api.EventsParams{AfterSeq: 5})
 	if err != nil || len(empty.Events) != 0 || empty.Next != 5 || empty.Events == nil {
 		t.Errorf("empty page = %+v, %v", empty, err)
+	}
+
+	for i, stream := range []string{runner.Stream("acme", "f1#2"), runner.Stream("acme", "f1#20"), runner.Stream("beta", "f1#2"), runner.Stream("acme", "f1#2")} {
+		if _, err := f.store.Append(ctx, stream, eventstore.AnyVersion, "test", note{Text: "r" + strconv.Itoa(i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run, err := f.client.Events(ctx, api.EventsParams{Run: "acme/f1#2", Limit: 1})
+	if err != nil || len(run.Events) != 1 || run.Events[0].Seq != 6 || !run.More || run.Next != 6 {
+		t.Fatalf("the run's first page = %+v, %v", run, err)
+	}
+	run, err = f.client.Events(ctx, api.EventsParams{Run: "acme/f1#2", AfterSeq: run.Next})
+	if err != nil || len(run.Events) != 1 || run.Events[0].Seq != 9 || run.More || run.Events[0].Stream != runner.Stream("acme", "f1#2") {
+		t.Fatalf("the run's last page = %+v, %v", run, err)
+	}
+	for _, bad := range []string{"f1#2", "/f1#2", "acme/"} {
+		_, err := f.client.Events(ctx, api.EventsParams{Run: bad})
+		var ae *api.Error
+		if !errors.As(err, &ae) || ae.Code != api.CodeInvalidParams {
+			t.Errorf("run %q: %v, want invalid params", bad, err)
+		}
 	}
 
 	doc, err := f.client.Discover(ctx)

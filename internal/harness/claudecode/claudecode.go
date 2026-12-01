@@ -610,6 +610,14 @@ func questionTexts(input map[string]any) []string {
 	return out
 }
 
+// Continue implements harness.Conn: lucy's next message to the session, as a new user turn.
+func (c *conn) Continue(text string) error {
+	msg := userMessage{Type: "user", SessionID: ""}
+	msg.Message.Role = "user"
+	msg.Message.Content = []textBlock{{Type: "text", Text: text}}
+	return c.write(msg)
+}
+
 // Answer implements harness.Conn: the owner's answer becomes the answer to every question the
 // waiting prompt asked.
 func (c *conn) Answer(text string) error {
@@ -637,15 +645,16 @@ func (c *conn) Answer(text string) error {
 }
 
 func (c *conn) result(m message) ([]harness.Event, *harness.Exit) {
-	_ = c.Close() // the session is over: closing its input lets the harness exit
 	c.qmu.Lock()
 	c.pending = nil
 	c.qmu.Unlock()
 	evs := []harness.Event{ev(harness.Activity, fmt.Sprintf("session ended: %s after %d turns", capped(m.Subtype, 64), m.NumTurns))}
 	cost := costMicros(m.TotalCostUSD)
 	if m.Subtype == "success" && !m.IsError {
+		// The turn is over; the session stays open for the caller to Close or Continue.
 		return evs, &harness.Exit{OK: true, PR: prFrom(m.Result), CostMicros: cost}
 	}
+	_ = c.Close() // a failed session is over: closing its input lets the harness exit
 	reason := capped(m.Subtype, 64)
 	var detail []string
 	for _, d := range append([]string{m.Result}, m.Errors...) {

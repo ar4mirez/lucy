@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ar4mirez/lucy/internal/converge"
 	"github.com/ar4mirez/lucy/internal/harness"
 	"github.com/ar4mirez/lucy/internal/pathguard"
 	"github.com/ar4mirez/lucy/internal/policy"
@@ -61,6 +62,14 @@ type ProcessExecutor struct {
 	// the runner forwards to its org's gateway with the token added; the token itself never
 	// reaches the work (LUCY-CRED-003, LUCY-CRED-005).
 	GatewayDir string
+	// Checks, with a Harness, runs lucy check in the run's work tree when a Pilot's turn ends well,
+	// and gives the failures back to the same warm session, at most MaxFixRounds times, before the
+	// run ends for the owner (NeedChecks, LUCY-VAL-002). Nil runs no checks.
+	Checks Checks
+	// CheckBackoff times the retries of a lucy check step that could not run (converge's Backoff
+	// rule, as for the Pilot's start retries); zero values take converge's defaults. After
+	// MaxCheckAttempts tries the run ends for the owner (NeedChecksUnavailable).
+	CheckBackoff converge.Options
 
 	prepare func(dir string) error // tests: seeds a run's directory before the harness reads it
 }
@@ -224,6 +233,10 @@ func (p *ProcessExecutor) Start(_ context.Context, l Lease) (Execution, error) {
 	cmd := exec.Command(p.Command[0], args...) // #nosec G204 -- the runner's own configured program, never text from a task
 	cmd.Dir = work
 	cmd.Env = env
+	if p.Harness != nil && p.Checks != nil {
+		pe.checks, pe.backoff, pe.org, pe.project, pe.work, pe.env = p.Checks, p.CheckBackoff, l.Org, l.Project, work, slices.Clone(env)
+	}
+	pe.ctx, pe.cancel = context.WithCancel(context.Background())
 	cmd.Stdout = pe
 	cmd.Stderr = pe
 	if p.Harness != nil {
@@ -268,10 +281,22 @@ type processExecution struct {
 	lines   []Event
 	dropped int
 	pr      int
-	exit    *harness.Exit // with a harness: the session's end, as the protocol reported it
-	asked   bool          // the last event buffered was the open question
-	stopped bool
-	result  *Result
+	exit    *harness.Exit // with a harness: the session's latest turn end, as the protocol reported it
+	need    string        // the session ended needing the owner: NeedChecks or NeedChecksUnavailable
+
+	// For lucy check after a Pilot's turn (Checks).
+	checks       Checks
+	backoff      converge.Options
+	ctx          context.Context // ends when the run is stopped
+	cancel       context.CancelFunc
+	org, project string
+	work         string
+	env          []string
+	rounds       int
+	needReason   string
+	asked        bool // the last event buffered was the open question
+	stopped      bool
+	result       *Result
 }
 
 // checkHarness runs the harness program for its version and refuses any but the pinned one.
@@ -289,15 +314,23 @@ func checkHarness(a harness.Adapter, command []string, dir string, env []string)
 }
 
 // protocolLines splits a harness's standard output into protocol messages, one per line. It is
-// written from one goroutine, and flushed once the program has exited.
+// written from one goroutine, and flushed once the program has exited. A write may run lucy check
+// after a turn, so it can outlast the program: the flush waits for it, and nothing is taken after.
 type protocolLines struct {
 	pe       *processExecution
+	mu       sync.Mutex // held for each write and the flush
 	partial  []byte
 	skipping bool // the rest of an overlong message is being dropped
+	flushed  bool
 }
 
 func (w *protocolLines) Write(b []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	n := len(b)
+	if w.flushed {
+		return n, nil
+	}
 	for len(b) > 0 {
 		i := bytes.IndexByte(b, '\n')
 		if i < 0 {
@@ -321,10 +354,12 @@ func (w *protocolLines) Write(b []byte) (int, error) {
 }
 
 func (w *protocolLines) flush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	if len(w.partial) > 0 && !w.skipping {
 		w.pe.harnessLine(w.partial)
 	}
-	w.partial = nil
+	w.partial, w.flushed = nil, true
 }
 
 // harnessLine decodes one protocol message. Decoding may answer the harness on its input, so it
@@ -333,6 +368,19 @@ func (w *protocolLines) flush() {
 // more of the goal.
 func (pe *processExecution) harnessLine(b []byte) {
 	evs, exit := pe.conn.Decode(b)
+	if exit != nil && exit.OK {
+		pe.mu.Lock()
+		for _, e := range evs {
+			kind := EventKind(e.Kind)
+			if !kind.Valid() {
+				kind = KindActivity
+			}
+			pe.push(harnessEvent(kind, e))
+		}
+		pe.mu.Unlock()
+		pe.afterTurn(exit) // lucy check, then the session ends or goes on
+		return
+	}
 	pe.message(exit, "")
 	if exit != nil && !exit.OK {
 		if err := killProcessGroup(pe.cmd); err != nil {
@@ -350,12 +398,18 @@ func (pe *processExecution) harnessLine(b []byte) {
 	}
 }
 
-// message records a session's end, and a note from lucy itself as an activity event.
+// message records a turn's end, and a note from lucy itself as an activity event. A session has a
+// turn per fix round: the latest end is the session's, keeping the latest pull request it reported,
+// and a failed end is final.
 func (pe *processExecution) message(exit *harness.Exit, note string) {
 	pe.mu.Lock()
 	defer pe.mu.Unlock()
-	if exit != nil && pe.exit == nil {
-		pe.exit = exit
+	if exit != nil && (pe.exit == nil || pe.exit.OK) {
+		latest := *exit
+		if latest.PR == 0 && pe.exit != nil {
+			latest.PR = pe.exit.PR
+		}
+		pe.exit = &latest
 	}
 	if note != "" {
 		pe.push(Event{Kind: KindActivity, Text: note})
@@ -455,6 +509,11 @@ func (pe *processExecution) wait() {
 	switch {
 	case pe.stopped:
 		res = &Result{Outcome: OutcomeStopped, Reason: "stopped"}
+	case pe.need != "":
+		res = &Result{Outcome: OutcomeNeedsOwner, Need: pe.need, Reason: capText(pe.needReason)}
+		if pe.exit != nil {
+			res.CostMicros = pe.exit.CostMicros
+		}
 	case pe.conn != nil && pe.exit != nil && pe.exit.OK:
 		res = &Result{Outcome: OutcomeDone, PR: pe.exit.PR, CostMicros: pe.exit.CostMicros}
 	case pe.conn != nil && pe.exit != nil:
@@ -484,6 +543,9 @@ func (pe *processExecution) Renew(capability string) {
 
 // cleanup deletes the run's scratch directory through the path guard.
 func (pe *processExecution) cleanup() {
+	if pe.cancel != nil {
+		pe.cancel()
+	}
 	if pe.gw != nil {
 		pe.gw.close()
 	}
@@ -556,6 +618,9 @@ func (pe *processExecution) Stop() {
 	}
 	pe.stopped = true
 	pe.mu.Unlock()
+	if pe.cancel != nil {
+		pe.cancel() // stops a lucy check in progress
+	}
 	if pe.cmd != nil && pe.cmd.Process != nil {
 		_ = killProcessGroup(pe.cmd) // an already exited program is fine
 	}

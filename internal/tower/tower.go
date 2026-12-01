@@ -544,7 +544,7 @@ func (t *Tower) watchPilot(ctx context.Context, f *flight) error {
 		return t.record(ctx, f, ActorDaemon, exited(ExitFailed, 0, rep.Reason), Grounded{Reason: GroundPilotFailed})
 	case PilotNeedsOwner:
 		return t.record(ctx, f, ActorDaemon, exited(ExitNeedsOwner, 0, rep.Need),
-			PilotAsked{Session: f.session, Question: ownerNeedQuestion(f.spec.Org, rep.Runner, rep.Need), Need: rep.Need})
+			PilotAsked{Session: f.session, Question: ownerNeedQuestion(f.spec.Org, rep.Runner, f.session, rep.Need), Need: rep.Need})
 	case PilotLost:
 		if f.lost < t.maxRestarts(f) {
 			return t.record(ctx, f, ActorDaemon, exited(ExitLost, 0, ""))
@@ -898,10 +898,12 @@ func proposed(session string, p Proposal) AnswerProposed {
 }
 
 // ownerNeedQuestion is the Tower's question to the owner when a Pilot could not start because its
-// harness needs the owner first. It says what to do and where, in lucy's own words (the need is a
-// known code, never agent text), and it never asks for a secret: lucy reads no login, and copies
-// none from the owner's own home.
-func ownerNeedQuestion(org, runner, need string) string {
+// harness needs the owner first, or its checks failed or could not run. It says what to do and
+// where, in lucy's own words (the need is a known code and the session lucy's own run id, never
+// agent text), and it never asks for a secret: lucy reads no login, and copies none from the
+// owner's own home.
+func ownerNeedQuestion(org, runner, session, need string) string {
+	events := fmt.Sprintf("lucy events --run %s/%s", org, session)
 	switch need {
 	case "harness_login":
 		where := "on the machine of the runner that took the run"
@@ -912,6 +914,14 @@ func ownerNeedQuestion(org, runner, need string) string {
 			"for Claude Code, run claude there with HOME set to the runner's --root followed by /home, and complete its login. "+
 			"Then answer here (for example: done) and lucy starts the Pilot again. "+
 			"Do not paste a password, token or key into this answer: lucy never needs one here.", org, where)
+	case "checks_failed":
+		return "The Pilot's work still fails lucy check after two fix rounds in its session, so nothing was pushed. " +
+			"Each failing stage and the end of its output are in the run's events: " + events + ". " +
+			"Answer here (for example: retry, with any guidance for the Pilot) and lucy starts a new Pilot on the flight, which gets two fix rounds of its own."
+	case "checks_unavailable":
+		return "lucy check could not run on the Pilot's work, so nothing was pushed. " +
+			"Why is in the run's events: " + events + ". " +
+			"Answer here (for example: retry, once it can run) and lucy starts a new Pilot on the flight."
 	}
 	return fmt.Sprintf("The Pilot could not start: its harness needs you first (%s). Answer here once it is done.", need)
 }

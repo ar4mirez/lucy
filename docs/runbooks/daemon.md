@@ -2,7 +2,7 @@
 id: runbook-daemon
 title: The daemon and its API
 status: active
-version: 35
+version: 36
 owner: ar4mirez
 requirements: [LUCY-RUN-001, LUCY-RUN-005, LUCY-OPS-005, LUCY-API-001, LUCY-API-003, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-002, LUCY-POL-003, LUCY-SPEC-003, LUCY-SPEC-007, LUCY-SPEC-009]
 ---
@@ -30,6 +30,7 @@ API method. **Needs:** lucy installed; for changes, the repository and `mise ins
 lucy daemon                 # foreground; logs to stderr; Ctrl-C or SIGTERM stops it
 lucy status                 # version, API version, uptime, event head, refused connections, you:
 lucy events --after 0       # the log, oldest first; --limit up to 500
+lucy events --run acme/f1#2 # one run's events (<org>/<run>) with each one's kind and text; paged by --after
 lucy daemon stop            # graceful stop through the API (recorded as an api.command event)
 ```
 

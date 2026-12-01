@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -161,4 +162,30 @@ func (a apiCache) Record(ctx context.Context, rs []check.Result) error {
 		p.Results = append(p.Results, server.CheckResultOf(r))
 	}
 	return a.c.Call(ctx, api.MethodChRecord, p, &api.ChecksRecorded{})
+}
+
+// apiChecks gives a runner each Runway's checks, and keeps their results, through the daemon.
+type apiChecks struct{ c *client.Client }
+
+func (a apiChecks) Config(ctx context.Context, org, runway string) (check.Config, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, client.DefaultTimeout)
+	defer cancel()
+	var cfg api.ChecksConfig
+	err := a.c.Call(ctx, api.MethodChConfig, api.ChecksParams{Org: org, Runway: runway}, &cfg)
+	var ae *api.Error
+	if errors.As(err, &ae) && ae.Code == api.CodeInvalidParams {
+		return check.Config{}, false, nil // the Runway has no checks
+	}
+	if err != nil {
+		return check.Config{}, false, err
+	}
+	out := check.Config{Org: org, Runway: runway}
+	for _, s := range cfg.Stages {
+		out.Stages = append(out.Stages, check.Stage{Name: s.Name, Run: s.Run, Timeout: time.Duration(s.TimeoutSeconds) * time.Second, Enforcement: s.Enforcement})
+	}
+	return out, true, nil
+}
+
+func (a apiChecks) Cache(org, runway string) check.Cache {
+	return apiCache{c: a.c, org: org, runway: runway}
 }

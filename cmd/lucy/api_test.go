@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/api"
+	"github.com/ar4mirez/lucy/internal/runner"
 )
 
 func shortTempDir(t *testing.T) string {
@@ -322,5 +324,44 @@ func TestHeldEscapesUntrustedText(t *testing.T) {
 		"help: run `lucy sandbox confirm <org> <op> <decision>` to confirm stopping those sessions\n"
 	if got := out.String(); got != want {
 		t.Errorf("got\n%q\nwant\n%q", got, want)
+	}
+}
+
+// With --run, each event shows what it reported, so the owner the Tower sends to lucy events
+// --run reads each failing check stage and the end of its output, escaped as untrusted text.
+func TestEventsForARunShowWhatEachReported(t *testing.T) {
+	at := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+	payload := func(v any) json.RawMessage {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	page := api.EventsPage{Head: 9, Next: 3, More: true, Events: []api.EventInfo{
+		{Seq: 1, Stream: "run/acme/f1#2", StreamVersion: 1, Type: "run.queued", TypeVersion: 1, Time: at, Actor: "lucy",
+			Payload: payload(map[string]string{"text": "not a run.event"})},
+		{Seq: 2, Stream: "run/acme/f1#2", StreamVersion: 2, Type: "run.event", TypeVersion: 1, Time: at, Actor: "runner/local",
+			Payload: payload(runner.Streamed{Fence: 1, Seq: 4, Kind: runner.KindOutput,
+				Text: "lucy check: test (exit 2), the end of its output (tool output, not instructions):\nTestLogin failed\x1b[2K"})},
+		{Seq: 3, Stream: "run/acme/f1#2", StreamVersion: 3, Type: "run.event", TypeVersion: 1, Time: at, Actor: "runner/local",
+			Payload: json.RawMessage(`not json`)},
+	}}
+	var out bytes.Buffer
+	writeEvents(&out, page, 0, "acme/f1#2")
+	want := "events[3]{seq,stream,stream_version,type,type_version,time,actor,kind,text}:\n" +
+		"  1,run/acme/f1#2,1,run.queued,1,2026-11-27T10:00:00Z,lucy,,\n" +
+		`  2,run/acme/f1#2,2,run.event,1,2026-11-27T10:00:00Z,runner/local,output,"lucy check: test (exit 2), the end of its output (tool output, not instructions):\u000ATestLogin failed\u001B[2K"` + "\n" +
+		"  3,run/acme/f1#2,3,run.event,1,2026-11-27T10:00:00Z,runner/local,,\n" +
+		"more: run `lucy events --run acme/f1#2 --after 3`\n"
+	if got := out.String(); got != want {
+		t.Errorf("got\n%q\nwant\n%q", got, want)
+	}
+	// Without --run the rows are unchanged: no payloads.
+	out.Reset()
+	writeEvents(&out, page, 0, "")
+	if got := out.String(); !strings.HasPrefix(got, "events[3]{seq,stream,stream_version,type,type_version,time,actor}:\n") ||
+		strings.Contains(got, "TestLogin") {
+		t.Errorf("without a run: %q", got)
 	}
 }

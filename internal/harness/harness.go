@@ -141,9 +141,14 @@ type Adapter interface {
 // standard output, in order, from one goroutine; Answer may be called from another.
 type Conn interface {
 	// Decode turns one line of output into events. exit is set when the protocol reports the
-	// session's end; the adapter then closes the program's input. While a question waits, the
-	// events end with it, so the last event streamed is always the open question.
+	// end of the session's turn. A failed end closes the program's input; after a successful one
+	// the input stays open, and the caller either Closes it, ending the session, or Continues the
+	// session with another turn in the same warm context (LUCY-VAL-002). While a question waits,
+	// the events end with it, so the last event streamed is always the open question.
 	Decode(line []byte) (events []Event, exit *Exit)
+	// Continue starts another turn of a session whose turn ended successfully, with text as lucy's
+	// next message: lucy check's failures, for the Pilot to fix in the same session.
+	Continue(text string) error
 	// Asking returns the Asking event of the question the session waits on, if any.
 	Asking() (Event, bool)
 	// Answer replies to the session's waiting question with the owner's answer.

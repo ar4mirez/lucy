@@ -116,7 +116,7 @@ func replay(t *testing.T, tr harnesstest.Transcript) string {
 		t.Fatal(err)
 	}
 	var b strings.Builder
-	read, ended := 0, false
+	read, ended, ok := 0, false, false
 	for i, l := range tr.Lines {
 		switch {
 		case l.Out != nil:
@@ -131,7 +131,7 @@ func replay(t *testing.T, tr harnesstest.Transcript) string {
 				}
 			}
 			if exit != nil {
-				ended = true
+				ended, ok = true, exit.OK
 				fmt.Fprintf(&b, "exit ok=%v pr=%d reason=%q\n", exit.OK, exit.PR, exit.Reason)
 			}
 		case l.In != nil:
@@ -148,8 +148,10 @@ func replay(t *testing.T, tr harnesstest.Transcript) string {
 	if lines := in.lines(); read != len(lines) {
 		t.Errorf("the adapter wrote %d messages the transcript does not expect: %s", len(lines)-read, bytes.Join(lines[read:], []byte("\n")))
 	}
-	if ended != in.closed {
-		t.Errorf("session ended %v, input closed %v: the adapter closes the input exactly when the session ends", ended, in.closed)
+	// A failed end closes the input; a successful turn leaves it open for the runner, which either
+	// closes it or continues the session with lucy check's failures (LUCY-VAL-002).
+	if want := ended && !ok; in.closed != want {
+		t.Errorf("session ended %v (ok %v), input closed %v: the adapter closes the input exactly when the session fails", ended, ok, in.closed)
 	}
 	return b.String()
 }
@@ -498,5 +500,33 @@ func TestInitializeRegistersHooks(t *testing.T) {
 		if len(m) != 1 || m[0].Matcher != nil || len(m[0].IDs) != 1 || m[0].IDs[0] != "lucy_hook_"+h {
 			t.Errorf("%s registered as %+v", h, m)
 		}
+	}
+}
+
+// After a successful turn the session stays open, and Continue gives it lucy's next message as a
+// new user turn; Close then ends it (LUCY-VAL-002).
+func TestContinueAfterASuccessfulTurn(t *testing.T) {
+	in := &capture{}
+	conn, err := Adapter{}.Open(in, harness.Session{Goal: "make the failing test pass", Permit: fakePermit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, exit := conn.Decode([]byte(`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"done\nlucy:pr=7","session_id":"s"}`))
+	if exit == nil || !exit.OK || exit.PR != 7 || in.closed {
+		t.Fatalf("exit %+v, input closed %v", exit, in.closed)
+	}
+	if err := conn.Continue("lucy check failed: fix it"); err != nil {
+		t.Fatal(err)
+	}
+	lines := in.lines()
+	last := lines[len(lines)-1]
+	if !harnesstest.MatchJSON([]byte(`{"type":"user","message":{"role":"user","content":[{"type":"text","text":"lucy check failed: fix it"}]}}`), last) {
+		t.Fatalf("Continue wrote %s", last)
+	}
+	if err := conn.Close(); err != nil || !in.closed {
+		t.Fatalf("close: %v, closed %v", err, in.closed)
+	}
+	if err := conn.Continue("again"); err == nil {
+		t.Fatal("Continue after Close wrote to a closed input")
 	}
 }

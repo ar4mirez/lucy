@@ -578,8 +578,8 @@ func (b *Broker) Finish(ctx context.Context, runner, run string, fence int64, re
 	if res.CostMicros < 0 || res.CostMicros > maxCostMicros {
 		return fmt.Errorf("%w: a cost of %d millionths of a dollar", ErrInvalid, res.CostMicros)
 	}
-	if (res.Outcome == OutcomeNeedsOwner) != (res.Need != "") || (res.Need != "" && res.Need != harness.NeedLogin) {
-		return fmt.Errorf("%w: a needs_owner run, and only one, names a known need (%s), not %q", ErrInvalid, harness.NeedLogin, res.Need)
+	if (res.Outcome == OutcomeNeedsOwner) != (res.Need != "") || (res.Need != "" && res.Need != harness.NeedLogin && res.Need != NeedChecks && res.Need != NeedChecksUnavailable) {
+		return fmt.Errorf("%w: a needs_owner run, and only one, names a known need (%s, %s or %s), not %q", ErrInvalid, harness.NeedLogin, NeedChecks, NeedChecksUnavailable, res.Need)
 	}
 	err := b.held(ctx, runner, run, fence, func(tx *eventstore.Tx, ri RunInfo) error {
 		_, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, runnerActor(runner),

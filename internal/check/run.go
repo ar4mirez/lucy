@@ -372,3 +372,21 @@ func git(ctx context.Context, dir string, env []string, stdin string, args ...st
 	}
 	return string(out), nil
 }
+
+// IsTopLevel reports whether dir is the top of its own git work tree, asking git with env scrubbed:
+// a run whose directory is not its repository's checkout, even one inside some other work tree,
+// has nothing to check.
+func IsTopLevel(ctx context.Context, dir string, env []string) bool {
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel") // #nosec G204 -- a fixed git subcommand
+	cmd.Env = append(Scrubbed(env), "GIT_OPTIONAL_LOCKS=0")
+	out, err := cmd.Output()
+	if err != nil {
+		return false
+	}
+	top, err := filepath.EvalSymlinks(strings.TrimSpace(string(out)))
+	if err != nil {
+		return false
+	}
+	want, err := filepath.EvalSymlinks(dir)
+	return err == nil && top == want
+}
