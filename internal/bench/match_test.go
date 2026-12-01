@@ -1,6 +1,8 @@
 package bench_test
 
 import (
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -106,5 +108,49 @@ func TestReport(t *testing.T) {
 	stale := map[string]bench.Replayed{"acme/c3": {Case: "c3", Digest: "old", Engine: bench.Engine}}
 	if r := bench.Report([]bench.Case{feat}, stale); r[0].Pending != 1 || r[0].Matching {
 		t.Fatalf("a stale replay %+v", r)
+	}
+}
+
+// A check catch (no-mistakes found it by running the code) is read from the file, kept with its
+// case, and counts as missed with its reason: lucy measures it only by running check stages, which
+// a bench run does not do yet, so a class whose blocking catches come from tests cannot pass the
+// takeover gate early (LUCY-VAL-008).
+func TestACheckCatchCountsAsMissed(t *testing.T) {
+	file := caseLine("pr-12") + "\n" + strings.Replace(catchLine, `"blocking":true`, `"blocking":true,"check":true`, 1)
+	cs, err := bench.Parse(strings.NewReader(file))
+	if err != nil || len(cs) != 1 || !cs[0].Catches[0].Check {
+		t.Fatalf("%+v %v", cs, err)
+	}
+	if _, err := bench.Parse(strings.NewReader(caseLine("pr-12") + "\n" + strings.Replace(catchLine, `"blocking":true`, `"blocking":true,"check":"yes"`, 1))); !errors.Is(err, bench.ErrRefused) {
+		t.Fatalf("a check that is not a boolean: %v", err)
+	}
+	c := cs[0]
+	c.Catches = append(c.Catches, bench.Catch{File: "b.go", Line: 5, Severity: "error", Title: "t", Blocking: true},
+		bench.Catch{File: "c.go", Line: 1, Severity: "error", Title: "u", Blocking: true},
+		bench.Catch{File: "d.go", Line: 1, Severity: "error", Title: "w", Blocking: true})
+	// lucy's review reports a blocker on the check catch's very line, and catches the other three.
+	r := replayed(c, bench.Finding{Severity: "blocker", File: "internal/auth/login.go", Line: 42},
+		bench.Finding{Severity: "blocker", File: "b.go", Line: 5}, bench.Finding{Severity: "blocker", File: "c.go", Line: 1},
+		bench.Finding{Severity: "blocker", File: "d.go", Line: 1})
+	rs := bench.Report([]bench.Case{c}, map[string]bench.Replayed{"acme/pr-12": r})
+	k := rs[0]
+	if k.Blocking != 4 || k.Caught != 3 || k.MissedN != 1 || k.Unmeasurable != 1 || k.Matching ||
+		len(k.Missed) != 1 || !strings.HasSuffix(k.Missed[0], "(not measurable until check stages run in bench)") ||
+		!strings.Contains(k.Why, "not measurable until check stages run in bench") {
+		t.Fatalf("%+v", k)
+	}
+	if open, why := bench.Judge(k, bench.DefaultGate); open || !strings.Contains(why, "1 blocking catches (not measurable") {
+		t.Fatalf("the gate %v %q", open, why)
+	}
+	// Even an org that lowered its share to let one miss through keeps the class closed.
+	if open, _ := bench.Judge(k, bench.Gate{CaughtPercent: 50, MinCaught: 1}); open {
+		t.Fatal("a lowered share opened a class with a check catch")
+	}
+	// A catch without the field keeps the digest it had before the field existed.
+	plain := bench.Case{Org: "acme", ID: "x", Class: "c", Runway: "web", Base: base, Head: head,
+		Catches: []bench.Catch{{File: "a.go", Severity: "error", Title: "t", Blocking: true}}}
+	b, _ := json.Marshal(plain)
+	if strings.Contains(string(b), `"check"`) {
+		t.Fatalf("a plain catch records a check field: %s", b)
 	}
 }

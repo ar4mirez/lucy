@@ -56,6 +56,10 @@ type Catch struct {
 	Severity string `json:"severity"`
 	Title    string `json:"title"`
 	Blocking bool   `json:"blocking"`
+	// Check marks a catch no-mistakes made by running the code (a failing build, test or lint),
+	// not by reading it: lucy can measure it only by running the Runway's check stages on the
+	// case, which a bench run does not do yet, so a blocking one counts as missed.
+	Check bool `json:"check,omitempty"`
 }
 
 // Blocking returns the catches that blocked.
@@ -99,12 +103,13 @@ type line struct {
 	Severity *string `json:"severity"`
 	Title    *string `json:"title"`
 	Blocking *bool   `json:"blocking"`
+	Check    *bool   `json:"check"`
 }
 
 // fields each line type may carry; any other field is refused.
 var fields = map[string][]string{
 	"case":  {"v", "type", "org", "case", "class", "runway", "base", "head"},
-	"catch": {"v", "type", "case", "file", "line", "severity", "title", "blocking"},
+	"catch": {"v", "type", "case", "file", "line", "severity", "title", "blocking", "check"},
 }
 
 // Parse reads an import file: a case line before its catches, every line a JSON object of version
@@ -153,6 +158,9 @@ func Parse(r io.Reader) ([]Case, error) {
 			k := Catch{File: *l.File, Severity: *l.Severity, Title: *l.Title, Blocking: *l.Blocking}
 			if l.Line != nil {
 				k.Line = *l.Line
+			}
+			if l.Check != nil {
+				k.Check = *l.Check
 			}
 			if err := validCatch(k); err != nil {
 				return nil, fmt.Errorf("line %d: %w", n, err)

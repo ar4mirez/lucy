@@ -1149,6 +1149,7 @@ type BenchCatch struct {
 	Severity string `json:"severity" lucy:"required,maxlen=16" doc:"Its severity, as no-mistakes named it."`
 	Title    string `json:"title" lucy:"required,maxlen=200" doc:"Its title. Untrusted."`
 	Blocking bool   `json:"blocking" doc:"Whether it blocked the pull request."`
+	Check    bool   `json:"check,omitempty" doc:"Whether no-mistakes found it by running the code (a failing build, test or lint): not measurable until check stages run in a bench run, so a blocking one counts as missed."`
 }
 
 // BenchImported answers bench.import.
@@ -1210,21 +1211,22 @@ type BenchGate struct {
 
 // BenchClass is one org's task class in the benchmark's report.
 type BenchClass struct {
-	Org        string   `json:"org"`
-	Class      string   `json:"class"`
-	Cases      int      `json:"cases"`
-	Replayed   int      `json:"replayed"`
-	Failed     int      `json:"failed" doc:"Cases whose replay failed: not comparable."`
-	Pending    int      `json:"pending" doc:"Cases not replayed by this lucy in their current contents."`
-	Blocking   int      `json:"blocking" doc:"The blocking catches of the replayed cases."`
-	Caught     int      `json:"caught"`
-	Missed     int      `json:"missed"`
-	Misses     []string `json:"misses" doc:"Each missed catch, as case file:line title, at most 20. Untrusted."`
-	Extra      int      `json:"extra" doc:"lucy's blockers that caught no catch: extras, never counted as misses."`
-	Extras     []string `json:"extras" doc:"Each extra, as case file:line title, at most 20. Untrusted."`
-	SameFamily int      `json:"same_family" doc:"Replays reviewed by a model of the implementer's family."`
-	Matching   bool     `json:"matching" doc:"Every case replayed, some blocking catch to measure, and every one caught."`
-	Why        string   `json:"why,omitempty" doc:"When not matching: why."`
-	GateOpen   bool     `json:"gate_open" doc:"Whether the org's takeover gate lets the class be taken over: every case replayed, at least the gate's share of its blocking catches caught, and at least its minimum."`
-	GateWhy    string   `json:"gate_why,omitempty" doc:"When the gate is closed: why."`
+	Org          string   `json:"org"`
+	Class        string   `json:"class"`
+	Cases        int      `json:"cases"`
+	Replayed     int      `json:"replayed"`
+	Failed       int      `json:"failed" doc:"Cases whose replay failed: not comparable."`
+	Pending      int      `json:"pending" doc:"Cases not replayed by this lucy in their current contents."`
+	Blocking     int      `json:"blocking" doc:"The blocking catches of the replayed cases."`
+	Caught       int      `json:"caught"`
+	Missed       int      `json:"missed"`
+	Unmeasurable int      `json:"unmeasurable" doc:"Of the missed, the check catches: found by running the code, not measurable until check stages run in a bench run."`
+	Misses       []string `json:"misses" doc:"Each missed catch, as case file:line title, at most 20. Untrusted."`
+	Extra        int      `json:"extra" doc:"lucy's blockers that caught no catch: extras, never counted as misses."`
+	Extras       []string `json:"extras" doc:"Each extra, as case file:line title, at most 20. Untrusted."`
+	SameFamily   int      `json:"same_family" doc:"Replays reviewed by a model of the implementer's family."`
+	Matching     bool     `json:"matching" doc:"Every case replayed, some blocking catch to measure, and every one caught."`
+	Why          string   `json:"why,omitempty" doc:"When not matching: why."`
+	GateOpen     bool     `json:"gate_open" doc:"Whether the org's takeover gate lets the class be taken over: every case replayed, at least the gate's share of its blocking catches caught, and at least its minimum."`
+	GateWhy      string   `json:"gate_why,omitempty" doc:"When the gate is closed: why."`
 }

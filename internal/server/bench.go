@@ -17,7 +17,7 @@ func (s *Server) benchImport(ctx context.Context, p *api.BenchCase) (api.BenchIm
 	}
 	c := bench.Case{Org: p.Org, ID: p.Case, Class: p.Class, Runway: p.Runway, Base: p.Base, Head: p.Head}
 	for _, k := range p.Catches {
-		c.Catches = append(c.Catches, bench.Catch{File: k.File, Line: k.Line, Severity: k.Severity, Title: k.Title, Blocking: k.Blocking})
+		c.Catches = append(c.Catches, bench.Catch{File: k.File, Line: k.Line, Severity: k.Severity, Title: k.Title, Blocking: k.Blocking, Check: k.Check})
 	}
 	caller, _ := api.CallerFrom(ctx)
 	out, err := s.opts.Bench.Import(ctx, caller.Actor(), c)
@@ -116,7 +116,7 @@ func (s *Server) benchReport(ctx context.Context, p *api.ShadowListParams) (api.
 	for _, r := range bench.Report(cases, replays) {
 		open, why := bench.Judge(r, gate(r.Org).Gate)
 		out.Classes = append(out.Classes, api.BenchClass{Org: r.Org, Class: r.Class, Cases: r.Cases, Replayed: r.Replayed, Failed: r.Failed,
-			Pending: r.Pending, Blocking: r.Blocking, Caught: r.Caught, Missed: r.MissedN, Misses: append([]string{}, r.Missed...),
+			Pending: r.Pending, Blocking: r.Blocking, Caught: r.Caught, Missed: r.MissedN, Unmeasurable: r.Unmeasurable, Misses: append([]string{}, r.Missed...),
 			Extra: r.Extra, Extras: append([]string{}, r.Extras...), SameFamily: r.SameFamily, Matching: r.Matching, Why: r.Why,
 			GateOpen: open, GateWhy: why})
 	}

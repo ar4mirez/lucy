@@ -2,7 +2,7 @@
 id: tech-bench
 title: The validation benchmark
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: [LUCY-VAL-008]
 ---
@@ -40,6 +40,13 @@ and 50 catches a case. A case line comes before its catches:
 | `file`, `line` | where no-mistakes found it: a clean relative path, and a line (0 or absent for none) |
 | `severity`, `title` | as no-mistakes named it (lower-case letters; at most 200 bytes) |
 | `blocking` | whether it blocked the pull request: only blocking catches are matched |
+| `check` | optional, `true` for a catch no-mistakes found by running the code (a failing build, test or lint); see below |
+
+A check catch is recorded with its case, but lucy measures it only by running the Runway's
+lucy-check stages on the case, which a bench run does not do yet. Until it does, a blocking check
+catch counts as missed, listed as `(not measurable until check stages run in bench)`, and closes
+its class's takeover gate whatever the gate's share: a class whose blocking catches come from tests
+cannot pass the gate early.
 
 ## Import
 
@@ -126,4 +133,9 @@ recorded cases, replays and gate, for takeover (step 13) to check before it take
 
 ## Not yet
 
-- TODO(LUCY-VAL-008): lucy-check stages in a bench run, off by default.
+- TODO(LUCY-VAL-008): lucy-check stages in a bench run. Running past pull requests' code needs runs
+  with an OS boundary of their own first, so this waits for issue #36 and is scheduled in m1 right
+  after it. It is planned as a runner task of its own: the case's head in a worktree slot, the same
+  placement and scrubbed environment as a real run, no Pilot. It runs only for a case whose line
+  says `"checks": true` and only when `lucy bench run --checks` asks, so a file alone never starts
+  code. A blocking check catch then counts as caught when a hard stage failed at the case's head.
