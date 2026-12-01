@@ -79,8 +79,9 @@ path guard afterwards. It is recorded as `shadow.task_replayed`, by replay engin
 a newer engine has not replayed is replayed again by `lucy shadow replay`. One `shadow.replay`
 call replays at most 20 tasks (`shadow.ReplayBatch`, well inside the API's call timeout) and
 returns `remaining`; the command calls it again until none remain. Replays recorded before an
-error are kept, so running the command again continues. A task whose replay fails is recorded as
-`shadow.task_replay_failed` with the reason and skipped, so it never holds up the tasks after it;
+error are kept, so running the command again with the same flags continues. A task whose replay
+fails is recorded as `shadow.task_replay_failed` with the reason and skipped, so it never holds up
+the tasks after it;
 it is replayed again only when its record or the engine changes, or with
 `lucy shadow replay --retry-failed`, which retries each failure recorded before it started once.
 `shadow.import` replays each task it records in the same call; a task it did not replay comes back

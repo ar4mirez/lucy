@@ -42,7 +42,8 @@ only from a file you give it: it fetches nothing and reads no live state.
            failed and skipped, so it never holds up the rest; the command names it and exits 1,
            and the task stays not comparable, its class blocked, until its record or this lucy's
            replay engine changes or --retry-failed tries it again. If the command stops on an
-           error, the tasks already replayed are kept, and running it again continues.
+           error, the tasks already replayed are kept, and running it again with the same
+           flags continues.
   report   shows each task class: its tasks by verdict and the class's verdict, the worst of its
            tasks'. matching: lucy decided as the existing supervisor did. stricter: lucy left to
            you what it did on its own. different: lucy ended otherwise, without doing more on its
