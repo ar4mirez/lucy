@@ -240,7 +240,7 @@ resource (RFC-0035) and closed only by your recorded word:
 ```sh
 lucy decisions                 # what waits on you, oldest first, with the command that settles each
 lucy decisions --all --json    # every decision, answered, superseded and archived ones too, as spec resources
-lucy decisions ack DEC-0042     # acknowledge the report of an issue lucy reopened after a merge
+lucy decisions ack DEC-0042    # acknowledge the report of an issue lucy reopened after a merge
 lucy approve fix-login         # approve, as you, the merge a flight holds for
 ```
 

@@ -19,10 +19,12 @@ LUCY-SPEC-010) feed them data, not code.
 
 - **Request.** Actor (id, role, org: set by the daemon from the authenticated caller), kind (`read`,
   `write`, `merge`, `delete`, `force_push`, `branch_delete`, `history_rewrite`, `credential_use`,
-  `exec`, `fetch`, `container`, `push`; no rule allows `exec` or `fetch` yet; a `container` request names
+  `exec`, `fetch`, `container`, `push`, `reopen`; no rule allows `exec` or `fetch` yet; a `container` request names
   the operation on the org's container, `up`, `restart` or `down`, as its resource; a `push`, only
   the daemon's, names the run's own branch and is cleared only when every push gate the daemon
-  checked passed, never onto the base or default branch: see [check](check.md#push), LUCY-VAL-005),
+  checked passed, never onto the base or default branch: see [check](check.md#push), LUCY-VAL-005;
+  a `reopen`, only the daemon's, names an issue, such as `#12`, its flight's merge closed: see
+  [closing](closing.md)),
   target (org, project, resource) and inputs, each with its source (`owner`, `config`, `daemon`,
   `task` are trusted; `agent`, `tool_output`, `repo_content`, `issue`, `pr_body`, `pr_comment`,
   `web`, `email` are not). The requester never sets trust (LUCY-POL-004).
@@ -32,7 +34,9 @@ LUCY-SPEC-010) feed them data, not code.
   unreported required checks, fixed-list categories, a PR's head SHA, base ref and base SHA, the
   credential's scope, default branch, home, declared roots, the symlink-resolved delete target, the
   sessions live in an org's container (listed, sorted, and whether the daemon could list them), a
-  push's gates (each named, passed or not, and why) and owner approvals. Approvals come only from decision records and name two digests: the action's
+  push's gates (each named, passed or not, and why), the closing issues (for a merge, those it
+  would close that its flight does not name; for a reopen, those the flight's merge closed that it
+  did not name) and owner approvals. Approvals come only from decision records and name two digests: the action's
   (`action_sha256`, over actor, kind, target), so one cannot be reused for another action, and the
   bound facts' (`facts_sha256`, the SHA-256 of `{"kind":..., "facts":{...}}` holding a merge's head
   SHA, base ref and base SHA, a delete's resolved path, a credential use's scope, or the default
