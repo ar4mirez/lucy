@@ -166,8 +166,8 @@ the runner ignores it and notes it in the run's events, and `runner.finish` refu
 The daemon reviews a run's commit before it is pushed (LUCY-VAL-003, LUCY-SEC-008), never the runner
 or the Pilot, so the result cannot be forged. A Runway's reviewer is a CodeAnalysis AdapterBinding of
 type `lucy-review` (`internal/review`): the org's gateway route for model calls, the model and its
-family, a daily token budget, security-sensitive path globs and a context cap, read through the same
-allowlist as lucy-check. Once the checks pass, the runner asks for the review (`review.request`)
+family, a daily token budget, security-sensitive path globs, a context cap and, optionally, its
+[documented surfaces](#docs-check), read through the same allowlist as lucy-check. Once the checks pass, the runner asks for the review (`review.request`)
 and waits for it (`review.status`), asking again when a daemon restart lost it; a refused request
 is not retried. The daemon reviews in the background and records `review.completed`.
 
