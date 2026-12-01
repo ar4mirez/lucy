@@ -23,7 +23,9 @@ Changes since the last release. When a version is cut, its section moves to
   replayed, or one whose replay failed blocks takeover of its class. `lucy shadow replay` replays
   tasks imported before, in batches until none remain; stopped by an error, it keeps what it
   replayed and continues when run again. A task whose replay fails is recorded as failed and
-  skipped; `lucy shadow replay --retry-failed` tries it again (OpenRPC revision 28).
+  skipped; `lucy shadow replay --retry-failed` tries it again (OpenRPC revision 28). `lucy shadow
+  import` lists each task it recorded but did not replay, with the reason and which of the two
+  commands replays it.
 - `lucy shadow import <file>` records the existing supervisor's tasks for shadow mode, from an
   offline JSON Lines file (`docs/tech/shadow.md`): each task's org, class, goal, repository, posture
   and actions. The file is checked through an allowlist and refused whole, naming the line, for an

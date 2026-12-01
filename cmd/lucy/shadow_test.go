@@ -135,3 +135,38 @@ func TestShadowReplayFinishesABacklog(t *testing.T) {
 		t.Fatalf("report: %d %q", code, out)
 	}
 }
+
+// A task whose replay fails as it is imported stays recorded, and the import (exit 0) lists it
+// with its reason and points to --retry-failed, the one replay that tries a recorded failure
+// again. The replay directory is made unusable once the daemon is up, so every replay fails.
+func TestShadowImportListsFailedReplays(t *testing.T) {
+	sock := startDaemonWith(t, func(db string) {
+		res := filepath.Join(filepath.Dir(filepath.Dir(db)), "config", "lucy", "resources")
+		if err := os.MkdirAll(res, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(res, "airspace.yaml"), []byte("apiVersion: lucy/v1alpha1\nkind: Airspace\nmetadata: { name: acme, namespace: acme }\nspec: {}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	replays := filepath.Join(filepath.Dir(filepath.Dir(sock)), "data", "shadow-replay")
+	if err := os.Remove(replays); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(replays, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fixture := filepath.Join("..", "..", "internal", "shadow", "testdata", "tasks.jsonl")
+	code, out, errOut := lucy("shadow", "import", "--socket", sock, fixture)
+	if code != 0 || !strings.HasPrefix(out, "imported: 2\nunchanged: 0\nverdicts: matching 0, stricter 0, different 0, looser 0\nnot_replayed[2]{org,task,recorded_as_failed,reason}:\n") ||
+		!strings.Contains(out, ",true,the replay of task ") || !strings.Contains(errOut, "warning: 2 tasks are recorded but not replayed") ||
+		!strings.Contains(errOut, "`lucy shadow replay --retry-failed` tries it again") || strings.Contains(errOut, "run `lucy shadow replay` to replay") {
+		t.Fatalf("import: %d %q %q", code, out, errOut)
+	}
+	if code, out, _ := lucy("shadow", "replay", "--socket", sock); code != 0 || out != "replayed: 0\n" {
+		t.Fatalf("plain replay skips the recorded failures: %d %q", code, out)
+	}
+	if code, out, _ := lucy("shadow", "replay", "--socket", sock, "--retry-failed"); code != 1 || !strings.Contains(out, "failed[2]") {
+		t.Fatalf("retry: %d %q", code, out)
+	}
+}

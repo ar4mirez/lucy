@@ -21,6 +21,8 @@ takes a task class over.
    stops the import there: it names the task, and the tasks before it stay recorded. Fix the file
    and import it again; a task already imported is left as it is.
    Each new task is replayed in simulation as it is recorded, and the import prints the verdicts.
+   A task not replayed is listed under `not_replayed` with its reason: one recorded as failed is
+   tried again only by `lucy shadow replay --retry-failed`, any other by `lucy shadow replay`.
 2. List what is imported: `lucy shadow ls [--org <org>]`.
 3. Compare: `lucy shadow report [--org <org>] [--tasks]`. Each class shows its tasks by verdict
    (matching, stricter, different, looser), its verdict and `takeover_blocked`; `--tasks` shows

@@ -3343,7 +3343,7 @@
     },
     {
       "name": "shadow.import",
-      "summary": "Record one task of the existing supervisor, as an offline import file holds it (shadow mode, LUCY-RUN-012): its org, class, goal, repository, posture and actions. The daemon checks it against the import format again and refuses a task of an org it has no admitted Airspace for, or one with any value that looks like a credential. The same task again records nothing; a task id imported before with other contents is refused. Nothing is fetched and nothing acts.",
+      "summary": "Record one task of the existing supervisor, as an offline import file holds it (shadow mode, LUCY-RUN-012): its org, class, goal, repository, posture and actions. The daemon checks it against the import format again and refuses a task of an org it has no admitted Airspace for, or one with any value that looks like a credential. The same task again records nothing; a task id imported before with other contents is refused. The task is then replayed in simulation and its verdict returned; a replay that does not succeed leaves the task recorded and returns replay_error, with replay_failed when the failure is recorded as failed, which shadow.replay retries only with retry_failed_before. Nothing is fetched and nothing acts.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -3467,8 +3467,12 @@
               "type": "string"
             },
             "replay_error": {
-              "description": "Why the recorded task could not be replayed, when it could not; shadow.replay tries again.",
+              "description": "Why the recorded task was not replayed, when it was not.",
               "type": "string"
+            },
+            "replay_failed": {
+              "description": "True when the replay failed and is recorded as failed: shadow.replay skips the task until its record or the replay engine changes, or retry_failed_before is past that record. False with a replay_error: nothing is recorded, and shadow.replay replays the task.",
+              "type": "boolean"
             },
             "task": {
               "description": "The task.",

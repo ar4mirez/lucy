@@ -30,7 +30,9 @@ only from a file you give it: it fetches nothing and reads no live state.
            Airspace or a task id imported before with other contents: the import stops there, and
            the tasks recorded before it stay recorded. A task imported before is unchanged, so
            importing the fixed file again records only what is new.
-           Each recorded task is then replayed (below) and its verdict counted.
+           Each recorded task is then replayed (below) and its verdict counted; a task not
+           replayed is listed with its reason: one recorded as failed is retried only by
+           replay --retry-failed, any other by replay.
   ls       lists the imported tasks by org, class and task.
   replay   replays each imported task that no replay by this lucy covers. A replay flies the task
            through lucy's Tower in simulation only (a fake forge, Pilot and clock; no network):
@@ -117,6 +119,7 @@ func runShadow(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	counts, verdicts := map[string]int{}, map[string]int{}
+	var unreplayed []api.ShadowImported
 	for i, t := range tasks {
 		p := api.ShadowTask{Org: t.Org, Task: t.ID, Class: t.Class, Goal: t.Goal, Repository: t.Repository, Posture: t.Posture}
 		for _, a := range t.Actions {
@@ -127,6 +130,7 @@ func runShadow(args []string, stdout, stderr io.Writer) int {
 		cancel()
 		if err != nil {
 			fmt.Fprintf(stdout, "imported: %d\nunchanged: %d\nstopped_at: task %s (%d of %d)\n", counts["recorded"], counts["unchanged"], csv(t.ID), i+1, len(tasks))
+			printUnreplayed(unreplayed, stdout, stderr)
 			code := callFailed(err, c, stderr)
 			fmt.Fprintf(stderr, "help: the %d tasks before it stay recorded; fix the file and import it again, which leaves them unchanged\n", i)
 			return code
@@ -136,17 +140,38 @@ func runShadow(args []string, stdout, stderr io.Writer) int {
 			verdicts[res.Verdict]++
 		}
 		if res.ReplayError != "" {
-			counts["unreplayed"]++
+			unreplayed = append(unreplayed, res)
 		}
 	}
 	fmt.Fprintf(stdout, "imported: %d\nunchanged: %d\n", counts["recorded"], counts["unchanged"])
 	fmt.Fprintf(stdout, "verdicts: matching %d, stricter %d, different %d, looser %d\n",
 		verdicts["matching"], verdicts["stricter"], verdicts["different"], verdicts["looser"])
-	if counts["unreplayed"] > 0 {
-		fmt.Fprintf(stderr, "warning: %d tasks are recorded but could not be replayed\nhelp: run `lucy shadow replay`\n", counts["unreplayed"])
-	}
+	printUnreplayed(unreplayed, stdout, stderr)
 	fmt.Fprint(stdout, "help: run `lucy shadow report` to compare each task class\n")
 	return 0
+}
+
+// printUnreplayed lists the imported tasks whose replay did not succeed, each with its reason, and
+// says how to replay them: a task recorded as failed only with --retry-failed, the others plainly.
+func printUnreplayed(tasks []api.ShadowImported, stdout, stderr io.Writer) {
+	if len(tasks) == 0 {
+		return
+	}
+	failed := 0
+	fmt.Fprintf(stdout, "not_replayed[%d]{org,task,recorded_as_failed,reason}:\n", len(tasks))
+	for _, t := range tasks {
+		if t.ReplayFailed {
+			failed++
+		}
+		fmt.Fprintf(stdout, "  %s,%s,%t,%s\n", csv(t.Org), csv(t.Task), t.ReplayFailed, csv(t.ReplayError))
+	}
+	fmt.Fprintf(stderr, "warning: %d tasks are recorded but not replayed\n", len(tasks))
+	if failed > 0 {
+		fmt.Fprint(stderr, "help: a task recorded as failed is skipped, and its class stays blocked; `lucy shadow replay --retry-failed` tries it again\n")
+	}
+	if failed < len(tasks) {
+		fmt.Fprint(stderr, "help: run `lucy shadow replay` to replay the tasks not recorded as failed\n")
+	}
 }
 
 func shadowReplayOrReport(c *client.Client, cmd, org string, withTasks, retryFailed bool, stdout, stderr io.Writer) int {

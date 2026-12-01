@@ -83,6 +83,9 @@ error are kept, so running the command again continues. A task whose replay fail
 `shadow.task_replay_failed` with the reason and skipped, so it never holds up the tasks after it;
 it is replayed again only when its record or the engine changes, or with
 `lucy shadow replay --retry-failed`, which retries each failure recorded before it started once.
+`shadow.import` replays each task it records in the same call; a task it did not replay comes back
+with `replay_error`, and with `replay_failed` when the failure is recorded. `lucy shadow import`
+lists those tasks with their reasons and says which command replays each.
 
 ## Compare
 

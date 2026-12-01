@@ -36,9 +36,9 @@ func (s *Server) shadowImport(ctx context.Context, p *api.ShadowTask) (api.Shado
 		switch {
 		case err != nil:
 			s.opts.Log.Warn("a shadow task was recorded but not replayed", "org", t.Org, "task", t.ID, "err", err)
-			res.ReplayError = "the task is recorded, but it could not be replayed; `lucy shadow replay` tries again"
+			res.ReplayError = "the replay could not run; nothing about it is recorded"
 		case r.Failed != "":
-			res.ReplayError = r.Failed + "; it is recorded as failed and skipped; `lucy shadow replay --retry-failed` tries it again"
+			res.ReplayError, res.ReplayFailed = r.Failed, true
 		}
 		res.Verdict = r.Verdict
 	}
