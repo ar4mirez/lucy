@@ -15,6 +15,10 @@ import (
 // attachPoll is how often attach.read looks for a new event while it waits.
 const attachPoll = 200 * time.Millisecond
 
+// attachMargin is how long before the call's own deadline a waiting attach.read answers with its
+// page, so a quiet run ends the wait with a page and never with a timeout.
+const attachMargin = 500 * time.Millisecond
+
 // attachLimit is the most events one attach.read returns.
 const attachLimit = 100
 
@@ -30,6 +34,9 @@ func (s *Server) attach(ctx context.Context, p *api.AttachParams) (api.AttachPag
 		return api.AttachPage{}, api.FieldError(api.CodeInvalidParams, "run", "name a run as <org>/<run>, for example acme/f1#2")
 	}
 	deadline := time.Now().Add(time.Duration(p.WaitMS) * time.Millisecond)
+	if d, ok := ctx.Deadline(); ok && d.Add(-attachMargin).Before(deadline) {
+		deadline = d.Add(-attachMargin)
+	}
 	after := p.AfterSeq
 	for {
 		ri, err := b.Run(ctx, run)

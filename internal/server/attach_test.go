@@ -188,3 +188,17 @@ func TestAttachEndsOnlyAtTheEndOfAFinishedRunsStream(t *testing.T) {
 		t.Fatalf("%d events shown, the last %+v", shown, last)
 	}
 }
+
+// A read on a quiet run waits within the call's own deadline and answers with the page: a wait_ms
+// longer than the daemon's call timeout never turns a quiet stretch into a timeout error.
+func TestAttachWaitEndsWithinTheCallDeadline(t *testing.T) {
+	f := start(t, os.Geteuid(), 0, func(o *Options) { withBroker(o); o.CallTimeout = 1500 * time.Millisecond })
+	if err := f.srv.opts.Runs.Submit(ctx, runner.Task{Run: "f4#1", Org: "acme", Project: "web", Flight: "f4", Generation: 1, Goal: "g"}); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	page := attachRead(t, f, api.AttachParams{Run: "acme/f4#1", WaitMS: 5000})
+	if page.State != "queued" || page.Final || len(page.Events) != 0 || time.Since(began) < 500*time.Millisecond {
+		t.Fatalf("a quiet run %+v after %v", page, time.Since(began))
+	}
+}
