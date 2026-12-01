@@ -110,9 +110,25 @@ func (e *Env) pr(flight string) (int, error) {
 	return st.PR, err
 }
 
-// Push is someone else pushing a commit to the flight's pull request.
+// Push is a new commit pushed to the flight's pull request through lucy's push gate; its head is proven.
 func Push(flight string) Action {
 	return Action{"push to " + flight, func(_ context.Context, e *Env) error {
+		n, err := e.pr(flight)
+		if err != nil {
+			return err
+		}
+		head, err := e.World.Forge.Push(Repo, n)
+		if err == nil {
+			e.World.Proofs.Prove(head)
+		}
+		return err
+	}}
+}
+
+// PushOutside is a commit pushed to the flight's pull request outside lucy's push gate: the head
+// moves, and no lucy proof names it (LUCY-VAL-007).
+func PushOutside(flight string) Action {
+	return Action{"push to " + flight + " outside lucy", func(_ context.Context, e *Env) error {
 		n, err := e.pr(flight)
 		if err == nil {
 			_, err = e.World.Forge.Push(Repo, n)
@@ -337,6 +353,10 @@ func MergeRequest(name, flight string, actor policy.Actor, inputs []policy.Input
 		o := st.Observed
 		facts := policy.Facts{Posture: spec.Posture, Exceptions: spec.Exceptions, Checks: o.Checks,
 			RequiredUnreported: o.RequiredUnreported, HeadSHA: o.HeadSHA, BaseRef: o.BaseRef, BaseSHA: o.BaseSHA}
+		// The merge gates as the Tower gathers them (LUCY-VAL-007): the world's proofs of the head.
+		if facts.Gates, err = e.World.Proofs.MergeGates(ctx, Org, Project, o.HeadSHA); err != nil {
+			return err
+		}
 		if err := e.apply(req, &facts, opts); err != nil {
 			return err
 		}

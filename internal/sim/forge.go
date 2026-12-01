@@ -55,6 +55,7 @@ type Forge struct {
 
 	clock  *Clock
 	rng    *rand.Rand
+	proofs *Proofs // the heads lucy's push gate produced
 	repos  map[string]*repo
 	merges []Merge
 	calls  int
@@ -86,8 +87,8 @@ type pullRequest struct {
 // DefaultIdentity is the forge account lucy merges as in a World.
 const DefaultIdentity = "lucy[bot]"
 
-func newForge(clock *Clock, rng *rand.Rand) *Forge {
-	return &Forge{Identity: DefaultIdentity, clock: clock, rng: rng, repos: map[string]*repo{}}
+func newForge(clock *Clock, rng *rand.Rand, proofs *Proofs) *Forge {
+	return &Forge{Identity: DefaultIdentity, clock: clock, rng: rng, proofs: proofs, repos: map[string]*repo{}}
 }
 
 func (f *Forge) sha() string {
@@ -115,7 +116,8 @@ func (f *Forge) pr(name string, number int) (*repo, *pullRequest, error) {
 	return r, p, nil
 }
 
-// OpenPR pushes branch and opens a pull request from it onto base, with checks starting at at.
+// OpenPR pushes branch and opens a pull request from it onto base, with checks starting at at: a
+// push outside lucy's push gate, so no lucy proof names its head.
 func (f *Forge) OpenPR(name, branch, base string, checks []Check, at time.Time) int {
 	f.AddRepo(name, f.required(name)...)
 	r := f.repos[name]
@@ -134,6 +136,9 @@ func (f *Forge) OpenPR(name, branch, base string, checks []Check, at time.Time) 
 // with one passing check; the one already open for the branch, when there is one.
 func (f *Forge) OpenPullRequest(_ context.Context, name, branch, head, base, _ string) (int, error) {
 	f.calls++
+	if head != "" {
+		f.proofs.Prove(head) // the commit lucy's push gate cleared
+	}
 	if r, ok := f.repos[name]; ok {
 		for n, p := range r.prs {
 			if p.branch == branch && !p.merged {
@@ -156,8 +161,8 @@ func (f *Forge) required(name string) []string {
 	return nil
 }
 
-// Push is someone else pushing a new commit to the pull request's branch: a new head, and its
-// checks run again from now.
+// Push is someone else pushing a new commit to the pull request's branch outside lucy's push gate:
+// a new head no lucy proof names, and its checks run again from now.
 func (f *Forge) Push(name string, number int) (string, error) {
 	r, p, err := f.pr(name, number)
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -35,7 +36,30 @@ func request(a Actor, k Kind, project, resource string, inputs ...Input) Request
 
 const head = "1111111111111111111111111111111111111111"
 
-func greenFacts() Facts { return Facts{Posture: PostureGreen, Checks: ChecksGreen, HeadSHA: head} }
+func greenFacts() Facts {
+	return proven(Facts{Posture: PostureGreen, Checks: ChecksGreen, HeadSHA: head})
+}
+
+// proven gives facts every merge gate passed (LUCY-VAL-007), as the Tower gathers them for a pull
+// request whose head has a verified lucy proof.
+func proven(f Facts) Facts {
+	for _, n := range MergeGates {
+		if !slices.ContainsFunc(f.Gates, func(g Gate) bool { return g.Name == n }) {
+			f.Gates = append(f.Gates, Gate{Name: n, Passed: true})
+		}
+	}
+	return f
+}
+
+// provenMerges gives every merge case's facts passing merge gates, so each tests what it names.
+func provenMerges(cases []ruleCase) []ruleCase {
+	for i, c := range cases {
+		if c.req.Kind == KindMerge {
+			cases[i].facts = proven(c.facts)
+		}
+	}
+	return cases
+}
 
 // approval is the owner's (or the relayed client's) approval of r, made under facts f.
 func approval(r Request, f Facts, by ApprovalBy) Approval {
@@ -145,7 +169,7 @@ func TestMerge(t *testing.T) {
 	relay := approval(r, greenFacts(), ByClientViaOwner)
 	other := approval(request(supervisor, KindMerge, "app", "pr/4"), greenFacts(), ByOwner)
 	with := func(f Facts, mut func(*Facts)) Facts { mut(&f); return f }
-	runCases(t, []ruleCase{
+	runCases(t, provenMerges([]ruleCase{
 		{"worker never merges", request(worker, KindMerge, "app", "pr/3"), greenFacts(), Denied, "merge.role"},
 		{"researcher never merges", request(researcher, KindMerge, "app", "pr/3"), greenFacts(), Denied, "merge.role"},
 		{"reviewer never merges", request(reviewer, KindMerge, "app", "pr/3"), greenFacts(), Denied, "merge.role"},
@@ -187,40 +211,40 @@ func TestMerge(t *testing.T) {
 		{"client posture: owner approval is not the client's", r, Facts{Posture: PostureClient, Checks: ChecksGreen, HeadSHA: head, Approvals: []Approval{ok}}, Holding, "merge.posture"},
 		{"client posture relayed", r, Facts{Posture: PostureClient, Checks: ChecksGreen, HeadSHA: head, Approvals: []Approval{relay}}, Cleared, "merge.posture"},
 		{"the daemon merges under green", request(daemon, KindMerge, "app", "pr/3"), greenFacts(), Cleared, "merge.posture"},
-	})
+	}))
 	// A stale approval is denied with the reason, not silently held.
 	moved := Facts{Posture: PostureOwner, Checks: ChecksGreen, HeadSHA: "2222222222222222222222222222222222222222", Approvals: []Approval{ok}}
-	if d := Evaluate(r, moved); !strings.Contains(d.Reason, "the approval was for different facts") || len(d.ApprovalsUsed) != 0 {
+	if d := Evaluate(r, proven(moved)); !strings.Contains(d.Reason, "the approval was for different facts") || len(d.ApprovalsUsed) != 0 {
 		t.Errorf("stale approval: %+v", d)
 	}
 	// The fixed-list approval is recorded when the green posture then allows.
 	fixed := with(greenFacts(), func(f *Facts) { f.Exceptions, f.Approvals = []Exception{ExceptionSecurity}, []Approval{ok} })
-	if d := Evaluate(r, fixed); !reflect.DeepEqual(d.ApprovalsUsed, []string{ok.Decision}) {
+	if d := Evaluate(r, proven(fixed)); !reflect.DeepEqual(d.ApprovalsUsed, []string{ok.Decision}) {
 		t.Errorf("fixed-list approvals used = %q, want [%q]", d.ApprovalsUsed, ok.Decision)
 	}
 	// A client-posture fixed-list merge records both approvals, the owner's first.
 	capt, rel := ok, relay
 	capt.Decision, rel.Decision = "d/1", "d/2"
 	both := Facts{Posture: PostureClient, Checks: ChecksGreen, HeadSHA: head, Exceptions: []Exception{ExceptionSecurity}, Approvals: []Approval{rel, capt}}
-	if d := Evaluate(r, both); d.Outcome != Cleared || !reflect.DeepEqual(d.ApprovalsUsed, []string{"d/1", "d/2"}) {
+	if d := Evaluate(r, proven(both)); d.Outcome != Cleared || !reflect.DeepEqual(d.ApprovalsUsed, []string{"d/1", "d/2"}) {
 		t.Errorf("client fixed-list merge: %s, approvals used %q", d.Outcome, d.ApprovalsUsed)
 	}
 	// The owner posture's one approval, used by both rules, is recorded once.
 	captFixed := Facts{Posture: PostureOwner, Checks: ChecksGreen, HeadSHA: head, Exceptions: []Exception{ExceptionSecurity}, Approvals: []Approval{capt}}
-	if d := Evaluate(r, captFixed); d.Outcome != Cleared || !reflect.DeepEqual(d.ApprovalsUsed, []string{"d/1"}) {
+	if d := Evaluate(r, proven(captFixed)); d.Outcome != Cleared || !reflect.DeepEqual(d.ApprovalsUsed, []string{"d/1"}) {
 		t.Errorf("owner fixed-list merge: %s, approvals used %q", d.Outcome, d.ApprovalsUsed)
 	}
 	// A hold records none, even when an earlier rule accepted an approval.
-	if d := Evaluate(r, Facts{Posture: PostureClient, Checks: ChecksGreen, HeadSHA: head, Exceptions: []Exception{ExceptionSecurity}, Approvals: []Approval{capt}}); d.Outcome != Holding || len(d.ApprovalsUsed) != 0 {
+	if d := Evaluate(r, proven(Facts{Posture: PostureClient, Checks: ChecksGreen, HeadSHA: head, Exceptions: []Exception{ExceptionSecurity}, Approvals: []Approval{capt}})); d.Outcome != Holding || len(d.ApprovalsUsed) != 0 {
 		t.Errorf("hold: %s, approvals used %q", d.Outcome, d.ApprovalsUsed)
 	}
 	// The approval used is recorded on the decision.
-	if d := Evaluate(r, Facts{Checks: ChecksGreen, HeadSHA: head, Approvals: []Approval{other, ok}}); !reflect.DeepEqual(d.ApprovalsUsed, []string{ok.Decision}) {
+	if d := Evaluate(r, proven(Facts{Checks: ChecksGreen, HeadSHA: head, Approvals: []Approval{other, ok}})); !reflect.DeepEqual(d.ApprovalsUsed, []string{ok.Decision}) {
 		t.Errorf("approvals used = %q, want [%q]", d.ApprovalsUsed, ok.Decision)
 	}
 	// An approval binds to the actor too: the owner approving the supervisor's merge does not
 	// approve the daemon's.
-	if d := Evaluate(request(daemon, KindMerge, "app", "pr/3"), Facts{Checks: ChecksGreen, HeadSHA: head, Approvals: []Approval{ok}}); d.Outcome != Holding {
+	if d := Evaluate(request(daemon, KindMerge, "app", "pr/3"), proven(Facts{Checks: ChecksGreen, HeadSHA: head, Approvals: []Approval{ok}})); d.Outcome != Holding {
 		t.Errorf("another actor reused an approval: %s by %s", d.Outcome, d.Rule)
 	}
 }
@@ -358,16 +382,16 @@ func TestReasonsNameTheOwnerByPlaceholder(t *testing.T) {
 			t.Errorf("rule %s summary names the owner by role id: %q", r.ID, r.Summary)
 		}
 	}
-	f := Facts{Posture: PostureOwner, Checks: ChecksGreen, HeadSHA: head, DefaultBranch: "main"}
+	f := proven(Facts{Posture: PostureOwner, Checks: ChecksGreen, HeadSHA: head, DefaultBranch: "main"})
 	merge := request(daemon, KindMerge, "app", "pr/12")
-	client := Facts{Posture: PostureClient, Checks: ChecksGreen, HeadSHA: head}
+	client := proven(Facts{Posture: PostureClient, Checks: ChecksGreen, HeadSHA: head})
 	cases := map[string]struct {
 		req   Request
 		facts Facts
 		want  string
 	}{
 		"owner posture holds":   {merge, f, "the owner posture merges only on the word of the {owner}"},
-		"owner posture cleared": {merge, Facts{Posture: PostureOwner, Checks: ChecksGreen, HeadSHA: head, Approvals: []Approval{approval(merge, f, ByOwner)}}, "the {owner} approved this merge"},
+		"owner posture cleared": {merge, proven(Facts{Posture: PostureOwner, Checks: ChecksGreen, HeadSHA: head, Approvals: []Approval{approval(merge, f, ByOwner)}}), "the {owner} approved this merge"},
 		"client posture holds":  {merge, client, "the client posture merges only after the {owner} relays the client's confirmation"},
 		"the owner writes":      {request(owner, KindWrite, "app", ""), Facts{}, "the {owner} never writes to a project"},
 		"the owner uses a key":  {request(owner, KindCredentialUse, "", "deploy-key"), Facts{}, "the {owner} may not use credentials; only the gateway does"},

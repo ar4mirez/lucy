@@ -222,6 +222,37 @@ var rules = []Rule{
 		}
 		return pass()
 	}},
+	{"merge.proof", "A merge needs lucy's signed proof of the pull request's exact head, verified with a key the org recorded and did not revoke, and no blocked path in the diff it proves; a pull request without one never merges through lucy, whatever the posture or approvals.", func(c *evalCtx) (verdict, bool) {
+		if !c.kindIs(KindMerge) {
+			return pass()
+		}
+		var failed []string
+		for _, name := range MergeGates {
+			checked, why := false, ""
+			for _, g := range c.facts.Gates {
+				if g.Name != name {
+					continue
+				}
+				checked = true
+				if !g.Passed && why == "" {
+					why = name
+					if g.Why != "" {
+						why += ": " + g.Why
+					}
+				}
+			}
+			switch {
+			case !checked:
+				failed = append(failed, name+" (not checked)")
+			case why != "":
+				failed = append(failed, why)
+			}
+		}
+		if len(failed) > 0 {
+			return hold("merge gates did not pass: " + strings.Join(failed, "; "))
+		}
+		return pass()
+	}},
 	{"merge.fixed-list", "A change on the fixed list (destructive, irreversible, security, production, billing, credentials, data migration, cross-org, judgement) needs the {owner} in every posture, and the posture still decides.", func(c *evalCtx) (verdict, bool) {
 		if !c.kindIs(KindMerge) || len(c.facts.Exceptions) == 0 {
 			return pass()
@@ -452,8 +483,8 @@ func validFacts(f Facts) string {
 		return fmt.Sprintf("more than %d gates", MaxFactItems)
 	}
 	for _, g := range f.Gates {
-		if !slices.Contains(PushGates, g.Name) {
-			return fmt.Sprintf("unknown push gate %q", g.Name)
+		if !slices.Contains(PushGates, g.Name) && !slices.Contains(MergeGates, g.Name) {
+			return fmt.Sprintf("unknown gate %q", g.Name)
 		}
 		if e := label(g.Why, MaxResourceBytes); e != "" {
 			return "gate reason " + e

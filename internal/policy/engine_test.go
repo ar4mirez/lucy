@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -147,6 +148,13 @@ func TestEvaluateProperties(t *testing.T) {
 		if pick(rng, 2) == 0 {
 			f.BaseRef = []string{"main", "develop"}[pick(rng, 2)]
 		}
+		if req.Kind == KindMerge && pick(rng, 4) != 0 {
+			for _, g := range MergeGates {
+				if pick(rng, 8) != 0 { // sometimes left out, as a Tower that did not check it
+					f.Gates = append(f.Gates, Gate{Name: g, Passed: pick(rng, 8) != 0})
+				}
+			}
+		}
 		if req.Kind == KindPush && pick(rng, 3) != 0 {
 			for _, g := range PushGates {
 				if pick(rng, 6) != 0 { // sometimes left out, as a daemon that did not check it
@@ -254,6 +262,11 @@ func checkInvariants(t *testing.T, r Request, f Facts, d Decision) {
 		}
 		if len(f.Exceptions) > 0 && !approvedBy(ByOwner) {
 			fail("a fixed-list merge was allowed without the owner's approval")
+		}
+		for _, name := range MergeGates {
+			if !slices.ContainsFunc(f.Gates, func(g Gate) bool { return g.Name == name && g.Passed }) {
+				fail("a merge was allowed with gate " + name + " failed or not checked")
+			}
 		}
 		if (f.Posture == PostureOwner || f.Posture == "") && !approvedBy(ByOwner) || f.Posture == PostureClient && !approvedBy(ByClientViaOwner) {
 			fail("a merge was allowed without the approval its posture needs")

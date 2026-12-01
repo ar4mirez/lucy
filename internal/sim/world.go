@@ -18,7 +18,7 @@ import (
 // Options configure a World. The zero value is a World at Epoch with the Tower's defaults.
 type Options struct {
 	Start time.Time    // the clock's start; Epoch when zero
-	Tower tower.Config // timings and limits; Store, Runtime, Forge, Clock and ForgeIdentity are the World's own
+	Tower tower.Config // timings and limits; Store, Runtime, Forge, Clock and ForgeIdentity are the World's own, and Proofs too unless set
 	// Runners, when not zero, flies Pilots through the runner protocol with that many runners of
 	// RunnerOrg's runs (see runners.go); zero lets the Tower drive the fake runtime directly.
 	Runners   int
@@ -32,6 +32,7 @@ type World struct {
 	Clock   *Clock
 	Forge   *Forge
 	Runtime *Runtime
+	Proofs  *Proofs // the merge gates: only the heads lucy's push gate produced are proven
 	Store   *eventstore.Store
 	Tower   *tower.Tower
 	// With Options.Runners: the daemon's broker (nil while the daemon is down) and the runners.
@@ -65,8 +66,9 @@ func Open(ctx context.Context, dir string, seed uint64, opts Options) (*World, e
 	}
 	rng := rand.New(rand.NewPCG(seed, seed^0x6c756379)) // #nosec G404 -- deterministic simulation from a test seed (0x6c756379 is "lucy"); never for secrets
 	clock := NewClock(start)
-	forge := newForge(clock, rng)
-	w := &World{Seed: seed, Clock: clock, Forge: forge, Runtime: newRuntime(clock, rng, forge), dir: dir, config: opts.Tower,
+	proofs := &Proofs{}
+	forge := newForge(clock, rng, proofs)
+	w := &World{Seed: seed, Clock: clock, Forge: forge, Runtime: newRuntime(clock, rng, forge), Proofs: proofs, dir: dir, config: opts.Tower,
 		runners: opts.Runners > 0, sessions: map[string]string{}, cut: map[int]bool{}}
 	if err := w.open(ctx); err != nil {
 		return nil, err
@@ -98,6 +100,9 @@ func (w *World) open(ctx context.Context) error {
 	}
 	cfg := w.config
 	cfg.Store, cfg.Runtime, cfg.Forge, cfg.Clock, cfg.ForgeIdentity = store, w.Runtime, w.Forge, w.Clock, w.Forge.Identity
+	if cfg.Proofs == nil {
+		cfg.Proofs = w.Proofs
+	}
 	var broker *runner.Broker
 	if w.runners {
 		// As the daemon does on start: every held lease is moved later by the outage first.

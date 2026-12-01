@@ -131,7 +131,7 @@ func (w *world) open() {
 		w.t.Fatal(err)
 	}
 	tw, err := tower.New(context.Background(), tower.Config{Store: st, Runtime: runner.Runtime{Broker: w.broker},
-		Forge: w.sim.Forge, Clock: w.sim.Clock, ForgeIdentity: w.sim.Forge.Identity})
+		Forge: w.sim.Forge, Clock: w.sim.Clock, ForgeIdentity: w.sim.Forge.Identity, Proofs: w.sim.Proofs})
 	if err != nil {
 		w.t.Fatal(err)
 	}

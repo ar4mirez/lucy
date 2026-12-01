@@ -219,8 +219,8 @@ func takeoverGate(remote string) error {
 // yet and that gate lets through; either way it adds each Ready Flight's Dispatched condition to
 // set, which the daemon then records.
 func startTower(ctx context.Context, store *eventstore.Store, broker *runner.Broker, set *spec.Set, pipelines *pipeline.Catalog, poll time.Duration, log *slog.Logger,
-	dispatch bool, gate func(org, project string) error, sup *supervise.Supervisor) (*hostedTower, error) {
-	cfg := tower.Config{Store: store, Runtime: runner.Runtime{Broker: broker}, Forge: stubForge{},
+	dispatch bool, gate func(org, project string) error, sup *supervise.Supervisor, proofs tower.Proofs) (*hostedTower, error) {
+	cfg := tower.Config{Store: store, Runtime: runner.Runtime{Broker: broker}, Forge: stubForge{}, Proofs: proofs,
 		Clock: wallClock{}, ForgeIdentity: stubIdentity, PollInterval: poll,
 		Refusal: func(err error) bool { return errors.Is(err, errNoForge) }}
 	async := &asyncSupervisor{ctx: ctx, sup: sup}
