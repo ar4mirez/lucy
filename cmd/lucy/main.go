@@ -30,6 +30,7 @@ Usage:
   lucy config status
   lucy config reload
   lucy audit verify
+  lucy attach [--no-input] <org>/<run>
   lucy questions
   lucy answer <flight> <answer>...
   lucy decisions [--all] [--json]
@@ -109,6 +110,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runConfig(args[1:], stdout, stderr)
 	case "audit":
 		return runAudit(args[1:], stdout, stderr)
+	case "attach":
+		return runAttach(args[1:], stdout, stderr)
 	case "questions":
 		return runQuestions(args[1:], stdout, stderr)
 	case "answer":

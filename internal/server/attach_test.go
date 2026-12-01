@@ -1,0 +1,134 @@
+package server
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ar4mirez/lucy/internal/api"
+	"github.com/ar4mirez/lucy/internal/runner"
+)
+
+// The oracle is LUCY-VIEW-001 and D5: a viewer shows a run's live session as it streams, in any
+// terminal, and never owns or touches it; what the run streams is untrusted and shown as recorded.
+
+// askingExec streams a line and a question, then waits on the answer.
+type askingExec struct{ polls int }
+
+func (x *askingExec) Poll() runner.Update {
+	x.polls++
+	if x.polls == 1 {
+		return runner.Update{Events: []runner.Event{{Kind: runner.KindOutput, Text: "reading the repo"},
+			{Kind: runner.KindAsking, Text: "which account?\x1b[2K", Question: "q1"}}}
+	}
+	return runner.Update{}
+}
+func (x *askingExec) Stop() {}
+
+type askingExecutor struct{}
+
+func (askingExecutor) Start(context.Context, runner.Lease) (runner.Execution, error) {
+	return &askingExec{}, nil
+}
+
+func attachRead(t *testing.T, f *fixture, p api.AttachParams) api.AttachPage {
+	t.Helper()
+	var page api.AttachPage
+	if err := f.client.Call(ctx, api.MethodAttach, p, &page); err != nil {
+		t.Fatal(err)
+	}
+	return page
+}
+
+func TestAttachFollowsARunsSession(t *testing.T) {
+	f := start(t, os.Geteuid(), 0, withBroker)
+	if err := f.srv.opts.Runs.Submit(ctx, runner.Task{Run: "f1#1", Org: "acme", Project: "web", Flight: "f1", Generation: 1, Goal: "g"}); err != nil {
+		t.Fatal(err)
+	}
+	// Queued, nothing streamed yet: a read waits out wait_ms and answers with no event.
+	began := time.Now()
+	page := attachRead(t, f, api.AttachParams{Run: "acme/f1#1", WaitMS: 300})
+	if page.State != "queued" || page.Final || page.Asking || page.Flight != "f1" || len(page.Events) != 0 || time.Since(began) < 250*time.Millisecond {
+		t.Fatalf("queued %+v after %v", page, time.Since(began))
+	}
+	// A waiting read is answered as soon as the run streams.
+	waiting := make(chan api.AttachPage, 1)
+	go func() {
+		var p api.AttachPage
+		_ = f.client.Call(ctx, api.MethodAttach, api.AttachParams{Run: "acme/f1#1", AfterSeq: page.Next, WaitMS: 15000}, &p)
+		waiting <- p
+	}()
+	time.Sleep(100 * time.Millisecond)
+	r, err := runner.New(runner.Config{ID: "local", Org: "acme", Protocol: runner.Remote{Client: f.client}, Executor: oneShotExecutor{},
+		Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	streamed := time.Now()
+	for range 3 {
+		if err := r.Step(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case p := <-waiting:
+		if len(p.Events) == 0 || time.Since(streamed) > 5*time.Second {
+			t.Fatalf("the waiting read %+v", p)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the waiting read was not answered when the run streamed")
+	}
+	// From the start: what the run streamed, then lucy's word on how it ended; the run is final.
+	page = attachRead(t, f, api.AttachParams{Run: "acme/f1#1"})
+	var shown []string
+	for _, e := range page.Events {
+		shown = append(shown, e.Kind+": "+e.Text)
+	}
+	if !page.Final || page.State != "done" || strings.Join(shown, " | ") != "output: one | output: two | lucy: the run finished: done" {
+		t.Fatalf("the run's session %+v: %v", page, shown)
+	}
+	// Reading on from the end returns at once with nothing more, the run being over.
+	if p := attachRead(t, f, api.AttachParams{Run: "acme/f1#1", AfterSeq: page.Next, WaitMS: 15000}); len(p.Events) != 0 || !p.Final {
+		t.Fatalf("after the end %+v", p)
+	}
+	// Reads are queries: none is recorded as a command, and the run is as it was.
+	evs, err := f.store.ReadStream(ctx, CommandStream, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range evs {
+		if strings.Contains(string(e.Payload), api.MethodAttach) {
+			t.Fatalf("attach.read was recorded: %s", e.Payload)
+		}
+	}
+	// Another org's name for the run, or a run that does not exist, is no such run.
+	for _, run := range []string{"beta/f1#1", "acme/f9#1", "f1#1"} {
+		err := f.client.Call(ctx, api.MethodAttach, api.AttachParams{Run: run}, &api.AttachPage{})
+		wantCode(t, err, api.CodeInvalidParams)
+	}
+}
+
+func TestAttachShowsAnOpenQuestion(t *testing.T) {
+	f := start(t, os.Geteuid(), 0, withBroker)
+	if err := f.srv.opts.Runs.Submit(ctx, runner.Task{Run: "f2#1", Org: "acme", Project: "web", Flight: "f2", Generation: 1, Goal: "g"}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := runner.New(runner.Config{ID: "local", Org: "acme", Protocol: runner.Remote{Client: f.client}, Executor: askingExecutor{},
+		Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := r.Step(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page := attachRead(t, f, api.AttachParams{Run: "acme/f2#1"})
+	if page.State != "leased" || page.Final || !page.Asking || page.Question != "which account?\x1b[2K" || len(page.Events) != 2 ||
+		page.Events[1].Kind != "asking" {
+		t.Fatalf("an asking run %+v", page)
+	}
+}

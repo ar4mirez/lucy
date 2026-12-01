@@ -1,0 +1,215 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ar4mirez/lucy/internal/api"
+)
+
+// The oracle is LUCY-VIEW-001 and D5: lucy attach shows a run's session live in any terminal,
+// detaches without touching it, prints what the run streamed escaped, and sends a typed line only
+// as the answer to an open question, through the same call as lucy answer.
+
+// fakeDaemon answers attach.read from a script of pages, by after_seq, and records answers.
+type fakeDaemon struct {
+	mu       sync.Mutex
+	pages    map[int64]api.AttachPage
+	answered chan api.AnswerParams
+	answers  []api.AnswerParams
+	calls    []string
+}
+
+func (d *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	d.mu.Lock()
+	d.calls = append(d.calls, req.Method)
+	d.mu.Unlock()
+	var result any
+	switch req.Method {
+	case api.MethodAttach:
+		var p api.AttachParams
+		_ = json.Unmarshal(req.Params, &p)
+		d.mu.Lock()
+		page, ok := d.pages[p.AfterSeq]
+		d.mu.Unlock()
+		if !ok { // nothing new: wait for an answer, or the request to end
+			select {
+			case a := <-d.answered:
+				d.answered <- a
+				page = api.AttachPage{Run: p.Run, Flight: "f1", State: "leased", Next: p.AfterSeq + 1,
+					Events: []api.AttachEvent{{Seq: p.AfterSeq + 1, Kind: "lucy", Text: "the owner answered the question"}}}
+			case <-r.Context().Done():
+				return
+			}
+		}
+		result = page
+	case api.MethodAnswer:
+		var p api.AnswerParams
+		_ = json.Unmarshal(req.Params, &p)
+		d.mu.Lock()
+		d.answers = append(d.answers, p)
+		d.mu.Unlock()
+		select {
+		case d.answered <- p:
+		default:
+		}
+		result = api.AnswerResult{Flight: p.Flight, State: "flying"}
+	default:
+		result = map[string]any{}
+	}
+	b, _ := json.Marshal(result)
+	_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": json.RawMessage(b)})
+}
+
+func serveFake(t *testing.T, d *fakeDaemon) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "la")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "s.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: d, ReadHeaderTimeout: time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return sock
+}
+
+var at = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+func TestAttachAnswersAnOpenQuestionAndEndsWithTheRun(t *testing.T) {
+	d := &fakeDaemon{answered: make(chan api.AnswerParams, 1), pages: map[int64]api.AttachPage{
+		0: {Run: "acme/f1#1", Flight: "f1", State: "leased", Asking: true, Question: "which account?\x1b[2K", Next: 2, Events: []api.AttachEvent{
+			{Seq: 1, Time: at, Kind: "output", Text: "reading the repo\x1b]0;owned\x07"},
+			{Seq: 2, Time: at, Kind: "asking", Text: "which account?\x1b[2K"}}},
+		3: {Run: "acme/f1#1", Flight: "f1", State: "done", Final: true, Next: 4, Events: []api.AttachEvent{
+			{Seq: 4, Time: at, Kind: "lucy", Text: "the run finished: done"}}},
+	}}
+	sock := serveFake(t, d)
+	stdinR, stdinW := io.Pipe()
+	var out, errb lockedBuffer
+	done := make(chan int, 1)
+	go func() {
+		done <- attach(context.Background(), []string{"--socket", sock, "acme/f1#1"}, stdinR, &out, &errb)
+	}()
+	// Wait for the question, then type a blank line and the answer.
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(out.String(), "answer: type it") && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	_, _ = io.WriteString(stdinW, "  \nstaging\n")
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("exit %d: %s", code, errb.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("lucy attach did not end with the run:\n%s", out.String())
+	}
+	_ = stdinW.Close()
+	got := out.String()
+	for _, want := range []string{
+		"attached: acme/f1#1 (flight f1, leased); Ctrl-C detaches, the session keeps running\n",
+		`output: reading the repo\u001B]0;owned\u0007` + "\n",
+		`asking: which account?\u001B[2K` + "\n",
+		"answered: f1 (flying)\n",
+		"lucy: the owner answered the question\n",
+		"lucy: the run finished: done\n",
+		"ended: done\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "\x1b") {
+		t.Errorf("a raw escape reached the terminal:\n%q", got)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.answers) != 1 || d.answers[0] != (api.AnswerParams{Flight: "f1", Answer: "staging"}) {
+		t.Fatalf("answers %+v", d.answers)
+	}
+}
+
+func TestAttachDetachesWithoutTouchingTheSession(t *testing.T) {
+	d := &fakeDaemon{answered: make(chan api.AnswerParams, 1), pages: map[int64]api.AttachPage{
+		0: {Run: "acme/f1#1", Flight: "f1", State: "leased", Next: 1, Events: []api.AttachEvent{{Seq: 1, Time: at, Kind: "output", Text: "working"}}},
+	}}
+	sock := serveFake(t, d)
+	stdinR, stdinW := io.Pipe()
+	defer stdinW.Close()
+	ctx, detach := context.WithCancel(context.Background())
+	var out, errb lockedBuffer
+	done := make(chan int, 1)
+	go func() { done <- attach(ctx, []string{"--socket", sock, "acme/f1#1"}, stdinR, &out, &errb) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(out.String(), "output: working") && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	// A line typed while the run is not asking is not sent.
+	_, _ = io.WriteString(stdinW, "hello\n")
+	for !strings.Contains(out.String(), "not sent") && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	detach() // Ctrl-C
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("exit %d: %s", code, errb.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("lucy attach did not detach")
+	}
+	if got := out.String(); !strings.Contains(got, "not sent: the run is not asking\n") ||
+		!strings.Contains(got, "detached: acme/f1#1 keeps running; `lucy attach acme/f1#1` attaches again\n") {
+		t.Fatalf("output:\n%s", got)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, m := range d.calls {
+		if m != api.MethodAttach {
+			t.Fatalf("a viewer called %s", m)
+		}
+	}
+}
+
+// lockedBuffer is an output the attach goroutine writes while a test reads it.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
