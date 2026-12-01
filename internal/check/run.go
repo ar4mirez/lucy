@@ -33,6 +33,9 @@ type Result struct {
 	Tail        string        `json:"tail,omitempty"` // a failure's last output lines, capped
 	Duration    time.Duration `json:"duration_ns"`
 	Cached      bool          `json:"-"` // reused from an earlier run of the same stage on the same tree
+	// CacheBypassed says why the run neither reused nor kept any result, when it did not: its tree
+	// hash did not cover the whole tree.
+	CacheBypassed string `json:"-"`
 }
 
 // Failed reports whether the result fails the check: a hard stage that did not pass.
@@ -60,7 +63,8 @@ type Runner struct {
 }
 
 // Run hashes the work tree at dir, then runs each stage in order, reusing a result kept for the
-// same tree and stage config. It returns every stage's result; the check passes when no hard stage
+// same tree and stage config. A dirty submodule is not in the tree hash, so while any is dirty the
+// cache is bypassed: nothing is reused or kept, and each result says so. It returns every stage's result; the check passes when no hard stage
 // failed. Every stage runs, so one run shows every failure.
 func (r *Runner) Run(ctx context.Context, dir string, c Config) ([]Result, error) {
 	tree, err := TreeHash(ctx, dir)
@@ -71,9 +75,17 @@ func (r *Runner) Run(ctx context.Context, dir string, c Config) ([]Result, error
 	for i, s := range c.Stages {
 		keys[i] = s.Key(tree)
 	}
+	dirty, err := DirtySubmodules(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	cache, bypassed := r.Cache, ""
+	if len(dirty) > 0 {
+		cache, bypassed = nil, "dirty submodule "+strings.Join(dirty, ", ")
+	}
 	cached := map[string]Result{}
-	if r.Cache != nil {
-		if cached, err = r.Cache.Lookup(ctx, keys); err != nil {
+	if cache != nil {
+		if cached, err = cache.Lookup(ctx, keys); err != nil {
 			return nil, err
 		}
 	}
@@ -90,7 +102,7 @@ func (r *Runner) Run(ctx context.Context, dir string, c Config) ([]Result, error
 			continue
 		}
 		res := runStage(ctx, dir, env, s)
-		res.Tree, res.Config, res.Key = tree, s.ConfigHash(), keys[i]
+		res.Tree, res.Config, res.Key, res.CacheBypassed = tree, s.ConfigHash(), keys[i], bypassed
 		out = append(out, res)
 		if res.Outcome == Pass || res.Outcome == Fail {
 			fresh = append(fresh, res)
@@ -99,8 +111,8 @@ func (r *Runner) Run(ctx context.Context, dir string, c Config) ([]Result, error
 			return out, ctx.Err()
 		}
 	}
-	if r.Cache != nil && len(fresh) > 0 {
-		if err := r.Cache.Record(ctx, fresh); err != nil {
+	if cache != nil && len(fresh) > 0 {
+		if err := cache.Record(ctx, fresh); err != nil {
 			return out, err
 		}
 	}
@@ -217,29 +229,16 @@ func TreeHash(ctx context.Context, dir string) (string, error) {
 	_ = f.Close()
 	_ = os.Remove(index) // git wants to create the index itself
 	defer func() { _ = os.Remove(index) }()
-	run := func(in string, env []string, stdin string, args ...string) (string, error) {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", in}, args...)...) // #nosec G204 -- fixed git subcommands
-		cmd.Env = append(append(Scrubbed(os.Environ()), "GIT_OPTIONAL_LOCKS=0"), env...)
-		cmd.Stdin = strings.NewReader(stdin)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		out, err := cmd.Output()
-		if err != nil {
-			return "", fmt.Errorf("check: git %s in %s: %v: %s", args[0], in, err, strings.TrimSpace(stderr.String()))
-		}
-		return string(out), nil
-	}
-	top, err := run(dir, nil, "", "rev-parse", "--show-toplevel")
+	top, err := topLevel(ctx, dir)
 	if err != nil {
 		return "", err
 	}
-	top = strings.TrimSpace(top)
-	tracked, err := run(top, nil, "", "ls-files", "-z")
+	tracked, err := git(ctx, top, nil, "", "ls-files", "-z")
 	if err != nil {
 		return "", err
 	}
 	throwaway := []string{"GIT_INDEX_FILE=" + index}
-	if _, err := run(top, throwaway, "", "add", "-A", "--", "."); err != nil {
+	if _, err := git(ctx, top, throwaway, "", "add", "-A", "--", "."); err != nil {
 		return "", err
 	}
 	var present strings.Builder
@@ -252,11 +251,70 @@ func TreeHash(ctx context.Context, dir string) (string, error) {
 		}
 	}
 	if present.Len() > 0 {
-		if _, err := run(top, append(throwaway, "GIT_LITERAL_PATHSPECS=1"), present.String(),
+		if _, err := git(ctx, top, append(throwaway, "GIT_LITERAL_PATHSPECS=1"), present.String(),
 			"add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
 			return "", err
 		}
 	}
-	tree, err := run(top, throwaway, "", "write-tree")
+	tree, err := git(ctx, top, throwaway, "", "write-tree")
 	return strings.TrimSpace(tree), err
+}
+
+// DirtySubmodules lists, by path from the top of the work tree dir is in, each submodule with
+// uncommitted or untracked changes or not at the commit its gitlink records. The tree hash covers
+// a submodule only by its gitlink, so a result is reused or kept only while this list is empty,
+// and the push gate must refuse to push while it is not.
+func DirtySubmodules(ctx context.Context, dir string) ([]string, error) {
+	top, err := topLevel(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	out, err := git(ctx, top, nil, "", "status", "--porcelain=v2", "-z", "--ignore-submodules=none", "--untracked-files=normal")
+	if err != nil {
+		return nil, err
+	}
+	var dirty []string
+	entries := strings.Split(out, "\x00")
+	for i := 0; i < len(entries); i++ {
+		e := entries[i]
+		fields := map[byte]int{'1': 9, '2': 10, 'u': 11}[firstByte(e)]
+		if fields == 0 {
+			continue
+		}
+		f := strings.SplitN(e, " ", fields)
+		if firstByte(e) == '2' {
+			i++ // a rename's original path follows
+		}
+		if len(f) == fields && strings.HasPrefix(f[2], "S") && f[2] != "S..." {
+			dirty = append(dirty, f[fields-1])
+		}
+	}
+	return dirty, nil
+}
+
+func firstByte(s string) byte {
+	if s == "" {
+		return 0
+	}
+	return s[0]
+}
+
+func topLevel(ctx context.Context, dir string) (string, error) {
+	top, err := git(ctx, dir, nil, "", "rev-parse", "--show-toplevel")
+	return strings.TrimSpace(top), err
+}
+
+// git runs one fixed git subcommand in dir, with a scrubbed environment and no optional locks, so
+// it never writes the work tree's own index.
+func git(ctx context.Context, dir string, env []string, stdin string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) // #nosec G204 -- fixed git subcommands
+	cmd.Env = append(append(Scrubbed(os.Environ()), "GIT_OPTIONAL_LOCKS=0"), env...)
+	cmd.Stdin = strings.NewReader(stdin)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("check: git %s in %s: %v: %s", args[0], dir, err, strings.TrimSpace(stderr.String()))
+	}
+	return string(out), nil
 }

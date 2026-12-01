@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016]
 ---
@@ -73,7 +73,14 @@ even when an ignore pattern matches it. It is computed from the top of the work 
 fresh, empty throwaway index: `git add -A`, then a forced add of the tracked files the work tree
 still has, as the work tree's own index lists them, then `git write-tree`. With no stat data in that
 index, git hashes every file's content, so a racy timestamp or an assume-unchanged or skip-worktree
-flag cannot hide a change; the work tree's own index is only read, never written. The
+flag cannot hide a change; the work tree's own index is only read, never written.
+
+A submodule is in the tree hash only by its gitlink, the commit it records. A clean submodule is
+covered by it, so caching stays as it is. A dirty one (uncommitted or untracked changes, or checked
+out at another commit than its gitlink, as `git status` reports it) is not: while any submodule is
+dirty the cache is bypassed for the whole run. Nothing is looked up or kept, every stage runs, and
+`lucy check` prints `cache bypassed: dirty submodule <path>`. `check.DirtySubmodules` lists them, so
+the push gate (PR 3) can refuse to push while any is dirty. The
 same stage on the same tree is not run again: its kept pass or fail, with its output's tail, is
 reused. A timeout or a stage that could not start is never kept. Results are recorded as
 `check.stage_ran` on the org's `check/<org>` stream, by whoever ran them (`checks.record`); the

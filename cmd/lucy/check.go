@@ -115,6 +115,9 @@ func printCheck(results []check.Result, stdout io.Writer) int {
 			fmt.Fprintf(stdout, "  %s\n", untrusted(l))
 		}
 	}
+	if len(results) > 0 && results[0].CacheBypassed != "" {
+		fmt.Fprintf(stdout, "cache bypassed: %s\n", untrusted(results[0].CacheBypassed))
+	}
 	tree := ""
 	if len(results) > 0 {
 		tree = results[0].Tree

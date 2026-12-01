@@ -398,3 +398,50 @@ func TestStagesGetAScrubbedEnvironment(t *testing.T) {
 		t.Fatalf("%+v, %v", rs, err)
 	}
 }
+
+// A submodule is in the tree hash only by its gitlink: a clean one keeps caching as it is, and while
+// one is dirty (changed, with an untracked file, or at another commit) nothing is reused or kept.
+func TestADirtySubmoduleBypassesTheCache(t *testing.T) {
+	for name, dirty := range map[string]func(t *testing.T, lib string){
+		"clean":                 nil,
+		"an uncommitted change": func(t *testing.T, lib string) { write(t, lib, "a.txt", "changed\n") },
+		"an untracked file":     func(t *testing.T, lib string) { write(t, lib, "new.txt", "new\n") },
+		"another commit": func(t *testing.T, lib string) {
+			write(t, lib, "a.txt", "two\n")
+			gitIn(t, lib, "commit", "-q", "-am", "two")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			upstream := committed(t)
+			dir := committed(t)
+			gitIn(t, dir, "-c", "protocol.file.allow=always", "submodule", "add", "-q", upstream, "lib")
+			gitIn(t, dir, "commit", "-q", "-m", "lib")
+			lib := filepath.Join(dir, "lib")
+			gitIn(t, lib, "config", "user.email", "t@example.invalid")
+			gitIn(t, lib, "config", "user.name", "t")
+			cache := &memCache{kept: map[string]check.Result{}}
+			r := &check.Runner{Cache: cache}
+			cfg := check.Config{Stages: []check.Stage{sh("build", "exit 0", check.Hard)}}
+			if rs, err := r.Run(ctx, dir, cfg); err != nil || rs[0].CacheBypassed != "" || cache.records != 1 {
+				t.Fatalf("a clean submodule: %+v, %v", rs, err)
+			}
+			if dirty != nil {
+				dirty(t, lib)
+			}
+			got, err := check.DirtySubmodules(ctx, dir)
+			rs, err2 := r.Run(ctx, dir, cfg)
+			if err != nil || err2 != nil {
+				t.Fatal(err, err2)
+			}
+			if dirty == nil {
+				if len(got) != 0 || !rs[0].Cached || rs[0].CacheBypassed != "" || cache.records != 1 {
+					t.Fatalf("clean: %v, %+v, %d records", got, rs, cache.records)
+				}
+				return
+			}
+			if strings.Join(got, ",") != "lib" || rs[0].Cached || rs[0].CacheBypassed != "dirty submodule lib" || cache.records != 1 {
+				t.Fatalf("dirty: %v, %+v, %d records", got, rs, cache.records)
+			}
+		})
+	}
+}

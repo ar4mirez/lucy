@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ar4mirez/lucy/internal/check"
 )
 
 // The oracle is LUCY-VAL-001 and LUCY-VAL-006: lucy check runs a Runway's stages as plain processes,
@@ -149,5 +151,17 @@ func TestLucyCheckShowsFailuresWhenRecordFails(t *testing.T) {
 	r := <-done
 	if r.code != 1 || !strings.Contains(r.out, "FAIL test (exit 2)\n  TestLogin failed\n") || !strings.Contains(r.err, "error: ") || !strings.Contains(r.err, "has no checks") {
 		t.Fatalf("a refused record: %d %q %q", r.code, r.out, r.err)
+	}
+}
+
+// A run whose cache was bypassed says so, once.
+func TestPrintCheckShowsACacheBypass(t *testing.T) {
+	var out strings.Builder
+	rs := []check.Result{
+		{Stage: "build", Enforcement: check.Hard, Outcome: check.Pass, CacheBypassed: "dirty submodule lib"},
+		{Stage: "test", Enforcement: check.Hard, Outcome: check.Pass, CacheBypassed: "dirty submodule lib"},
+	}
+	if code := printCheck(rs, &out); code != 0 || strings.Count(out.String(), "cache bypassed: dirty submodule lib\n") != 1 {
+		t.Fatalf("%d %q", code, out.String())
 	}
 }
