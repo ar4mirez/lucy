@@ -178,11 +178,8 @@ func TestTreeHashFollowsTheWorkTree(t *testing.T) {
 func TestTreeHashKeepsTrackedIgnoredFiles(t *testing.T) {
 	dir := repo(t)
 	write(t, dir, ".env.example", "A=1\n")
-	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "-m", "one"}} {
-		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-	}
+	gitIn(t, dir, "add", "-A")
+	gitIn(t, dir, "commit", "-q", "-m", "one")
 	write(t, dir, ".gitignore", ".env*\n")
 	h1, err := check.TreeHash(ctx, dir)
 	if err != nil {
@@ -205,6 +202,74 @@ func TestTreeHashKeepsTrackedIgnoredFiles(t *testing.T) {
 	write(t, dir, ".env.example", "A=4\n")
 	if h4, err4 := check.TreeHash(ctx, dir); err != nil || err4 != nil || h4 == h3 {
 		t.Fatalf("without an index, from HEAD: %q, %q, %v, %v", h3, h4, err, err4)
+	}
+}
+
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// committed makes a work tree whose files are all committed, and so whose hash is HEAD's tree.
+func committed(t *testing.T, files ...string) string {
+	t.Helper()
+	dir := repo(t)
+	for _, f := range files {
+		write(t, dir, f, "v1\n")
+	}
+	gitIn(t, dir, "add", "-A")
+	gitIn(t, dir, "commit", "-q", "-m", "one")
+	if h, err := check.TreeHash(ctx, dir); err != nil || h != gitIn(t, dir, "rev-parse", "HEAD^{tree}") {
+		t.Fatalf("a clean tree: %q, %v", h, err)
+	}
+	return dir
+}
+
+// A file rewritten in place, same size, in the tick the index was written is hashed as it stands,
+// as git itself would see it; and the work tree's own index keeps its bytes and its mtime.
+func TestTreeHashRehashesARacyFile(t *testing.T) {
+	dir := committed(t)
+	gitIn(t, dir, "config", "core.trustctime", "false")
+	gitIn(t, dir, "config", "core.checkStat", "minimal")
+	idx := filepath.Join(dir, ".git", "index")
+	fi, err := os.Stat(filepath.Join(dir, "a.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := fi.ModTime()
+	write(t, dir, "a.txt", "two\n")
+	for _, p := range []string{filepath.Join(dir, "a.txt"), idx} {
+		if err := os.Chtimes(p, m, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, _ := os.ReadFile(idx)
+	h, err := check.TreeHash(ctx, dir)
+	if err != nil || h == gitIn(t, dir, "rev-parse", "HEAD^{tree}") {
+		t.Fatalf("a racy rewrite was not hashed: %q, %v", h, err)
+	}
+	after, _ := os.ReadFile(idx)
+	if fi, err := os.Stat(idx); err != nil || !fi.ModTime().Equal(m) || string(after) != string(before) {
+		t.Fatalf("the work tree's own index changed: %v", err)
+	}
+}
+
+// A file the work tree's index marks assume-unchanged or skip-worktree is hashed as it stands.
+func TestTreeHashIgnoresIndexFlags(t *testing.T) {
+	for _, flag := range []string{"--assume-unchanged", "--skip-worktree"} {
+		dir := committed(t, "b.txt")
+		gitIn(t, dir, "update-index", flag, "b.txt")
+		write(t, dir, "b.txt", "v2\n")
+		if h, err := check.TreeHash(ctx, dir); err != nil || h == gitIn(t, dir, "rev-parse", "HEAD^{tree}") {
+			t.Errorf("%s: a changed file was not hashed: %q, %v", flag, h, err)
+		}
+		if out := gitIn(t, dir, "ls-files", "-v", "b.txt"); strings.ToUpper(out[:1]) == out[:1] && out[:1] != "S" {
+			t.Errorf("%s: the work tree's own index lost the flag: %q", flag, out)
+		}
 	}
 }
 

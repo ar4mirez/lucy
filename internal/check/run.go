@@ -206,7 +206,9 @@ func Scrubbed(env []string) []string {
 // TreeHash is the git tree hash of the work tree at dir as it stands, tracked and untracked files
 // alike, ignored ones left out (a tracked file is kept even when an ignore pattern matches it). It
 // is computed through a throwaway index, seeded from the work tree's own index (or from HEAD when it
-// has none), so that index is left as it is.
+// has none), so that index is left as it is. The copy keeps the index's mtime, so git rehashes a
+// file changed in the same tick the index was written, and loses the assume-unchanged and
+// skip-worktree flags of the files the work tree has, so those are hashed as they stand.
 func TreeHash(ctx context.Context, dir string) (string, error) {
 	f, err := os.CreateTemp("", "lucy-check-index-")
 	if err != nil {
@@ -216,9 +218,10 @@ func TreeHash(ctx context.Context, dir string) (string, error) {
 	_ = f.Close()
 	_ = os.Remove(index) // git wants to create the index itself
 	defer func() { _ = os.Remove(index) }()
-	run := func(env []string, args ...string) (string, error) {
+	run := func(env []string, stdin string, args ...string) (string, error) {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) // #nosec G204 -- fixed git subcommands
 		cmd.Env = append(Scrubbed(os.Environ()), env...)
+		cmd.Stdin = strings.NewReader(stdin)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
@@ -227,10 +230,11 @@ func TreeHash(ctx context.Context, dir string) (string, error) {
 		}
 		return strings.TrimSpace(string(out)), nil
 	}
-	git := func(args ...string) (string, error) {
-		return run([]string{"GIT_INDEX_FILE=" + index, "GIT_OPTIONAL_LOCKS=0"}, args...)
+	withIndex := func(stdin string, args ...string) (string, error) {
+		return run([]string{"GIT_INDEX_FILE=" + index, "GIT_OPTIONAL_LOCKS=0"}, stdin, args...)
 	}
-	own, err := run(nil, "rev-parse", "--git-path", "index")
+	git := func(args ...string) (string, error) { return withIndex("", args...) }
+	own, err := run(nil, "", "rev-parse", "--git-path", "index")
 	if err != nil {
 		return "", err
 	}
@@ -241,6 +245,35 @@ func TreeHash(ctx context.Context, dir string) (string, error) {
 	case err == nil:
 		if err := os.WriteFile(index, b, 0o600); err != nil {
 			return "", err
+		}
+		fi, err := os.Stat(own)
+		if err != nil {
+			return "", err
+		}
+		if err := os.Chtimes(index, fi.ModTime(), fi.ModTime()); err != nil {
+			return "", err
+		}
+		list, err := git("ls-files", "-v", "-z")
+		if err != nil {
+			return "", err
+		}
+		var flagged []string
+		for _, e := range strings.Split(list, "\x00") {
+			tag, path, ok := strings.Cut(e, " ")
+			if !ok || len(tag) != 1 || (tag != "S" && strings.ToUpper(tag) == tag) {
+				continue
+			}
+			if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(path))); err == nil {
+				flagged = append(flagged, path+"\x00")
+			}
+		}
+		for _, flag := range []string{"--no-assume-unchanged", "--no-skip-worktree"} {
+			if len(flagged) == 0 {
+				break
+			}
+			if _, err := withIndex(strings.Join(flagged, ""), "update-index", flag, "-z", "--stdin"); err != nil {
+				return "", err
+			}
 		}
 	case !errors.Is(err, os.ErrNotExist):
 		return "", fmt.Errorf("check: read the index of %s: %w", dir, err)

@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016]
 ---
@@ -70,7 +70,10 @@ A stage's result is kept by its key, the SHA-256 of the work tree's git tree has
 config hash (LUCY-VAL-006). The tree hash covers tracked and untracked files, ignored ones left
 out (a tracked file stays in even when an ignore pattern matches it), and is computed through a
 throwaway index seeded from the work tree's own (or from `HEAD` when it has none), so the work
-tree's own index is untouched. The
+tree's own index is untouched. The copy keeps the index's modification time, so a file changed in
+the same instant the index was written is rehashed as git itself would, and the copy drops the
+assume-unchanged and skip-worktree flags of every such file the work tree has, so those files are
+hashed as they stand too. The
 same stage on the same tree is not run again: its kept pass or fail, with its output's tail, is
 reused. A timeout or a stage that could not start is never kept. Results are recorded as
 `check.stage_ran` on the org's `check/<org>` stream, by whoever ran them (`checks.record`); the
