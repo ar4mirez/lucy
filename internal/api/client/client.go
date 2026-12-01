@@ -70,9 +70,6 @@ func (c *Client) Socket() string {
 	return c.socket
 }
 
-// Remote reports whether the client calls a daemon's remote transport rather than its socket.
-func (c *Client) Remote() bool { return c.base != "" }
-
 // NewRemote returns a client for a daemon's remote transport at base (https://host:port), as the
 // paired device whose credential this is (LUCY-VIEW-006). It trusts exactly the certificate whose
 // fingerprint (sha256:<hex>) the device pinned when it paired, on every connection, resumed ones

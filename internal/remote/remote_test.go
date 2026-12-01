@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -177,9 +178,11 @@ func TestPairing(t *testing.T) {
 	if _, _, err := remote.Pair(ctx, s, "https/pair/127.0.0.1", "ABCDE-FGHIJ", now); !errors.Is(err, remote.ErrNoOffer) {
 		t.Fatalf("no offer: %v", err)
 	}
-	code, expires, err := remote.Offer(ctx, s, "local/uid/1000", "phone", nil, now)
-	if err != nil || len(code) != 10 || !expires.Equal(now.Add(remote.OfferTTL)) {
-		t.Fatalf("offer %q %v %v", code, expires, err)
+	o, err := remote.Offer(ctx, s, "local/uid/1000", " phone ", []api.Scope{api.ScopeRead, api.ScopeDecide, api.ScopeRead}, now)
+	code := o.Code
+	if err != nil || len(code) != 10 || !o.Expires.Equal(now.Add(remote.OfferTTL)) || o.Name != "phone" ||
+		!slices.Equal(o.Scopes, []api.Scope{api.ScopeDecide, api.ScopeRead}) {
+		t.Fatalf("offer %+v %v", o, err)
 	}
 	evs, err := s.ReadStream(ctx, remote.Stream, 0, 10)
 	if err != nil || strings.Contains(string(evs[len(evs)-1].Payload), code) {
@@ -197,31 +200,31 @@ func TestPairing(t *testing.T) {
 		t.Fatalf("pair %q %v", id, err)
 	}
 	d, ok, err := remote.Lookup(ctx, s, cred)
-	if err != nil || !ok || d.ID != id || d.Name != "phone" || len(d.Scopes) != len(remote.DefaultPairScopes) {
+	if err != nil || !ok || d.ID != id || d.Name != o.Name || !slices.Equal(d.Scopes, o.Scopes) {
 		t.Fatalf("the paired device %+v %v %v", d, ok, err)
 	}
 	if _, _, err := remote.Pair(ctx, s, "https/pair/127.0.0.1", code, now.Add(time.Minute)); !errors.Is(err, remote.ErrNoOffer) {
 		t.Fatalf("a code used twice: %v", err)
 	}
 	// Five wrong codes cancel an offer: its right code no longer pairs.
-	code2, _, _ := remote.Offer(ctx, s, "local/uid/1000", "laptop", []api.Scope{api.ScopeRead}, now)
+	o2, _ := remote.Offer(ctx, s, "local/uid/1000", "laptop", []api.Scope{api.ScopeRead}, now)
 	for range remote.MaxPairFailures {
 		_, _, _ = remote.Pair(ctx, s, "https/pair/127.0.0.1", "BBBBBBBBBB", now)
 	}
-	if _, _, err := remote.Pair(ctx, s, "https/pair/127.0.0.1", code2, now); !errors.Is(err, remote.ErrNoOffer) {
+	if _, _, err := remote.Pair(ctx, s, "https/pair/127.0.0.1", o2.Code, now); !errors.Is(err, remote.ErrNoOffer) {
 		t.Fatalf("after five failures: %v", err)
 	}
 	// A new offer replaces the outstanding one; an expired one does not pair.
-	old, _, _ := remote.Offer(ctx, s, "local/uid/1000", "a", nil, now)
-	fresh, _, _ := remote.Offer(ctx, s, "local/uid/1000", "b", nil, now)
-	if _, _, err := remote.Pair(ctx, s, "https/pair/127.0.0.1", old, now); !errors.Is(err, remote.ErrWrongCode) {
+	old, _ := remote.Offer(ctx, s, "local/uid/1000", "a", nil, now)
+	fresh, _ := remote.Offer(ctx, s, "local/uid/1000", "b", nil, now)
+	if _, _, err := remote.Pair(ctx, s, "https/pair/127.0.0.1", old.Code, now); !errors.Is(err, remote.ErrWrongCode) {
 		t.Fatalf("a replaced code: %v", err)
 	}
-	if _, _, err := remote.Pair(ctx, s, "https/pair/127.0.0.1", fresh, now.Add(remote.OfferTTL)); !errors.Is(err, remote.ErrExpired) {
+	if _, _, err := remote.Pair(ctx, s, "https/pair/127.0.0.1", fresh.Code, now.Add(remote.OfferTTL)); !errors.Is(err, remote.ErrExpired) {
 		t.Fatalf("an expired code: %v", err)
 	}
 	// Never admin, even offered.
-	if _, _, err := remote.Offer(ctx, s, "local/uid/1000", "x", []api.Scope{api.ScopeAdmin}, now); !errors.Is(err, remote.ErrInvalid) {
+	if _, err := remote.Offer(ctx, s, "local/uid/1000", "x", []api.Scope{api.ScopeAdmin}, now); !errors.Is(err, remote.ErrInvalid) {
 		t.Fatalf("an admin offer: %v", err)
 	}
 	// Last use is recorded at most once an hour.

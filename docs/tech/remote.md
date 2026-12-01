@@ -66,8 +66,11 @@ device once when it is paired and recorded only as its SHA-256 (`device.register
    is served only on the remote transport. lucy checks the code in one transaction (outstanding,
    unexpired, unused), records the device (`device.registered`, naming the offer), and answers
    with the device's id and credential, once.
-3. **Attempt limits** (LUCY-SEC-006). A wrong, expired or missing code gets the same refusal and
-   spends one of its address's failure tokens (above). Wrong codes are recorded
+3. **Attempt limits** (LUCY-SEC-006). Every refusal of a code looks the same (403): a wrong,
+   expired or missing code gets the same answer, byte for byte, and spends one of its address's
+   failure tokens (above). The other answers say nothing about any code: 400 for a malformed body
+   (which also spends a token), 405 for a method other than POST, and 429 for an address out of
+   failure tokens. Wrong codes are recorded
    (`device.pair_failed`), and the fifth cancels the offer (`device.pair_cancelled`, failures), so a
    code cannot be guessed.
 
@@ -77,7 +80,9 @@ device once when it is paired and recorded only as its SHA-256 (`device.register
   XXXXX-XXXXX` pairs and keeps the device's URL, pinned fingerprint, id and credential in
   `remotes/<name>.json` under the user's config directory: a new file, 0600, in a 0700 directory.
   The credential is never printed. `lucy remote ls` lists them. `lucy --remote <name> <command>` then
-  runs any command against that daemon as the device, with its scopes only: for example
+  runs any command that calls the daemon's API against that daemon as the device, with its scopes
+  only; it refuses the commands that act on this machine (`daemon` other than `daemon stop`,
+  `config validate`, `runner`, `remote`, `self-update`, `version` and `help`). For example
   `lucy --remote home questions`, `lucy --remote home attach --input acme/f1#2`, or
   `lucy --remote home mcp`, the MCP server for Claude desktop on that machine.
 - **A browser.** A browser cannot pin a certificate, so the phone page (the next step) shows the

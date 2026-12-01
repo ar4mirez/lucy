@@ -101,22 +101,31 @@ func FormatCode(code string) string {
 	return code[:codeLen/2] + "-" + code[codeLen/2:]
 }
 
+// Offered is an offer as recorded: the one-time code, shown once, and the trimmed name and sorted
+// scopes the device will hold.
+type Offered struct {
+	Code    string
+	Name    string
+	Scopes  []api.Scope
+	Expires time.Time
+}
+
 // Offer records a one-time pairing code for a device named name with scopes, as actor, replacing
-// any outstanding offer, and returns the code, shown once.
-func Offer(ctx context.Context, s *eventstore.Store, actor, name string, scopes []api.Scope, now time.Time) (code string, expires time.Time, err error) {
+// any outstanding offer, and returns the offer as recorded.
+func Offer(ctx context.Context, s *eventstore.Store, actor, name string, scopes []api.Scope, now time.Time) (Offered, error) {
 	if len(scopes) == 0 {
 		scopes = DefaultPairScopes
 	}
-	name, scopes, err = checkDevice(name, scopes)
+	name, scopes, err := checkDevice(name, scopes)
 	if err != nil {
-		return "", time.Time{}, err
+		return Offered{}, err
 	}
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		return "", time.Time{}, err
+		return Offered{}, err
 	}
-	code = base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b[:])[:codeLen]
-	expires = now.Add(OfferTTL).UTC()
+	code := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b[:])[:codeLen]
+	expires := now.Add(OfferTTL).UTC()
 	err = s.Update(ctx, func(tx *eventstore.Tx) error {
 		if open, ok, err := openOffer(ctx, tx); err != nil {
 			return err
@@ -128,7 +137,10 @@ func Offer(ctx context.Context, s *eventstore.Store, actor, name string, scopes 
 		_, err := tx.Append(ctx, Stream, eventstore.AnyVersion, actor, PairOffered{CodeSHA256: HashCredential(code), Name: name, Scopes: scopes, Expires: expires})
 		return err
 	})
-	return code, expires, err
+	if err != nil {
+		return Offered{}, err
+	}
+	return Offered{Code: code, Name: name, Scopes: scopes, Expires: expires}, nil
 }
 
 type offer struct {

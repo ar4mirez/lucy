@@ -107,3 +107,37 @@ func TestPairAndUseARemoteDaemon(t *testing.T) {
 		t.Fatal("the code the mispinned attempt never sent did not pair")
 	}
 }
+
+// lucy --remote refuses a command that acts on this machine rather than through the daemon's API,
+// before it reads or writes anything: the user meant the remote daemon, not this one.
+func TestRemoteRefusesLocalCommands(t *testing.T) {
+	dir := shortTempDir(t)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "data"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(dir, "run"))
+	for _, tc := range []struct {
+		args []string
+		name string
+	}{
+		{[]string{"runner", "drain"}, "runner"},
+		{[]string{"config", "validate"}, "config validate"},
+		{[]string{"daemon"}, "daemon"},
+		{[]string{"remote", "ls"}, "remote"},
+		{[]string{"version"}, "version"},
+		{nil, "help"},
+	} {
+		code, out, errOut := lucy(append([]string{"--remote", "x"}, tc.args...)...)
+		if code != 2 || out != "" || !strings.Contains(errOut, "error: lucy "+tc.name+" runs on this machine") || !strings.Contains(errOut, "help: ") {
+			t.Fatalf("lucy --remote x %v: %d %q %q", tc.args, code, out, errOut)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("a refused command touched %s: %v %v", dir, entries, err)
+	}
+	// A command that calls the daemon's API goes to the named remote, here one never added.
+	if code, _, errOut := lucy("--remote", "x", "daemon", "stop"); code == 0 || strings.Contains(errOut, "runs on this machine") {
+		t.Fatalf("daemon stop through --remote: %d %q", code, errOut)
+	}
+}

@@ -21,7 +21,8 @@ Changes since the last release. When a version is cut, its section moves to
   On another machine, `lucy remote add <name> <https-url> --fingerprint <fp> --code <code>` pins
   that fingerprint, pairs, and keeps the credential in a 0600 file under your config directory,
   never printed; `lucy --remote <name> <command>` then runs commands there as that device, `mcp`
-  included. Five wrong codes cancel an offer, and `lucy devices ls` shows each device's pairing time
+  included; it refuses the commands that act on this machine, such as `runner` and
+  `config validate`. Five wrong codes cancel an offer, and `lucy devices ls` shows each device's pairing time
   and last use (OpenRPC revision 43: `devices.pair_offer`).
 - herdr panes are documented as lucy viewers: a layout of `lucy tui` and view-only `lucy attach`
   panes, built with herdr's own pane commands. A pane, or herdr itself, that closes or crashes is

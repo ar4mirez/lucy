@@ -108,8 +108,9 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, caller api
 
 // pairDevice answers POST /pair/v1 on the remote transport: the one request that needs no
 // credential. A device that pinned the certificate's fingerprint sends the owner's one-time code
-// and gets its credential, once. Every refusal looks the same to the device and spends one of its
-// address's failure tokens; an address out of them is refused before the code is looked at.
+// and gets its credential, once. Every refusal of a code looks the same (403); a malformed body
+// (400) and a refused code each spend one of the address's failure tokens, and an address out of
+// them is refused (429) before the code is looked at.
 func (s *Server) pairDevice(w http.ResponseWriter, r *http.Request) {
 	refuse := func(status int, e *api.Error) {
 		s.write(w, status, api.NewErrorResponse([]byte("null"), e))
@@ -172,21 +173,15 @@ func (s *Server) pairOffer(ctx context.Context, p *api.PairOfferParams) (api.Pai
 		return api.PairOffer{}, api.NewError(api.CodeUnavailable, "turn the remote transport on first: [remote] listen in config.toml")
 	}
 	caller, _ := api.CallerFrom(ctx)
-	code, expires, err := remote.Offer(ctx, s.opts.Store, caller.Actor(), p.Name, p.Scopes, s.opts.Now())
+	o, err := remote.Offer(ctx, s.opts.Store, caller.Actor(), p.Name, p.Scopes, s.opts.Now())
 	if errors.Is(err, remote.ErrInvalid) {
 		return api.PairOffer{}, api.FieldError(api.CodeInvalidParams, "scopes", "a device holds only read, decide, steer, attach-view and attach-input, and needs a name")
 	}
 	if err != nil {
 		return api.PairOffer{}, err
 	}
-	scopes := slices.Clone(p.Scopes)
-	if len(scopes) == 0 {
-		scopes = slices.Clone(remote.DefaultPairScopes)
-	}
-	slices.Sort(scopes)
-	scopes = slices.Compact(scopes)
-	return api.PairOffer{Code: remote.FormatCode(code), Expires: expires, Fingerprint: info.Fingerprint, Listen: info.Listen,
-		Name: p.Name, Scopes: scopes}, nil
+	return api.PairOffer{Code: remote.FormatCode(o.Code), Expires: o.Expires, Fingerprint: info.Fingerprint, Listen: info.Listen,
+		Name: o.Name, Scopes: o.Scopes}, nil
 }
 
 // OwnerAndDevices grants every scope to the local owner (the user the daemon runs as, over the

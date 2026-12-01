@@ -197,10 +197,10 @@ func TestRemoteRateLimits(t *testing.T) {
 func TestPairingOverTheRemoteTransport(t *testing.T) {
 	r := startRemote(t, nil)
 	var offer api.PairOffer
-	if err := r.client.Call(ctx, api.MethodPairOffer, api.PairOfferParams{Name: "phone"}, &offer); err != nil {
+	if err := r.client.Call(ctx, api.MethodPairOffer, api.PairOfferParams{Name: " phone "}, &offer); err != nil {
 		t.Fatal(err)
 	}
-	if offer.Fingerprint != r.fingerprint || len(offer.Listen) != 1 || len(offer.Code) != 11 || offer.Code[5] != '-' {
+	if offer.Name != "phone" || offer.Fingerprint != r.fingerprint || len(offer.Listen) != 1 || len(offer.Code) != 11 || offer.Code[5] != '-' {
 		t.Fatalf("offer %+v", offer)
 	}
 	base := strings.TrimSuffix(r.url, api.Path)
@@ -253,5 +253,51 @@ func TestPairingOverTheRemoteTransport(t *testing.T) {
 	// Pairing is served on the remote transport only.
 	if code, _, _ := r.raw(t, http.MethodPost, api.PairPath, "application/json", []byte(`{"code":"x"}`)); code != http.StatusNotFound {
 		t.Fatalf("pairing over the socket: %d", code)
+	}
+}
+
+// Every refusal of a code looks the same: no offer, a wrong code and an expired one get the same
+// status and the same bytes, so a refusal says nothing about why.
+func TestPairingRefusalsOfACodeLookTheSame(t *testing.T) {
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	r := startRemote(t, func() time.Time { return at })
+	pair := func(code string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, strings.TrimSuffix(r.url, api.Path)+api.PairPath,
+			strings.NewReader(`{"code":"`+code+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		hc := pinned(r.fingerprint)
+		defer hc.CloseIdleConnections()
+		resp, err := hc.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, data
+	}
+	noOfferStatus, noOffer := pair("ABCDE-FGHIJ")
+	var offer api.PairOffer
+	if err := r.client.Call(ctx, api.MethodPairOffer, api.PairOfferParams{Name: "phone"}, &offer); err != nil {
+		t.Fatal(err)
+	}
+	wrong := "AAAAA-AAAAA"
+	if offer.Code == wrong {
+		wrong = "BBBBB-BBBBB"
+	}
+	wrongStatus, wrongBody := pair(wrong)
+	at = at.Add(remote.OfferTTL)
+	expiredStatus, expired := pair(offer.Code)
+	if noOfferStatus != http.StatusForbidden || wrongStatus != noOfferStatus || expiredStatus != noOfferStatus {
+		t.Fatalf("statuses: no offer %d, wrong %d, expired %d", noOfferStatus, wrongStatus, expiredStatus)
+	}
+	if !bytes.Equal(noOffer, wrongBody) || !bytes.Equal(noOffer, expired) {
+		t.Fatalf("refusals differ:\nno offer %s\nwrong    %s\nexpired  %s", noOffer, wrongBody, expired)
 	}
 }
