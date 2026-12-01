@@ -29,7 +29,7 @@ func (s *Server) checksConfig(_ context.Context, p *api.ChecksParams) (api.Check
 	}
 	out := api.ChecksConfig{Org: c.Org, Runway: c.Runway, Stages: []api.CheckStage{}}
 	for _, st := range c.Stages {
-		out.Stages = append(out.Stages, api.CheckStage{Name: st.Name, Run: st.Run, TimeoutSeconds: int(st.Timeout / time.Second), Enforcement: st.Enforcement})
+		out.Stages = append(out.Stages, api.CheckStage{Name: st.Name, Run: st.Run, TimeoutSeconds: int(st.Timeout / time.Second), Enforcement: st.Enforcement, Kind: st.Kind})
 	}
 	return out, nil
 }

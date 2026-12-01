@@ -113,6 +113,9 @@ type Options struct {
 	// records and the run's worktree slot, and the branch to push to (LUCY-VAL-005); nil means
 	// push.request refuses every push.
 	PushFacts func(ctx context.Context, ri runner.RunInfo, commit string) (branch string, f policy.Facts, err error)
+	// Reviews runs and reads the daemon's reviews of runs' commits; nil means review.request refuses
+	// every review.
+	Reviews Reviews
 	// Checks gives each Runway's lucy check stages; nil means no Runway has any.
 	Checks func(org, runway string) (check.Config, bool)
 	// Shadow records shadow mode's imports; nil means shadow.import refuses every task.

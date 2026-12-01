@@ -73,7 +73,7 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	}
 	conf := check.Config{Org: org, Runway: runway}
 	for _, s := range cfg.Stages {
-		conf.Stages = append(conf.Stages, check.Stage{Name: s.Name, Run: s.Run, Timeout: time.Duration(s.TimeoutSeconds) * time.Second, Enforcement: s.Enforcement})
+		conf.Stages = append(conf.Stages, check.Stage{Name: s.Name, Run: s.Run, Timeout: time.Duration(s.TimeoutSeconds) * time.Second, Enforcement: s.Enforcement, Kind: s.Kind})
 	}
 	// An interrupt stops the running stage with all its processes, through its own process group.
 	sctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -183,7 +183,7 @@ func (a apiChecks) Config(ctx context.Context, org, runway string) (check.Config
 	}
 	out := check.Config{Org: org, Runway: runway}
 	for _, s := range cfg.Stages {
-		out.Stages = append(out.Stages, check.Stage{Name: s.Name, Run: s.Run, Timeout: time.Duration(s.TimeoutSeconds) * time.Second, Enforcement: s.Enforcement})
+		out.Stages = append(out.Stages, check.Stage{Name: s.Name, Run: s.Run, Timeout: time.Duration(s.TimeoutSeconds) * time.Second, Enforcement: s.Enforcement, Kind: s.Kind})
 	}
 	return out, true, nil
 }

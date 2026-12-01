@@ -207,11 +207,13 @@ const (
 	GateOwnBranch        = "own-branch"        // the target is the run's own branch, never the base or default branch
 	GateFastForward      = "fast-forward"      // the commit descends from the run's base, so the push is a fast-forward
 	GateTakeover         = "takeover-gate"     // the takeover gate allows the Runway's remote
+	GateScansConfigured  = "scans-configured"  // the Runway's checks hold a SAST and a dependency scan stage (LUCY-SEC-008)
+	GateReviewPassed     = "review-passed"     // a review the daemon recorded of the exact commit found no blocker (LUCY-VAL-003)
 )
 
 // PushGates lists every push gate a cleared push needs.
-var PushGates = []string{GateChecksConfigured, GateTreeExact, GateChecksPassed, GateTreeCovered, GateBlockedPaths,
-	GateOwnBranch, GateFastForward, GateTakeover}
+var PushGates = []string{GateChecksConfigured, GateScansConfigured, GateTreeExact, GateChecksPassed, GateTreeCovered,
+	GateBlockedPaths, GateReviewPassed, GateOwnBranch, GateFastForward, GateTakeover}
 
 // Outcome is what a decision says.
 type Outcome string

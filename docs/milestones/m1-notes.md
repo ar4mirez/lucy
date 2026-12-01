@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 46
+version: 47
 owner: ar4mirez
 requirements: []
 ---
@@ -168,7 +168,8 @@ slice table, requirement status and exit tests stay in the plan.
 - **11a, lean validation (LUCY-VAL-001 to 007, VAL-010, SEC-008; [D4](../decisions/D4-lean-validation.md)).**
   In order: `lucy check` ([check](../tech/check.md)); the runner runs it when a Pilot is done, with
   at most two fix rounds in the warm session, then `checks_failed` for the owner (built); the push gate
-  (built: [push](../tech/check.md#push)); the push gate on the exact tree, with the blocked-paths
+  (built: [push](../tech/check.md#push)); review with SAST and dependency scans as hard gates (built:
+  [review](../tech/check.md#review)); the push gate on the exact tree, with the blocked-paths
   check on the final diff, refusing to push while any nested repository is not covered by the tree hash (`check.Uncovered`, [check](../tech/check.md#cache)); review by another model family with a security lens, SAST and dependency
   scans as hard gates; the docs check; signed proof bundles (DSSE with in-toto, a per-org vault key,
   no network), verified before merge, also checking blocked paths; the optional no-mistakes skill.

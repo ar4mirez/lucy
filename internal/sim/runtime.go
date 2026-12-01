@@ -21,6 +21,7 @@ const (
 	stepChecksFail
 	stepPushed
 	stepPushHeld
+	stepReviewFailed
 	stepChecksUnavailable
 	stepOpenPR
 )
@@ -56,6 +57,10 @@ func NeedsLogin() Step { return Step{kind: stepNeedsLogin} }
 // Pushed is a Pilot whose work passed its checks and lucy's push gate: lucy pushed its commit to the
 // run's branch, and the Tower opens the pull request (LUCY-VAL-005).
 func Pushed() Step { return Step{kind: stepPushed} }
+
+// ReviewFailed is a Pilot whose work lucy's review still blocks after its fix rounds, or that could
+// not be reviewed: nothing was pushed (LUCY-VAL-003).
+func ReviewFailed() Step { return Step{kind: stepReviewFailed} }
 
 // PushHeld is a Pilot whose work lucy's push gate did not clear: nothing was pushed, and the run
 // ends for the owner (LUCY-VAL-005).
@@ -199,6 +204,9 @@ func (r *Runtime) advance(s *session) {
 			return
 		case stepChecksFail:
 			s.report, s.final = tower.PilotReport{State: tower.PilotNeedsOwner, Need: "checks_failed", Runner: "sim-runner"}, true
+			return
+		case stepReviewFailed:
+			s.report, s.final = tower.PilotReport{State: tower.PilotNeedsOwner, Need: "review_failed", Runner: "sim-runner"}, true
 			return
 		case stepPushHeld:
 			s.report, s.final = tower.PilotReport{State: tower.PilotNeedsOwner, Need: "push_held", Runner: "sim-runner"}, true

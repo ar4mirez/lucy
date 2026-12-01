@@ -71,6 +71,12 @@ type ProcessExecutor struct {
 	// own branch as a fast-forward, and otherwise ends the run for the owner (NeedPush,
 	// LUCY-VAL-005). The Pilot never pushes. Nil pushes nothing.
 	Pusher Pusher
+	// Reviewer, with a Pusher, asks the daemon to review the run's commit once its checks pass, and
+	// gives a review's blockers back to the same warm session within the same fix rounds, before the
+	// push gate is asked (LUCY-VAL-003). Nil asks for no review: the push gate then holds the work.
+	Reviewer Reviewer
+	// ReviewWait bounds how long the runner waits for a review to finish; 20 minutes when zero.
+	ReviewWait time.Duration
 	// CheckBackoff times the retries of a lucy check step that could not run (converge's Backoff
 	// rule, as for the Pilot's start retries); zero values take converge's defaults. After
 	// MaxCheckAttempts tries the run ends for the owner (NeedChecksUnavailable).
@@ -240,7 +246,8 @@ func (p *ProcessExecutor) Start(_ context.Context, l Lease) (Execution, error) {
 	cmd.Env = env
 	if p.Harness != nil && (p.Checks != nil || p.Pusher != nil) {
 		pe.checks, pe.backoff, pe.org, pe.project, pe.work, pe.env = p.Checks, p.CheckBackoff, l.Org, l.Project, work, slices.Clone(env)
-		pe.pusher, pe.runner, pe.run, pe.fence = p.Pusher, l.Runner, l.Run, l.Fence // checks are recorded under the lease
+		pe.pusher, pe.runner, pe.run, pe.fence = p.Pusher, l.Runner, l.Run, l.Fence
+		pe.reviewer, pe.reviewWait = p.Reviewer, p.ReviewWait // checks are recorded under the lease
 		pe.leased = l.Worktree != ""
 	}
 	pe.ctx, pe.cancel = context.WithCancel(context.Background())
@@ -302,6 +309,8 @@ type processExecution struct {
 	rounds       int
 	needReason   string
 	pusher       Pusher
+	reviewer     Reviewer
+	reviewWait   time.Duration
 	runner, run  string
 	fence        int64
 	pushedCommit string // what the run pushed, as the push gate cleared it

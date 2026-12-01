@@ -2,7 +2,7 @@
 id: sast-baseline
 title: "SAST baseline: reviewed gosec suppressions"
 status: active
-version: 19
+version: 20
 owner: ar4mirez
 requirements: [LUCY-SEC-002]
 ---
@@ -34,6 +34,7 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 | `internal/doccheck/doccheck.go` | G304 | A test helper reading a constant path under the repository root it is given |
 | `internal/eventstore/migrate.go` | G304 | Syncs lucy's own pre-migration snapshot and its state dir, both paths lucy built |
 | `internal/eventstore/store.go` | G304 | Opens the database path the owner chose; its directory is checked first and the file's owner and mode right after |
+| `internal/review/pack.go` | G204 | Runs git with fixed subcommands (`diff`, `show`) in the run's worktree slot to build a review's context pack; the revisions, after `--end-of-options`, are full object ids the daemon resolved, and paths follow `--` or are read from the commit's own tree; a scrubbed environment, no shell |
 | `internal/runner/push.go` | G204 | Runs git in the run's work tree: `rev-parse HEAD` and `push origin <commit>:refs/heads/<branch>` after `--`, the branch the daemon's push gate cleared, never with `+` or `--force`, so only a fast-forward of the run's own branch; a scrubbed environment, no prompt, no shell |
 | `internal/runner/registry.go` | G304 | A runner creates its own entry, `<runner id>.pid`, 0600 in the runner registry, a 0700 directory checked, with its parent, to be this user's own and not a symlink; the id is a checked runner id, so the name cannot leave the directory |
 | `internal/runner/registry.go` | G304 | Reads an entry listed in that registry (refused unless owned by this user), named by a checked runner id, only to see whether a live runner holds its lock and to read its pid and org |

@@ -155,3 +155,21 @@ func TestAPushHeldIsTheOwnersToDecide(t *testing.T) {
 		}
 	}
 }
+
+// A run whose review still finds blockers, or could not run, is held for the owner: nothing was
+// pushed, and the Tower asks in its own words, pointing at the run's events (LUCY-VAL-003).
+func TestAFailedReviewIsTheOwnersToDecide(t *testing.T) {
+	w := newWorld(t, 75)
+	w.Runtime.Script("f1", Work(10*time.Minute), ReviewFailed())
+	dispatch(t, w, spec("f1", policy.PostureGreen))
+	run(t, w, RunOptions{})
+	st := state(t, w, "f1")
+	if st.State != tower.StateAsking || st.PR != 0 || len(w.Forge.Merges()) != 0 {
+		t.Fatalf("flight %+v", st)
+	}
+	for _, want := range []string{"review", "blockers", "budget", "nothing was pushed", "lucy events --run acme/"} {
+		if !strings.Contains(st.Question, want) {
+			t.Errorf("the question lacks %q: %s", want, st.Question)
+		}
+	}
+}

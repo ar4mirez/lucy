@@ -1,0 +1,105 @@
+package review
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/ar4mirez/lucy/internal/eventstore"
+)
+
+// StreamPrefix starts each org's review stream.
+const StreamPrefix = "review/"
+
+// Stream is org's review stream.
+func Stream(org string) string { return StreamPrefix + org }
+
+// Completed records a review of a run's commit: its findings, or why it failed.
+type Completed struct {
+	Run        string    `json:"run"`
+	Commit     string    `json:"commit"`
+	Model      string    `json:"model"`
+	Family     string    `json:"family"`
+	SameFamily bool      `json:"same_family,omitempty"` // the reviewer's family is the implementer's
+	Security   bool      `json:"security,omitempty"`    // the security lens applied
+	Findings   []Finding `json:"findings,omitempty"`
+	Blockers   int       `json:"blockers"`
+	Tokens     int64     `json:"tokens"`
+	Error      string    `json:"error,omitempty"` // when the review failed: why; the gate fails to the owner
+}
+
+// EventType and EventVersion implement eventstore.Payload.
+func (Completed) EventType() string { return "review.completed" }
+func (Completed) EventVersion() int { return 1 }
+
+// Payloads are the review's events.
+func Payloads() []eventstore.Payload { return []eventstore.Payload{Completed{}} }
+
+// Passed reports whether the review lets the commit be pushed: it ran, and found no blocker.
+func (c Completed) Passed() bool { return c.Error == "" && c.Blockers == 0 }
+
+// Projector keeps each run's latest review of each commit.
+type Projector struct{}
+
+// Name implements eventstore.Projector.
+func (Projector) Name() string { return "review_results" }
+
+// Version implements eventstore.Projector.
+func (Projector) Version() int { return 1 }
+
+// Reset implements eventstore.Projector.
+func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
+	for _, q := range []string{
+		`DROP TABLE IF EXISTS review_results`,
+		`CREATE TABLE review_results (org TEXT NOT NULL, run TEXT NOT NULL, commit_sha TEXT NOT NULL, result TEXT NOT NULL,
+			seq INTEGER NOT NULL, PRIMARY KEY (org, run, commit_sha))`,
+	} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Apply implements eventstore.Projector.
+func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.Event) error {
+	if e.Type != (Completed{}).EventType() {
+		return nil
+	}
+	org, ok := strings.CutPrefix(e.Stream, StreamPrefix)
+	if !ok || org == "" {
+		return fmt.Errorf("review: %s on stream %q", e.Type, e.Stream)
+	}
+	var c Completed
+	if err := json.Unmarshal(e.Payload, &c); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO review_results (org, run, commit_sha, result, seq) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT (org, run, commit_sha) DO UPDATE SET result = excluded.result, seq = excluded.seq`, org, c.Run, c.Commit, string(e.Payload), e.Seq)
+	return err
+}
+
+// Querier reads the store.
+type Querier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// Latest returns the latest review of run's commit, and whether there is one.
+func Latest(ctx context.Context, q Querier, org, run, commit string) (Completed, bool, error) {
+	var res string
+	err := q.QueryRowContext(ctx, `SELECT result FROM review_results WHERE org = ? AND run = ? AND commit_sha = ?`, org, run, commit).Scan(&res)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Completed{}, false, nil
+	}
+	if err != nil {
+		return Completed{}, false, err
+	}
+	var c Completed
+	if err := json.Unmarshal([]byte(res), &c); err != nil {
+		return Completed{}, false, err
+	}
+	return c, true, nil
+}

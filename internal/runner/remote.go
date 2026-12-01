@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/api"
@@ -124,6 +125,33 @@ func (r Remote) RequestPush(ctx context.Context, runner, run string, fence int64
 		if !g.Passed {
 			out.Failed = append(out.Failed, g.Name+": "+g.Why)
 		}
+	}
+	return out, nil
+}
+
+// RequestReview implements Reviewer: review.request.
+func (r Remote) RequestReview(ctx context.Context, runner, run string, fence int64, commit string) (Review, error) {
+	return r.review(ctx, api.MethodRevReq, runner, run, fence, commit)
+}
+
+// ReviewStatus implements Reviewer: review.status.
+func (r Remote) ReviewStatus(ctx context.Context, runner, run string, fence int64, commit string) (Review, error) {
+	return r.review(ctx, api.MethodRevStatus, runner, run, fence, commit)
+}
+
+func (r Remote) review(ctx context.Context, method, runner, run string, fence int64, commit string) (Review, error) {
+	var info api.ReviewInfo
+	err := r.Client.Call(ctx, method, api.PushParams{Runner: runner, Run: run, Fence: fence, Commit: commit}, &info)
+	var ae *api.Error
+	if errors.As(err, &ae) && ae.Code == api.CodeInvalidParams && strings.Contains(ae.Message, "no lucy-review binding") {
+		return Review{}, ErrNoReviewer
+	}
+	if err != nil {
+		return Review{}, remoteError(err)
+	}
+	out := Review{State: info.State, Passed: info.Passed, Error: info.Error, Blockers: info.Blockers}
+	for _, f := range info.Findings {
+		out.Findings = append(out.Findings, ReviewFinding{Severity: f.Severity, File: f.File, Line: f.Line, Title: f.Title, Detail: f.Detail})
 	}
 	return out, nil
 }

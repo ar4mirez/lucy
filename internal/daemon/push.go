@@ -13,6 +13,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/pathguard"
 	"github.com/ar4mirez/lucy/internal/policy"
+	"github.com/ar4mirez/lucy/internal/review"
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/worktree"
 )
@@ -20,6 +21,7 @@ import (
 // pushGate gathers the facts a push decision needs, itself, from the run's own worktree slot and
 // the daemon's records (LUCY-VAL-005): never from what a runner or a Pilot says.
 type pushGate struct {
+	reviews   *reviews
 	store     *eventstore.Store
 	worktrees *worktree.Source
 	checks    *checkSet
@@ -71,6 +73,12 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 
 	cfg, configured := g.checks.get(ri.Org, ri.Project)
 	set(policy.GateChecksConfigured, configured, "the Runway has no lucy-check binding")
+	kinds := map[string]bool{}
+	for _, s := range cfg.Stages {
+		kinds[s.Kind] = true
+	}
+	set(policy.GateScansConfigured, kinds[check.KindSAST] && kinds[check.KindDependencies],
+		"the Runway's checks need a stage of kind sast and one of kind dependencies")
 	if !resolved {
 		set(policy.GateChecksPassed, false, unresolved)
 	} else if !configured || tree == "" {
@@ -120,6 +128,25 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 	} else {
 		_, err = git("merge-base", "--is-ancestor", "--end-of-options", slot.BaseSHA, full)
 		set(policy.GateFastForward, err == nil && slot.BaseSHA != "", "the commit does not descend from the run's base")
+	}
+
+	switch {
+	case !resolved:
+		set(policy.GateReviewPassed, false, unresolved)
+	case g.reviews == nil:
+		set(policy.GateReviewPassed, false, "this daemon reviews nothing")
+	default:
+		c, done, err := review.Latest(ctx, g.store, ri.Org, ri.Run, full)
+		switch {
+		case err != nil:
+			return "", policy.Facts{}, err
+		case !done:
+			set(policy.GateReviewPassed, false, "no review of the commit is recorded")
+		case c.Error != "":
+			set(policy.GateReviewPassed, false, "the review failed: "+c.Error)
+		default:
+			set(policy.GateReviewPassed, c.Blockers == 0, fmt.Sprintf("the review found %d blockers", c.Blockers))
+		}
 	}
 
 	own := slot.Branch != "" && !strings.EqualFold(slot.Branch, f.BaseRef) && !strings.EqualFold(slot.Branch, defaultBranch)

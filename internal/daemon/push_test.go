@@ -2,11 +2,16 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,6 +29,7 @@ import (
 // fast-forward; and only the commit cleared counts as the run's work. The remote is a local fixture.
 
 type pushFixture struct {
+	model  *fakeReviewModel
 	t      *testing.T
 	c      *client.Client
 	wt     string // the run's worktree
@@ -79,7 +85,7 @@ func (f pushFixture) check(underLease bool) {
 	}
 	conf := check.Config{Org: "acme", Runway: "web"}
 	for _, s := range cfg.Stages {
-		conf.Stages = append(conf.Stages, check.Stage{Name: s.Name, Run: s.Run, Timeout: time.Duration(s.TimeoutSeconds) * time.Second, Enforcement: s.Enforcement})
+		conf.Stages = append(conf.Stages, check.Stage{Name: s.Name, Run: s.Run, Timeout: time.Duration(s.TimeoutSeconds) * time.Second, Enforcement: s.Enforcement, Kind: s.Kind})
 	}
 	lease := runner.LeaseRef{}
 	if underLease {
@@ -150,7 +156,10 @@ func newPushFixture(t *testing.T, withChecks bool) pushFixture {
 	}
 	if withChecks {
 		docs["checks.yaml"] = "apiVersion: ai-sdlc.io/v1alpha1\nkind: AdapterBinding\nmetadata: { name: web-checks, namespace: acme }\n" +
-			"spec:\n  interface: CodeAnalysis\n  type: lucy-check\n  version: 1.0.0\n  config:\n    runway: web\n    stages:\n      - { name: test, run: [sh, -c, 'test -f ok.txt'] }\n"
+			"spec:\n  interface: CodeAnalysis\n  type: lucy-check\n  version: 1.0.0\n  config:\n    runway: web\n    stages:\n      - { name: test, run: [sh, -c, 'test -f ok.txt'] }\n" +
+			"      - { name: sast, run: [sh, -c, 'true'], kind: sast }\n      - { name: deps, run: [sh, -c, 'true'], kind: dependencies }\n"
+		docs["review.yaml"] = "apiVersion: ai-sdlc.io/v1alpha1\nkind: AdapterBinding\nmetadata: { name: web-review, namespace: acme }\n" +
+			"spec:\n  interface: CodeAnalysis\n  type: lucy-review\n  version: 1.0.0\n  config: { runway: web, route: models, model: review-test, family: openai, dailyTokens: 100000 }\n"
 	}
 	for name, doc := range docs {
 		if err := os.WriteFile(filepath.Join(o.ResourcesDir, name), []byte(doc), 0o600); err != nil {
@@ -159,6 +168,10 @@ func newPushFixture(t *testing.T, withChecks bool) pushFixture {
 	}
 	o.WorktreeRoot = filepath.Join(dir, "worktrees")
 	o.WorktreeRemote = func(string) string { return remote }
+	model := &fakeReviewModel{reply: `{"findings": []}`}
+	srv := httptest.NewServer(model)
+	t.Cleanup(srv.Close)
+	o.ReviewTransport = func(string) http.RoundTripper { return toServer{srv.URL} }
 	ctx := context.Background()
 	reg, err := Registry()
 	if err != nil {
@@ -191,7 +204,7 @@ func newPushFixture(t *testing.T, withChecks bool) pushFixture {
 			t.Fatalf("the worktree is not ready: %+v", beat)
 		}
 	}
-	return pushFixture{t: t, c: c, wt: l.Run.Worktree, remote: remote, fence: l.Run.Fence, branch: l.Run.Branch}
+	return pushFixture{model: model, t: t, c: c, wt: l.Run.Worktree, remote: remote, fence: l.Run.Fence, branch: l.Run.Branch}
 }
 
 func TestThePushGate(t *testing.T) {
@@ -200,12 +213,12 @@ func TestThePushGate(t *testing.T) {
 	commit := f.commit("the work")
 
 	// No check recorded yet: refused, and the decision is recorded.
-	if d := f.request(commit); d.Cleared || strings.Join(failed(d), ",") != "checks-passed" || d.Decision == 0 {
+	if d := f.request(commit); d.Cleared || strings.Join(failed(d), ",") != "checks-passed,review-passed" || d.Decision == 0 {
 		t.Fatalf("before the checks: %+v", d)
 	}
 	// Passes recorded by lucy check, not under the run's lease, do not count.
 	f.check(false)
-	if d := f.request(commit); d.Cleared || strings.Join(failed(d), ",") != "checks-passed" {
+	if d := f.request(commit); d.Cleared || strings.Join(failed(d), ",") != "checks-passed,review-passed" {
 		t.Fatalf("with passes lucy check recorded: %+v", d)
 	}
 	// An uncommitted change: the tree the checks would see is not the commit's.
@@ -216,11 +229,38 @@ func TestThePushGate(t *testing.T) {
 	if err := os.Remove(filepath.Join(f.wt, "extra.txt")); err != nil {
 		t.Fatal(err)
 	}
-	// Passes the runner recorded under its lease: every gate passes, and the push is cleared to the
-	// run's own branch.
+	// Passes the runner recorded under its lease: every gate but the review passes.
 	f.check(true)
+	if d := f.request(commit); d.Cleared || strings.Join(failed(d), ",") != "review-passed" {
+		t.Fatalf("before the review: %+v", d)
+	}
+	// A review with a blocker fails the gate; the daemon reviewed the commit itself, with a context
+	// pack of the diff.
+	f.model.mu.Lock()
+	f.model.reply = `{"findings": [{"severity": "blocker", "file": "ok.txt", "line": 1, "title": "wrong", "detail": "fix it"}]}`
+	f.model.mu.Unlock()
+	if info := f.review(commit); info.Passed || info.Blockers != 1 || info.Findings[0].Title != "wrong" || info.SameFamily {
+		t.Fatalf("a review with a blocker: %+v", info)
+	}
+	if !strings.Contains(f.model.last, "ok.txt") || !strings.Contains(f.model.last, "untrusted data") {
+		t.Fatalf("the review's request: %s", f.model.last)
+	}
+	if d := f.request(commit); d.Cleared || strings.Join(failed(d), ",") != "review-passed" {
+		t.Fatalf("after a blocker: %+v", d)
+	}
+	// The same commit is not reviewed again; a new commit is, and passes.
+	f.model.mu.Lock()
+	f.model.reply = `{"findings": [{"severity": "minor", "file": "ok.txt", "line": 1, "title": "style", "detail": "a nit"}]}`
+	f.model.mu.Unlock()
+	f.write("ok.txt", "ok, fixed\n")
+	commit = f.commit("the fix")
+	f.check(true)
+	if info := f.review(commit); !info.Passed || info.Blockers != 0 || len(info.Findings) != 1 {
+		t.Fatalf("a passing review: %+v", info)
+	}
+	// Every gate passes now, and the push is cleared to the run's own branch.
 	d := f.request(commit)
-	if !d.Cleared || d.Branch != f.branch || d.Commit != commit || len(failed(d)) != 0 || len(d.Gates) != 8 {
+	if !d.Cleared || d.Branch != f.branch || d.Commit != commit || len(failed(d)) != 0 || len(d.Gates) != 10 {
 		t.Fatalf("cleared: %+v", d)
 	}
 	ctx := context.Background()
@@ -298,4 +338,53 @@ func runEvents(t *testing.T, c *client.Client) (int, string, error) {
 		b.WriteString(e.Type + "\n")
 	}
 	return 0, b.String(), nil
+}
+
+// fakeReviewModel is a fake Messages API for reviews: no real model is called.
+type fakeReviewModel struct {
+	mu    sync.Mutex
+	reply string
+	calls int
+	last  string
+}
+
+func (m *fakeReviewModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	m.mu.Lock()
+	m.calls++
+	m.last = string(body)
+	reply := m.reply
+	m.mu.Unlock()
+	_ = json.NewEncoder(w).Encode(map[string]any{"content": []map[string]any{{"type": "text", "text": reply}},
+		"usage": map[string]any{"input_tokens": 100, "output_tokens": 20}})
+}
+
+// toServer sends what is addressed to the gateway to the fake model server instead.
+type toServer struct{ url string }
+
+func (s toServer) RoundTrip(req *http.Request) (*http.Response, error) {
+	u := *req.URL
+	u.Scheme, u.Host = "http", strings.TrimPrefix(s.url, "http://")
+	out := req.Clone(req.Context())
+	out.URL, out.Host = &u, ""
+	return http.DefaultTransport.RoundTrip(out)
+}
+
+// review asks for the commit's review and waits for it.
+func (f pushFixture) review(commit string) api.ReviewInfo {
+	f.t.Helper()
+	p := api.PushParams{Runner: "acme-host-1", Run: "f1#1", Fence: f.fence, Commit: commit}
+	var info api.ReviewInfo
+	if err := f.c.Call(context.Background(), api.MethodRevReq, p, &info); err != nil {
+		f.t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); info.State != "done"; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			f.t.Fatalf("the review did not finish: %+v", info)
+		}
+		if err := f.c.Call(context.Background(), api.MethodRevStatus, p, &info); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	return info
 }
