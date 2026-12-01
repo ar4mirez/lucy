@@ -112,6 +112,19 @@ func TestGatesAreRecordedAndOpenDecides(t *testing.T) {
 	if err != nil || rec["acme"].MinCaught != 4 || rec["acme"].Seq == 0 {
 		t.Fatalf("recorded %+v %v", rec, err)
 	}
+	// A reload's gate changes are recorded together or not at all: beta's append fails, so acme's
+	// change is not recorded either.
+	if n, err := bench.RecordGates(ctx, s, "daemon", map[string]bench.Gate{
+		"acme": {CaughtPercent: 90, MinCaught: 4}, "beta\x01": bench.DefaultGate}); err == nil || n != 0 {
+		t.Fatalf("a failed append: %d %v", n, err)
+	}
+	if rec, err := bench.RecordedGates(ctx, s, ""); err != nil || len(rec) != 1 || rec["acme"].CaughtPercent != 100 {
+		t.Fatalf("after a failed append: %+v %v", rec, err)
+	}
+	if n, err := bench.RecordGates(ctx, s, "daemon", map[string]bench.Gate{
+		"acme": {CaughtPercent: 100, MinCaught: 4}, "beta": bench.DefaultGate, "gamma": bench.DefaultGate}); err != nil || n != 2 {
+		t.Fatalf("two changed orgs: %d %v", n, err)
+	}
 	// Three cases of one class, each with a blocking catch lucy caught.
 	for _, id := range []string{"c1", "c2", "c3"} {
 		c := bench.Case{Org: "acme", ID: id, Class: "bugfix", Runway: "web", Base: base, Head: head,

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/ar4mirez/lucy/internal/eventstore"
@@ -105,21 +107,30 @@ func RecordedGates(ctx context.Context, q Querier, org string) (map[string]Recor
 }
 
 // RecordGates records each org's gate in gates that differs from its latest recorded one (or has
-// none recorded yet), as actor, and returns how many it recorded.
+// none recorded yet), as actor, in one transaction so either every change is recorded or none is,
+// and returns how many it recorded.
 func RecordGates(ctx context.Context, s *eventstore.Store, actor string, gates map[string]Gate) (int, error) {
-	recorded, err := RecordedGates(ctx, s, "")
+	n := 0
+	err := s.Update(ctx, func(tx *eventstore.Tx) error {
+		n = 0
+		recorded, err := RecordedGates(ctx, tx, "")
+		if err != nil {
+			return err
+		}
+		for _, org := range slices.Sorted(maps.Keys(gates)) {
+			g := gates[org]
+			if r, ok := recorded[org]; ok && r.Gate == g {
+				continue
+			}
+			if _, err := tx.Append(ctx, Stream(org), eventstore.AnyVersion, actor, GateSet{Gate: g}); err != nil {
+				return fmt.Errorf("bench: record org %s's takeover gate: %w", org, err)
+			}
+			n++
+		}
+		return nil
+	})
 	if err != nil {
 		return 0, err
-	}
-	n := 0
-	for org, g := range gates {
-		if r, ok := recorded[org]; ok && r.Gate == g {
-			continue
-		}
-		if _, err := s.Append(ctx, Stream(org), eventstore.AnyVersion, actor, GateSet{Gate: g}); err != nil {
-			return n, fmt.Errorf("bench: record org %s's takeover gate: %w", org, err)
-		}
-		n++
 	}
 	return n, nil
 }
