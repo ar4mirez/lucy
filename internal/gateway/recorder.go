@@ -130,6 +130,9 @@ func actor(org string) policy.Actor {
 
 // Verify implements Recorder.
 func (s *StoreRecorder) Verify(ctx context.Context, org string, u Use) (bool, error) {
+	if u.Route == capability.ProofRoute {
+		return s.verifyProof(ctx, org, u)
+	}
 	rt, err := s.known(org, u)
 	if err != nil {
 		return false, err

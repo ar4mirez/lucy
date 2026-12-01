@@ -50,6 +50,9 @@ func (pe *processExecution) pushTurn() string {
 			name, _, _ := strings.Cut(f, ":")
 			names = append(names, name)
 		}
+		if len(names) == 0 {
+			return pe.held("the push gate did not clear the commit: " + dec.Reason)
+		}
 		return pe.held("the push gate did not clear the commit: " + strings.Join(names, ", "))
 	}
 	if dec.Commit != head || dec.Branch == "" {

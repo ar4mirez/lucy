@@ -393,3 +393,41 @@ func TestSupervisorCapability(t *testing.T) {
 		t.Fatal("a run token took a supervisor's principal")
 	}
 }
+
+// A proof capability is the daemon's own, for its org gateway's signing of proofs (LUCY-VAL-007):
+// bound to the org and the proof route alone, to no run, and no run's token can take its place.
+func TestProofCapability(t *testing.T) {
+	f := open(t)
+	token, c, err := f.iss.IssueProof(context.Background(), "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.IsProof() || c.IsSupervisor() || c.Run != "proof/acme" || c.Fence != 0 {
+		t.Fatalf("capability %+v", c)
+	}
+	if _, err := f.iss.Verify(context.Background(), token, "acme", capability.ProofRoute); err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	for org, route := range map[string]string{"acme": "models", "beta": capability.ProofRoute} {
+		if _, err := f.iss.Verify(context.Background(), token, org, route); !errors.Is(err, capability.ErrScope) {
+			t.Errorf("%s/%s: %v, want ErrScope", org, route, err)
+		}
+	}
+	if n, err := f.iss.RevokeEnded(context.Background()); err != nil || n != 0 {
+		t.Fatalf("the run sweep revoked %d, %v", n, err)
+	}
+	f.clock.add(capability.SupervisorTTL)
+	if _, err := f.iss.Verify(context.Background(), token, "acme", capability.ProofRoute); !errors.Is(err, capability.ErrExpired) {
+		t.Fatalf("past its lifetime: %v", err)
+	}
+	if _, _, err := f.iss.Issue(context.Background(), "acme", "proof/acme", 1, []string{capability.ProofRoute}, 0); err == nil {
+		t.Fatal("a run token took a proof capability's principal")
+	}
+	sup, _, err := f.iss.IssueSupervisor(context.Background(), "acme", "models", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.iss.Verify(context.Background(), sup, "acme", capability.ProofRoute); !errors.Is(err, capability.ErrScope) {
+		t.Fatalf("a supervisor's capability on the proof route: %v", err)
+	}
+}

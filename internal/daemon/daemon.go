@@ -34,6 +34,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/pathguard"
 	"github.com/ar4mirez/lucy/internal/pipeline"
 	"github.com/ar4mirez/lucy/internal/policy"
+	"github.com/ar4mirez/lucy/internal/proof"
 	"github.com/ar4mirez/lucy/internal/review"
 	"github.com/ar4mirez/lucy/internal/role"
 	"github.com/ar4mirez/lucy/internal/runner"
@@ -94,7 +95,7 @@ func Registry() (*eventstore.Registry, error) {
 	payloads = append(append(append(payloads, runner.Payloads()...), sandbox.Payloads()...), gateway.Payloads()...)
 	payloads = append(append(append(payloads, capability.Payloads()...), vault.Payloads()...), worktree.Payloads()...)
 	payloads = append(append(append(payloads, tower.Payloads()...), supervise.Payloads()...), shadow.Payloads()...)
-	payloads = append(append(payloads, check.Payloads()...), review.Payloads()...)
+	payloads = append(append(append(payloads, check.Payloads()...), review.Payloads()...), proof.Payloads()...)
 	return eventstore.NewRegistry(payloads...)
 }
 
@@ -104,7 +105,7 @@ func Registry() (*eventstore.Registry, error) {
 // transaction.
 func Projectors() []eventstore.Projector {
 	return []eventstore.Projector{spec.StatusProjector{}, runner.Projector{}, sandbox.Projector{}, capability.Projector{}, worktree.Projector{},
-		decision.Projector{}, audit.Projector{}, supervise.Projector{}, shadow.Projector{}, check.Projector{}, review.Projector{}}
+		decision.Projector{}, audit.Projector{}, supervise.Projector{}, shadow.Projector{}, check.Projector{}, review.Projector{}, proof.Projector{}}
 }
 
 // ExpiryInterval is how often the daemon expires runner leases that were not renewed in time.
@@ -314,18 +315,19 @@ func Run(ctx context.Context, opts Options) error {
 	sup.SetOrgs(supervise.Configs(set.Admitted()))
 	checks := &checkSet{log: log}
 	checks.set(set)
+	gwDir := opts.GatewayDir
+	if gwDir == "" {
+		rt, err := RuntimeDir()
+		if err != nil {
+			return err
+		}
+		gwDir = filepath.Join(rt, "gateway")
+	}
 	revTransport := sup.Transport
 	if revTransport == nil {
-		dir := opts.GatewayDir
-		if dir == "" {
-			rt, err := RuntimeDir()
-			if err != nil {
-				return err
-			}
-			dir = filepath.Join(rt, "gateway")
-		}
-		revTransport = supervise.GatewayTransport(dir)
+		revTransport = supervise.GatewayTransport(gwDir)
 	}
+	prfs := &proofs{store: store, issuer: caps, transport: supervise.GatewayTransport(gwDir), worktrees: worktrees, checks: checks}
 	revs := &reviews{ctx: ctx, log: log, worktrees: worktrees,
 		reviewer: &review.Reviewer{Store: store, Issuer: caps, Transport: revTransport}}
 	if opts.ReviewTransport != nil {
@@ -381,7 +383,8 @@ func Run(ctx context.Context, opts Options) error {
 		Capabilities: caps,
 		Checks:       checks.get,
 		Reviews:      revs,
-		PushFacts: (&pushGate{reviews: revs, store: store, worktrees: worktrees, checks: checks, takeover: takeoverGate,
+		Proofs:       prfs,
+		PushFacts: (&pushGate{proofs: prfs, reviews: revs, store: store, worktrees: worktrees, checks: checks, takeover: takeoverGate,
 			blocked: func(org string) []string { return roles.BlockedPaths(org, string(policy.RoleWorker)) }}).Facts,
 		Shadow:      shadowRecorder(store, opts.DBPath, hosted.admitsOrg, log),
 		Worktrees:   worktrees,

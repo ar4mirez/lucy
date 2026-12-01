@@ -116,6 +116,9 @@ type Options struct {
 	// Reviews runs and reads the daemon's reviews of runs' commits; nil means review.request refuses
 	// every review.
 	Reviews Reviews
+	// Proofs signs the proof of each cleared push (LUCY-VAL-007): a push is cleared on the run only
+	// once its proof is signed and recorded. Nil clears no push.
+	Proofs Proofs
 	// Checks gives each Runway's lucy check stages; nil means no Runway has any.
 	Checks func(org, runway string) (check.Config, bool)
 	// Shadow records shadow mode's imports; nil means shadow.import refuses every task.

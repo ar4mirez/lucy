@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -524,5 +525,44 @@ func TestConcurrentUnlocksShareOneKEK(t *testing.T) {
 		if got, err := v.Credential(ctx, "acme", "github"); err != nil || !bytes.Equal(got, s) {
 			t.Fatalf("vault %d: %q, %v", i, got, err)
 		}
+	}
+}
+
+// An org's proof key (LUCY-VAL-007) is made once and kept: the same key across calls and a
+// reopened vault, another org's is another, and no credential name reaches it, so a gateway route
+// can never send it upstream and lucy vault never lists or removes it.
+func TestProofKey(t *testing.T) {
+	v, dir := open(t)
+	k1, err := v.ProofKey("acme")
+	if err != nil || len(k1) != ed25519.PrivateKeySize {
+		t.Fatalf("%d %v", len(k1), err)
+	}
+	if k2, err := v.ProofKey("acme"); err != nil || !bytes.Equal(k1, k2) {
+		t.Fatalf("a second call: %v", err)
+	}
+	if k3, err := openAt(t, dir).ProofKey("acme"); err != nil || !bytes.Equal(k1, k3) {
+		t.Fatalf("a reopened vault: %v", err)
+	}
+	if kb, err := v.ProofKey("beta"); err != nil || bytes.Equal(k1, kb) {
+		t.Fatalf("another org's key: %v", err)
+	}
+	if names, err := v.Names("acme"); err != nil || len(names) != 0 {
+		t.Fatalf("the proof key is listed: %v %v", names, err)
+	}
+	for _, name := range []string{"_proof-signing", "proof-signing"} {
+		if _, err := v.Credential(ctx, "acme", name); err == nil {
+			t.Errorf("credential %q read the proof key", name)
+		}
+		if err := v.Remove("acme", name); err == nil {
+			t.Errorf("credential %q removed the proof key", name)
+		}
+	}
+	locked, err := vault.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer locked.Close()
+	if _, err := locked.ProofKey("acme"); err == nil {
+		t.Fatal("a locked vault gave the proof key")
 	}
 }

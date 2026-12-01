@@ -209,11 +209,12 @@ const (
 	GateTakeover         = "takeover-gate"     // the takeover gate allows the Runway's remote
 	GateScansConfigured  = "scans-configured"  // the Runway's checks hold a SAST and a dependency scan stage (LUCY-SEC-008)
 	GateReviewPassed     = "review-passed"     // a review the daemon recorded of the exact commit found no blocker (LUCY-VAL-003)
+	GateProofSignable    = "proof-signable"    // the org's gateway can sign the push's proof with a key not revoked (LUCY-VAL-007)
 )
 
 // PushGates lists every push gate a cleared push needs.
 var PushGates = []string{GateChecksConfigured, GateScansConfigured, GateTreeExact, GateChecksPassed, GateTreeCovered,
-	GateBlockedPaths, GateReviewPassed, GateOwnBranch, GateFastForward, GateTakeover}
+	GateBlockedPaths, GateReviewPassed, GateOwnBranch, GateFastForward, GateTakeover, GateProofSignable}
 
 // Outcome is what a decision says.
 type Outcome string

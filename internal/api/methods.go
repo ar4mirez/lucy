@@ -22,52 +22,55 @@ func typeOf[T any]() reflect.Type { return reflect.TypeFor[T]() }
 
 // Method names.
 const (
-	MethodDiscover  = "rpc.discover"
-	MethodHello     = "hello"
-	MethodHealth    = "health"
-	MethodStatus    = "status.get"
-	MethodEvents    = "events.list"
-	MethodShutdown  = "daemon.shutdown"
-	MethodEvaluate  = "policy.evaluate"
-	MethodDecisions = "policy.decisions"
-	MethodResources = "resources.list"
-	MethodAudit     = "audit.verify"
-	MethodQueued    = "runner.queued"
-	MethodLease     = "runner.lease"
-	MethodHeartbeat = "runner.heartbeat"
-	MethodSlot      = "runner.slot"
-	MethodFinish    = "runner.finish"
-	MethodPermit    = "runner.permit"
-	MethodQuestions = "questions.list"
-	MethodAnswer    = "questions.answer"
-	MethodRuns      = "runs.list"
-	MethodHeld      = "sandbox.held"
-	MethodConfirm   = "sandbox.confirm"
-	MethodGwRoutes  = "gateway.routes"
-	MethodGwUse     = "gateway.use"
-	MethodGwVerify  = "gateway.verify"
-	MethodGwDeny    = "gateway.deny"
-	MethodGwDone    = "gateway.complete"
-	MethodCaps      = "capabilities.list"
-	MethodRevoke    = "capability.revoke"
-	MethodVaultRec  = "vault.record"
-	MethodHostOrg   = "runner.host_org"
-	MethodShImport  = "shadow.import"
-	MethodShList    = "shadow.list"
-	MethodShReplay  = "shadow.replay"
-	MethodShReport  = "shadow.report"
-	MethodChConfig  = "checks.config"
-	MethodChLookup  = "checks.lookup"
-	MethodChRecord  = "checks.record"
-	MethodPushReq   = "push.request"
-	MethodRevReq    = "review.request"
-	MethodRevStatus = "review.status"
-	MethodWtList    = "worktree.list"
-	MethodWtDiscard = "worktree.discard"
-	MethodDecList   = "decisions.list"
-	MethodApprove   = "flights.approve"
-	MethodFlights   = "flights.list"
-	MethodReload    = "config.reload"
+	MethodDiscover    = "rpc.discover"
+	MethodHello       = "hello"
+	MethodHealth      = "health"
+	MethodStatus      = "status.get"
+	MethodEvents      = "events.list"
+	MethodShutdown    = "daemon.shutdown"
+	MethodEvaluate    = "policy.evaluate"
+	MethodDecisions   = "policy.decisions"
+	MethodResources   = "resources.list"
+	MethodAudit       = "audit.verify"
+	MethodQueued      = "runner.queued"
+	MethodLease       = "runner.lease"
+	MethodHeartbeat   = "runner.heartbeat"
+	MethodSlot        = "runner.slot"
+	MethodFinish      = "runner.finish"
+	MethodPermit      = "runner.permit"
+	MethodQuestions   = "questions.list"
+	MethodAnswer      = "questions.answer"
+	MethodRuns        = "runs.list"
+	MethodHeld        = "sandbox.held"
+	MethodConfirm     = "sandbox.confirm"
+	MethodGwRoutes    = "gateway.routes"
+	MethodGwUse       = "gateway.use"
+	MethodGwVerify    = "gateway.verify"
+	MethodGwDeny      = "gateway.deny"
+	MethodGwDone      = "gateway.complete"
+	MethodCaps        = "capabilities.list"
+	MethodRevoke      = "capability.revoke"
+	MethodVaultRec    = "vault.record"
+	MethodHostOrg     = "runner.host_org"
+	MethodShImport    = "shadow.import"
+	MethodShList      = "shadow.list"
+	MethodShReplay    = "shadow.replay"
+	MethodShReport    = "shadow.report"
+	MethodChConfig    = "checks.config"
+	MethodChLookup    = "checks.lookup"
+	MethodChRecord    = "checks.record"
+	MethodPushReq     = "push.request"
+	MethodRevReq      = "review.request"
+	MethodRevStatus   = "review.status"
+	MethodProofShow   = "proof.show"
+	MethodProofKeys   = "proof.keys"
+	MethodProofRevoke = "proof.revoke"
+	MethodWtList      = "worktree.list"
+	MethodWtDiscard   = "worktree.discard"
+	MethodDecList     = "decisions.list"
+	MethodApprove     = "flights.approve"
+	MethodFlights     = "flights.list"
+	MethodReload      = "config.reload"
 )
 
 var methods = []Method{
@@ -115,6 +118,9 @@ var methods = []Method{
 	{MethodChRecord, "Keep check stage results (check.stage_ran), by whoever ran them: only a pass or a fail, each for a stage the Runway's checks name with that exact config, its key matching its tree and config.", "command", ScopeRun, true, typeOf[ChecksRecordParams](), typeOf[ChecksRecorded]()},
 	{MethodPushReq, "Ask the push gate to clear pushing a leased run's commit to the run's own branch (LUCY-VAL-005). The daemon checks every gate itself, on the run's own worktree slot and its own records: the Runway has checks; the work tree is exactly the commit's tree; every hard stage has a pass a runner recorded on that tree; no dirty submodule, unregistered nested repository or unstaged gitlink; the diff from the run's base touches no path the worker role blocks; the commit descends from the base; the branch is the run's own, never the base or default branch; and the takeover gate allows the Runway's remote. The push policy decision is recorded with each gate's result, and a cleared push is recorded on the run (run.push_cleared): only that commit, pushed to that branch, counts as the run's work.", "command", ScopeRun, true, typeOf[PushParams](), typeOf[PushDecision]()},
 	{MethodRevReq, "Ask the daemon to review a leased run's commit (LUCY-VAL-003, LUCY-SEC-008): diff-scoped, from a context pack it builds itself from the run's worktree slot (redacted; secret-like files only named), by the Runway's lucy-review model through the org's gateway, with a security lens when the diff touches a security-sensitive path. It runs in the background: the answer is the review's state (running, or done with its findings). The push gate needs a done review of the exact commit with no blocker.", "command", ScopeRun, true, typeOf[PushParams](), typeOf[ReviewInfo]()},
+	{MethodProofShow, "A run's latest signed proof (LUCY-VAL-007): its Sigstore bundle, the commit it proves, the key that signed it, and whether it verifies now with the org's recorded keys.", "query", ScopeRead, false, typeOf[ProofShowParams](), typeOf[ProofInfo]()},
+	{MethodProofKeys, "Every key an org's gateway ever signed a proof with, oldest first, and whether the owner revoked it.", "query", ScopeRead, false, typeOf[ProofKeysParams](), typeOf[ProofKeys]()},
+	{MethodProofRevoke, "Revoke one of an org's proof keys (owner only): it signs no new proof, and every proof it signed counts for nothing from then on. Recorded as proof.key_revoked.", "command", ScopeAdmin, true, typeOf[ProofRevokeParams](), typeOf[ProofKeyInfo]()},
 	{MethodRevStatus, "A leased run's commit's review: none, running, or done with its findings, whether it passed, and why it failed when it did.", "query", ScopeRun, false, typeOf[PushParams](), typeOf[ReviewInfo]()},
 	{MethodHostOrg, "Make org the host org: the one org whose runs runners placed on the host lease, since every process on the host runs as one uid and can reach the others' sockets. The first host lease sets it; only this owner command changes it, recorded, and it is refused with host_org while any host run is live.", "command", ScopeAdmin, true, typeOf[HostOrgParams](), typeOf[HostOrgResult]()},
 }
@@ -1043,4 +1049,46 @@ type ReviewFinding struct {
 	Line     int    `json:"line" doc:"The line, 0 when none."`
 	Title    string `json:"title" doc:"Untrusted."`
 	Detail   string `json:"detail" doc:"Untrusted."`
+}
+
+// ProofShowParams names a run.
+type ProofShowParams struct {
+	Org string `json:"org" lucy:"required,maxlen=63" doc:"The org."`
+	Run string `json:"run" lucy:"required,maxlen=200" doc:"The run."`
+}
+
+// ProofInfo answers proof.show.
+type ProofInfo struct {
+	Run      string `json:"run"`
+	Commit   string `json:"commit" doc:"The commit the proof is about."`
+	KeyID    string `json:"key_id" doc:"The key that signed it."`
+	Decision int64  `json:"decision" doc:"The push policy decision it proves."`
+	Verified bool   `json:"verified" doc:"Whether it verifies now with the org's recorded keys: false once its key is revoked."`
+	Why      string `json:"why,omitempty" doc:"When it does not verify: why."`
+	Bundle   string `json:"bundle" doc:"The Sigstore bundle's JSON, as signed."`
+}
+
+// ProofKeysParams names an org.
+type ProofKeysParams struct {
+	Org string `json:"org" lucy:"required,maxlen=63" doc:"The org."`
+}
+
+// ProofKeys answers proof.keys.
+type ProofKeys struct {
+	Keys []ProofKeyInfo `json:"keys"`
+}
+
+// ProofKeyInfo is one of an org's proof keys.
+type ProofKeyInfo struct {
+	KeyID     string `json:"key_id" doc:"The hex SHA-256 of the raw public key."`
+	PublicKey string `json:"public_key" doc:"The raw Ed25519 public key, base64."`
+	Revoked   bool   `json:"revoked"`
+	Reason    string `json:"reason,omitempty" doc:"Why it was revoked."`
+}
+
+// ProofRevokeParams names the key to revoke.
+type ProofRevokeParams struct {
+	Org    string `json:"org" lucy:"required,maxlen=63" doc:"The org."`
+	KeyID  string `json:"key_id" lucy:"required,maxlen=64" doc:"The key's id, in full or its first 16 hex digits or more."`
+	Reason string `json:"reason,omitempty" lucy:"maxlen=500" doc:"Why."`
 }

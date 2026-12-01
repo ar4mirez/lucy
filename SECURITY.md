@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 20
+version: 21
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005]
 ---
@@ -88,6 +88,11 @@ nothing of another's and a sealed file moved or changed does not open (LUCY-CRED
   org deletes `keys/<org>.wkey` and every `keys/<org>.wkey.tmp-*` beside it; the first unlock
   removes any plain `keys/<org>.key.tmp-*` from before keys were wrapped. Changing the passphrase
   is not built yet.
+- **The proof key.** Each org's Ed25519 proof signing key ([proof](docs/tech/proof.md),
+  LUCY-VAL-007) is sealed in the same vault under a name no credential can take, so no gateway
+  route can send it upstream. Only the org's gateway signs with it, only DSSE in-toto statements,
+  only for the daemon's proof capability. The owner revokes a leaked key with `lucy proof key
+  revoke`: it signs nothing more and its proofs stop verifying; rotation to a new key is m2.
 - **Tests** use keys, passphrases and credentials they generate; nothing reads a real credential.
 
 ## Capability tokens

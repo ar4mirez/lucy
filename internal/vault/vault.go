@@ -31,6 +31,7 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/ed25519"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
@@ -94,6 +95,8 @@ type Vault struct {
 
 	mu  sync.RWMutex
 	kek cipher.AEAD // set by Unlock
+
+	proofMu sync.Mutex // one proof key made per org
 }
 
 // Open opens the vault in dir, creating it 0700 when it does not exist. The directory must be a
@@ -587,6 +590,11 @@ func (v *Vault) Set(org, name string, value []byte) error {
 	if err := checkNames(org, name); err != nil {
 		return err
 	}
+	return v.seal(org, name, value)
+}
+
+// seal stores value sealed as org's entry name, a checked name.
+func (v *Vault) seal(org, name string, value []byte) error {
 	if len(value) == 0 || len(value) > MaxValueBytes {
 		return fmt.Errorf("%w: a credential is 1 to %d bytes", ErrInvalid, MaxValueBytes)
 	}
@@ -616,6 +624,11 @@ func (v *Vault) Credential(_ context.Context, org, name string) ([]byte, error) 
 	if err := checkNames(org, name); err != nil {
 		return nil, err
 	}
+	return v.open(org, name)
+}
+
+// open returns org's entry name, a checked name, unsealed.
+func (v *Vault) open(org, name string) ([]byte, error) {
 	sealed, err := v.readFile(sealedPath(org, name), len(magic)+12+MaxValueBytes+16)
 	if err != nil {
 		return nil, err
@@ -701,4 +714,38 @@ func (v *Vault) Remove(org, name string) error {
 		return fmt.Errorf("vault: %w", err)
 	}
 	return nil
+}
+
+// proofKeyName is where an org's proof signing key is sealed (LUCY-VAL-007). It is not a credential
+// name, so no gateway route can name it, and Names, Credential and Remove never reach it.
+const proofKeyName = "_proof-signing"
+
+// ProofKey returns org's Ed25519 proof signing key, made and sealed on its first use, in a new
+// buffer the caller may clear. Only the org's gateway, which unlocked the vault, signs with it.
+func (v *Vault) ProofKey(org string) (ed25519.PrivateKey, error) {
+	if err := checkOrg(org); err != nil {
+		return nil, err
+	}
+	v.proofMu.Lock()
+	defer v.proofMu.Unlock()
+	seed, err := v.open(org, proofKeyName)
+	if errors.Is(err, ErrNotFound) {
+		_, priv, gerr := ed25519.GenerateKey(rand.Reader)
+		if gerr != nil {
+			return nil, gerr
+		}
+		seed = slices.Clone(priv.Seed())
+		clear(priv)
+		if err = v.seal(org, proofKeyName, seed); err != nil {
+			clear(seed)
+			return nil, err
+		}
+	} else if err != nil {
+		return nil, err
+	}
+	defer clear(seed)
+	if len(seed) != ed25519.SeedSize {
+		return nil, fmt.Errorf("%w: org %s's proof key is %d bytes", ErrCorrupt, org, len(seed))
+	}
+	return ed25519.NewKeyFromSeed(seed), nil
 }

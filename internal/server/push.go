@@ -58,6 +58,15 @@ func (s *Server) pushRequest(ctx context.Context, p *api.PushParams) (api.PushDe
 	if d.Outcome != policy.Cleared {
 		return out, nil
 	}
+	if s.opts.Proofs == nil {
+		out.Reason = "this daemon signs no proofs, so it clears no push"
+		return out, nil
+	}
+	if err := s.opts.Proofs.Sign(ctx, ri, facts.HeadSHA, branch, evs[0].Seq, facts, rec.FactsSHA256); err != nil {
+		s.opts.Log.Warn("a cleared push's proof was not signed; nothing is cleared", "run", ri.Run, "err", err)
+		out.Reason = "the proof could not be signed, so nothing is cleared: " + err.Error()
+		return out, nil
+	}
 	if err := b.ClearPush(ctx, p.Runner, p.Run, p.Fence, facts.HeadSHA, branch, evs[0].Seq); err != nil {
 		if errors.Is(err, runner.ErrFenced) || errors.Is(err, runner.ErrNoRun) {
 			return api.PushDecision{}, runnerError(err)

@@ -2,9 +2,9 @@
 id: tech-gateway
 title: The credential gateway
 status: active
-version: 7
+version: 8
 owner: ar4mirez
-requirements: [LUCY-CRED-001, LUCY-CRED-004, LUCY-CRED-005, LUCY-SPEC-016]
+requirements: [LUCY-CRED-001, LUCY-CRED-004, LUCY-CRED-005, LUCY-SPEC-016, LUCY-VAL-007]
 ---
 
 # The credential gateway
@@ -36,7 +36,9 @@ How a worker reaches a service without ever holding its credential (TECH.md sect
   up, and again in `gateway.use` before the credential's use is decided. It is never
   forwarded. A supervisor capability (`supervisor/<org>`, LUCY-RUN-010) is the one kind bound to
   no run: the daemon mints it for an org's model route alone, for at most ten minutes, and the
-  gateway verifies it the same way, with no lease to check.
+  gateway verifies it the same way, with no lease to check. A proof capability (`proof/<org>`) is
+  the daemon's own for the gateway's proof signing ([proof](proof.md)), bound to the reserved route
+  `_proof` alone.
 - **Headers.** The worker's own credential and forwarding headers (`Authorization`, `Cookie`,
   `X-Api-Key`, `Proxy-Authorization`, `Forwarded`, `X-Forwarded-*` and the like) and hop-by-hop
   headers are removed before the route's credential is added. So are `Accept-Encoding`, `Range`

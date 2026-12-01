@@ -18,11 +18,15 @@ import (
 type fakePusher struct {
 	cleared bool
 	branch  string
+	reason  string // when set and not cleared: no gate failed, and this is why
 	asked   []string
 }
 
 func (p *fakePusher) RequestPush(_ context.Context, _, _ string, _ int64, commit string) (PushDecision, error) {
 	p.asked = append(p.asked, commit)
+	if !p.cleared && p.reason != "" {
+		return PushDecision{Reason: p.reason}, nil
+	}
 	if !p.cleared {
 		return PushDecision{Failed: []string{"checks-passed: no pass a runner recorded on this tree for: test"}}, nil
 	}
@@ -107,6 +111,19 @@ func TestAPushTheGateDidNotClearIsHeld(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(lines, "|"), "push gate checks-passed: no pass a runner recorded") {
 		t.Fatalf("events %q", lines)
+	}
+	if out, _ := exec.Command("git", "-C", remote, "for-each-ref").Output(); len(out) != 0 {
+		t.Fatalf("the remote got %s", out)
+	}
+}
+
+func TestAPushHeldWithNoFailedGateKeepsTheGatesReason(t *testing.T) {
+	why := "the proof could not be signed, so nothing is cleared: the org's proof key k1 is revoked"
+	p := &fakePusher{reason: why}
+	res, lines, info := runWithPush(t, p, "")
+	_, remote, _ := strings.Cut(info, " ")
+	if res.Outcome != OutcomeNeedsOwner || res.Need != NeedPush || !strings.Contains(res.Reason, why) || res.Commit != "" {
+		t.Fatalf("result %+v; events %q", res, lines)
 	}
 	if out, _ := exec.Command("git", "-C", remote, "for-each-ref").Output(); len(out) != 0 {
 		t.Fatalf("the remote got %s", out)

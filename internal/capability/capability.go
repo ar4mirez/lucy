@@ -130,6 +130,37 @@ func (i *Issuer) IssueSupervisor(ctx context.Context, org, route string, ttl tim
 	return token, c, nil
 }
 
+// ProofPrefix starts the principal of a proof capability: proof/<org>. ProofRoute is the one route
+// it is bound to, the org gateway's signing of the daemon's proofs (LUCY-VAL-007): no gateway route
+// can take that name, since a route's name is a plain label.
+const (
+	ProofPrefix = "proof/"
+	ProofRoute  = "_proof"
+)
+
+// IsProof reports whether c is a proof capability: the daemon's own, for its org gateway's signing.
+func (c Capability) IsProof() bool {
+	return strings.HasPrefix(c.Run, ProofPrefix) && c.Fence == 0 && slices.Equal(c.Routes, []string{ProofRoute})
+}
+
+// IssueProof makes a capability for the daemon to have org's gateway sign a proof: bound to org and
+// to ProofRoute alone, never to a run, expiring after SupervisorTTL. It is recorded and revocable
+// like every capability, and never handed to a runner or a Pilot.
+func (i *Issuer) IssueProof(ctx context.Context, org string) (string, Capability, error) {
+	if org == "" {
+		return "", Capability{}, errors.New("capability: IssueProof needs an org")
+	}
+	now := i.now().UTC()
+	token, c, ev, err := mint(Capability{Org: org, Run: ProofPrefix + org, Routes: []string{ProofRoute}, Issued: now, Start: now, Expires: now.Add(SupervisorTTL)})
+	if err != nil {
+		return "", Capability{}, err
+	}
+	if _, err := i.Store.Append(ctx, Stream(org), eventstore.AnyVersion, "daemon", ev); err != nil {
+		return "", Capability{}, err
+	}
+	return token, c, nil
+}
+
 // StreamPrefix starts each org's capability stream.
 const StreamPrefix = "capability/"
 
@@ -147,7 +178,7 @@ func ID(token string) string {
 // Issue makes a token for org's run, leased under fence, for routes, expiring after ttl
 // (DefaultTTL when zero, at most MaxTTL). It returns the token, which only the caller ever sees.
 func (i *Issuer) Issue(ctx context.Context, org, run string, fence int64, routes []string, ttl time.Duration) (string, Capability, error) {
-	if org == "" || run == "" || fence <= 0 || strings.HasPrefix(run, SupervisorPrefix) {
+	if org == "" || run == "" || fence <= 0 || strings.HasPrefix(run, SupervisorPrefix) || strings.HasPrefix(run, ProofPrefix) {
 		return "", Capability{}, errors.New("capability: Issue needs an org, a run and its fence")
 	}
 	if len(routes) > MaxRoutes {
@@ -302,7 +333,7 @@ func (i *Issuer) Verify(ctx context.Context, token, org, route string) (Capabili
 	case !now.Before(c.Expires):
 		return c, ErrExpired
 	}
-	if c.IsSupervisor() {
+	if c.IsSupervisor() || c.IsProof() {
 		return c, nil // no run to check: its own expiry, its revocation and its one route bound it
 	}
 	live, err := i.leased(ctx, c, now, true)
@@ -358,7 +389,7 @@ func (i *Issuer) RevokeEnded(ctx context.Context) (int, error) {
 	}
 	n := 0
 	for _, c := range open {
-		if c.IsSupervisor() {
+		if c.IsSupervisor() || strings.HasPrefix(c.Run, ProofPrefix) {
 			continue // bound to no run: it expires on its own, within SupervisorMaxTTL
 		}
 		live, err := i.leased(ctx, c, now, false)
