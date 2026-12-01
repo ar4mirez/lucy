@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.39.0"
+    "version": "1.40.0"
   },
   "servers": [
     {
@@ -3697,6 +3697,10 @@
                   "description": "Whether it blocked the pull request.",
                   "type": "boolean"
                 },
+                "check": {
+                  "description": "Whether no-mistakes found it by running the code (a failing build, test or lint): not measurable until check stages run in a bench run, so a blocking one counts as missed.",
+                  "type": "boolean"
+                },
                 "file": {
                   "description": "The file, relative to the repository.",
                   "maxLength": 512,
@@ -3924,6 +3928,10 @@
                     "description": "Replays reviewed by a model of the implementer's family.",
                     "type": "integer"
                   },
+                  "unmeasurable": {
+                    "description": "Of the missed, the check catches: found by running the code, not measurable until check stages run in a bench run.",
+                    "type": "integer"
+                  },
                   "why": {
                     "description": "When not matching: why.",
                     "type": "string"
@@ -3939,6 +3947,7 @@
                   "blocking",
                   "caught",
                   "missed",
+                  "unmeasurable",
                   "misses",
                   "extra",
                   "extras",

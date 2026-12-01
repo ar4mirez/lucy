@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 73
+version: 74
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,10 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- A benchmark catch can be marked `"check": true` when no-mistakes found it by running the code (a
+  failing build, test or lint). Such a catch is recorded, and until a bench run runs check stages,
+  a blocking one counts as missed and closes its class's takeover gate; `lucy bench report` lists
+  it as not measurable and counts it (`unmeasurable`, OpenRPC revision 40).
 - The validation benchmark's takeover gate: a task class may be taken over only when every case
   replayed, at least the gate's share of its blocking catches was caught (100% by default) and at
   least its minimum was (3 by default). An org sets its gate in its Airspace (`spec.bench`:

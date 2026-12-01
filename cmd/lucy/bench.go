@@ -116,10 +116,10 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprint(stdout, "classes[0]: none\n")
 			return 0
 		}
-		fmt.Fprintf(stdout, "classes[%d]{org,class,gate_open,matching,cases,replayed,failed,pending,blocking,caught,missed,extra,same_family,gate_why,why}:\n", len(rep.Classes))
+		fmt.Fprintf(stdout, "classes[%d]{org,class,gate_open,matching,cases,replayed,failed,pending,blocking,caught,missed,unmeasurable,extra,same_family,gate_why,why}:\n", len(rep.Classes))
 		for _, k := range rep.Classes {
-			fmt.Fprintf(stdout, "  %s,%s,%t,%t,%d,%d,%d,%d,%d,%d,%d,%d,%d,%s,%s\n", csv(k.Org), csv(k.Class), k.GateOpen, k.Matching, k.Cases, k.Replayed,
-				k.Failed, k.Pending, k.Blocking, k.Caught, k.Missed, k.Extra, k.SameFamily, csv(k.GateWhy), csv(k.Why))
+			fmt.Fprintf(stdout, "  %s,%s,%t,%t,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%s,%s\n", csv(k.Org), csv(k.Class), k.GateOpen, k.Matching, k.Cases, k.Replayed,
+				k.Failed, k.Pending, k.Blocking, k.Caught, k.Missed, k.Unmeasurable, k.Extra, k.SameFamily, csv(k.GateWhy), csv(k.Why))
 		}
 		for _, k := range rep.Classes {
 			for _, m := range k.Misses {
@@ -166,7 +166,7 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 	for i, k := range cases {
 		p := api.BenchCase{Org: k.Org, Case: k.ID, Class: k.Class, Runway: k.Runway, Base: k.Base, Head: k.Head, Catches: []api.BenchCatch{}}
 		for _, x := range k.Catches {
-			p.Catches = append(p.Catches, api.BenchCatch{File: x.File, Line: x.Line, Severity: x.Severity, Title: x.Title, Blocking: x.Blocking})
+			p.Catches = append(p.Catches, api.BenchCatch{File: x.File, Line: x.Line, Severity: x.Severity, Title: x.Title, Blocking: x.Blocking, Check: x.Check})
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), client.DefaultTimeout)
 		var res api.BenchImported

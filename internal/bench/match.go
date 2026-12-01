@@ -14,9 +14,17 @@ const Window = 10
 // MaxListed bounds the misses, and the extras, a class's report lists.
 const MaxListed = 20
 
+// Unmeasurable is why a check catch counts as missed: lucy measures one only by running the
+// Runway's check stages on the case, which a bench run does not do yet (they wait for runs with an
+// OS boundary of their own, issue #36).
+const Unmeasurable = "(not measurable until check stages run in bench)"
+
 // Caught reports whether finding f, lucy's, catches catch k: a blocker on the same file within
 // Window lines of it, or anywhere in the file when either names no line.
 func Caught(k Catch, f Finding) bool {
+	if k.Check { // found by running the code: not measurable until check stages run in bench
+		return false
+	}
 	if f.Severity != "blocker" || !sameFile(k.File, f.File) {
 		return false
 	}
@@ -76,20 +84,21 @@ func Match(c Case, r Replayed) (caught, missed []Catch, extra []Finding) {
 
 // ClassReport is one org's task class in the benchmark's report.
 type ClassReport struct {
-	Org, Class string
-	Cases      int
-	Replayed   int
-	Failed     int
-	Pending    int
-	Blocking   int // the blocking catches of the replayed cases
-	Caught     int
-	Missed     []string // each missed catch, "case file:line title", at most MaxListed
-	MissedN    int      // how many were missed
-	Extras     []string // each of lucy's blockers that caught no catch, as Missed, at most MaxListed
-	Extra      int      // how many of lucy's blockers caught no catch
-	SameFamily int      // replays by a reviewer of the implementer's family
-	Matching   bool     // some blocking catch to measure, every one caught, every case replayed
-	Why        string   // when not matching: why, in lucy's words
+	Org, Class   string
+	Cases        int
+	Replayed     int
+	Failed       int
+	Pending      int
+	Blocking     int // the blocking catches of the replayed cases
+	Caught       int
+	Missed       []string // each missed catch, "case file:line title", at most MaxListed
+	MissedN      int      // how many were missed
+	Unmeasurable int      // of the missed, how many are check catches: not measurable until check stages run in bench
+	Extras       []string // each of lucy's blockers that caught no catch, as Missed, at most MaxListed
+	Extra        int      // how many of lucy's blockers caught no catch
+	SameFamily   int      // replays by a reviewer of the implementer's family
+	Matching     bool     // some blocking catch to measure, every one caught, every case replayed
+	Why          string   // when not matching: why, in lucy's words
 }
 
 // Report matches every case with its replay and reports per org and class, sorted.
@@ -124,8 +133,15 @@ func Report(cases []Case, replays map[string]Replayed) []ClassReport {
 		cr.MissedN += len(missed)
 		cr.Extra += len(extra)
 		for _, k := range missed {
+			if k.Check {
+				cr.Unmeasurable++
+			}
 			if len(cr.Missed) < MaxListed {
-				cr.Missed = append(cr.Missed, listed(c.ID, k.File, k.Line, k.Title))
+				m := listed(c.ID, k.File, k.Line, k.Title)
+				if k.Check {
+					m += " " + Unmeasurable
+				}
+				cr.Missed = append(cr.Missed, m)
 			}
 		}
 		for _, f := range extra {
@@ -141,6 +157,9 @@ func Report(cases []Case, replays map[string]Replayed) []ClassReport {
 		var why []string
 		if cr.MissedN > 0 {
 			why = append(why, fmt.Sprintf("%d blocking catches missed", cr.MissedN))
+		}
+		if cr.Unmeasurable > 0 {
+			why = append(why, fmt.Sprintf("%d of them %s", cr.Unmeasurable, Unmeasurable))
 		}
 		if cr.Failed > 0 {
 			why = append(why, fmt.Sprintf("%d cases failed to replay and are not comparable", cr.Failed))
