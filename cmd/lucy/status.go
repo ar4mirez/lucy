@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -27,7 +28,8 @@ const eventsUsage = `Usage:
 
 Lists events from the daemon's log with a sequence number greater than --after (default 0),
 oldest first, at most --limit (default 100, at most 500). With --run, only that run's events, for
-example lucy events --run acme/f1#2.
+example lucy events --run acme/f1#2, each with what it reported: its kind and text (a failing check
+stage and the end of its output, a note, the agent's output), escaped as untrusted.
 `
 
 func runStatus(args []string, stdout, stderr io.Writer) int {
@@ -93,23 +95,45 @@ func runEvents(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return callFailed(err, c, stderr)
 	}
+	writeEvents(stdout, page, *after, *run)
+	return 0
+}
+
+// writeEvents prints a page of events. With a run, each row also has what the event reported:
+// the kind and text of a run.event, the text untrusted (agent and tool output), so the owner reads
+// a failing check stage's output where the Tower's question points.
+func writeEvents(stdout io.Writer, page api.EventsPage, after int64, run string) {
 	if len(page.Events) == 0 {
-		fmt.Fprintf(stdout, "events[0]: none after seq %d (head %d)\n", *after, page.Head)
-		return 0
+		fmt.Fprintf(stdout, "events[0]: none after seq %d (head %d)\n", after, page.Head)
+		return
 	}
-	fmt.Fprintf(stdout, "events[%d]{seq,stream,stream_version,type,type_version,time,actor}:\n", len(page.Events))
+	if run == "" {
+		fmt.Fprintf(stdout, "events[%d]{seq,stream,stream_version,type,type_version,time,actor}:\n", len(page.Events))
+	} else {
+		fmt.Fprintf(stdout, "events[%d]{seq,stream,stream_version,type,type_version,time,actor,kind,text}:\n", len(page.Events))
+	}
 	for _, e := range page.Events {
-		fmt.Fprintf(stdout, "  %d,%s,%d,%s,%d,%s,%s\n", e.Seq, csv(e.Stream), e.StreamVersion, e.Type,
+		row := fmt.Sprintf("  %d,%s,%d,%s,%d,%s,%s", e.Seq, csv(e.Stream), e.StreamVersion, e.Type,
 			e.TypeVersion, e.Time.Format(time.RFC3339Nano), csv(e.Actor))
+		if run != "" {
+			var p struct {
+				Kind string `json:"kind"`
+				Text string `json:"text"`
+			}
+			if e.Type == "run.event" {
+				_ = json.Unmarshal(e.Payload, &p) // a payload that does not decode shows no kind or text
+			}
+			row += "," + untrusted(p.Kind) + "," + untrusted(p.Text)
+		}
+		fmt.Fprintln(stdout, row)
 	}
 	if page.More {
-		if *run != "" {
-			fmt.Fprintf(stdout, "more: run `lucy events --run %s --after %d`\n", *run, page.Next)
+		if run != "" {
+			fmt.Fprintf(stdout, "more: run `lucy events --run %s --after %d`\n", run, page.Next)
 		} else {
 			fmt.Fprintf(stdout, "more: run `lucy events --after %d`\n", page.Next)
 		}
 	}
-	return 0
 }
 
 // csv quotes a value that would break the row: a comma, quote or newline.

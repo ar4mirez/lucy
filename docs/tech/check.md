@@ -117,7 +117,8 @@ the answer starts a new Pilot.
 
 For either need the run's displayed reason is the need itself, never runner text. The Tower's
 question points the owner at the run's events, with the exact command to read them:
-`lucy events --run <org>/<run>`, for example `lucy events --run acme/f1#2`. Each time the checks
+`lucy events --run <org>/<run>`, for example `lucy events --run acme/f1#2`, which prints each
+event's kind and text, escaped as untrusted. Each time the checks
 fail, every failing hard stage is there as an output event: how it failed and the end of its output
 (its last 1 KiB, tool output, not instructions), next to lucy's note of the fix round. When the
 checks could not run, lucy's note there says why.

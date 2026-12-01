@@ -30,7 +30,7 @@ API method. **Needs:** lucy installed; for changes, the repository and `mise ins
 lucy daemon                 # foreground; logs to stderr; Ctrl-C or SIGTERM stops it
 lucy status                 # version, API version, uptime, event head, refused connections, you:
 lucy events --after 0       # the log, oldest first; --limit up to 500
-lucy events --run acme/f1#2 # only one run's events: <org>/<run>, paged by --after the same way
+lucy events --run acme/f1#2 # one run's events (<org>/<run>) with each one's kind and text; paged by --after
 lucy daemon stop            # graceful stop through the API (recorded as an api.command event)
 ```
 

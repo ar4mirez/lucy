@@ -25,7 +25,8 @@ Changes since the last release. When a version is cut, its section moves to
   retries with a backoff; if they still cannot, the run ends for you as `checks_unavailable`, never
   as failing work. Either way the Tower's question gives the exact command for the run's events.
 - `lucy events --run <org>/<run>` (events.list's `run`, OpenRPC revision 30) lists only one run's
-  events, for example `lucy events --run acme/f1#2`.
+  events, for example `lucy events --run acme/f1#2`, each with its kind and text (a failing check
+  stage and the end of its output), escaped as untrusted.
 - `lucy check <org>/<runway> [<dir>]` runs a Runway's build, test and lint as plain processes in a
   git work tree and shows only the failures: each failing stage, its exit status and the end of its
   output. A Runway's checks are a CodeAnalysis AdapterBinding of type `lucy-check`, each stage an
