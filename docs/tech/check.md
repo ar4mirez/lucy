@@ -177,7 +177,8 @@ is not retried. The daemon reviews in the background and records `review.complet
   through the same redaction as policy records, and a secret-like file (`.env*`, `*.pem`, `*.key`,
   `id_*` and the like) is never included, only named as "omitted: secret-like file".
 - **Security lens.** When the diff touches a security-sensitive path (built-in: auth, crypto, secrets,
-  CI workflows, dependency manifests and lockfiles, Dockerfiles, policies; plus the binding's), the
+  CI workflows, dependency manifests and lockfiles, Dockerfiles, policies; plus the binding's; and
+  every secret-like file, though its text stays out of the pack), the
   prompt adds injection, secrets in code, authorisation, unsafe deserialisation, weakened
   cryptography and supply-chain risks, each a blocker.
 - **Model call.** Only through the org's credential gateway, with a short-lived capability bound to
