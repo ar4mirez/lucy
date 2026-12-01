@@ -43,7 +43,8 @@ structured-protocol process, and what it streams is already in the run's stream 
 ## lucy tui
 
 `lucy tui` is a dashboard in the terminal (LUCY-VIEW-002), a bubbletea program, not a terminal
-emulator: each org's flights and live runs on one line, then four views, switched with tab or 1-4.
+emulator: each org's flights and live runs, and how many decisions wait on the owner, on one
+line, then four views, switched with tab or 1-4.
 
 - **Views.** Flights (state, readiness, runs, goal); runs, newest first (state, asking, placement,
   last activity, pull request or reason); the decisions that wait on the owner; the latest 20
