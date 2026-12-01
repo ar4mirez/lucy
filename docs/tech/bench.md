@@ -46,7 +46,7 @@ and 50 catches a case. A case line comes before its catches:
 `lucy bench import <file>` checks the file and sends each case to the daemon (`bench.import`,
 admin scope), which checks it again and records it once (`bench.imported` on `bench/<org>`): the
 same case again changes nothing; a case id imported before with other contents, a case of an org
-with no admitted Airspace, and a case whose base or head commit lucy's clone of the Runway's
+with no admitted Airspace, a case naming a Runway the org does not configure, and a case whose base or head commit lucy's clone of the Runway's
 repository does not hold are refused. `lucy bench ls [--org <org>]` lists the cases
 (`bench.list`).
 

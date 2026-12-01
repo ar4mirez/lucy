@@ -3622,7 +3622,7 @@
     },
     {
       "name": "bench.import",
-      "summary": "Record one case of the validation benchmark (LUCY-VAL-008), as an offline import file holds it: a past pull request's org, class, Runway, base and head commits, and the findings no-mistakes made on it, each with whether it blocked. The daemon checks it against the import format again and refuses a case of an org it has no admitted Airspace for, one with any value that looks like a credential, and one whose commits lucy's own bare clone of the Runway's repository does not hold; it fetches nothing, pushes nothing and touches no working copy. The same case again records nothing; a case id imported before with other contents is refused.",
+      "summary": "Record one case of the validation benchmark (LUCY-VAL-008), as an offline import file holds it: a past pull request's org, class, Runway, base and head commits, and the findings no-mistakes made on it, each with whether it blocked. The daemon checks it against the import format again and refuses a case of an org it has no admitted Airspace for, one with any value that looks like a credential, one naming a Runway the org does not configure, and one whose commits lucy's own bare clone of the Runway's repository does not hold; it fetches nothing, pushes nothing and touches no working copy. The same case again records nothing; a case id imported before with other contents is refused.",
       "paramStructure": "by-name",
       "params": [
         {
