@@ -75,8 +75,9 @@ herdr pane run <pane> lucy attach acme/f1#2         # that pane follows one run,
 
 Run as many `lucy attach` panes as there are runs to watch; each is view-only, so a keystroke in
 the wrong pane answers nothing. To answer from a pane, attach there with `--input`, or use
-`lucy answer`. When herdr restores a workspace it starts the panes' commands again, which only
-attaches again: `lucy attach` starts from the run's first event, and a run that ended says so.
+`lucy answer`. A restored herdr workspace brings its panes back as plain shells, without their
+commands: run `lucy attach` there again, and it starts from the run's first event; a run that
+ended says so.
 
 ## lucy mcp
 
