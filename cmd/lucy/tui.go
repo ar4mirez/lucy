@@ -1,0 +1,347 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"sort"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+
+	"github.com/ar4mirez/lucy/internal/api"
+	"github.com/ar4mirez/lucy/internal/api/client"
+)
+
+const tuiUsage = `Usage:
+  lucy tui [--socket <path>]
+
+A dashboard of lucy in the terminal (LUCY-VIEW-002): each org's flights, its runs and their
+sessions, the decisions that wait on you, and the latest events, refreshed every two seconds. It
+only reads: answering and approving stay with lucy answer and lucy approve. Enter on a run hands
+the terminal to lucy attach, view-only, and comes back when you detach (Ctrl-C). Closing it
+touches no session.
+
+Keys: tab or 1-4 switch view, up/down or j/k move, enter attach to the run, r refresh, q quit.
+`
+
+// tuiRefresh is how often the dashboard reads the daemon again.
+const tuiRefresh = 2 * time.Second
+
+// tuiMaxRuns bounds the runs the dashboard reads and shows, newest last.
+const tuiMaxRuns = 200
+
+var tuiTabs = []string{"flights", "runs", "decisions", "events"}
+
+func runTUI(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("tui", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	sock := fs.String("socket", "", "")
+	if code, ok := parseFlags(fs, args, tuiUsage, "lucy tui --help", stdout, stderr); !ok {
+		return code
+	}
+	c, code := dial(*sock, stderr)
+	if c == nil {
+		return code
+	}
+	defer c.Close()
+	self, err := os.Executable()
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	m := newTUI(c, func(run string) *exec.Cmd { return tuiAttachCmd(self, c.Socket(), run) })
+	if _, err := tea.NewProgram(m).Run(); err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// tuiAttachCmd is the hand-off to lucy attach: this lucy, the same socket, view-only (no --input),
+// so a keystroke in the dashboard's terminal never answers a question.
+func tuiAttachCmd(self, sock, run string) *exec.Cmd {
+	return exec.Command(self, "attach", "--socket", sock, run) // #nosec G204 -- lucy itself, attaching view-only to a run the daemon listed
+}
+
+// tuiSnapshot is what one refresh read.
+type tuiSnapshot struct {
+	at        time.Time
+	status    api.Status
+	flights   api.FlightList
+	runs      []api.RunInfo
+	decisions api.CatalogList
+	events    api.EventsPage
+	err       error
+}
+
+type tuiModel struct {
+	c      *client.Client
+	attach func(run string) *exec.Cmd
+	snap   tuiSnapshot
+	tab    int
+	cursor int
+	width  int
+	height int
+	note   string
+}
+
+func newTUI(c *client.Client, attach func(string) *exec.Cmd) *tuiModel {
+	return &tuiModel{c: c, attach: attach, width: 100, height: 30}
+}
+
+type tuiTick struct{}
+type tuiAttached struct{ err error }
+
+func (m *tuiModel) Init() tea.Cmd { return m.load() }
+
+// load reads the daemon once: only queries.
+func (m *tuiModel) load() tea.Cmd {
+	c := m.c
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), client.DefaultTimeout)
+		defer cancel()
+		return readSnapshot(ctx, c)
+	}
+}
+
+func readSnapshot(ctx context.Context, c *client.Client) tuiSnapshot {
+	s := tuiSnapshot{at: time.Now()}
+	if s.status, s.err = c.Status(ctx); s.err != nil {
+		return s
+	}
+	if s.err = c.Call(ctx, api.MethodFlights, api.NoParams{}, &s.flights); s.err != nil {
+		return s
+	}
+	var after int64
+	for {
+		page, err := c.Runs(ctx, api.RunsParams{After: after, Limit: 500})
+		if err != nil {
+			s.err = err
+			return s
+		}
+		s.runs = append(s.runs, page.Runs...)
+		if len(s.runs) > tuiMaxRuns {
+			s.runs = s.runs[len(s.runs)-tuiMaxRuns:]
+		}
+		if !page.More {
+			break
+		}
+		after = page.Next
+	}
+	if s.err = c.Call(ctx, api.MethodDecList, api.CatalogParams{}, &s.decisions); s.err != nil {
+		return s
+	}
+	s.events, s.err = c.Events(ctx, api.EventsParams{AfterSeq: max(s.status.EventHead-20, 0), Limit: 20})
+	return s
+}
+
+func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tuiSnapshot:
+		m.snap = msg
+		m.cursor = min(m.cursor, max(m.rows()-1, 0))
+		return m, tea.Tick(tuiRefresh, func(time.Time) tea.Msg { return tuiTick{} })
+	case tuiTick:
+		return m, m.load()
+	case tuiAttached:
+		m.note = "detached; the session keeps running"
+		if msg.err != nil {
+			m.note = "lucy attach: " + msg.err.Error()
+		}
+		return m, m.load()
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+	case tea.KeyPressMsg:
+		switch k := msg.String(); k {
+		case "q", "ctrl+c", "esc":
+			return m, tea.Quit
+		case "tab", "right", "l":
+			m.tab, m.cursor = (m.tab+1)%len(tuiTabs), 0
+		case "shift+tab", "left", "h":
+			m.tab, m.cursor = (m.tab+len(tuiTabs)-1)%len(tuiTabs), 0
+		case "1", "2", "3", "4":
+			m.tab, m.cursor = int(k[0]-'1'), 0
+		case "down", "j":
+			m.cursor = min(m.cursor+1, max(m.rows()-1, 0))
+		case "up", "k":
+			m.cursor = max(m.cursor-1, 0)
+		case "r":
+			return m, m.load()
+		case "enter":
+			if run, ok := m.selectedRun(); ok {
+				m.note = ""
+				return m, tea.ExecProcess(m.attach(run), func(err error) tea.Msg { return tuiAttached{err} })
+			}
+		}
+	}
+	return m, nil
+}
+
+// runsNewestFirst are the runs as the runs view lists them.
+func (m *tuiModel) runsNewestFirst() []api.RunInfo {
+	rs := append([]api.RunInfo(nil), m.snap.runs...)
+	sort.SliceStable(rs, func(i, j int) bool { return rs[i].Position > rs[j].Position })
+	return rs
+}
+
+// selectedRun is the run under the cursor in the runs view, as <org>/<run>.
+func (m *tuiModel) selectedRun() (string, bool) {
+	if tuiTabs[m.tab] != "runs" {
+		return "", false
+	}
+	rs := m.runsNewestFirst()
+	if m.cursor >= len(rs) {
+		return "", false
+	}
+	return rs[m.cursor].Org + "/" + rs[m.cursor].Run, true
+}
+
+func (m *tuiModel) rows() int {
+	switch tuiTabs[m.tab] {
+	case "flights":
+		return len(m.snap.flights.Flights)
+	case "runs":
+		return len(m.snap.runs)
+	case "decisions":
+		return len(m.snap.decisions.Decisions)
+	}
+	return len(m.snap.events.Events)
+}
+
+var (
+	tuiTitle    = lipgloss.NewStyle().Bold(true)
+	tuiActive   = lipgloss.NewStyle().Bold(true).Reverse(true)
+	tuiSelected = lipgloss.NewStyle().Reverse(true)
+	tuiDim      = lipgloss.NewStyle().Faint(true)
+)
+
+func (m *tuiModel) View() tea.View {
+	v := tea.NewView(m.render())
+	v.AltScreen = true
+	return v
+}
+
+// render draws the dashboard. Everything a run, forge or config wrote is escaped with untrusted.
+func (m *tuiModel) render() string {
+	var b strings.Builder
+	head := "lucy"
+	if m.snap.status.ServerVersion != "" {
+		head += " " + m.snap.status.ServerVersion
+	}
+	fmt.Fprintf(&b, "%s  %s\n", tuiTitle.Render(head), tuiDim.Render(m.orgsLine()))
+	for i, t := range tuiTabs {
+		label := fmt.Sprintf(" %d %s ", i+1, t)
+		if i == m.tab {
+			label = tuiActive.Render(label)
+		}
+		b.WriteString(label)
+	}
+	b.WriteString("\n\n")
+	if m.snap.err != nil {
+		fmt.Fprintf(&b, "cannot read the daemon: %s\n", untrusted(m.snap.err.Error()))
+	}
+	lines := m.lines()
+	if len(lines) == 0 {
+		b.WriteString(tuiDim.Render("  nothing here") + "\n")
+	}
+	room := max(m.height-7, 3)
+	start := max(0, min(m.cursor-room/2, len(lines)-room))
+	for i := start; i < len(lines) && i < start+room; i++ {
+		line := cut(lines[i], m.width-2)
+		if i == m.cursor {
+			line = tuiSelected.Render(line)
+		}
+		b.WriteString("  " + line + "\n")
+	}
+	b.WriteString("\n")
+	if m.note != "" {
+		b.WriteString(untrusted(m.note) + "\n")
+	}
+	hint := "tab/1-4 view  j/k move  r refresh  q quit"
+	if tuiTabs[m.tab] == "runs" {
+		hint = "enter attach (view-only)  " + hint
+	}
+	b.WriteString(tuiDim.Render(hint))
+	return b.String()
+}
+
+// orgsLine counts each org's flights and live runs.
+func (m *tuiModel) orgsLine() string {
+	flights, live := map[string]int{}, map[string]int{}
+	for _, f := range m.snap.flights.Flights {
+		flights[f.Org]++
+	}
+	for _, r := range m.snap.runs {
+		if r.State == "queued" || r.State == "leased" {
+			live[r.Org]++
+		}
+	}
+	var orgs []string
+	for o := range flights {
+		orgs = append(orgs, o)
+	}
+	for o := range live {
+		if _, ok := flights[o]; !ok {
+			orgs = append(orgs, o)
+		}
+	}
+	sort.Strings(orgs)
+	var parts []string
+	for _, o := range orgs {
+		parts = append(parts, fmt.Sprintf("%s: %d flights, %d live runs", untrusted(o), flights[o], live[o]))
+	}
+	waiting := len(m.snap.decisions.Decisions)
+	parts = append(parts, fmt.Sprintf("%d decisions wait on you", waiting))
+	return strings.Join(parts, " · ")
+}
+
+func (m *tuiModel) lines() []string {
+	var out []string
+	switch tuiTabs[m.tab] {
+	case "flights":
+		for _, f := range m.snap.flights.Flights {
+			out = append(out, fmt.Sprintf("%-28s %-10s %-14s runs %-3d %s", untrusted(f.Org+"/"+f.Name), untrusted(f.State),
+				condText(f.Ready), f.Runs, untrusted(f.Goal)))
+		}
+	case "runs":
+		for _, r := range m.runsNewestFirst() {
+			state := r.State
+			if r.Asking {
+				state += ", asking"
+			}
+			extra := r.Reason
+			if r.PR > 0 {
+				extra = fmt.Sprintf("PR #%d", r.PR)
+			}
+			out = append(out, fmt.Sprintf("%-28s %-18s %-10s %s %s", untrusted(r.Org+"/"+r.Run), untrusted(state), untrusted(r.Placement),
+				r.Activity.Local().Format("15:04:05"), untrusted(extra)))
+		}
+	case "decisions":
+		for _, d := range m.snap.decisions.Decisions {
+			out = append(out, fmt.Sprintf("%-10s %-20s %s", d.ID, untrusted(d.Scope), untrusted(d.Summary)))
+		}
+	default:
+		evs := m.snap.events.Events
+		for i := len(evs) - 1; i >= 0; i-- {
+			e := evs[i]
+			out = append(out, fmt.Sprintf("%-6d %s %-24s %-22s %s", e.Seq, e.Time.Local().Format("15:04:05"), untrusted(e.Type),
+				untrusted(e.Stream), untrusted(e.Actor)))
+		}
+	}
+	return out
+}
+
+// cut shortens s to n runes, marking the cut.
+func cut(s string, n int) string {
+	r := []rune(s)
+	if n < 2 || len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
+}
