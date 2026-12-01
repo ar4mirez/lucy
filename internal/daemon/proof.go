@@ -35,7 +35,7 @@ type proofs struct {
 	now       func() time.Time
 }
 
-const proofCallTimeout = 30 * time.Second
+const proofCallTimeout = 4 * time.Second
 
 // gatewayKey asks org's gateway for its proof key, and signs msg with it when msg is not nil.
 func (p *proofs) gatewayKey(ctx context.Context, org string, msg []byte) (gateway.ProofKey, ed25519.PublicKey, error) {
