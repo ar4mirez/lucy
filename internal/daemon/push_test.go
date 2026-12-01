@@ -318,6 +318,18 @@ func TestThePushGateRefusesBlockedPathsAndRunwaysWithoutChecks(t *testing.T) {
 	}
 }
 
+// A Runway without a lucy-review binding: the runner's Remote, over the real API, reads the
+// daemon's refusal as ErrNoReviewer, so the run goes to the push gate, which holds it.
+func TestARunwayWithoutAReviewerIsRefusedAsNoReviewer(t *testing.T) {
+	f := newPushFixture(t, false)
+	f.write("ok.txt", "ok\n")
+	commit := f.commit("the work")
+	_, err := runner.Remote{Client: f.c}.RequestReview(context.Background(), "acme-host-1", "f1#1", f.fence, commit)
+	if !errors.Is(err, runner.ErrNoReviewer) {
+		t.Fatalf("a review request on a Runway without a reviewer: %v", err)
+	}
+}
+
 func gitOutput(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()

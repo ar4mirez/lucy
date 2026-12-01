@@ -143,7 +143,7 @@ func (r Remote) review(ctx context.Context, method, runner, run string, fence in
 	var info api.ReviewInfo
 	err := r.Client.Call(ctx, method, api.PushParams{Runner: runner, Run: run, Fence: fence, Commit: commit}, &info)
 	var ae *api.Error
-	if errors.As(err, &ae) && ae.Code == api.CodeInvalidParams && strings.Contains(ae.Message, "no lucy-review binding") {
+	if errors.As(err, &ae) && ae.Code == api.CodeInvalidParams && ae.Data != nil && strings.Contains(ae.Data.Help, "no lucy-review binding") {
 		return Review{}, ErrNoReviewer
 	}
 	if errors.As(err, &ae) && ae.Code == api.CodeInvalidParams {
