@@ -2,9 +2,9 @@
 id: tech-viewers
 title: "lucy: viewers"
 status: active
-version: 5
+version: 6
 owner: ar4mirez
-requirements: [LUCY-VIEW-001, LUCY-VIEW-002, LUCY-VIEW-004]
+requirements: [LUCY-VIEW-001, LUCY-VIEW-002, LUCY-VIEW-004, LUCY-VIEW-003]
 ---
 
 # lucy: viewers
@@ -55,6 +55,28 @@ line, then four views, switched with tab or 1-4.
   same socket, view-only (no `--input`), and the dashboard comes back when it detaches. Quitting
   the dashboard, or the hand-off, touches no session.
 - **Untrusted text.** Everything a run, forge or config wrote is escaped as the CLI escapes it.
+
+## herdr panes
+
+herdr is one of lucy's viewers, never an owner of a session (LUCY-VIEW-003): its panes run
+`lucy attach` and `lucy tui` like any terminal. A herdr crash, a closed pane or a herdr restart is
+only a viewer gone; the run's session keeps running under its runner, and `lucy attach` in a new
+pane shows everything it streamed meanwhile (a test cuts a viewer off mid-read and checks exactly
+that). Never start a Pilot through herdr's own agent integration: lucy starts and owns every
+session (D5).
+
+A layout, from a pane of a herdr workspace (pane ids from `herdr pane list`):
+
+```sh
+lucy tui                                            # this pane: the dashboard
+herdr pane split --current --direction right       # a pane beside it
+herdr pane run <pane> lucy attach acme/f1#2         # that pane follows one run, view-only
+```
+
+Run as many `lucy attach` panes as there are runs to watch; each is view-only, so a keystroke in
+the wrong pane answers nothing. To answer from a pane, attach there with `--input`, or use
+`lucy answer`. When herdr restores a workspace it starts the panes' commands again, which only
+attaches again: `lucy attach` starts from the run's first event, and a run that ended says so.
 
 ## lucy mcp
 
