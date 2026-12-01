@@ -2,7 +2,7 @@
 id: tech-worktree
 title: The worktree pool
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: [LUCY-RUN-007, LUCY-SPEC-017]
 ---
@@ -148,7 +148,7 @@ reason `WorktreePoolInvalid`; lucy's defaults never stand in for a pool it canno
 ## Not built yet
 
 - TODO(LUCY-RUN-007): the Tower giving a slot back at takeoff with its merge as the proof (the hosted
-  Tower's forge merges nothing until the validation slice), and fetching a private repository (its credentials through the
+  Tower's forge merges nothing yet: [merge](merge.md)), and fetching a private repository (its credentials through the
   org's gateway).
 - TODO(LUCY-SBX-001): mounting the slot into the org's container for a container-placed run
   (berth#216).
