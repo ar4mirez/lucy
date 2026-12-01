@@ -27,9 +27,10 @@ only on a cleared policy decision it recorded. Nothing else can merge.
   function: it never merges what a step would refuse, it only decides sooner. A flight with no
   pull request in review or holding has nothing to merge.
 - **No other path.** A Pilot never holds a forge credential, and the org's gateway refuses every
-  way to ask the forge to merge ([gateway](gateway.md)): the REST pull request merge and
-  auto-merge, the branch merge, and the GraphQL merge mutations (`mergePullRequest`,
-  `enablePullRequestAutoMerge`, `mergeBranch`, `enqueuePullRequest`), each refusal recorded as
+  way to ask the forge to merge, on the path it would forward ([gateway](gateway.md)): the REST
+  pull request merge and auto-merge (a GET or HEAD only reads), the branch merge, and the GraphQL
+  merge mutations (`mergePullRequest`, `enablePullRequestAutoMerge`, `mergeBranch`,
+  `enqueuePullRequest`) as the JSON body decodes, each refusal recorded as
   `gateway.denied`. So no shell pipeline can turn a refused merge into a landing.
 
 TODO(LUCY-VAL-009): the real GitHub client (m1's forge slice); the daemon's forge is still a stub,

@@ -73,6 +73,9 @@ func TestDecisionsCommand(t *testing.T) {
 	if code, _, errOut := lucy("merge", "--socket", sock, "f1"); code != 1 || !strings.Contains(errOut, "no pull request in review or holding") {
 		t.Fatalf("merge a flight with no pull request: %d %q", code, errOut)
 	}
+	if code, _, errOut := lucy("merge", "--socket", sock, "nosuch"); code != 1 || !strings.Contains(errOut, "no flight nosuch") {
+		t.Fatalf("merge a flight there is not: %d %q", code, errOut)
+	}
 	if code, _, _ := lucy("merge", "--socket", sock); code != 2 {
 		t.Fatalf("merge without a flight: %d", code)
 	}

@@ -1139,6 +1139,9 @@ func (t *Tower) AcknowledgeReopen(ctx context.Context, id string, issue int, by 
 	return t.record(ctx, f, by, ReopenAcknowledged{Issue: issue})
 }
 
+// ErrNoFlight refuses a merge of a flight the Tower does not have.
+var ErrNoFlight = errors.New("tower: no such flight")
+
 // ErrNotInReview refuses a merge of a flight with no pull request in review or holding.
 var ErrNotInReview = errors.New("tower: the flight has no pull request in review or holding")
 
@@ -1149,7 +1152,7 @@ var ErrNotInReview = errors.New("tower: the flight has no pull request in review
 func (t *Tower) MergeNow(ctx context.Context, id string) (Status, error) {
 	f, ok := t.flights[id]
 	if !ok {
-		return Status{}, fmt.Errorf("tower: no flight %q", id)
+		return Status{}, fmt.Errorf("%w: %q", ErrNoFlight, id)
 	}
 	if f.state != StateReview && f.state != StateHolding || f.pr == 0 {
 		return Status{}, ErrNotInReview

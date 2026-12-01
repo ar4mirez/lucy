@@ -832,15 +832,30 @@ func TestRefusesEveryGitPush(t *testing.T) {
 // merges nothing, its body intact.
 func TestRefusesEveryMerge(t *testing.T) {
 	f := open(t, func(c *gateway.Config) {
-		c.Routes[0].Allow = append(c.Routes[0].Allow, gateway.Rule{Methods: []string{"PUT", "POST"}, Path: "/repos/acme/web"})
+		c.Routes[0].Allow = append(c.Routes[0].Allow, gateway.Rule{Methods: []string{"HEAD", "PUT", "POST"}, Path: "/repos/acme/web"})
+		up := c.Routes[0].Upstream
+		c.Routes = append(c.Routes,
+			gateway.Route{Name: "gql", Upstream: up + "/graphql", Credential: "github", Prefix: "Bearer ",
+				Allow: []gateway.Rule{{Methods: []string{"POST"}, Path: "/"}}},
+			gateway.Route{Name: "web", Upstream: up + "/repos/acme/web", Credential: "github", Prefix: "Bearer ",
+				Allow: []gateway.Rule{{Methods: []string{"POST"}, Path: "/"}}})
 	})
-	for _, c := range []struct{ method, path, body string }{
+	merge := `{"query":"mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }"}`
+	cases := []struct{ method, path, body string }{
 		{"PUT", "/github/repos/acme/web/pulls/3/merge", ""},
 		{"PUT", "/github/repos/acme/web/pulls/3/auto-merge", ""},
+		{"POST", "/github/repos/acme/web/pulls/3/auto-merge", ""},
 		{"POST", "/github/repos/acme/web/merges", `{"base":"main","head":"lucy/f1"}`},
-		{"POST", "/github/echo/graphql", `{"query":"mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }"}`},
+		{"POST", "/github/echo/graphql", merge},
 		{"POST", "/github/echo/graphql", `{"query":"mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }"}`},
-	} {
+		{"POST", "/github/echo/graphql", `{"query":"mutation { \u006dergePullRequest(input: {}) { clientMutationId } }"}`},
+		{"POST", "/github/echo/graphql", `[{"query":"query { viewer { login } }"},` + merge + `]`},
+		{"POST", "/github/echo/graphql", `{"query":"query { viewer { login } }","operationName":"mergeBranch"}`},
+		{"POST", "/github/echo/graphql", `{"query":"mutation { mergeBranch`},
+		{"POST", "/gql/", merge},
+		{"POST", "/web/merges", `{"base":"main","head":"lucy/f1"}`},
+	}
+	for _, c := range cases {
 		req, err := http.NewRequest(c.method, f.front.URL+c.path, strings.NewReader(c.body))
 		if err != nil {
 			t.Fatal(err)
@@ -852,14 +867,23 @@ func TestRefusesEveryMerge(t *testing.T) {
 		}
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusForbidden {
-			t.Errorf("%s %s: %d", c.method, c.path, resp.StatusCode)
+			t.Errorf("%s %s %s: %d", c.method, c.path, c.body, resp.StatusCode)
 		}
 	}
 	if f.up.count() != 0 {
 		t.Fatalf("a merge reached the upstream %d times", f.up.count())
 	}
-	if n := strings.Count(strings.Join(f.events(), ","), "gateway.denied"); n != 5 {
+	if n := strings.Count(strings.Join(f.events(), ","), "gateway.denied"); n != len(cases) {
 		t.Fatalf("refusals recorded %d: %v", n, f.events())
+	}
+	// Reading whether a pull request is merged is no merge.
+	for _, m := range []string{"GET", "HEAD"} {
+		if code, _, _ := f.call(m, "/github/repos/acme/web/pulls/3/merge", nil); code != http.StatusOK {
+			t.Fatalf("%s of a pull request's merge: %d", m, code)
+		}
+	}
+	if f.up.count() != 2 {
+		t.Fatalf("reads of a pull request's merge reached the upstream %d times", f.up.count())
 	}
 	query := `{"query":"query { repository(owner: \"acme\", name: \"web\") { pullRequest(number: 3) { mergeable } } }"}`
 	var got []byte
@@ -876,7 +900,7 @@ func TestRefusesEveryMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || f.up.count() != 1 {
+	if resp.StatusCode != http.StatusOK || f.up.count() != 3 {
 		t.Fatalf("a query: %d, upstream hits %d", resp.StatusCode, f.up.count())
 	}
 	if string(got) != query {

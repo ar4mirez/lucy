@@ -135,6 +135,9 @@ func (s *Server) flightsMerge(ctx context.Context, p *api.MergeParams) (api.Merg
 		return api.MergeResult{}, api.NewError(api.CodeUnavailable, "this daemon hosts no Tower")
 	}
 	st, err := s.opts.Approvals.MergeNow(ctx, p.Flight)
+	if errors.Is(err, tower.ErrNoFlight) {
+		return api.MergeResult{}, api.NewError(api.CodeInvalidParams, "no flight "+p.Flight+"; lucy flights lists them")
+	}
 	if errors.Is(err, tower.ErrNotInReview) {
 		return api.MergeResult{}, api.NewError(api.CodeInvalidParams, "flight "+p.Flight+" has no pull request in review or holding; lucy flights shows its state")
 	}

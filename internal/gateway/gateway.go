@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -296,13 +297,13 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		deny(http.StatusForbidden, "", pushReason)
 		return
 	}
-	if merges(r) {
-		deny(http.StatusForbidden, "", mergeReason)
-		return
-	}
 	rt, ok := g.routes[name]
 	if !ok {
 		deny(http.StatusNotFound, "", "no such route")
+		return
+	}
+	if merges(r, rt.upstream.Path+rest) {
+		deny(http.StatusForbidden, name, mergeReason)
 		return
 	}
 	if !rt.allowed(r.Method, rest) {
@@ -480,12 +481,13 @@ var (
 	graphMerge = regexp.MustCompile(`(?i)\b(mergePullRequest|enablePullRequestAutoMerge|mergeBranch|enqueuePullRequest)\b`)
 )
 
-// merges reports whether r asks the forge to merge: the REST pull request and branch merges, or a
-// GraphQL request that names a merge mutation. A GraphQL body that cannot be read whole (over
-// maxGraphQL) is taken as one, so nothing slips past unread.
-func merges(r *http.Request) bool {
-	p := r.URL.Path
-	if pullMerge.MatchString(p) || r.Method == http.MethodPost && branchMerge.MatchString(p) {
+// merges reports whether r, bound for the upstream path p, asks the forge to merge: anything but a
+// read of a pull request's merge or auto-merge, a branch merge, or a GraphQL request with a decoded
+// string naming a merge mutation. A GraphQL body that cannot be read whole (over maxGraphQL) or
+// decoded as JSON is taken as one, so nothing slips past unread.
+func merges(r *http.Request, p string) bool {
+	if pullMerge.MatchString(p) && r.Method != http.MethodGet && r.Method != http.MethodHead ||
+		r.Method == http.MethodPost && branchMerge.MatchString(p) {
 		return true
 	}
 	if r.Method != http.MethodPost || !strings.HasSuffix(strings.ToLower(strings.TrimSuffix(p, "/")), "/graphql") || r.Body == nil {
@@ -494,5 +496,23 @@ func merges(r *http.Request) bool {
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxGraphQL+1))
 	_ = r.Body.Close()
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	return err != nil || len(body) > maxGraphQL || graphMerge.Match(body)
+	return err != nil || len(body) > maxGraphQL || graphMerges(body)
+}
+
+// graphMerges reports whether a GraphQL body is not one JSON value or holds a string, as the forge
+// decodes it, that names a merge mutation: a query or operation name, one request or a batch.
+func graphMerges(body []byte) bool {
+	if !json.Valid(body) {
+		return true
+	}
+	d := json.NewDecoder(bytes.NewReader(body))
+	for {
+		tok, err := d.Token()
+		if err != nil {
+			return err != io.EOF
+		}
+		if s, ok := tok.(string); ok && graphMerge.MatchString(s) {
+			return true
+		}
+	}
 }
