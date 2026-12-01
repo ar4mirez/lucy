@@ -83,12 +83,12 @@ revoked key's proofs hold every merge they would have allowed. The hold names th
 why, in lucy's words.
 
 When the gates cannot be evaluated at all (a store read error, a missing Runway clone, or a final
-diff git cannot read), the merge holds too, with
-the reason `merge gates unavailable: <error>`, and the clearance records why
-(`task.clearance`'s `gates_unavailable`). The Tower then checks the gates again on its own, without
-the owner, after one poll interval, then two, then four, timed from the recorded events so a
-restart keeps the schedule; after `tower.MaxGateErrors` (3) unavailable checks in a row it waits for
-new facts or the owner. Gates that ran and failed are never checked again on their own: only new
+diff git cannot read), the merge holds too, with the reason `merge gates unavailable: <error>` (the
+error on one line), and the clearance records why (`task.clearance`'s `gates_unavailable`). The
+Tower then checks the gates again on its own, without the owner: once one poll interval after the
+first unavailable check, and once more two poll intervals after the second, timed from the
+recorded events so a restart keeps the schedule. After `tower.MaxGateErrors` (3) unavailable checks
+in a row it waits for new facts or the owner. Gates that ran and failed are never checked again on their own: only new
 pull request facts or an approval decide the merge again.
 
 ## Commands

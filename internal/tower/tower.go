@@ -26,6 +26,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/ar4mirez/lucy/internal/converge"
 	"github.com/ar4mirez/lucy/internal/eventstore"
@@ -687,7 +688,7 @@ func (t *Tower) clearMerge(ctx context.Context, f *flight) error {
 	if t.cfg.Proofs != nil && facts.HeadSHA != "" {
 		gates, err := t.cfg.Proofs.MergeGates(ctx, f.spec.Org, f.spec.Project, facts.HeadSHA)
 		if err != nil {
-			unavailable = capBytes(err.Error(), 512)
+			unavailable = capBytes(oneLine(err.Error()), 512)
 			gates = nil
 			for _, name := range policy.MergeGates {
 				gates = append(gates, policy.Gate{Name: name, Why: GatesUnavailable + ": " + unavailable})
@@ -927,6 +928,16 @@ func (f *flight) apply(e eventstore.Event, p eventstore.Payload) {
 
 // capText bounds untrusted text kept in an event.
 func capText(s string) string { return capBytes(s, maxTextBytes) }
+
+// oneLine is s with every control or invisible character a space, and every run of spaces one.
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return ' '
+		}
+		return r
+	}, s)), " ")
+}
 
 // capBytes keeps at most n bytes of s, without splitting a UTF-8 sequence.
 func capBytes(s string, n int) string {

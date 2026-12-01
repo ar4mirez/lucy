@@ -45,6 +45,7 @@ type flakyProofs struct {
 	mu    sync.Mutex
 	errs  int
 	calls int
+	err   string // the error's text; "the proof store is busy" when empty
 }
 
 func (p *flakyProofs) MergeGates(ctx context.Context, org, project, head string) ([]policy.Gate, error) {
@@ -56,6 +57,9 @@ func (p *flakyProofs) MergeGates(ctx context.Context, org, project, head string)
 	}
 	p.mu.Unlock()
 	if failing {
+		if p.err != "" {
+			return nil, errors.New(p.err)
+		}
 		return nil, errors.New("the proof store is busy")
 	}
 	return p.Proofs.MergeGates(ctx, org, project, head)
@@ -95,6 +99,26 @@ func TestUnavailableMergeGatesAreCheckedAgain(t *testing.T) {
 	if len(w.Forge.Merges()) != 1 {
 		t.Fatalf("merges %v", w.Forge.Merges())
 	}
+}
+
+// An error of several lines, as git prints them, still holds as unavailable gates and is checked
+// again: it is kept on one line, so the facts stay valid.
+func TestAMultiLineGateErrorHoldsAndIsCheckedAgain(t *testing.T) {
+	p := &flakyProofs{errs: 1, err: "error: inflate: data stream error\n\tfatal: bad object\u200b"}
+	w := flakyWorld(t, p)
+	dispatch(t, w, spec("f1", policy.PostureGreen))
+	run(t, w, RunOptions{})
+	wantState(t, w, "f1", tower.StateHolding, tower.GatesUnavailable+": error: inflate: data stream error fatal: bad object")
+	ds, err := w.Decisions(context.Background())
+	if err != nil || len(ds) == 0 {
+		t.Fatalf("decisions %v %v", ds, err)
+	}
+	if last := ds[len(ds)-1].Record; last.Outcome != policy.Holding || last.Rule != "merge.proof" {
+		t.Fatalf("the decision %+v", last)
+	}
+	w.Clock.Advance(time.Minute)
+	run(t, w, RunOptions{})
+	wantState(t, w, "f1", tower.StateTakeoff, "")
 }
 
 // Each re-check of unavailable gates waits twice as long as the last, from recorded event times, so
