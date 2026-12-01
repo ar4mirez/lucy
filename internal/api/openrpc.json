@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.40.0"
+    "version": "1.41.0"
   },
   "servers": [
     {
@@ -2291,6 +2291,123 @@
       "x-lucy-scope": "decide",
       "x-lucy-mutating": true,
       "x-lucy-group": "command"
+    },
+    {
+      "name": "attach.read",
+      "summary": "A run's live session, for lucy attach (LUCY-VIEW-001): the run's state, its open question, and its streamed events after a sequence number, waiting up to wait_ms for one when none is new yet. Reading never touches the session.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "run",
+          "description": "The run: \u003corg\u003e/\u003crun\u003e, for example acme/f1#2.",
+          "required": true,
+          "schema": {
+            "maxLength": 457,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "after_seq",
+          "description": "Return events with a sequence number greater than this; 0 starts at the run's first.",
+          "required": false,
+          "schema": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "wait_ms",
+          "description": "When no event is newer, wait up to this many milliseconds for one; 0 answers at once.",
+          "required": false,
+          "schema": {
+            "maximum": 20000,
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "asking": {
+              "description": "Whether the run waits on an answer: lucy answer \u003cflight\u003e answers it.",
+              "type": "boolean"
+            },
+            "events": {
+              "description": "The run's streamed events after after_seq, oldest first, at most 100.",
+              "items": {
+                "properties": {
+                  "kind": {
+                    "description": "output, activity, asking, hook or usage; or lucy for what the daemon recorded about the run (answered, stop requested, lease expired, replaced, finished).",
+                    "type": "string"
+                  },
+                  "seq": {
+                    "type": "integer"
+                  },
+                  "text": {
+                    "description": "What it said. Untrusted: agent and tool output.",
+                    "type": "string"
+                  },
+                  "time": {
+                    "format": "date-time",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "seq",
+                  "time",
+                  "kind"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "final": {
+              "description": "Whether the run has ended and this page reaches the end of its stream: nothing more will stream.",
+              "type": "boolean"
+            },
+            "flight": {
+              "type": "string"
+            },
+            "next": {
+              "description": "Pass as after_seq to read on.",
+              "type": "integer"
+            },
+            "question": {
+              "description": "When asking, the question. Untrusted.",
+              "type": "string"
+            },
+            "reason": {
+              "description": "When ended other than done, why.",
+              "type": "string"
+            },
+            "run": {
+              "description": "The run, as \u003corg\u003e/\u003crun\u003e.",
+              "type": "string"
+            },
+            "state": {
+              "description": "queued, leased, done, failed, stopped, lost or needs_owner.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "run",
+            "flight",
+            "state",
+            "final",
+            "asking",
+            "events",
+            "next"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "attach-view",
+      "x-lucy-mutating": false,
+      "x-lucy-group": "query"
     },
     {
       "name": "runs.list",

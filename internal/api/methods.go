@@ -77,6 +77,7 @@ const (
 	MethodMerge       = "flights.merge"
 	MethodFlights     = "flights.list"
 	MethodReload      = "config.reload"
+	MethodAttach      = "attach.read"
 )
 
 var methods = []Method{
@@ -104,6 +105,7 @@ var methods = []Method{
 	{MethodApprove, "Approve, as the owner, the merge a flight holds for: the Tower then asks the policy engine again with the approval, bound to the facts it holds now.", "command", ScopeDecide, true, typeOf[ApproveParams](), typeOf[ApproveResult]()},
 	{MethodQuestions, "The Pilots' open questions, as the Tower records them: each flight that is asking, oldest first.", "query", ScopeRead, false, typeOf[NoParams](), typeOf[QuestionsList]()},
 	{MethodAnswer, "Answer a flight's open question; the Tower relays the answer to its Pilot and records only its digest.", "command", ScopeDecide, true, typeOf[AnswerParams](), typeOf[AnswerResult]()},
+	{MethodAttach, "A run's live session, for lucy attach (LUCY-VIEW-001): the run's state, its open question, and its streamed events after a sequence number, waiting up to wait_ms for one when none is new yet. Reading never touches the session.", "query", ScopeAttachView, false, typeOf[AttachParams](), typeOf[AttachPage]()},
 	{MethodRuns, "Runs and their leases, in the order they were queued.", "query", ScopeRead, false, typeOf[RunsParams](), typeOf[RunsPage]()},
 	{MethodHeld, "Operations on an org's container that wait on the owner: each would stop the sessions live in it, oldest first.", "query", ScopeRead, false, typeOf[NoParams](), typeOf[HeldList]()},
 	{MethodConfirm, "Confirm stopping the live sessions a waiting container operation names; the daemon's next request for it is then cleared, while those sessions are unchanged.", "command", ScopeDecide, true, typeOf[ConfirmParams](), typeOf[ConfirmResult]()},
@@ -1229,4 +1231,35 @@ type BenchClass struct {
 	Why          string   `json:"why,omitempty" doc:"When not matching: why."`
 	GateOpen     bool     `json:"gate_open" doc:"Whether the org's takeover gate lets the class be taken over: every case replayed, at least the gate's share of its blocking catches caught, and at least its minimum."`
 	GateWhy      string   `json:"gate_why,omitempty" doc:"When the gate is closed: why."`
+}
+
+// MaxAttachWait bounds how long attach.read waits for a new event.
+const MaxAttachWait = 20000
+
+// AttachParams asks for a run's session.
+type AttachParams struct {
+	Run      string `json:"run" lucy:"required,maxlen=457" doc:"The run: <org>/<run>, for example acme/f1#2."`
+	AfterSeq int64  `json:"after_seq,omitempty" lucy:"min=0" doc:"Return events with a sequence number greater than this; 0 starts at the run's first."`
+	WaitMS   int    `json:"wait_ms,omitempty" lucy:"min=0,max=20000" doc:"When no event is newer, wait up to this many milliseconds for one; 0 answers at once."`
+}
+
+// AttachPage is a run's session as attach.read answers it.
+type AttachPage struct {
+	Run      string        `json:"run" doc:"The run, as <org>/<run>."`
+	Flight   string        `json:"flight"`
+	State    string        `json:"state" doc:"queued, leased, done, failed, stopped, lost or needs_owner."`
+	Final    bool          `json:"final" doc:"Whether the run has ended and this page reaches the end of its stream: nothing more will stream."`
+	Asking   bool          `json:"asking" doc:"Whether the run waits on an answer: lucy answer <flight> answers it."`
+	Question string        `json:"question,omitempty" doc:"When asking, the question. Untrusted."`
+	Reason   string        `json:"reason,omitempty" doc:"When ended other than done, why."`
+	Events   []AttachEvent `json:"events" doc:"The run's streamed events after after_seq, oldest first, at most 100."`
+	Next     int64         `json:"next" doc:"Pass as after_seq to read on."`
+}
+
+// AttachEvent is one event a run streamed.
+type AttachEvent struct {
+	Seq  int64     `json:"seq"`
+	Time time.Time `json:"time"`
+	Kind string    `json:"kind" doc:"output, activity, asking, hook or usage; or lucy for what the daemon recorded about the run (answered, stop requested, lease expired, replaced, finished)."`
+	Text string    `json:"text,omitempty" doc:"What it said. Untrusted: agent and tool output."`
 }

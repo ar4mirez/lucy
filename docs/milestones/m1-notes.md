@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 59
+version: 60
 owner: ar4mirez
 requirements: []
 ---
@@ -186,8 +186,13 @@ status](m1-status.md).
 - **13.** Hard prerequisite: [#36](https://github.com/ar4mirez/lucy/issues/36), runs with an OS boundary of their own. No Pilot runs real
   work on the host before it lands, since a host Pilot shares the daemon's uid and API authority.
   Shadow mode (slice 10) runs no Pilot and is unaffected.
-- **14.** m0 ships only the unix socket, so this adds the HTTPS transport for the one API: the same
-  `/rpc/v1` handler, loopback and tailnet binds, TLS, and paired-device credentials checked per call.
+- **14.** In order: `lucy attach` (built: [viewers](../tech/viewers.md)); the MCP server for Claude
+  chat; the TUI; herdr panes; the HTTPS transport and pairing; the phone-first web page. m0 ships
+  only the unix socket, so this adds the HTTPS transport for the one API: the same `/rpc/v1`
+  handler, loopback and tailnet binds, TLS, and paired-device credentials checked per call. The
+  listener is off until the owner enables it; it binds only loopback or explicitly named tailnet
+  addresses, never 0.0.0.0; it uses TLS with a self-signed certificate pinned at pairing; pairing
+  codes are single-use and short-lived, and device credentials are scoped, revocable and recorded.
 - **16.** Adds offline export and verification of the audit log (m0 verifies it only through the
   daemon). Each slice turns the corpus scenarios pending on it executable
   ([coverage](../security/conformance.md)).
