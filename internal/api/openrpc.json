@@ -2341,7 +2341,7 @@
               "items": {
                 "properties": {
                   "kind": {
-                    "description": "output, activity, asking, hook or usage; or lucy for what the daemon recorded about the run (answered, stop requested, finished).",
+                    "description": "output, activity, asking, hook or usage; or lucy for what the daemon recorded about the run (answered, stop requested, lease expired, replaced, finished).",
                     "type": "string"
                   },
                   "seq": {
@@ -2366,7 +2366,7 @@
               "type": "array"
             },
             "final": {
-              "description": "Whether the run has ended: nothing more will stream.",
+              "description": "Whether the run has ended and this page reaches the end of its stream: nothing more will stream.",
               "type": "boolean"
             },
             "flight": {

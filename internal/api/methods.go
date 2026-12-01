@@ -1248,7 +1248,7 @@ type AttachPage struct {
 	Run      string        `json:"run" doc:"The run, as <org>/<run>."`
 	Flight   string        `json:"flight"`
 	State    string        `json:"state" doc:"queued, leased, done, failed, stopped, lost or needs_owner."`
-	Final    bool          `json:"final" doc:"Whether the run has ended: nothing more will stream."`
+	Final    bool          `json:"final" doc:"Whether the run has ended and this page reaches the end of its stream: nothing more will stream."`
 	Asking   bool          `json:"asking" doc:"Whether the run waits on an answer: lucy answer <flight> answers it."`
 	Question string        `json:"question,omitempty" doc:"When asking, the question. Untrusted."`
 	Reason   string        `json:"reason,omitempty" doc:"When ended other than done, why."`
@@ -1260,6 +1260,6 @@ type AttachPage struct {
 type AttachEvent struct {
 	Seq  int64     `json:"seq"`
 	Time time.Time `json:"time"`
-	Kind string    `json:"kind" doc:"output, activity, asking, hook or usage; or lucy for what the daemon recorded about the run (answered, stop requested, finished)."`
+	Kind string    `json:"kind" doc:"output, activity, asking, hook or usage; or lucy for what the daemon recorded about the run (answered, stop requested, lease expired, replaced, finished)."`
 	Text string    `json:"text,omitempty" doc:"What it said. Untrusted: agent and tool output."`
 }

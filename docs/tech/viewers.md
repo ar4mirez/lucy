@@ -19,11 +19,11 @@ herdr panes, the HTTPS transport with device pairing, and the phone-first web pa
 `lucy attach [--input] <org>/<run>` shows a run's live session in any terminal (LUCY-VIEW-001):
 what its Pilot streams (output, activity, questions, hooks, token use) and what lucy records about
 the run (an answer given, a stop requested, the lease expired, the run replaced or finished), one
-line per event, from the run's first event, as it happens. It needs no PTY: a session is a structured-protocol
-process, and what it streams is already in the run's stream on the event log.
+line per event, from the run's first event, as it happens. It needs no PTY: a session is a
+structured-protocol process, and what it streams is already in the run's stream on the event log.
 
-- **The read.** `attach.read` (scope `attach-view`, a query, never recorded as a command) returns the
-  run's state, its open question, and the events on its stream after a sequence number, at most 100.
+- **The read.** `attach.read` (scope `attach-view`, a query, never recorded as a command) returns
+  the run's state, its open question, and the events on its stream after a sequence number, at most 100.
   When none is new it waits up to `wait_ms` (at most 20 s) for one, polling the log, and answers at
   once when the run has ended. The wait ends before the daemon's call deadline, with the page, so a
   quiet run never times a read out. It reads only the run's stream and its projection.
