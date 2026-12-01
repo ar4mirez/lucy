@@ -566,3 +566,49 @@ func TestProofKey(t *testing.T) {
 		t.Fatal("a locked vault gave the proof key")
 	}
 }
+
+// Issue #52: concurrent Opens and Unlocks of one vault never fail creating the lock file, on any
+// platform: 200 rounds, each against a fresh vault directory that does not exist yet, with 8
+// goroutines each opening and unlocking it at once. Every Unlock succeeds and they share one
+// key-encryption key: a credential set through one reads back through every other.
+func TestConcurrentOpensAndUnlocksOfAFreshVault(t *testing.T) {
+	rounds := 200
+	if testing.Short() {
+		rounds = 20
+	}
+	value := secret(t)
+	for round := range rounds {
+		dir := filepath.Join(t.TempDir(), "vault")
+		const n = 8
+		vs := make([]*vault.Vault, n)
+		errs := make(chan error, n)
+		start := make(chan struct{})
+		for i := range vs {
+			go func() {
+				<-start
+				v, err := vault.Open(dir)
+				if err != nil {
+					errs <- err
+					return
+				}
+				vs[i] = v
+				errs <- v.Unlock(testPassphrase)
+			}()
+		}
+		close(start)
+		for range vs {
+			if err := <-errs; err != nil {
+				t.Fatalf("round %d: %v", round, err)
+			}
+		}
+		if err := vs[0].Set("acme", "github", value); err != nil {
+			t.Fatalf("round %d: %v", round, err)
+		}
+		for i, v := range vs {
+			if got, err := v.Credential(ctx, "acme", "github"); err != nil || !bytes.Equal(got, value) {
+				t.Fatalf("round %d, vault %d: %v", round, i, err)
+			}
+			v.Close()
+		}
+	}
+}

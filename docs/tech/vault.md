@@ -2,7 +2,7 @@
 id: tech-vault
 title: The per-org credential vault
 status: active
-version: 5
+version: 6
 owner: ar4mirez
 requirements: [LUCY-CRED-002]
 ---
@@ -38,6 +38,10 @@ the threat model: [SECURITY.md](../../SECURITY.md).
   vault; parameters naming fewer than 100,000 iterations are refused. A wrapped key is `LVW1`, a
   12-byte nonce and the AES-256-GCM sealed key, with `lucy-vault-key-v1` and the org as
   additional data. Until it is unlocked a vault lists names but reads and writes no credential.
+- **The lock.** `Open` makes `keys/.lock` once; every unlock opens it and takes it with `flock`,
+  so concurrent unlocks, in one process or several, derive and publish one key-encryption key. A
+  create of the lock that fails with ENOENT although `keys/` exists (a create racing another, seen
+  on macOS) is tried again, up to 20 times.
 - **Migration.** The first unlock of a vault from before keys were wrapped, under `keys/.lock`,
   wraps every plain `keys/<org>.key`, then publishes `keys/kek`, then removes each plain key once
   its wrapped copy opens to the same key, and any plain `keys/<org>.key.tmp-*`; a crash at any step

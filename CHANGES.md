@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 69
+version: 70
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -38,3 +38,9 @@ Changes since the last release. When a version is cut, its section moves to
   push gate `public-text`, naming where and the rule but never the text. Findings in the run's own
   commit messages go back to the Pilot within the same fix rounds. lucy now writes the pull
   request's body itself, from the flight's goal and acceptance test (policy rule set version 12).
+
+### Fixed
+
+- Unlocking a vault from several processes or goroutines at once no longer fails now and then on
+  macOS with "openat keys/.lock: no such file or directory": the vault makes its lock file when it
+  is opened, and a create of it that races another is tried again.
