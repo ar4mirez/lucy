@@ -1477,7 +1477,7 @@
         },
         {
           "name": "pr",
-          "description": "When done: the pull request the work opened.",
+          "description": "Refused: no run reports a pull request; a done run reports the commit and branch push.request cleared, or nothing.",
           "required": false,
           "schema": {
             "minimum": 0,
@@ -4241,7 +4241,7 @@
         },
         {
           "name": "commit",
-          "description": "The commit to push: the run's work tree's HEAD.",
+          "description": "The commit to push: the run's work tree's HEAD, as a full object id (40 or 64 lowercase hex digits).",
           "required": true,
           "schema": {
             "maxLength": 64,

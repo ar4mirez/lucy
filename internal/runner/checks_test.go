@@ -96,7 +96,11 @@ func runWithChecksIn(t *testing.T, pf procFixture, mode, name string, ch Checks,
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := pf.ex.Start(context.Background(), procLease(mode+" - "+p))
+	l := procLease(mode + " - " + p)
+	if gitInit {
+		l.Worktree = t.TempDir() // the run's leased checkout
+	}
+	x, err := pf.ex.Start(context.Background(), l)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +116,7 @@ func runs(t *testing.T, counter string) int {
 func TestAFailedCheckGoesBackToTheSameSession(t *testing.T) {
 	counter := filepath.Join(t.TempDir(), "runs")
 	lines, res := runWithChecks(t, "harness", "fix-once", &fakeChecks{counter: counter, passAfter: 2}, true)
-	if res.Outcome != OutcomeDone || res.PR != 42 || res.CostMicros != 20000 || runs(t, counter) != 2 {
+	if res.Outcome != OutcomeDone || res.PR != 0 || res.CostMicros != 20000 || runs(t, counter) != 2 {
 		t.Fatalf("result %+v after %d check runs; events %q", res, runs(t, counter), lines)
 	}
 	joined := strings.Join(lines, "|")
@@ -147,7 +151,7 @@ func TestNoChecksEndsAsBefore(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			lines, res := runWithChecks(t, "harness", "fix-once", c.ch, c.gitInit)
 			// The session ends after its first turn: the transcript's continuation is never asked for.
-			if res.Outcome != OutcomeDone || res.PR != 42 || !strings.Contains(strings.Join(lines, "|"), c.note) || runs(t, counter) != 0 {
+			if res.Outcome != OutcomeDone || res.PR != 0 || !strings.Contains(strings.Join(lines, "|"), c.note) || runs(t, counter) != 0 {
 				t.Fatalf("result %+v; events %q", res, lines)
 			}
 		})
@@ -166,7 +170,7 @@ func TestARunInsideAnotherWorkTreeHasNoRepository(t *testing.T) {
 	}
 	counter := filepath.Join(t.TempDir(), "runs")
 	lines, res := runWithChecksIn(t, pf, "harness", "fix-once", &fakeChecks{counter: counter}, false)
-	if res.Outcome != OutcomeDone || res.PR != 42 || !strings.Contains(strings.Join(lines, "|"), "has no repository checkout") || runs(t, counter) != 0 {
+	if res.Outcome != OutcomeDone || res.PR != 0 || !strings.Contains(strings.Join(lines, "|"), "has no repository checkout") || runs(t, counter) != 0 {
 		t.Fatalf("result %+v; events %q", res, lines)
 	}
 }
@@ -177,7 +181,7 @@ func TestATransientDaemonErrorIsRetried(t *testing.T) {
 	counter := filepath.Join(t.TempDir(), "runs")
 	lines, res := runWithChecks(t, "harness", "fix-once", &fakeChecks{counter: counter, passAfter: 1, configFails: 1}, true)
 	joined := strings.Join(lines, "|")
-	if res.Outcome != OutcomeDone || res.PR != 42 || runs(t, counter) != 1 {
+	if res.Outcome != OutcomeDone || res.PR != 0 || runs(t, counter) != 1 {
 		t.Fatalf("result %+v after %d check runs; events %q", res, runs(t, counter), lines)
 	}
 	if !strings.Contains(joined, "reading the Runway's checks failed (try 1 of 5)") || !strings.Contains(joined, "lucy check passed") || strings.Contains(joined, "fix round") {
@@ -206,7 +210,7 @@ func TestChecksThatCannotRunGoToTheOwner(t *testing.T) {
 func TestAHarnessExitingDuringTheChecksWaitsForThem(t *testing.T) {
 	ch := &fakeChecks{script: `sleep 1; test -d "$PWD"`}
 	lines, res := runWithChecks(t, "harness-exits", "fix-once", ch, true)
-	if res.Outcome != OutcomeDone || res.PR != 42 || !strings.Contains(strings.Join(lines, "|"), "lucy check passed (1 stages)") {
+	if res.Outcome != OutcomeDone || res.PR != 0 || !strings.Contains(strings.Join(lines, "|"), "lucy check passed (1 stages)") {
 		t.Fatalf("result %+v; events %q", res, lines)
 	}
 }
@@ -221,11 +225,69 @@ func TestAFixRoundThatFailsEndsTheRunFailed(t *testing.T) {
 	}
 }
 
-// A fix round's own pull request and the session's total cost are the run's.
-func TestAFixRoundReportsTheSessionsLatestPRAndCost(t *testing.T) {
+// The session's total cost is the run's; the pull request each turn reports is ignored and noted,
+// never the run's.
+func TestAFixRoundReportsTheSessionsCostAndNoPR(t *testing.T) {
 	counter := filepath.Join(t.TempDir(), "runs")
 	lines, res := runWithChecks(t, "harness", "fix-cost", &fakeChecks{counter: counter, passAfter: 2}, true)
-	if res.Outcome != OutcomeDone || res.PR != 43 || res.CostMicros != 40000 || runs(t, counter) != 2 {
+	if res.Outcome != OutcomeDone || res.PR != 0 || res.CostMicros != 40000 || runs(t, counter) != 2 {
 		t.Fatalf("result %+v after %d check runs; events %q", res, runs(t, counter), lines)
+	}
+	if !strings.Contains(strings.Join(lines, "|"), `lucy: ignored a pull request the work reported (untrusted text: "43")`) {
+		t.Fatalf("events %q", lines)
+	}
+}
+
+// A run whose leased worktree is no longer a top-level checkout of it (its .git deleted or
+// corrupted) is never done: it ends for the owner, push_held, with the damage named, no check run
+// and nothing pushed, and the pull request the work reported is ignored.
+func TestADamagedWorktreeIsHeld(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	for name, damage := range map[string]func(dir string) error{
+		"deleted": func(dir string) error { return os.RemoveAll(filepath.Join(dir, ".git")) },
+		"corrupt": func(dir string) error {
+			if err := os.RemoveAll(filepath.Join(dir, ".git")); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: /nonexistent/lucy\n"), 0o600)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			counter := filepath.Join(t.TempDir(), "runs")
+			pf := newProc(t)
+			p := &fakePusher{cleared: true, branch: "lucy/f1-2-x"}
+			pf.ex.Pusher = p
+			pf.ex.Harness = claudecode.Adapter{}
+			pf.ex.Checks = &fakeChecks{counter: counter, passAfter: 1}
+			pf.ex.CheckBackoff = converge.Options{MinBackoff: time.Millisecond, MaxBackoff: time.Millisecond}
+			pf.ex.prepare = func(dir string) error {
+				if err := exec.Command("git", "-C", dir, "init", "-q").Run(); err != nil {
+					return err
+				}
+				return damage(dir)
+			}
+			harnessLogin(t, pf.root)
+			tp, err := filepath.Abs(filepath.Join("testdata", "fix-once.jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			l := procLease("harness - " + tp)
+			l.Worktree = t.TempDir()
+			x, err := pf.ex.Start(context.Background(), l)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines, res := drain(t, x)
+			if res.Outcome != OutcomeNeedsOwner || res.Need != NeedPush || !strings.HasPrefix(res.Reason, "worktree damaged: ") ||
+				res.PR != 0 || res.Commit != "" || len(p.asked) != 0 || runs(t, counter) != 0 {
+				t.Fatalf("result %+v, asked %v, %d check runs; events %q", res, p.asked, runs(t, counter), lines)
+			}
+			joined := strings.Join(lines, "|")
+			if !strings.Contains(joined, "lucy: nothing was pushed: worktree damaged: ") || !strings.Contains(joined, `ignored a pull request the work reported (untrusted text: "42")`) {
+				t.Fatalf("events %q", lines)
+			}
+		})
 	}
 }

@@ -255,7 +255,7 @@ type Event struct {
 // Result is how a run ended, as its runner reports it.
 type Result struct {
 	Outcome Outcome `json:"outcome"`
-	PR      int     `json:"pr,omitempty"`     // when done: the pull request the work opened
+	PR      int     `json:"pr,omitempty"`     // refused: no run reports a pull request (lucy's push gate delivers its work)
 	Reason  string  `json:"reason,omitempty"` // when not done: why; untrusted text
 	Need    string  `json:"need,omitempty"`   // when needs_owner: what the harness needs (harness.NeedLogin)
 	// CostMicros is the run's cost as its harness reports it, in millionths of a US dollar; 0

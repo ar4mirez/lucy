@@ -105,9 +105,9 @@ func TestRunnerStreamsRenewsAndFinishes(t *testing.T) {
 	if ri := f.run("a#1"); !ri.Asking || ri.Question != "which base?" {
 		t.Fatalf("question not recorded: %+v", ri)
 	}
-	s.queue = []Update{{Events: []Event{{Kind: KindActivity, Text: "edit"}}, Result: &Result{Outcome: OutcomeDone, PR: 9}}}
+	s.queue = []Update{{Events: []Event{{Kind: KindActivity, Text: "edit"}}, Result: &Result{Outcome: OutcomeDone}}}
 	step(t, r)
-	if ri := f.run("a#1"); ri.State != StateDone || ri.PR != 9 || ri.Asking {
+	if ri := f.run("a#1"); ri.State != StateDone || ri.Asking {
 		t.Fatalf("finish: %+v", ri)
 	}
 	if len(r.Held()) != 0 {
@@ -127,7 +127,7 @@ func TestRunnerFenced(t *testing.T) {
 	if n, err := f.b.Expire(context.Background()); n != 1 || err != nil {
 		t.Fatalf("expire: %d, %v", n, err)
 	}
-	ex.execs["a#1"].queue = []Update{{Events: []Event{{Kind: KindOutput, Text: "late"}}, Result: &Result{Outcome: OutcomeDone, PR: 4}}}
+	ex.execs["a#1"].queue = []Update{{Events: []Event{{Kind: KindOutput, Text: "late"}}, Result: &Result{Outcome: OutcomeDone}}}
 	step(t, r)
 	if !ex.execs["a#1"].stopped || len(r.Held()) != 0 {
 		t.Fatal("a fenced run was not dropped and stopped")
@@ -190,7 +190,7 @@ func TestRunnerResendsAfterALostReply(t *testing.T) {
 		t.Fatal("a lost reply was not reported")
 	}
 	p.fail = false
-	ex.execs["a#1"].queue = []Update{{Events: []Event{{Kind: KindOutput, Text: "three"}}, Result: &Result{Outcome: OutcomeDone, PR: 1}}}
+	ex.execs["a#1"].queue = []Update{{Events: []Event{{Kind: KindOutput, Text: "three"}}, Result: &Result{Outcome: OutcomeDone}}}
 	step(t, r)
 	if ri := f.run("a#1"); ri.Accepted != 3 || ri.State != StateDone {
 		t.Fatalf("after the resend: %+v", ri)
@@ -233,7 +233,7 @@ func TestRunnerDrains(t *testing.T) {
 	if held := r.Held(); len(held) != 1 || held[0].Run != "a#1" || r.Drained() || !r.Draining() {
 		t.Fatalf("draining runner holds %+v, drained %v", held, r.Drained())
 	}
-	ex.execs["a#1"].queue = append(ex.execs["a#1"].queue, Update{Result: &Result{Outcome: OutcomeDone, PR: 4}})
+	ex.execs["a#1"].queue = append(ex.execs["a#1"].queue, Update{Result: &Result{Outcome: OutcomeDone}})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := r.Run(ctx, 10*time.Millisecond); err != nil {
@@ -242,7 +242,7 @@ func TestRunnerDrains(t *testing.T) {
 	if ctx.Err() != nil {
 		t.Fatal("Run returned only when its context ended, not once drained")
 	}
-	if a, b := f.run("a#1"), f.run("b#1"); a.State != StateDone || a.PR != 4 || b.State != StateQueued {
+	if a, b := f.run("a#1"), f.run("b#1"); a.State != StateDone || b.State != StateQueued {
 		t.Fatalf("after the drain: a %+v, b %+v", a, b)
 	}
 }

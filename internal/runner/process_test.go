@@ -263,10 +263,13 @@ func TestProcessExecutorRunsAndCleansUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines, res := drain(t, x)
-	if res.Outcome != OutcomeDone || res.PR != 12 {
+	if res.Outcome != OutcomeDone || res.PR != 0 {
 		t.Fatalf("result %+v", res)
 	}
 	got := strings.Join(lines, "\n")
+	if !strings.Contains(got, `lucy: ignored a pull request the work reported (untrusted text: "12")`) {
+		t.Errorf("the ignored pull request was not noted:\n%s", got)
+	}
 	for _, want := range []string{"hello from f1#2 generation 2", "tmpdir-is-cwd true", "leaked false", "a warning", "no newline"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("output lacks %q:\n%s", want, got)
@@ -581,14 +584,15 @@ func TestHarnessExecutorSpeaksTheProtocol(t *testing.T) {
 		want   Result
 		events []string
 	}{
-		{"done", "harness", Result{Outcome: OutcomeDone, PR: 42, CostMicros: 41200}, []string{"lucy: the harness's account state was re-asserted in the org's home: " +
+		{"done", "harness", Result{Outcome: OutcomeDone, CostMicros: 41200}, []string{"lucy: the harness's account state was re-asserted in the org's home: " +
 			"onboarding marked complete, auto-updates turned off, user-scope MCP servers removed, the run's directory trusted, " +
 			"the run's directory onboarded, the run's directory's pre-allowed tools removed, the run's directory's MCP servers removed, " +
 			"the run's directory's project MCP servers disabled, hooks disabled, skill installed lucy-researcher/SKILL.md, " +
 			"skill installed lucy-reviewer/SKILL.md, skill installed lucy-worker/SKILL.md",
 			"session started: claude-code " + claudecode.Pinned + ", model claude-opus-5-5",
 			"I will fix the failing test.", "tool: Bash", "tokens: 1200 input, 40 output, 0 cache read, 0 cache written", "tool result",
-			"Opened the pull request.\nlucy:pr=42", "tokens: 1300 input, 20 output, 0 cache read, 0 cache written", "session ended: success after 3 turns"}},
+			"Opened the pull request.\nlucy:pr=42", "tokens: 1300 input, 20 output, 0 cache read, 0 cache written", "session ended: success after 3 turns",
+			`lucy: ignored a pull request the work reported (untrusted text: "42"); only lucy's push gate delivers a run's work`}},
 		{"refused", "harness", Result{Outcome: OutcomeDone, CostMicros: 10000}, nil},
 		{"error", "harness", Result{Outcome: OutcomeFailed, Reason: "error_max_turns: Reached maximum number of turns (50)", CostMicros: 1200000}, nil},
 		// the drifted session is killed, not left to carry out the goal: drain gives up long
@@ -668,7 +672,7 @@ func TestHarnessExecutorAnswers(t *testing.T) {
 	if err := x.(Answerer).Answer("use the staging account"); err != nil {
 		t.Fatal(err)
 	}
-	if _, res := drain(t, x); res != (Result{Outcome: OutcomeDone, PR: 7, CostMicros: 30000}) {
+	if _, res := drain(t, x); res != (Result{Outcome: OutcomeDone, CostMicros: 30000}) {
 		t.Fatalf("result %+v", res)
 	}
 }
@@ -710,7 +714,7 @@ func TestHarnessExecutorKeepsTheQuestionOpen(t *testing.T) {
 	if err := x.(Answerer).Answer("use the staging account"); err != nil {
 		t.Fatal(err)
 	}
-	if _, res := drain(t, x); res != (Result{Outcome: OutcomeDone, PR: 7, CostMicros: 30000}) {
+	if _, res := drain(t, x); res != (Result{Outcome: OutcomeDone, CostMicros: 30000}) {
 		t.Fatalf("result %+v", res)
 	}
 }
@@ -776,7 +780,7 @@ func TestHarnessExecutorTagsEveryRepeat(t *testing.T) {
 	if err := x.(Answerer).Answer("use the staging account"); err != nil {
 		t.Fatal(err)
 	}
-	if _, res := drain(t, x); res != (Result{Outcome: OutcomeDone, PR: 7, CostMicros: 30000}) {
+	if _, res := drain(t, x); res != (Result{Outcome: OutcomeDone, CostMicros: 30000}) {
 		t.Fatalf("result %+v", res)
 	}
 }
@@ -980,7 +984,7 @@ func TestHarnessExecutorStreamsHooks(t *testing.T) {
 			}
 		}
 		if u.Result != nil {
-			if *u.Result != (Result{Outcome: OutcomeDone, PR: 3, CostMicros: 10000}) {
+			if *u.Result != (Result{Outcome: OutcomeDone, CostMicros: 10000}) {
 				t.Fatalf("result %+v", *u.Result)
 			}
 			if strings.Join(hooks, " ") != "SessionStart PreToolUse Notification Stop" {
@@ -1026,7 +1030,7 @@ func TestHarnessExecutorKeepsTheQuestionAfterAHook(t *testing.T) {
 	if err := x.(Answerer).Answer("use the staging account"); err != nil {
 		t.Fatal(err)
 	}
-	if _, res := drain(t, x); res != (Result{Outcome: OutcomeDone, PR: 7, CostMicros: 30000}) {
+	if _, res := drain(t, x); res != (Result{Outcome: OutcomeDone, CostMicros: 30000}) {
 		t.Fatalf("result %+v", res)
 	}
 }

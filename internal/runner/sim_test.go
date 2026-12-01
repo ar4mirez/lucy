@@ -3,6 +3,7 @@ package runner_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -22,11 +23,18 @@ import (
 // sessions of internal/sim as their executor, and everything meets in one event store on
 // virtual time.
 
-// simExecutor runs a leased run as a fake Pilot session.
-type simExecutor struct{ rt *sim.Runtime }
+// simExecutor runs a leased run as a fake Pilot session. A session that ends done has its work
+// pushed as the runner pushes it: cleared for the run's own branch under its lease, and reported
+// as that commit and branch, never as a pull request.
+type simExecutor struct {
+	rt *sim.Runtime
+	w  *world
+}
 
 type simExecution struct {
 	rt       *sim.Runtime
+	w        *world
+	lease    runner.Lease
 	session  string
 	activity time.Time
 	asked    string
@@ -35,7 +43,7 @@ type simExecution struct {
 func (e simExecutor) Start(ctx context.Context, l runner.Lease) (runner.Execution, error) {
 	s, err := e.rt.Start(ctx, tower.PilotRequest{Flight: l.Flight, Org: l.Org, Project: l.Project, Goal: l.Goal,
 		Base: l.Base, Generation: l.Generation})
-	return &simExecution{rt: e.rt, session: s}, err
+	return &simExecution{rt: e.rt, w: e.w, lease: l, session: s}, err
 }
 
 func (x *simExecution) Poll() runner.Update {
@@ -52,7 +60,12 @@ func (x *simExecution) Poll() runner.Update {
 			u.Events = append(u.Events, runner.Event{Kind: runner.KindAsking, Text: rep.Question, Question: rep.Question})
 		}
 	case tower.PilotDone:
-		u.Result = &runner.Result{Outcome: runner.OutcomeDone, PR: rep.PR}
+		branch, commit := fmt.Sprintf("lucy/%s-%d", x.lease.Flight, x.lease.Generation), fmt.Sprintf("%040x", x.lease.Fence)
+		if err := x.w.broker.ClearPush(context.Background(), x.lease.Runner, x.lease.Run, x.lease.Fence, commit, branch, 1); err != nil {
+			u.Result = &runner.Result{Outcome: runner.OutcomeFailed, Reason: err.Error()}
+			break
+		}
+		u.Result = &runner.Result{Outcome: runner.OutcomeDone, Commit: commit, Branch: branch}
 	case tower.PilotFailed:
 		u.Result = &runner.Result{Outcome: runner.OutcomeFailed, Reason: rep.Reason}
 	case tower.PilotLost:
@@ -88,7 +101,7 @@ func newWorld(t *testing.T, runners int) *world {
 	w.open()
 	for i := range runners {
 		r, err := runner.New(runner.Config{ID: []string{"alpha", "bravo"}[i], Org: "acme", Protocol: socket{w},
-			Executor: simExecutor{rt: sw.Runtime}, Now: sw.Clock.Now, TTL: 3 * time.Minute,
+			Executor: simExecutor{rt: sw.Runtime, w: w}, Now: sw.Clock.Now, TTL: 3 * time.Minute,
 			Log: slog.New(slog.DiscardHandler)})
 		if err != nil {
 			t.Fatal(err)
@@ -228,7 +241,7 @@ func TestFlightLandsThroughTheProtocol(t *testing.T) {
 		t.Fatalf("flight %+v", s)
 	}
 	rs := w.runs()
-	if len(rs) != 1 || rs[0].State != runner.StateDone || rs[0].Runner != "alpha" || rs[0].PR == 0 || rs[0].Accepted == 0 {
+	if len(rs) != 1 || rs[0].State != runner.StateDone || rs[0].Runner != "alpha" || !rs[0].Pushed || rs[0].PR != 0 || rs[0].Accepted == 0 {
 		t.Fatalf("runs %+v", rs)
 	}
 	if merges := w.sim.Forge.Merges(); len(merges) != 1 {
@@ -379,7 +392,7 @@ func TestAPlannedRunnerRestartLosesNoWork(t *testing.T) {
 		case minute == 6:
 			w.dispatch("f2", sim.Work(20*time.Minute), sim.OpenPR(sim.Passing("ci", time.Minute)))
 		case !restarted && old.Drained():
-			r, err := runner.New(runner.Config{ID: "bravo", Org: "acme", Protocol: socket{w}, Executor: simExecutor{rt: w.sim.Runtime},
+			r, err := runner.New(runner.Config{ID: "bravo", Org: "acme", Protocol: socket{w}, Executor: simExecutor{rt: w.sim.Runtime, w: w},
 				Now: w.sim.Clock.Now, TTL: 3 * time.Minute, Log: slog.New(slog.DiscardHandler)})
 			if err != nil {
 				t.Fatal(err)

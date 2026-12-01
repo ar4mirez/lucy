@@ -435,7 +435,7 @@ type FinishParams struct {
 	Run        string `json:"run" lucy:"required,maxlen=256" doc:"The leased run."`
 	Fence      int64  `json:"fence" lucy:"min=1" doc:"The lease's fencing token."`
 	Outcome    string `json:"outcome" lucy:"required,maxlen=16" doc:"done, failed, stopped, lost or needs_owner (the work did not start: its harness needs the owner first)."`
-	PR         int    `json:"pr,omitempty" lucy:"min=0" doc:"When done: the pull request the work opened."`
+	PR         int    `json:"pr,omitempty" lucy:"min=0" doc:"Refused: no run reports a pull request; a done run reports the commit and branch push.request cleared, or nothing."`
 	Reason     string `json:"reason,omitempty" lucy:"maxlen=1024" doc:"When not done: why. Untrusted."`
 	Need       string `json:"need,omitempty" lucy:"maxlen=32" doc:"When needs_owner, and only then: what the harness needs the owner for: harness_login."`
 	CostMicros int64  `json:"cost_micros,omitempty" lucy:"min=0" doc:"The run's cost as its harness reports it, in millionths of a US dollar; absent when unreported. Untrusted."`
@@ -1000,7 +1000,7 @@ type PushParams struct {
 	Runner string `json:"runner" lucy:"required,maxlen=63" doc:"The runner holding the lease."`
 	Run    string `json:"run" lucy:"required,maxlen=256" doc:"The leased run."`
 	Fence  int64  `json:"fence" lucy:"min=1" doc:"The lease's fencing token."`
-	Commit string `json:"commit" lucy:"required,maxlen=64" doc:"The commit to push: the run's work tree's HEAD."`
+	Commit string `json:"commit" lucy:"required,maxlen=64" doc:"The commit to push: the run's work tree's HEAD, as a full object id (40 or 64 lowercase hex digits)."`
 }
 
 // PushDecision answers push.request.

@@ -572,8 +572,8 @@ func (b *Broker) Finish(ctx context.Context, runner, run string, fence int64, re
 	if !res.Outcome.Valid() {
 		return fmt.Errorf("%w: outcome %q", ErrInvalid, res.Outcome)
 	}
-	if res.PR < 0 || (res.PR != 0 && res.Outcome != OutcomeDone) {
-		return fmt.Errorf("%w: only a done run reports a pull request", ErrInvalid)
+	if res.PR != 0 {
+		return fmt.Errorf("%w: no run reports a pull request: a run's work reaches the Tower only as the commit lucy's push gate cleared", ErrInvalid)
 	}
 	if res.CostMicros < 0 || res.CostMicros > maxCostMicros {
 		return fmt.Errorf("%w: a cost of %d millionths of a dollar", ErrInvalid, res.CostMicros)
@@ -582,15 +582,15 @@ func (b *Broker) Finish(ctx context.Context, runner, run string, fence int64, re
 		return fmt.Errorf("%w: a needs_owner run, and only one, names a known need (%s, %s, %s or %s), not %q", ErrInvalid,
 			harness.NeedLogin, NeedChecks, NeedChecksUnavailable, NeedPush, res.Need)
 	}
-	if (res.Commit != "" || res.Branch != "") && (res.Outcome != OutcomeDone || res.PR != 0) {
-		return fmt.Errorf("%w: only a done run without a pull request reports a pushed commit", ErrInvalid)
+	if (res.Commit != "" || res.Branch != "") && res.Outcome != OutcomeDone {
+		return fmt.Errorf("%w: only a done run reports a pushed commit", ErrInvalid)
 	}
 	err := b.held(ctx, runner, run, fence, func(tx *eventstore.Tx, ri RunInfo) error {
-		if res.Commit != "" && (ri.PushCommit == "" || res.Commit != ri.PushCommit || res.Branch != ri.PushBranch) {
+		if (res.Commit != "" || res.Branch != "") && (ri.PushCommit == "" || res.Commit != ri.PushCommit || res.Branch != ri.PushBranch) {
 			return fmt.Errorf("%w: the run reports a push the daemon did not clear for it", ErrInvalid)
 		}
 		_, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, runnerActor(runner),
-			Finished{Fence: fence, Outcome: res.Outcome, PR: res.PR, Reason: capText(res.Reason), Need: res.Need, CostMicros: res.CostMicros,
+			Finished{Fence: fence, Outcome: res.Outcome, Reason: capText(res.Reason), Need: res.Need, CostMicros: res.CostMicros,
 				Pushed: res.Commit != ""})
 		return err
 	})

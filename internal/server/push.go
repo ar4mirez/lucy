@@ -13,6 +13,9 @@ import (
 // pushRequest decides a leased run's push on facts the daemon gathers itself, records the decision,
 // and records a cleared push on the run (LUCY-VAL-005).
 func (s *Server) pushRequest(ctx context.Context, p *api.PushParams) (api.PushDecision, error) {
+	if !objectID(p.Commit) {
+		return api.PushDecision{}, api.FieldError(api.CodeInvalidParams, "commit", "name the commit as a full object id: 40 or 64 lowercase hex digits")
+	}
 	b, err := s.broker()
 	if err != nil {
 		return api.PushDecision{}, err
@@ -63,4 +66,17 @@ func (s *Server) pushRequest(ctx context.Context, p *api.PushParams) (api.PushDe
 	}
 	out.Cleared, out.Branch, out.Commit = true, branch, facts.HeadSHA
 	return out, nil
+}
+
+// objectID reports whether s is a full git object id: 40 (SHA-1) or 64 (SHA-256) lowercase hex digits.
+func objectID(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }

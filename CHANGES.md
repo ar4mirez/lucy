@@ -25,7 +25,9 @@ Changes since the last release. When a version is cut, its section moves to
   gate allows the remote. Only then does the runner push, without force, and the Tower open the pull
   request. Otherwise nothing is pushed, and you are asked (`push_held`), with each failing gate in the
   run's events (OpenRPC revision 31: `push.request`, `runner.finish`'s commit and branch,
-  `checks.record`'s lease).
+  `checks.record`'s lease). A pull request a Pilot reports (`lucy:pr=<n>`) is ignored and noted in
+  the run's events, and `runner.finish` refuses any `pr`. A run whose worktree's `.git` was damaged
+  or deleted is held (`push_held`, "worktree damaged"), never done.
 - When a Pilot's session ends a turn well, the runner now runs its Runway's checks (`lucy check`) in
   the run's work tree. Failures go back to the same warm session as a new turn, with each failing
   stage and the end of its output, at most two times. When the checks still fail, nothing is

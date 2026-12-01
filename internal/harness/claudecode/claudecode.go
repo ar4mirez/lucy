@@ -51,7 +51,7 @@ const askTool = "AskUserQuestion"
 // systemPrompt is appended to the harness's own system prompt for every session.
 const systemPrompt = `You are a Pilot working under lucy. You have no channel to any person: do not try to message, email or notify anyone. ` +
 	`When you need a decision, ask it with the AskUserQuestion tool; lucy relays it to the owner and returns the owner's answer. ` +
-	`When you have opened the pull request, end your final message with a line "` + harness.PRDirective + `<number>".`
+	`When your work is done, commit it and end your turn: never push and never open a pull request; lucy pushes your commit once its checks pass.`
 
 // Flags are the arguments every session passes, in order, before the system prompt. Hidden flags
 // are not listed in the harness's --help; the live contract check skips them.

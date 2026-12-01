@@ -76,7 +76,9 @@ func runWithPush(t *testing.T, p *fakePusher, remoteHas string) (Result, []strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := pf.ex.Start(context.Background(), procLease("harness - "+tp))
+	l := procLease("harness - " + tp)
+	l.Worktree = t.TempDir() // the run's leased checkout
+	x, err := pf.ex.Start(context.Background(), l)
 	if err != nil {
 		t.Fatal(err)
 	}

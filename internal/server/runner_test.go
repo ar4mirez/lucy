@@ -23,7 +23,7 @@ func (x *oneShotExec) Poll() runner.Update {
 	if x.polls == 1 {
 		return runner.Update{Events: []runner.Event{{Kind: runner.KindOutput, Text: "one"}, {Kind: runner.KindOutput, Text: "two"}}}
 	}
-	return runner.Update{Result: &runner.Result{Outcome: runner.OutcomeDone, PR: 5}}
+	return runner.Update{Result: &runner.Result{Outcome: runner.OutcomeDone}}
 }
 func (x *oneShotExec) Stop() {}
 
@@ -66,7 +66,7 @@ func TestRunnerOverTheSocket(t *testing.T) {
 		t.Fatalf("runs %+v", page)
 	}
 	got := page.Runs[0]
-	if got.State != "done" || got.PR != 5 || got.Accepted != 2 || got.Runner != "local" || got.Placement != "host" ||
+	if got.State != "done" || got.PR != 0 || got.Accepted != 2 || got.Runner != "local" || got.Placement != "host" ||
 		got.Fence == 0 || !got.ExpiresAt.IsZero() || got.Position == 0 {
 		t.Fatalf("run %+v", got)
 	}
@@ -94,7 +94,7 @@ func TestRunnerOverTheSocket(t *testing.T) {
 	if _, err := (runner.Remote{Client: f.client}).Heartbeat(ctx, "local", "f1#1", got.Fence, 0, nil, ""); !errors.Is(err, runner.ErrFenced) {
 		t.Fatalf("remote heartbeat: %v", err)
 	}
-	if err := (runner.Remote{Client: f.client}).Finish(ctx, "local", "f1#1", got.Fence, runner.Result{Outcome: runner.OutcomeDone, PR: 5}); !errors.Is(err, runner.ErrFenced) {
+	if err := (runner.Remote{Client: f.client}).Finish(ctx, "local", "f1#1", got.Fence, runner.Result{Outcome: runner.OutcomeDone}); !errors.Is(err, runner.ErrFenced) {
 		t.Fatalf("remote finish: %v", err)
 	}
 	if ok, err := f.client.RunnerLease(ctx, api.LeaseParams{Runner: "local", Org: "acme"}); err != nil || ok.Leased {

@@ -127,7 +127,8 @@ checks could not run, lucy's note there says why.
 
 A Pilot never pushes and never opens a pull request: it commits on the run's branch and ends its
 turn (LUCY-VAL-005). When the checks pass, or the Runway has none, the runner asks the daemon's push
-gate to clear the work tree's HEAD (`push.request`). The daemon checks every gate itself, on the
+gate to clear the work tree's HEAD (`push.request`), named as a full object id: anything but 40 or
+64 lowercase hex digits is refused before git sees it. The daemon checks every gate itself, on the
 run's own worktree slot and its own records, never on what a runner or Pilot says:
 
 | Gate | Passes when |
@@ -152,4 +153,7 @@ still a stub, so against a real forge this waits for the forge slice.
 When a gate does not pass, or the push itself is refused, nothing is pushed: each failing gate and
 why is in the run's events, and the run ends `needs_owner` with the need `push_held`. The Tower asks
 the owner in its own words; the owner's answer starts a new Pilot. A run with no repository
-checkout pushes nothing and ends as before.
+checkout pushes nothing and ends done with no pull request. A run whose leased worktree is no longer
+a top-level checkout (its `.git` damaged or deleted) is never done: it ends `push_held` with the
+reason `worktree damaged: <what>`. A pull request a Pilot reports (`lucy:pr=<n>`) is never trusted:
+the runner ignores it and notes it in the run's events, and `runner.finish` refuses any `pr`.

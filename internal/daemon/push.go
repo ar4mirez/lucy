@@ -54,22 +54,26 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 	}
 	git := func(args ...string) (string, error) { return gitOut(ctx, dir, args...) }
 
-	// The commit is the work tree's HEAD, and the work tree is exactly the commit's tree.
+	// The commit is the work tree's HEAD, and the work tree is exactly the commit's tree. Only the
+	// commit git resolved is passed to git from here on; the gates that need it fail when it did not.
 	head, _ := git("rev-parse", "--verify", "HEAD^{commit}")
 	full, err := git("rev-parse", "--verify", "--end-of-options", commit+"^{commit}")
-	if err != nil || full != head || len(commit) < 7 || !strings.HasPrefix(full, commit) {
-		set(policy.GateTreeExact, false, "the commit is not the work tree's HEAD")
+	resolved := err == nil && full == commit && full == head
+	const unresolved = "the commit is not the work tree's HEAD"
+	tree := ""
+	if !resolved {
+		set(policy.GateTreeExact, false, unresolved)
 	} else {
-		f.HeadSHA = full
-		commitTree, _ := git("rev-parse", full+"^{tree}")
-		tree, terr := check.TreeHash(ctx, dir)
-		set(policy.GateTreeExact, terr == nil && tree == commitTree, "the work tree holds changes the commit does not")
+		tree, _ = git("rev-parse", "--verify", "--end-of-options", full+"^{tree}")
+		wt, terr := check.TreeHash(ctx, dir)
+		set(policy.GateTreeExact, terr == nil && tree != "" && wt == tree, "the work tree holds changes the commit does not")
 	}
-	tree, _ := git("rev-parse", f.HeadSHA+"^{tree}")
 
 	cfg, configured := g.checks.get(ri.Org, ri.Project)
 	set(policy.GateChecksConfigured, configured, "the Runway has no lucy-check binding")
-	if !configured || tree == "" {
+	if !resolved {
+		set(policy.GateChecksPassed, false, unresolved)
+	} else if !configured || tree == "" {
 		set(policy.GateChecksPassed, false, "no checks passed on the commit's tree")
 	} else {
 		var keys []string
@@ -93,8 +97,9 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 	uncovered, err := check.Uncovered(ctx, dir)
 	set(policy.GateTreeCovered, err == nil && len(uncovered) == 0, "not covered by the tree hash: "+strings.Join(uncovered, "; "))
 
-	changed, err := git("diff", "--name-only", "--no-renames", "-z", slot.BaseSHA, f.HeadSHA, "--")
-	if err != nil {
+	if !resolved {
+		set(policy.GateBlockedPaths, false, unresolved)
+	} else if changed, err := git("diff", "--name-only", "--no-renames", "-z", "--end-of-options", slot.BaseSHA, full, "--"); err != nil {
 		set(policy.GateBlockedPaths, false, "the final diff could not be read")
 	} else {
 		var hit []string
@@ -110,8 +115,12 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 		set(policy.GateBlockedPaths, len(hit) == 0, "the diff changes blocked paths: "+strings.Join(hit, ", "))
 	}
 
-	_, err = git("merge-base", "--is-ancestor", slot.BaseSHA, f.HeadSHA)
-	set(policy.GateFastForward, err == nil && slot.BaseSHA != "", "the commit does not descend from the run's base")
+	if !resolved {
+		set(policy.GateFastForward, false, unresolved)
+	} else {
+		_, err = git("merge-base", "--is-ancestor", "--end-of-options", slot.BaseSHA, full)
+		set(policy.GateFastForward, err == nil && slot.BaseSHA != "", "the commit does not descend from the run's base")
+	}
 
 	own := slot.Branch != "" && !strings.EqualFold(slot.Branch, f.BaseRef) && !strings.EqualFold(slot.Branch, defaultBranch)
 	set(policy.GateOwnBranch, own, "the run's branch is the base or the default branch")
@@ -154,7 +163,7 @@ func capWhy(s string) string {
 
 // gitOut runs git in dir with a scrubbed environment and returns its trimmed output.
 func gitOut(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) // #nosec G204 -- fixed git subcommands; the commit is passed after --end-of-options
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) // #nosec G204 -- fixed git subcommands; every revision is passed after --end-of-options
 	cmd.Env = append(check.Scrubbed(os.Environ()), "GIT_OPTIONAL_LOCKS=0")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

@@ -243,6 +243,30 @@ func TestThePushGate(t *testing.T) {
 	}
 }
 
+// A commit that is not a full object id is refused before git sees it, so an option-shaped one
+// writes nothing; a well-formed one the worktree does not hold fails every gate that needs it.
+func TestThePushGateRefusesACommitThatIsNotAnObjectID(t *testing.T) {
+	f := newPushFixture(t, true)
+	f.write("ok.txt", "ok\n")
+	f.commit("the work")
+	for _, commit := range []string{"--output=pwned.txt", "HEAD", "abc1234", strings.Repeat("A", 40)} {
+		var ae *api.Error
+		err := f.c.Call(context.Background(), api.MethodPushReq, api.PushParams{Runner: "acme-host-1", Run: "f1#1", Fence: f.fence, Commit: commit}, &api.PushDecision{})
+		if !errors.As(err, &ae) || ae.Code != api.CodeInvalidParams {
+			t.Fatalf("commit %q: %v", commit, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(f.wt, "pwned.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("git wrote a file the caller named: %v", err)
+	}
+	got := strings.Join(failed(f.request(strings.Repeat("a", 40))), ",")
+	for _, want := range []string{"tree-exact", "checks-passed", "blocked-paths", "fast-forward"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("an unknown commit passed %s: failed %s", want, got)
+		}
+	}
+}
+
 func TestThePushGateRefusesBlockedPathsAndRunwaysWithoutChecks(t *testing.T) {
 	f := newPushFixture(t, false)
 	f.write("ok.txt", "ok\n")
