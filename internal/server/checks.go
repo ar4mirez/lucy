@@ -18,7 +18,7 @@ func (s *Server) checkConfig(org, runway string) (check.Config, error) {
 		}
 	}
 	return check.Config{}, api.FieldError(api.CodeInvalidParams, "runway",
-		"the Runway has no lucy-check binding (a CodeAnalysis AdapterBinding of type lucy-check), so it has no checks and its pull requests wait for the owner")
+		"the Runway has no checks: no lucy-check binding (a CodeAnalysis AdapterBinding of type lucy-check) is in use for it, so its pull requests wait for the owner; `lucy config status` shows each binding's Checks condition")
 }
 
 func (s *Server) checksConfig(_ context.Context, p *api.ChecksParams) (api.ChecksConfig, error) {

@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Outcomes of a stage.
@@ -146,21 +148,24 @@ func runStage(ctx context.Context, dir string, env []string, s Stage) Result {
 	return res
 }
 
-// Tail is the end of a stage's output as a failure shows it: at most TailLines lines and TailBytes
-// bytes, starting on a line.
+// Tail is the end of a stage's output as a failure shows it: valid UTF-8, at most TailLines lines
+// and TailBytes bytes, starting on a line.
 func Tail(b []byte) string {
-	b = bytes.TrimRight(b, "\n")
-	if len(b) > TailBytes {
-		b = b[len(b)-TailBytes:]
-		if i := bytes.IndexByte(b, '\n'); i >= 0 {
-			b = b[i+1:]
+	t := strings.ToValidUTF8(strings.TrimRight(string(b), "\n"), "\uFFFD")
+	if len(t) > TailBytes {
+		t = t[len(t)-TailBytes:]
+		for len(t) > 0 && !utf8.RuneStart(t[0]) {
+			t = t[1:]
+		}
+		if i := strings.IndexByte(t, '\n'); i >= 0 {
+			t = t[i+1:]
 		}
 	}
-	lines := bytes.Split(b, []byte("\n"))
+	lines := strings.Split(t, "\n")
 	if len(lines) > TailLines {
 		lines = lines[len(lines)-TailLines:]
 	}
-	return strings.ToValidUTF8(string(bytes.Join(lines, []byte("\n"))), "�")
+	return strings.Join(lines, "\n")
 }
 
 // tailBuffer keeps the last max bytes written to it.
@@ -199,8 +204,9 @@ func Scrubbed(env []string) []string {
 }
 
 // TreeHash is the git tree hash of the work tree at dir as it stands, tracked and untracked files
-// alike, ignored ones left out. It is computed through a throwaway index, so the work tree's own
-// index is left as it is.
+// alike, ignored ones left out (a tracked file is kept even when an ignore pattern matches it). It
+// is computed through a throwaway index, seeded from the work tree's own index (or from HEAD when it
+// has none), so that index is left as it is.
 func TreeHash(ctx context.Context, dir string) (string, error) {
 	f, err := os.CreateTemp("", "lucy-check-index-")
 	if err != nil {
@@ -210,9 +216,9 @@ func TreeHash(ctx context.Context, dir string) (string, error) {
 	_ = f.Close()
 	_ = os.Remove(index) // git wants to create the index itself
 	defer func() { _ = os.Remove(index) }()
-	git := func(args ...string) (string, error) {
+	run := func(env []string, args ...string) (string, error) {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) // #nosec G204 -- fixed git subcommands
-		cmd.Env = append(Scrubbed(os.Environ()), "GIT_INDEX_FILE="+index, "GIT_OPTIONAL_LOCKS=0")
+		cmd.Env = append(Scrubbed(os.Environ()), env...)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
@@ -220,6 +226,30 @@ func TreeHash(ctx context.Context, dir string) (string, error) {
 			return "", fmt.Errorf("check: git %s in %s: %v: %s", args[0], dir, err, strings.TrimSpace(stderr.String()))
 		}
 		return strings.TrimSpace(string(out)), nil
+	}
+	git := func(args ...string) (string, error) {
+		return run([]string{"GIT_INDEX_FILE=" + index, "GIT_OPTIONAL_LOCKS=0"}, args...)
+	}
+	own, err := run(nil, "rev-parse", "--git-path", "index")
+	if err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(own) {
+		own = filepath.Join(dir, own)
+	}
+	switch b, err := os.ReadFile(own); { // #nosec G304 -- the work tree's own index, where git names it
+	case err == nil:
+		if err := os.WriteFile(index, b, 0o600); err != nil {
+			return "", err
+		}
+	case !errors.Is(err, os.ErrNotExist):
+		return "", fmt.Errorf("check: read the index of %s: %w", dir, err)
+	default:
+		if _, err := git("rev-parse", "--verify", "--quiet", "HEAD^{tree}"); err == nil {
+			if _, err := git("read-tree", "HEAD"); err != nil {
+				return "", err
+			}
+		}
 	}
 	if _, err := git("add", "-A", "--", "."); err != nil {
 		return "", err

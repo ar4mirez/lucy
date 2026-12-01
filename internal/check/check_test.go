@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/spec"
@@ -50,6 +51,8 @@ func TestBindingFrom(t *testing.T) {
 		"no runway":                "    stages: [ { name: b, run: [make] } ]\n",
 		"a stage twice":            "    runway: web\n    stages: [ { name: b, run: [make] }, { name: b, run: [make, test] } ]\n",
 		"a bad timeout":            "    runway: web\n    stages: [ { name: b, run: [make], timeout: 2h } ]\n",
+		"a sub-second timeout":     "    runway: web\n    stages: [ { name: b, run: [make], timeout: 500ms } ]\n",
+		"a fractional timeout":     "    runway: web\n    stages: [ { name: b, run: [make], timeout: 1m30.5s } ]\n",
 		"a bad enforcement":        "    runway: web\n    stages: [ { name: b, run: [make], enforcement: maybe } ]\n",
 		"a non-string argument":    "    runway: web\n    stages: [ { name: b, run: [make, 3] } ]\n",
 	} {
@@ -57,11 +60,65 @@ func TestBindingFrom(t *testing.T) {
 			t.Errorf("%s: ok %v, err %v; want refused", name, ok, err)
 		}
 	}
-	// Two bindings for one Runway: none is used.
-	a, b := *binding(t, "    runway: web\n    stages: [ { name: b, run: [make] } ]\n").Resource, *binding(t, "    runway: web\n    stages: [ { name: t, run: [make, test] } ]\n").Resource
-	b.Metadata.Name = "other"
-	if byRunway, errs := check.Bindings([]spec.Resource{a, b}); len(byRunway) != 0 || len(errs) != 1 {
-		t.Fatalf("two bindings: %v, %v", byRunway, errs)
+	if c, _, _ := check.BindingFrom(*binding(t, "    runway: web\n    stages: [ { name: b, run: [make], timeout: 90s } ]\n").Resource); c.Stages[0].Timeout != 90*time.Second {
+		t.Fatalf("a whole-second timeout: %+v", c)
+	}
+}
+
+// One lucy-check binding per Runway: a Runway named by two or more, read or refused, has no checks,
+// and each binding's Checks condition says why.
+func TestBindingsOnePerRunway(t *testing.T) {
+	named := func(name, config string) spec.Resource {
+		r := *binding(t, config).Resource
+		r.Metadata.Name = name
+		return r
+	}
+	good := named("web-checks", "    runway: web\n    stages: [ { name: b, run: [make] } ]\n")
+	other := named("web-more", "    runway: web\n    stages: [ { name: t, run: [make, test] } ]\n")
+	refused := named("web-new", "    runway: web\n    stages: [ { name: b, run: [make], env: { A: b } } ]\n")
+	api := named("api-checks", "    runway: api\n    stages: [ { name: b, run: [make] } ]\n")
+	nameless := named("nameless", "    stages: [ { name: b, run: [make] } ]\n")
+	cond := func(conds map[string]spec.Condition, r spec.Resource) spec.Condition { return conds[r.ID()] }
+
+	by, conds := check.Bindings([]spec.Resource{good})
+	if _, ok := by["acme/web"]; !ok || cond(conds, good).Status != spec.True || cond(conds, good).Reason != check.ReasonApplied {
+		t.Fatalf("one binding: %v, %v", by, conds)
+	}
+	for name, pair := range map[string][2]spec.Resource{"two read": {good, other}, "one read, one refused": {good, refused}} {
+		by, conds := check.Bindings([]spec.Resource{pair[0], pair[1], api, nameless})
+		if _, ok := by["acme/web"]; ok || len(by) != 1 {
+			t.Errorf("%s: web has checks: %v", name, by)
+		}
+		for i, r := range pair {
+			c := cond(conds, r)
+			if c.Type != check.ConditionChecks || c.Status != spec.False || c.Reason != check.ReasonConflict || !strings.Contains(c.Message, pair[1-i].ID()) {
+				t.Errorf("%s: %s's condition %+v", name, r.ID(), c)
+			}
+		}
+		if c := cond(conds, api); c.Reason != check.ReasonApplied {
+			t.Errorf("%s: another Runway's binding: %+v", name, c)
+		}
+		if c := cond(conds, nameless); c.Status != spec.False || c.Reason != check.ReasonRefused || !strings.Contains(c.Message, "config.runway") {
+			t.Errorf("%s: a binding naming no Runway: %+v", name, c)
+		}
+	}
+	by, conds = check.Bindings([]spec.Resource{refused})
+	if len(by) != 0 || cond(conds, refused).Reason != check.ReasonRefused {
+		t.Fatalf("a refused binding alone: %v, %v", by, conds)
+	}
+}
+
+// A failure's tail is valid UTF-8 and never over TailBytes, however its output ends.
+func TestTailStaysWithinItsCap(t *testing.T) {
+	for name, out := range map[string][]byte{
+		"a long line of multibyte runes":      []byte(strings.Repeat("é", 5000)),
+		"a long line with invalid bytes":      []byte(strings.Repeat("a\xff", 5000)),
+		"a cut inside a rune, then a newline": append([]byte(strings.Repeat("€", 1500)), []byte("\nlast")...),
+	} {
+		tail := check.Tail(out)
+		if len(tail) > check.TailBytes || !utf8.ValidString(tail) || tail == "" {
+			t.Errorf("%s: %d bytes, valid %v", name, len(tail), utf8.ValidString(tail))
+		}
 	}
 }
 
@@ -113,6 +170,41 @@ func TestTreeHashFollowsTheWorkTree(t *testing.T) {
 	}
 	if _, err := check.TreeHash(ctx, t.TempDir()); err == nil {
 		t.Fatal("a directory that is not a git work tree was hashed")
+	}
+}
+
+// A tracked file stays in the hash even when an ignore pattern matches it, and the work tree's own
+// index is left as it was.
+func TestTreeHashKeepsTrackedIgnoredFiles(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, ".env.example", "A=1\n")
+	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "-m", "one"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	write(t, dir, ".gitignore", ".env*\n")
+	h1, err := check.TreeHash(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(filepath.Join(dir, ".git", "index"))
+	write(t, dir, ".env.example", "A=2\n")
+	h2, err := check.TreeHash(ctx, dir)
+	if err != nil || h2 == h1 {
+		t.Fatalf("a change to a tracked, ignored file: %q, %q, %v", h1, h2, err)
+	}
+	if after, _ := os.ReadFile(filepath.Join(dir, ".git", "index")); string(after) != string(before) {
+		t.Fatal("the work tree's own index was written")
+	}
+	if err := os.Remove(filepath.Join(dir, ".git", "index")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, ".env.example", "A=3\n")
+	h3, err := check.TreeHash(ctx, dir)
+	write(t, dir, ".env.example", "A=4\n")
+	if h4, err4 := check.TreeHash(ctx, dir); err != nil || err4 != nil || h4 == h3 {
+		t.Fatalf("without an index, from HEAD: %q, %q, %v, %v", h3, h4, err, err4)
 	}
 }
 

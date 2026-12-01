@@ -21,6 +21,7 @@
 //
 // Each stage runs an argv array, never a shell string. The config is read through an allowlist:
 // anything else refuses the binding, and a refused binding is not used, so its Runway has no checks.
+// A Runway named by more than one lucy-check binding, read or refused, has none.
 // A Runway without checks never has its pull requests pushed unchecked: they wait for the owner.
 package check
 
@@ -91,7 +92,8 @@ type Config struct {
 var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
 // BindingFrom reads one Runway's checks from an admitted AdapterBinding. It returns ok false for a
-// binding of another interface or type, and an error for a lucy-check binding it cannot read.
+// binding of another interface or type, and an error for a lucy-check binding it cannot read; with
+// that error, the Config still names the binding's org and Runway when config.runway reads.
 func BindingFrom(r spec.Resource) (c Config, ok bool, err error) {
 	if r.APIVersion != spec.CoreAPIVersion || r.Kind != "AdapterBinding" {
 		return Config{}, false, nil
@@ -102,8 +104,12 @@ func BindingFrom(r spec.Resource) (c Config, ok bool, err error) {
 	if typ, _ := r.Spec["type"].(string); typ != BindingType {
 		return Config{}, false, nil
 	}
+	cfg, _ := r.Spec["config"].(map[string]any)
+	if runway, _ := cfg["runway"].(string); nameRE.MatchString(runway) {
+		c.Org, c.Runway = r.Metadata.Namespace, runway
+	}
 	fail := func(format string, a ...any) (Config, bool, error) {
-		return Config{}, true, fmt.Errorf("check: binding %s: "+format, append([]any{r.ID()}, a...)...)
+		return Config{Org: c.Org, Runway: c.Runway}, true, fmt.Errorf("check: binding %s: "+format, append([]any{r.ID()}, a...)...)
 	}
 	for k := range r.Spec {
 		if !slices.Contains([]string{"interface", "type", "version", "config"}, k) {
@@ -114,7 +120,6 @@ func BindingFrom(r spec.Resource) (c Config, ok bool, err error) {
 	if m, _, _ := strings.Cut(version, "."); m != fmt.Sprint(ConfigMajor) {
 		return fail("version %q; this lucy reads %d.x", version, ConfigMajor)
 	}
-	cfg, _ := r.Spec["config"].(map[string]any)
 	if cfg == nil {
 		return fail("has no config")
 	}
@@ -123,9 +128,7 @@ func BindingFrom(r spec.Resource) (c Config, ok bool, err error) {
 			return fail("config.%s is not read by lucy-check", k)
 		}
 	}
-	c.Org = r.Metadata.Namespace
-	c.Runway, _ = cfg["runway"].(string)
-	if !nameRE.MatchString(c.Runway) {
+	if c.Runway == "" {
 		return fail("config.runway must name a Runway")
 	}
 	list, ok := cfg["stages"].([]any)
@@ -177,8 +180,8 @@ func stageFrom(item any) (Stage, error) {
 	if v, ok := m["timeout"]; ok {
 		str, _ := v.(string)
 		d, err := time.ParseDuration(str)
-		if err != nil || d <= 0 || d > MaxTimeout {
-			return Stage{}, fmt.Errorf("timeout is a duration such as 20m, at most %s", MaxTimeout)
+		if err != nil || d <= 0 || d > MaxTimeout || d%time.Second != 0 {
+			return Stage{}, fmt.Errorf("timeout is a whole number of seconds, such as 90s or 20m, at most %s", MaxTimeout)
 		}
 		s.Timeout = d
 	}
@@ -191,29 +194,57 @@ func stageFrom(item any) (Stage, error) {
 	return s, nil
 }
 
-// Bindings reads every Runway's checks from the admitted resources, by "org/runway". A Runway
-// named by more than one lucy-check binding has none: none of them is used.
-func Bindings(rs []spec.Resource) (map[string]Config, []error) {
-	out := map[string]Config{}
-	dup := map[string]bool{}
-	var errs []error
+// The condition each lucy-check binding gets in the config's statuses: whether it is its Runway's
+// checks, and if not, why.
+const (
+	ConditionChecks = "Checks"
+	ReasonApplied   = "Applied"
+	ReasonRefused   = "Refused"
+	ReasonConflict  = "Conflict"
+)
+
+// Bindings reads every Runway's checks from the admitted resources, by "org/runway", and gives
+// each lucy-check binding its Checks condition, by resource ID. A refused binding is not used. A
+// Runway named by more than one lucy-check binding, read or refused, has none: none of them is used.
+func Bindings(rs []spec.Resource) (map[string]Config, map[string]spec.Condition) {
+	type read struct {
+		id  string
+		c   Config
+		err error
+	}
+	var all []read
+	named := map[string][]string{}
 	for _, r := range rs {
 		c, ok, err := BindingFrom(r)
 		if !ok {
 			continue
 		}
-		if err != nil {
-			errs = append(errs, err)
-			continue
+		all = append(all, read{r.ID(), c, err})
+		if c.Runway != "" {
+			named[c.Org+"/"+c.Runway] = append(named[c.Org+"/"+c.Runway], r.ID())
 		}
-		id := c.Org + "/" + c.Runway
-		if _, seen := out[id]; seen || dup[id] {
-			errs = append(errs, fmt.Errorf("check: runway %s has more than one lucy-check binding; none is used", id))
-			delete(out, id)
-			dup[id] = true
-			continue
-		}
-		out[id] = c
 	}
-	return out, errs
+	out := map[string]Config{}
+	conds := map[string]spec.Condition{}
+	for _, b := range all {
+		runway := b.c.Org + "/" + b.c.Runway
+		switch {
+		case len(named[runway]) > 1:
+			others := slices.DeleteFunc(slices.Clone(named[runway]), func(id string) bool { return id == b.id })
+			msg := fmt.Sprintf("runway %s is also named by %s: none is used, so it has no checks and its pull requests wait for the owner",
+				runway, strings.Join(others, ", "))
+			if b.err != nil {
+				msg += "; " + b.err.Error()
+			}
+			conds[b.id] = spec.Condition{Type: ConditionChecks, Status: spec.False, Reason: ReasonConflict, Message: msg}
+		case b.err != nil:
+			conds[b.id] = spec.Condition{Type: ConditionChecks, Status: spec.False, Reason: ReasonRefused,
+				Message: b.err.Error() + "; it is not used, so its Runway has no checks and its pull requests wait for the owner"}
+		default:
+			out[runway] = b.c
+			conds[b.id] = spec.Condition{Type: ConditionChecks, Status: spec.True, Reason: ReasonApplied,
+				Message: fmt.Sprintf("the checks of runway %s: %d stages", runway, len(b.c.Stages))}
+		}
+	}
+	return out, conds
 }

@@ -5,8 +5,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/api"
@@ -27,8 +30,10 @@ lines of its output, at most 4096 bytes.
 
 Each stage's result is kept by the daemon, by the work tree's hash (tracked and untracked files,
 not ignored ones) and the stage's own config, so the same stage on the same tree is not run again
-(LUCY-VAL-006). It exits 0 when no hard stage failed, 1 when one did. A Runway without a lucy-check
-binding has no checks: lucy check says so, and its pull requests wait for you.
+(LUCY-VAL-006). It exits 0 when no hard stage failed, 1 when one did, or when the daemon would not
+keep the results (after showing the failures). A Runway without exactly one lucy-check binding in
+use has no checks: lucy check says so, its pull requests wait for you, and lucy config status shows
+each binding's Checks condition.
 `
 
 func runCheck(args []string, stdout, stderr io.Writer) int {
@@ -68,9 +73,15 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	for _, s := range cfg.Stages {
 		conf.Stages = append(conf.Stages, check.Stage{Name: s.Name, Run: s.Run, Timeout: time.Duration(s.TimeoutSeconds) * time.Second, Enforcement: s.Enforcement})
 	}
+	// An interrupt stops the running stage with all its processes, through its own process group.
+	sctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	r := &check.Runner{Cache: apiCache{c: c, org: org, runway: runway}}
-	results, err := r.Run(context.Background(), dir, conf)
+	results, err := r.Run(sctx, dir, conf)
 	if err != nil {
+		if len(results) > 0 {
+			printCheck(results, stdout)
+		}
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}

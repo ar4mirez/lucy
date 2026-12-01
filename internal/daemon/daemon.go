@@ -308,7 +308,7 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	sup.SetOrgs(supervise.Configs(set.Admitted()))
 	checks := &checkSet{log: log}
-	checks.set(set.Admitted())
+	checks.set(set)
 	hosted, err := startTower(ctx, store, broker, &set, pipelines, poll, log, opts.Dispatch, gate, sup)
 	// refresh brings what the daemon built from the config at start up to an applied reload: the
 	// Pipelines and the worktree pool's Runways. TODO(LUCY-POL-005): the roles' blocked paths and the
@@ -325,7 +325,7 @@ func Run(ctx context.Context, opts Options) error {
 		hosted.pipelines = p
 		hosted.mu.Unlock()
 		worktrees.SetRunways(next.Admitted())
-		checks.set(next.Admitted())
+		checks.set(next)
 		sup.SetOrgs(supervise.Configs(next.Admitted()))
 		hosted.mu.Lock()
 		hosted.supervision = supervise.Configs(next.Admitted())
@@ -630,17 +630,30 @@ func shadowRecorder(store *eventstore.Store, dbPath string, known func(string) b
 }
 
 // checkSet holds each Runway's lucy check stages, from the config the daemon runs on
-// (LUCY-VAL-001); a refused binding is logged and not used.
+// (LUCY-VAL-001); a refused binding, or one of several for a Runway, is logged and not used.
 type checkSet struct {
 	log *slog.Logger
 	mu  sync.Mutex
 	by  map[string]check.Config
 }
 
-func (c *checkSet) set(rs []spec.Resource) {
-	by, errs := check.Bindings(rs)
-	for _, err := range errs {
-		c.log.Warn("lucy-check binding refused: its Runway has no checks, and its pull requests wait for the owner", "error", err)
+// set reads each Runway's checks from set's admitted resources and adds each lucy-check binding's
+// Checks condition to set, which the daemon then records.
+func (c *checkSet) set(set spec.Set) {
+	by, conds := check.Bindings(set.Admitted())
+	for i, res := range set.Results {
+		if res.Resource == nil {
+			continue
+		}
+		cond, ok := conds[res.Resource.ID()]
+		if !ok {
+			continue
+		}
+		set.Results[i].Conditions = append(set.Results[i].Conditions, cond)
+		if cond.Status != spec.True {
+			c.log.Warn("lucy-check binding not used: its Runway has no checks, and its pull requests wait for the owner",
+				"binding", res.Resource.ID(), "reason", cond.Reason, "detail", cond.Message)
+		}
 	}
 	c.mu.Lock()
 	c.by = by

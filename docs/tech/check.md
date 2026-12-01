@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016]
 ---
@@ -39,14 +39,19 @@ spec:
 | `runway` | the Runway, in the binding's namespace |
 | `stages[].name` | `[a-z0-9][a-z0-9-]{0,31}`, once per binding |
 | `stages[].run` | the program and its arguments: a list of 1 to 64 strings, never a shell string |
-| `stages[].timeout` | a duration up to `1h`; `10m` when left out |
+| `stages[].timeout` | a whole number of seconds, written as a duration (`90s`, `20m`), up to `1h`; `10m` when left out |
 | `stages[].enforcement` | `hard` (a failure fails the check; the default) or `soft` (reported only) |
 
 At most 16 stages. The config is read through an allowlist: any other key, a run that is a single
-command line, a stage named twice or a value out of bounds refuses the binding, and the daemon logs
-why. A refused binding is not used, and a Runway with more than one binding uses none. A Runway
-with no checks has none to pass, so its pull requests wait for the owner rather than being pushed
-unchecked.
+command line, a stage named twice or a value out of bounds (a timeout of `500ms` included) refuses
+the binding, and the daemon logs why. A refused binding is not used. A Runway named by more than
+one lucy-check binding, read or refused, uses none of them. A Runway with no checks has none to
+pass, so its pull requests wait for the owner rather than being pushed unchecked.
+
+Each lucy-check binding gets a `Checks` condition in the config's statuses, recorded with the
+resources at start and on each applied reload, and shown by `lucy config status`: `True`,
+`Applied` for a binding in use; `False`, `Refused` with the reason for a refused one; `False`,
+`Conflict` naming the other bindings for each binding of a Runway with more than one.
 
 ## Run
 
@@ -55,13 +60,17 @@ its timeout runs out. It gets only `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `L
 `TERM`, `TZ` and `TMPDIR` from its caller's environment: no token, no gateway socket, no SSH agent,
 no cloud or forge setting. Every stage runs, so one check shows every failure. Only failures are
 shown: the stage, its exit status (or that it timed out or could not start) and the end of its
-output, at most 40 lines and 4096 bytes. `lucy check` exits 1 when a hard stage failed.
+output, at most 40 lines and 4096 bytes of valid UTF-8. `lucy check` exits 1 when a hard stage
+failed, and also when the daemon refuses to keep the results, after showing the failures. An
+interrupt stops the running stage with all its processes.
 
 ## Cache
 
 A stage's result is kept by its key, the SHA-256 of the work tree's git tree hash and the stage's
 config hash (LUCY-VAL-006). The tree hash covers tracked and untracked files, ignored ones left
-out, and is computed through a throwaway index, so the work tree's own index is untouched. The
+out (a tracked file stays in even when an ignore pattern matches it), and is computed through a
+throwaway index seeded from the work tree's own (or from `HEAD` when it has none), so the work
+tree's own index is untouched. The
 same stage on the same tree is not run again: its kept pass or fail, with its output's tail, is
 reused. A timeout or a stage that could not start is never kept. Results are recorded as
 `check.stage_ran` on the org's `check/<org>` stream, by whoever ran them (`checks.record`); the
