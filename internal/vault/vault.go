@@ -125,6 +125,12 @@ func Open(dir string) (*Vault, error) {
 			return nil, errors.Join(err, r.Close())
 		}
 	}
+	// The lock file is made here, once, so concurrent Unlocks of this vault only open it.
+	f, err := v.openLock()
+	if err != nil {
+		return nil, errors.Join(err, r.Close())
+	}
+	_ = f.Close() // opened only to make it
 	return v, nil
 }
 
@@ -374,9 +380,9 @@ func (v *Vault) HasPassphrase() (bool, error) {
 
 // lock takes keys/.lock, exclusively.
 func (v *Vault) lock() (*os.File, error) {
-	f, err := v.root.OpenFile("keys/.lock", os.O_RDWR|os.O_CREATE, 0o600)
+	f, err := v.openLock()
 	if err != nil {
-		return nil, fmt.Errorf("vault: %w", err)
+		return nil, err
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
 		_ = f.Close() // the lock error is what matters
@@ -748,4 +754,37 @@ func (v *Vault) ProofKey(org string) (ed25519.PrivateKey, error) {
 		return nil, fmt.Errorf("%w: org %s's proof key is %d bytes", ErrCorrupt, org, len(seed))
 	}
 	return ed25519.NewKeyFromSeed(seed), nil
+}
+
+// lockFile is the vault's lock, which every Unlock takes.
+const lockFile = "keys/.lock"
+
+// lockCreateTries bounds openLock's creates of the lock file.
+const lockCreateTries = 20
+
+// openLock opens the vault's lock file, creating it when it does not exist yet. A create that
+// fails with ENOENT, although keys/ exists, is tried again: on macOS a create racing another
+// process's or goroutine's create of the same name can fail that way (issue #52). Each try first
+// opens the file without creating it, so a lock file another creator made in between is used.
+func (v *Vault) openLock() (*os.File, error) {
+	for try := 1; ; try++ {
+		f, err := v.root.OpenFile(lockFile, os.O_RDWR, 0)
+		if err == nil {
+			return f, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("vault: %w", err)
+		}
+		f, err = v.root.OpenFile(lockFile, os.O_RDWR|os.O_CREATE, 0o600)
+		if err == nil {
+			return f, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) || try == lockCreateTries {
+			return nil, fmt.Errorf("vault: %w", err)
+		}
+		if err := v.dir("keys"); err != nil {
+			return nil, err
+		}
+		time.Sleep(time.Duration(try) * time.Millisecond)
+	}
 }
