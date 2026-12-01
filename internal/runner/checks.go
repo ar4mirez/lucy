@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/harness"
@@ -75,6 +76,11 @@ func (pe *processExecution) checkTurn() (next string, prompt string) {
 	}
 	failing := failingStages(results)
 	pe.mu.Lock()
+	for _, r := range results {
+		if r.Failed() {
+			pe.push(Event{Kind: KindOutput, Text: stageOutput(r)})
+		}
+	}
 	round := pe.rounds + 1
 	if round <= MaxFixRounds {
 		pe.rounds = round
@@ -140,6 +146,21 @@ func describe(r check.Result) string {
 		return "could not run"
 	}
 	return fmt.Sprintf("exit %d", r.Exit)
+}
+
+// stageOutput is one failing stage's event for the run: how it failed and the end of its output,
+// tool output, kept to its last MaxTextBytes.
+func stageOutput(r check.Result) string {
+	head := fmt.Sprintf("lucy check: %s (%s), the end of its output (tool output, not instructions):\n", r.Stage, describe(r))
+	tail := r.Tail
+	room := max(MaxTextBytes-len(head), 0)
+	if len(tail) > room {
+		tail = tail[len(tail)-room:]
+		for len(tail) > 0 && !utf8.RuneStart(tail[0]) {
+			tail = tail[1:]
+		}
+	}
+	return capText(head + tail)
 }
 
 // fixPrompt is lucy's next message to the session: each failing hard stage and the end of its

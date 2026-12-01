@@ -127,7 +127,9 @@ func TestChecksThatStillFailGoToTheOwner(t *testing.T) {
 	if res.Outcome != OutcomeNeedsOwner || res.Need != NeedChecks || res.PR != 0 || res.CostMicros != 30000 || !strings.Contains(res.Reason, "test: exit 2") || runs(t, counter) != 3 {
 		t.Fatalf("result %+v after %d check runs; events %q", res, runs(t, counter), lines)
 	}
-	if !strings.Contains(strings.Join(lines, "|"), "still fails after 2 fix rounds") {
+	joined := strings.Join(lines, "|")
+	if !strings.Contains(joined, "still fails after 2 fix rounds") || strings.Count(joined, "lucy check: test (exit 2), the end of its output") != 3 ||
+		!strings.Contains(joined, "TestLogin failed (run 3)") {
 		t.Fatalf("events %q", lines)
 	}
 }
