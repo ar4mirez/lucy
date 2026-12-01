@@ -52,7 +52,7 @@ func (s *Server) benchList(ctx context.Context, p *api.ShadowListParams) (api.Be
 		info := api.BenchCaseInfo{Org: c.Org, Case: c.ID, Class: c.Class, Runway: c.Runway, Head: c.Head,
 			Catches: len(c.Catches), Blocking: len(c.Blocking()), Replay: "pending"}
 		if r, ok := replays[c.Org+"/"+c.ID]; bench.Current(c, r, ok) {
-			info.Replay, info.Findings, info.Error = "replayed", len(r.Findings), r.Error
+			info.Replay, info.Findings, info.Error, info.Failure = "replayed", len(r.Findings), r.Error, r.Failure
 			if r.Error != "" {
 				info.Replay = "failed"
 			}
@@ -64,7 +64,7 @@ func (s *Server) benchList(ctx context.Context, p *api.ShadowListParams) (api.Be
 
 // BenchRunner replays the benchmark's cases (LUCY-VAL-008).
 type BenchRunner interface {
-	Run(ctx context.Context, org, class string, limit int) (queued, waiting int, err error)
+	Run(ctx context.Context, org, class string, limit int, retryFailed bool) (queued, waiting int, err error)
 	Busy() (running bool, waiting int)
 }
 
@@ -72,7 +72,7 @@ func (s *Server) benchRun(ctx context.Context, p *api.BenchRunParams) (api.Bench
 	if s.opts.BenchRun == nil {
 		return api.BenchRun{}, api.NewError(api.CodeUnavailable, "this daemon replays no benchmark cases")
 	}
-	queued, waiting, err := s.opts.BenchRun.Run(ctx, p.Org, p.Class, p.Limit)
+	queued, waiting, err := s.opts.BenchRun.Run(ctx, p.Org, p.Class, p.Limit, p.RetryFailed)
 	if err != nil {
 		return api.BenchRun{}, err
 	}

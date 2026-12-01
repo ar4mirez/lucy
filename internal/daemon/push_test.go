@@ -22,6 +22,7 @@ import (
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/api/client"
+	"github.com/ar4mirez/lucy/internal/bench"
 	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/runner"
@@ -392,14 +393,20 @@ type fakeReviewModel struct {
 	reply     string
 	docsReply string // the docs check's answer; none stale when empty
 	calls     int
-	last      string // the last review's request
-	lastDocs  string // the last docs check's request
+	last      string        // the last review's request
+	lastDocs  string        // the last docs check's request
+	tokens    int64         // the input tokens each answer reports; 100 when 0
+	hold      chan struct{} // when set, each answer waits until it is closed
 }
 
 func (m *fakeReviewModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	m.mu.Lock()
 	m.calls++
+	hold, tokens := m.hold, m.tokens
+	if tokens == 0 {
+		tokens = 100
+	}
 	reply := m.reply
 	if strings.Contains(string(body), `\"stale\"`) {
 		m.lastDocs, reply = string(body), m.docsReply
@@ -410,8 +417,11 @@ func (m *fakeReviewModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.last = string(body)
 	}
 	m.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"content": []map[string]any{{"type": "text", "text": reply}},
-		"usage": map[string]any{"input_tokens": 100, "output_tokens": 20}})
+		"usage": map[string]any{"input_tokens": tokens, "output_tokens": 20}})
 }
 
 // toServer sends what is addressed to the gateway to the fake model server instead.
@@ -775,70 +785,180 @@ func TestTheBenchImportReadsOnlyLucysClone(t *testing.T) {
 	}
 }
 
-// The benchmark's replay (LUCY-VAL-008): each case is reviewed by the Runway's reviewer through the
-// fake model, on lucy's own bare clone, in the background, and the result recorded once; a case whose
-// review cannot run is recorded as failed. Nothing is pushed: the remote's refs do not change.
-func TestTheBenchReplaysCasesThroughLucysPipeline(t *testing.T) {
+// benchFixture is a push fixture with the cases ids imported, each of the same commits on the web
+// Runway, and the remote's refs before any replay.
+func benchFixture(t *testing.T, ids ...string) (pushFixture, string) {
+	t.Helper()
 	f := newPushFixture(t, true)
 	f.write("ok.txt", "ok\n")
 	head := f.commit("the work")
 	base := strings.TrimSpace(f.git("rev-parse", "HEAD~1"))
 	refs := gitOutput(t, f.remote, "for-each-ref")
-	ctx := context.Background()
 	var imp api.BenchImported
-	for _, id := range []string{"pr-12", "pr-13"} {
+	for _, id := range ids {
 		c := api.BenchCase{Org: "acme", Case: id, Class: "bugfix", Runway: "web", Base: base, Head: head,
 			Catches: []api.BenchCatch{{File: "ok.txt", Line: 1, Severity: "error", Title: "wrong", Blocking: true}}}
-		if err := f.c.Call(ctx, api.MethodBenchImport, c, &imp); err != nil {
+		if err := f.c.Call(context.Background(), api.MethodBenchImport, c, &imp); err != nil {
 			t.Fatal(err)
 		}
 	}
-	replayed := func(want map[string]string) api.BenchList {
-		t.Helper()
+	return f, refs
+}
+
+// benchRun calls bench.run.
+func benchRun(t *testing.T, f pushFixture, p api.BenchRunParams) api.BenchRun {
+	t.Helper()
+	var run api.BenchRun
+	if err := f.c.Call(context.Background(), api.MethodBenchRun, p, &run); err != nil {
+		t.Fatal(err)
+	}
+	return run
+}
+
+// benchReplays waits until each case's replay is as want has it, and returns the list.
+func benchReplays(t *testing.T, f pushFixture, want map[string]string) api.BenchList {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		var list api.BenchList
-		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-			if err := f.c.Call(ctx, api.MethodBenchList, api.ShadowListParams{Org: "acme"}, &list); err != nil {
-				t.Fatal(err)
-			}
-			done := true
-			for _, k := range list.Cases {
-				done = done && k.Replay == want[k.Case]
-			}
-			if done {
-				return list
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("the replays: %+v", list.Cases)
-			}
+		if err := f.c.Call(context.Background(), api.MethodBenchList, api.ShadowListParams{Org: "acme"}, &list); err != nil {
+			t.Fatal(err)
+		}
+		done := true
+		for _, k := range list.Cases {
+			done = done && k.Replay == want[k.Case]
+		}
+		if done {
+			return list
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the replays: %+v", list.Cases)
 		}
 	}
+}
+
+// benchIdle waits until no replay is under way: a run of a class no case has queues nothing.
+func benchIdle(t *testing.T, f pushFixture) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if run := benchRun(t, f, api.BenchRunParams{Org: "acme", Class: "none"}); !run.Running && run.Waiting == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the replays did not finish")
+		}
+	}
+}
+
+// The benchmark's replay (LUCY-VAL-008): each case is reviewed by the Runway's reviewer through the
+// fake model, on lucy's own bare clone, in the background, and the result recorded once; a case whose
+// review cannot run is recorded as failed. Nothing is pushed: the remote's refs do not change.
+func TestTheBenchReplaysCasesThroughLucysPipeline(t *testing.T) {
+	f, refs := benchFixture(t, "pr-12", "pr-13")
 	f.model.mu.Lock()
 	f.model.reply = `{"findings": [{"severity": "blocker", "file": "ok.txt", "line": 1, "title": "wrong", "detail": "fix it"}]}`
 	f.model.mu.Unlock()
-	var run api.BenchRun
-	if err := f.c.Call(ctx, api.MethodBenchRun, api.BenchRunParams{Org: "acme", Limit: 1}, &run); err != nil || run.Queued != 1 {
-		t.Fatalf("run %+v %v", run, err)
+	if run := benchRun(t, f, api.BenchRunParams{Org: "acme", Limit: 1}); run.Queued != 1 {
+		t.Fatalf("run %+v", run)
 	}
-	list := replayed(map[string]string{"pr-12": "replayed", "pr-13": "pending"})
-	if list.Cases[0].Findings != 1 {
+	list := benchReplays(t, f, map[string]string{"pr-12": "replayed", "pr-13": "pending"})
+	if list.Cases[0].Findings != 1 || list.Cases[0].Failure != "" {
 		t.Fatalf("the replay's findings %+v", list.Cases[0])
 	}
-	// A review that cannot run (an answer that is not the JSON asked for) fails the replay.
+	// A review that cannot run (an answer that is not the JSON asked for) fails the replay, and the
+	// case itself does not replay: the failure is deterministic.
 	f.model.mu.Lock()
 	f.model.reply = "Looks fine to me."
 	f.model.mu.Unlock()
-	if err := f.c.Call(ctx, api.MethodBenchRun, api.BenchRunParams{Org: "acme"}, &run); err != nil || run.Queued != 1 {
-		t.Fatalf("the second run %+v %v", run, err)
+	if run := benchRun(t, f, api.BenchRunParams{Org: "acme"}); run.Queued != 1 {
+		t.Fatalf("the second run %+v", run)
 	}
-	list = replayed(map[string]string{"pr-12": "replayed", "pr-13": "failed"})
-	if !strings.Contains(list.Cases[1].Error, "the review could not run") {
+	list = benchReplays(t, f, map[string]string{"pr-12": "replayed", "pr-13": "failed"})
+	if !strings.Contains(list.Cases[1].Error, "the review could not run") || list.Cases[1].Failure != bench.Deterministic {
 		t.Fatalf("the failed replay %+v", list.Cases[1])
 	}
-	// Replayed in their current contents, nothing is queued again.
-	if err := f.c.Call(ctx, api.MethodBenchRun, api.BenchRunParams{Org: "acme"}, &run); err != nil || run.Queued != 0 {
-		t.Fatalf("a third run %+v %v", run, err)
+	// Replayed in their current contents, or failed deterministically, nothing is queued again.
+	if run := benchRun(t, f, api.BenchRunParams{Org: "acme"}); run.Queued != 0 {
+		t.Fatalf("a third run %+v", run)
+	}
+	// Retrying failed replays replays the failed case, and only it.
+	f.model.mu.Lock()
+	f.model.reply = `{"findings": []}`
+	f.model.mu.Unlock()
+	if run := benchRun(t, f, api.BenchRunParams{Org: "acme", RetryFailed: true}); run.Queued != 1 {
+		t.Fatalf("the retrying run %+v", run)
+	}
+	list = benchReplays(t, f, map[string]string{"pr-12": "replayed", "pr-13": "replayed"})
+	if list.Cases[0].Findings != 1 || list.Cases[1].Findings != 0 || list.Cases[1].Error != "" || list.Cases[1].Failure != "" {
+		t.Fatalf("the replays after the retry %+v", list.Cases)
 	}
 	if got := gitOutput(t, f.remote, "for-each-ref"); got != refs {
 		t.Fatalf("the remote changed:\n%s\nwas\n%s", got, refs)
+	}
+}
+
+// A replay that fails for a passing reason (here the org's daily budget, spent by the replay's own
+// review) is transient: a plain run replays the case again, and the spent budget only records
+// another failure, without a model call.
+func TestTheBenchRetriesATransientFailure(t *testing.T) {
+	f, _ := benchFixture(t, "pr-12")
+	f.model.mu.Lock()
+	f.model.tokens = 1_000_000 // more than the binding's dailyTokens: the review spends the budget
+	f.model.mu.Unlock()
+	if run := benchRun(t, f, api.BenchRunParams{Org: "acme"}); run.Queued != 1 {
+		t.Fatalf("run %+v", run)
+	}
+	list := benchReplays(t, f, map[string]string{"pr-12": "failed"})
+	if !strings.Contains(list.Cases[0].Error, "budget") || list.Cases[0].Failure != bench.Transient {
+		t.Fatalf("the failed replay %+v", list.Cases[0])
+	}
+	benchIdle(t, f)
+	f.model.mu.Lock()
+	calls := f.model.calls
+	f.model.mu.Unlock()
+	if run := benchRun(t, f, api.BenchRunParams{Org: "acme"}); run.Queued != 1 {
+		t.Fatalf("a plain run does not retry the transient failure %+v", run)
+	}
+	benchIdle(t, f)
+	list = benchReplays(t, f, map[string]string{"pr-12": "failed"})
+	f.model.mu.Lock()
+	again := f.model.calls
+	f.model.mu.Unlock()
+	if again != calls || list.Cases[0].Failure != bench.Transient {
+		t.Fatalf("the retry with the budget spent: %d model calls, was %d; %+v", again, calls, list.Cases[0])
+	}
+}
+
+// A case under replay is not queued again by a second run: it is reviewed once.
+func TestTheBenchQueuesACaseUnderReplayOnce(t *testing.T) {
+	f, _ := benchFixture(t, "pr-12")
+	hold := make(chan struct{})
+	var release sync.Once
+	t.Cleanup(func() { release.Do(func() { close(hold) }) })
+	f.model.mu.Lock()
+	f.model.hold, f.model.reply = hold, `{"findings": []}`
+	calls := f.model.calls
+	f.model.mu.Unlock()
+	if run := benchRun(t, f, api.BenchRunParams{Org: "acme"}); run.Queued != 1 {
+		t.Fatalf("run %+v", run)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		f.model.mu.Lock()
+		asked := f.model.calls > calls
+		f.model.mu.Unlock()
+		if asked {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the replay never asked the model")
+		}
+	}
+	if run := benchRun(t, f, api.BenchRunParams{Org: "acme"}); run.Queued != 0 || run.Waiting != 0 || !run.Running {
+		t.Fatalf("a run during the replay %+v", run)
+	}
+	release.Do(func() { close(hold) })
+	benchReplays(t, f, map[string]string{"pr-12": "replayed"})
+	benchIdle(t, f)
+	if run := benchRun(t, f, api.BenchRunParams{Org: "acme"}); run.Queued != 0 {
+		t.Fatalf("a run after the replay %+v", run)
 	}
 }

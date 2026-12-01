@@ -3769,7 +3769,7 @@
     },
     {
       "name": "bench.run",
-      "summary": "Replay the validation benchmark's cases through lucy's own pipeline (LUCY-VAL-008): each case not yet replayed by this lucy in its current contents, up to limit (at most 50), is reviewed by the Runway's lucy-review binding (the docs check among it) through the org's gateway within its daily budget, and its commit messages linted, on lucy's own bare clone at the case's commits, in the background, one at a time. It fetches nothing, pushes nothing, opens no pull request and touches no working copy. Each result is recorded (bench.replayed); a replay that cannot run is recorded as failed, so the case is not comparable. bench.list shows each case's replay.",
+      "summary": "Replay the validation benchmark's cases through lucy's own pipeline (LUCY-VAL-008): each case not yet replayed by this lucy in its current contents, or whose replay failed transiently (or at all, with retry_failed), and not already queued or under replay, up to limit (at most 50), is reviewed by the Runway's lucy-review binding (the docs check among it) through the org's gateway within its daily budget, and its commit messages linted, on lucy's own bare clone at the case's commits, in the background, one at a time. It fetches nothing, pushes nothing, opens no pull request and touches no working copy. Each result is recorded (bench.replayed); a replay that cannot run is recorded as failed, transient or deterministic, so the case is not comparable. bench.list shows each case's replay.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -3796,6 +3796,14 @@
           "required": false,
           "schema": {
             "type": "integer"
+          }
+        },
+        {
+          "name": "retry_failed",
+          "description": "Also replay again the cases whose replay failed deterministically.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
           }
         }
       ],
@@ -3866,6 +3874,10 @@
                   },
                   "error": {
                     "description": "When failed: why.",
+                    "type": "string"
+                  },
+                  "failure": {
+                    "description": "When failed: transient (a spent budget, an unavailable gateway or model, a clone not ready yet; the next bench.run replays it again) or deterministic (only bench.run with retry_failed replays it again).",
                     "type": "string"
                   },
                   "findings": {

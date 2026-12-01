@@ -49,8 +49,17 @@ type Replayed struct {
 	ReviewSeq  int64     `json:"review_seq,omitempty"` // the review's event (review.completed)
 	Findings   []Finding `json:"findings,omitempty"`
 	PublicText []string  `json:"public_text,omitempty"`
-	Error      string    `json:"error,omitempty"` // when the replay failed: why
+	Error      string    `json:"error,omitempty"`   // when the replay failed: why
+	Failure    string    `json:"failure,omitempty"` // when the replay failed: Transient or Deterministic
 }
+
+// The kinds of a failed replay. A transient one (a spent budget, an unavailable gateway or model, a
+// clone not ready yet) is replayed again by the next run; a deterministic one, where the case itself
+// does not replay, only by a run that retries failed replays.
+const (
+	Transient     = "transient"
+	Deterministic = "deterministic"
+)
 
 // EventType and EventVersion implement eventstore.Payload.
 func (Imported) EventType() string { return "bench.imported" }
@@ -281,4 +290,10 @@ func Replays(ctx context.Context, q Querier, org string) (map[string]Replayed, e
 // Current reports whether r, when ok, is a replay of c by this engine: c needs no replay.
 func Current(c Case, r Replayed, ok bool) bool {
 	return ok && r.Digest == Digest(c) && r.Engine == Engine
+}
+
+// Due reports whether c is to be replayed, given its latest replay r when ok: it has no current
+// replay, or its current one failed transiently, or failed at all when retryFailed.
+func Due(c Case, r Replayed, ok, retryFailed bool) bool {
+	return !Current(c, r, ok) || r.Error != "" && (retryFailed || r.Failure == Transient)
 }

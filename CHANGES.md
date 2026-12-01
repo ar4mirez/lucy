@@ -20,8 +20,11 @@ Changes since the last release. When a version is cut, its section moves to
   daemon's background: the Runway's reviewer (with the docs check) through the org's gateway within
   its daily budget, and the public-text lint of the case's commit messages, on lucy's own clone at
   the case's commits; nothing is fetched, pushed or opened. Each replay is recorded once; one that
-  cannot run is recorded as failed, so its case is not comparable. `lucy bench ls` shows each case's
-  replay (OpenRPC revision 37: `bench.run`).
+  cannot run is recorded as failed, so its case is not comparable: a transient failure (a spent
+  budget, an unavailable gateway or model, a clone not ready yet) is replayed by the next run, a
+  deterministic one only by `lucy bench run --retry-failed`. A case already queued or under replay
+  is not queued again. `lucy bench ls` shows each case's replay, with a failure's kind (OpenRPC
+  revision 37: `bench.run`).
 - `lucy bench import <file>` and `lucy bench ls` start the validation benchmark: past pull requests,
   with the findings no-mistakes made on them and whether each blocked, imported from an offline
   file you produce (docs/tech/bench.md). lucy fetches nothing for it, pushes nothing and touches no

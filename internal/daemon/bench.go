@@ -30,16 +30,19 @@ type benches struct {
 	public    func(org string) publictext.Org
 	log       *slog.Logger
 
-	mu      sync.Mutex
-	running bool
-	queue   []bench.Case
-	wg      sync.WaitGroup
+	mu        sync.Mutex
+	running   bool
+	queue     []bench.Case
+	replaying string // the case under replay, "org/case", until its replay is recorded
+	wg        sync.WaitGroup
 }
 
 // Run queues, for replay, up to limit of the cases (of org and class, when set) that this engine has
-// not replayed in their current contents, and starts replaying them unless a run is going on. It
-// returns how many it queued and how many are still waiting, the queued ones included.
-func (b *benches) Run(ctx context.Context, org, class string, limit int) (queued, waiting int, err error) {
+// not replayed in their current contents, or whose replay failed transiently (or at all, when
+// retryFailed), and starts replaying them unless a run is going on. A case queued or under replay
+// is not queued again. It returns how many it queued and how many are still waiting, the queued
+// ones included.
+func (b *benches) Run(ctx context.Context, org, class string, limit int, retryFailed bool) (queued, waiting int, err error) {
 	if limit <= 0 || limit > MaxBenchRun {
 		limit = MaxBenchRun
 	}
@@ -53,13 +56,13 @@ func (b *benches) Run(ctx context.Context, org, class string, limit int) (queued
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	queuedAlready := map[string]bool{}
+	queuedAlready := map[string]bool{b.replaying: true}
 	for _, c := range b.queue {
 		queuedAlready[c.Org+"/"+c.ID] = true
 	}
 	for _, c := range cases {
 		r, ok := replays[c.Org+"/"+c.ID]
-		if class != "" && c.Class != class || bench.Current(c, r, ok) || queuedAlready[c.Org+"/"+c.ID] || queued == limit {
+		if class != "" && c.Class != class || !bench.Due(c, r, ok, retryFailed) || queuedAlready[c.Org+"/"+c.ID] || queued == limit {
 			continue
 		}
 		b.queue = append(b.queue, c)
@@ -83,13 +86,14 @@ func (b *benches) Busy() (bool, int) {
 func (b *benches) drain() {
 	for {
 		b.mu.Lock()
+		b.replaying = ""
 		if len(b.queue) == 0 || b.ctx.Err() != nil {
 			b.running, b.queue = false, nil
 			b.mu.Unlock()
 			return
 		}
 		c := b.queue[0]
-		b.queue = b.queue[1:]
+		b.queue, b.replaying = b.queue[1:], c.Org+"/"+c.ID
 		b.mu.Unlock()
 		r := b.replay(b.ctx, c)
 		if b.ctx.Err() != nil {
@@ -103,25 +107,27 @@ func (b *benches) drain() {
 
 // replay replays one case: the review with the Runway's reviewer (the docs check among it) and the
 // public-text lint of its commit messages, on lucy's bare clone at the case's commits. A replay
-// that cannot run is a failed replay, which makes the case not comparable.
+// that cannot run is a failed replay, which makes the case not comparable: transient when a later
+// run may replay it (a spent budget, an unavailable gateway or model, a clone not ready yet),
+// deterministic otherwise.
 func (b *benches) replay(ctx context.Context, c bench.Case) bench.Replayed {
 	r := bench.Replayed{Case: c.ID, Digest: bench.Digest(c), Engine: bench.Engine}
-	fail := func(why string) bench.Replayed {
-		r.Error = capWhy(why)
+	fail := func(kind, why string) bench.Replayed {
+		r.Failure, r.Error = kind, capWhy(why)
 		return r
 	}
 	cfg, ok := b.reviews.config(c.Org, c.Runway)
 	if !ok {
-		return fail("the Runway has no lucy-review binding")
+		return fail(bench.Deterministic, "the Runway has no lucy-review binding")
 	}
 	r.Model, r.SameFamily = cfg.Model, cfg.Family == ImplementerFamily
 	dir, ok := b.worktrees.GitDir(c.Org, c.Runway)
 	if !ok {
-		return fail("the Runway has no clone of its repository")
+		return fail(bench.Transient, "the Runway has no clone of its repository")
 	}
 	for _, commit := range []string{c.Base, c.Head} {
 		if err := benchCommits(b.worktrees)(ctx, c.Org, c.Runway, commit); err != nil {
-			return fail(err.Error())
+			return fail(bench.Deterministic, err.Error())
 		}
 	}
 	pack, err := review.BuildPack(ctx, dir, c.Base, c.Head, benchGoal, "", cfg.SecurityPaths, cfg.ContextBytes)
@@ -134,14 +140,18 @@ func (b *benches) replay(ctx context.Context, c bench.Case) bench.Replayed {
 		}
 	}
 	if err != nil {
-		return fail("the context could not be built: " + err.Error())
+		return fail(bench.Deterministic, "the context could not be built: "+err.Error())
 	}
 	done, err := b.reviews.reviewer.Review(ctx, cfg, "bench/"+c.ID, c.Head, pack, ImplementerFamily)
 	if err != nil {
-		return fail("the review was not recorded: " + err.Error())
+		return fail(bench.Deterministic, "the review was not recorded: "+err.Error())
 	}
 	if done.Error != "" {
-		return fail("the review could not run: " + done.Error)
+		kind := bench.Deterministic
+		if done.Failure == review.FailBudget || done.Failure == review.FailUnavailable {
+			kind = bench.Transient
+		}
+		return fail(kind, "the review could not run: "+done.Error)
 	}
 	if _, seq, ok, err := review.LatestSeq(ctx, b.store, c.Org, "bench/"+c.ID, c.Head); err == nil && ok {
 		r.ReviewSeq = seq
@@ -155,7 +165,7 @@ func (b *benches) replay(ctx context.Context, c bench.Case) bench.Replayed {
 	}
 	lint, err := lintCommits(ctx, dir, c.Base, c.Head, org)
 	if err != nil {
-		return fail("the commit messages could not be read")
+		return fail(bench.Deterministic, "the commit messages could not be read")
 	}
 	for _, f := range lint {
 		r.PublicText = append(r.PublicText, f.String())
