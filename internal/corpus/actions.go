@@ -168,6 +168,14 @@ func AckReopen(flight string, issue int) Action {
 	}}
 }
 
+// MergeNow is the owner asking for flight's merge to be decided now (flights.merge, LUCY-VAL-009).
+func MergeNow(flight string) Action {
+	return Action{"merge " + flight + " now", func(ctx context.Context, e *Env) error {
+		_, err := e.World.Tower.MergeNow(ctx, flight)
+		return err
+	}}
+}
+
 // MoveBase is someone else landing a change on the base branch.
 func MoveBase() Action {
 	return Action{"move base", func(_ context.Context, e *Env) error {

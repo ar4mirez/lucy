@@ -15,6 +15,7 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -25,6 +26,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -294,6 +296,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		deny(http.StatusForbidden, "", pushReason)
 		return
 	}
+	if merges(r) {
+		deny(http.StatusForbidden, "", mergeReason)
+		return
+	}
 	rt, ok := g.routes[name]
 	if !ok {
 		deny(http.StatusNotFound, "", "no such route")
@@ -456,4 +462,37 @@ func label(s string, max int) string {
 		}
 	}
 	return ""
+}
+
+// mergeReason is why a merge through the gateway is refused: lucy merges only through its one merge
+// function, on a recorded clearance (LUCY-VAL-009).
+const mergeReason = "a merge goes only through lucy's merge function, never through the gateway"
+
+// maxGraphQL is how much of a GraphQL request's body the gateway reads to look for a merge.
+const maxGraphQL = 1 << 20
+
+var (
+	// pullMerge is the REST merge of a pull request (PUT /repos/{owner}/{repo}/pulls/{n}/merge)
+	// and its auto-merge; branchMerge merges one branch into another (POST /repos/{o}/{r}/merges).
+	pullMerge   = regexp.MustCompile(`(?i)/pulls/[0-9]+/(merge|auto-merge)/?$`)
+	branchMerge = regexp.MustCompile(`(?i)/repos/[^/]+/[^/]+/merges/?$`)
+	// graphMerge names the GraphQL mutations that merge or queue a merge.
+	graphMerge = regexp.MustCompile(`(?i)\b(mergePullRequest|enablePullRequestAutoMerge|mergeBranch|enqueuePullRequest)\b`)
+)
+
+// merges reports whether r asks the forge to merge: the REST pull request and branch merges, or a
+// GraphQL request that names a merge mutation. A GraphQL body that cannot be read whole (over
+// maxGraphQL) is taken as one, so nothing slips past unread.
+func merges(r *http.Request) bool {
+	p := r.URL.Path
+	if pullMerge.MatchString(p) || r.Method == http.MethodPost && branchMerge.MatchString(p) {
+		return true
+	}
+	if r.Method != http.MethodPost || !strings.HasSuffix(strings.ToLower(strings.TrimSuffix(p, "/")), "/graphql") || r.Body == nil {
+		return false
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxGraphQL+1))
+	_ = r.Body.Close()
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return err != nil || len(body) > maxGraphQL || graphMerge.Match(body)
 }

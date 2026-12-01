@@ -85,7 +85,8 @@ const Version = 1
 // commit is reviewed by the daemon before it is pushed. Revision 33 added proof.show, proof.keys and
 // proof.revoke: each cleared push has a signed proof, and the owner may revoke an org's proof key.
 // Revision 34 added decisions.ack: the owner acknowledges the report of an issue lucy reopened.
-const SchemaRevision = 34
+// Revision 35 added flights.merge: the owner asks for a flight's merge to be decided now.
+const SchemaRevision = 35
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

@@ -93,7 +93,9 @@ var (
 // never land unreviewed code; it returns ErrHeadMoved or ErrConflict otherwise.
 type Forge interface {
 	PullRequest(ctx context.Context, repo string, number int) (PullRequest, error)
-	Merge(ctx context.Context, repo string, number int, head string) (mergeSHA string, err error)
+	// Merge merges the pull request an order names, only at its head; it refuses an order the Tower
+	// did not make (LUCY-VAL-009).
+	Merge(ctx context.Context, order MergeOrder) (mergeSHA string, err error)
 	// OpenPullRequest opens a pull request of branch, at head, onto base, or returns the one
 	// already open for that branch: calling it again never opens a second (LUCY-VAL-005).
 	OpenPullRequest(ctx context.Context, repo, branch, head, base, title, body string) (number int, err error)
@@ -136,3 +138,28 @@ type Proposal struct {
 	By     string // who proposed it: "supervisor/" and the supervisor's name, for example supervisor/rules
 	Answer string
 }
+
+// MergeOrder is the one thing a Forge merges on (LUCY-VAL-009): a pull request, the head it may
+// merge at, and the recorded policy decision that cleared it. Its fields are unexported, so only
+// the Tower makes one, in its one merge function, from a cleared decision it recorded; any other
+// value (the zero one) is not valid and every Forge refuses it. No other code path can merge.
+type MergeOrder struct {
+	repo     string
+	number   int
+	head     string
+	decision int64
+}
+
+// Repo, Number, Head and Decision read an order.
+func (o MergeOrder) Repo() string    { return o.repo }
+func (o MergeOrder) Number() int     { return o.number }
+func (o MergeOrder) Head() string    { return o.head }
+func (o MergeOrder) Decision() int64 { return o.decision }
+
+// Valid reports whether the order names a pull request, a head and a recorded decision.
+func (o MergeOrder) Valid() bool {
+	return o.repo != "" && o.number > 0 && o.head != "" && o.decision > 0
+}
+
+// ErrNoOrder is a Forge's refusal of a merge the Tower did not order.
+var ErrNoOrder = errors.New("forge: no merge without the Tower's order from a recorded clearance")

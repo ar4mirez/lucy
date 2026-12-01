@@ -35,6 +35,7 @@ Usage:
   lucy decisions [--all] [--json]
   lucy flights [--json]
   lucy approve <flight>
+  lucy merge <flight>
   lucy sandbox held | confirm <org> <op> <decision>
   lucy gateway --org <org> [--listen <path>]
   lucy vault set|ls|rm --org <org> [<name>]
@@ -61,6 +62,7 @@ Commands:
   decisions      list the decisions that wait on you
   flights        list the Flights the daemon loaded; --json as the spec's BacklogTask
   approve        approve, as the owner, the merge a flight holds for
+  merge          ask for a flight's merge to be decided now, through lucy's one merge function
   sandbox        list and confirm org container operations that wait on you
   gateway        run an org's credential gateway
   vault          set, list and remove an org's credentials
@@ -115,6 +117,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runFlights(args[1:], stdout, stderr)
 	case "approve":
 		return runApprove(args[1:], stdout, stderr)
+	case "merge":
+		return runMerge(args[1:], stdout, stderr)
 	case "runner":
 		return runRunner(args[1:], stdout, stderr)
 	case "sandbox":
