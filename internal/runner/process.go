@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ar4mirez/lucy/internal/converge"
 	"github.com/ar4mirez/lucy/internal/harness"
 	"github.com/ar4mirez/lucy/internal/pathguard"
 	"github.com/ar4mirez/lucy/internal/policy"
@@ -65,6 +66,10 @@ type ProcessExecutor struct {
 	// and gives the failures back to the same warm session, at most MaxFixRounds times, before the
 	// run ends for the owner (NeedChecks, LUCY-VAL-002). Nil runs no checks.
 	Checks Checks
+	// CheckBackoff times the retries of a lucy check step that could not run (converge's Backoff
+	// rule, as for the Pilot's start retries); zero values take converge's defaults. After
+	// MaxCheckAttempts tries the run ends for the owner (NeedChecksUnavailable).
+	CheckBackoff converge.Options
 
 	prepare func(dir string) error // tests: seeds a run's directory before the harness reads it
 }
@@ -229,7 +234,7 @@ func (p *ProcessExecutor) Start(_ context.Context, l Lease) (Execution, error) {
 	cmd.Dir = work
 	cmd.Env = env
 	if p.Harness != nil && p.Checks != nil {
-		pe.checks, pe.org, pe.project, pe.work, pe.env = p.Checks, l.Org, l.Project, work, slices.Clone(env)
+		pe.checks, pe.backoff, pe.org, pe.project, pe.work, pe.env = p.Checks, p.CheckBackoff, l.Org, l.Project, work, slices.Clone(env)
 	}
 	pe.ctx, pe.cancel = context.WithCancel(context.Background())
 	cmd.Stdout = pe
@@ -277,10 +282,11 @@ type processExecution struct {
 	dropped int
 	pr      int
 	exit    *harness.Exit // with a harness: the session's end, as the protocol reported it
-	need    string        // the session ended needing the owner: NeedChecks
+	need    string        // the session ended needing the owner: NeedChecks or NeedChecksUnavailable
 
 	// For lucy check after a Pilot's turn (Checks).
 	checks       Checks
+	backoff      converge.Options
 	ctx          context.Context // ends when the run is stopped
 	cancel       context.CancelFunc
 	org, project string
@@ -308,15 +314,23 @@ func checkHarness(a harness.Adapter, command []string, dir string, env []string)
 }
 
 // protocolLines splits a harness's standard output into protocol messages, one per line. It is
-// written from one goroutine, and flushed once the program has exited.
+// written from one goroutine, and flushed once the program has exited. A write may run lucy check
+// after a turn, so it can outlast the program: the flush waits for it, and nothing is taken after.
 type protocolLines struct {
 	pe       *processExecution
+	mu       sync.Mutex // held for each write and the flush
 	partial  []byte
 	skipping bool // the rest of an overlong message is being dropped
+	flushed  bool
 }
 
 func (w *protocolLines) Write(b []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	n := len(b)
+	if w.flushed {
+		return n, nil
+	}
 	for len(b) > 0 {
 		i := bytes.IndexByte(b, '\n')
 		if i < 0 {
@@ -340,10 +354,12 @@ func (w *protocolLines) Write(b []byte) (int, error) {
 }
 
 func (w *protocolLines) flush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	if len(w.partial) > 0 && !w.skipping {
 		w.pe.harnessLine(w.partial)
 	}
-	w.partial = nil
+	w.partial, w.flushed = nil, true
 }
 
 // harnessLine decodes one protocol message. Decoding may answer the harness on its input, so it

@@ -79,3 +79,40 @@ func TestChecksThatStillFailAreTheOwnersToDecide(t *testing.T) {
 	}
 	checkInvariants(t, w)
 }
+
+// A Pilot whose checks could not run at all is held for the owner with a question of its own: it
+// says lucy check could not run, and claims no fix rounds and no failing work (LUCY-VAL-002).
+func TestChecksThatCouldNotRunAreTheOwnersToDecide(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t, 73)
+	w.Runtime.Script("f1", Work(10*time.Minute), ChecksUnavailable())
+	w.Runtime.Script("f1", DefaultScript()...)
+	dispatch(t, w, spec("f1", policy.PostureGreen))
+	run(t, w, RunOptions{})
+	st := state(t, w, "f1")
+	if st.State != tower.StateAsking || st.Generation != 1 || st.PR != 0 {
+		t.Fatalf("flight %+v, want asking after generation 1, with no pull request", st)
+	}
+	for _, want := range []string{"lucy check could not run", "nothing was pushed", "run's reason and its events (lucy events)", "lucy starts a new Pilot"} {
+		if !strings.Contains(st.Question, want) {
+			t.Errorf("the question lacks %q: %s", want, st.Question)
+		}
+	}
+	for _, not := range []string{"fix round", "still fails"} {
+		if strings.Contains(st.Question, not) {
+			t.Errorf("the question claims %q: %s", not, st.Question)
+		}
+	}
+	if len(w.Forge.Merges()) != 0 {
+		t.Fatal("a merge while the checks could not run")
+	}
+	if err := w.Tower.Answer(ctx, "f1", "retry"); err != nil {
+		t.Fatal(err)
+	}
+	run(t, w, RunOptions{})
+	wantState(t, w, "f1", tower.StateTakeoff, "")
+	if st := state(t, w, "f1"); st.Generation != 2 {
+		t.Fatalf("flight %+v; want the answer to start generation 2", st)
+	}
+	checkInvariants(t, w)
+}

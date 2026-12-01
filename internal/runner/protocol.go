@@ -78,7 +78,8 @@ const (
 	OutcomeLost    Outcome = "lost" // the runner lost the work: its process crashed, or the runner is shutting down
 	// OutcomeNeedsOwner: the work needs the owner before it can go on, Result.Need says what: its
 	// harness has no login in the org's home, so the work did not start (NeedLogin, LUCY-RUN-008),
-	// or its checks still fail after the fix rounds (NeedChecks, LUCY-VAL-002).
+	// or its checks still fail after the fix rounds (NeedChecks, LUCY-VAL-002), or could not run at
+	// all (NeedChecksUnavailable).
 	OutcomeNeedsOwner Outcome = "needs_owner"
 )
 

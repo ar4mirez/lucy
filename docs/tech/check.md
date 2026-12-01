@@ -103,5 +103,14 @@ to the same warm session as a new turn, and checks again when that turn ends: at
 rounds. When the checks still fail after the second, the session ends and the run finishes
 `needs_owner` with the need `checks_failed`: nothing is pushed, and the Tower asks the owner, in
 its own words, what next; the owner's answer starts a new Pilot on the flight, which gets two fix
-rounds of its own. A Runway without checks, or a run with no repository checkout, ends as before,
+rounds of its own. A Runway without checks, or a run whose work tree is not the top of its own
+repository checkout (a scratch directory, even one inside some other work tree), ends as before,
 with a note in the run's events.
+
+When the checks cannot run at all (the Runway's checks unreachable through the daemon, a cache
+lookup that fails, the tree not hashed, or the failures not sent back to the session), that is
+never `checks_failed` and uses no fix round. The runner tries that step again with the same
+backoff as a Pilot's start retries, at most five times, until the run is stopped. When it still
+cannot, the session ends and the run finishes `needs_owner` with the need `checks_unavailable`
+and the reason `checks could not run: <error>`; the Tower asks the owner, in its own words, and
+the answer starts a new Pilot.

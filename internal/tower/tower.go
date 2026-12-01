@@ -916,6 +916,10 @@ func ownerNeedQuestion(org, runner, need string) string {
 		return "The Pilot's work still fails lucy check after two fix rounds in its session, so nothing was pushed. " +
 			"Each failing stage and the end of its output are in the run's events (lucy events). " +
 			"Answer here (for example: retry, with any guidance for the Pilot) and lucy starts a new Pilot on the flight, which gets two fix rounds of its own."
+	case "checks_unavailable":
+		return "lucy check could not run on the Pilot's work, so nothing was pushed. " +
+			"Why is in the run's reason and its events (lucy events). " +
+			"Answer here (for example: retry, once it can run) and lucy starts a new Pilot on the flight."
 	}
 	return fmt.Sprintf("The Pilot could not start: its harness needs you first (%s). Answer here once it is done.", need)
 }

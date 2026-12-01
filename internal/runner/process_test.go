@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -33,11 +34,15 @@ func TestMain(m *testing.M) {
 
 func helper(goal string) int {
 	if rest, ok := strings.CutPrefix(goal, "harness "); ok {
-		return fakeHarness(rest)
+		return fakeHarness(rest, os.Stdout)
+	}
+	if rest, ok := strings.CutPrefix(goal, "harness-exits "); ok {
+		// a harness that exits as soon as it reports its first result, as one that crashes
+		return fakeHarness(rest, exitAfterResult{os.Stdout})
 	}
 	if rest, ok := strings.CutPrefix(goal, "harness-on "); ok {
 		// a harness that carries on after its input closes, as Claude Code finishes a queued turn
-		code := fakeHarness(rest)
+		code := fakeHarness(rest, os.Stdout)
 		if !slices.Contains(os.Args[1:], "--version") {
 			time.Sleep(time.Minute)
 		}
@@ -132,7 +137,7 @@ func helper(goal string) int {
 
 // fakeHarness plays a recorded harness transcript: the goal is "harness <version> <path>", where
 // a version of "-" keeps the transcript's own.
-func fakeHarness(spec string) int {
+func fakeHarness(spec string, stdout io.Writer) int {
 	version, path, _ := strings.Cut(spec, " ")
 	f, err := os.Open(path)
 	if err != nil {
@@ -149,7 +154,21 @@ func fakeHarness(spec string) int {
 	if tr.Header.Project != "" && !filepath.IsAbs(tr.Header.Project) {
 		tr.Header.Project = filepath.Join(filepath.Dir(path), tr.Header.Project)
 	}
-	return harnesstest.Replay(tr, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+	return harnesstest.Replay(tr, os.Args[1:], os.Stdin, stdout, os.Stderr)
+}
+
+// exitAfterResult ends the program once it has written a result message.
+type exitAfterResult struct{ w io.Writer }
+
+func (e exitAfterResult) Write(b []byte) (int, error) {
+	n, err := e.w.Write(b)
+	var m struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(b, &m) == nil && m.Type == "result" {
+		os.Exit(0)
+	}
+	return n, err
 }
 
 // transcript returns the absolute path of one of the Claude Code adapter's recorded transcripts.

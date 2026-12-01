@@ -19,6 +19,7 @@ const (
 	stepCrash
 	stepNeedsLogin
 	stepChecksFail
+	stepChecksUnavailable
 	stepOpenPR
 )
 
@@ -53,6 +54,10 @@ func NeedsLogin() Step { return Step{kind: stepNeedsLogin} }
 // ChecksFail is a Pilot whose work still fails lucy check after its fix rounds: the runner ends the
 // run for the owner (LUCY-VAL-002).
 func ChecksFail() Step { return Step{kind: stepChecksFail} }
+
+// ChecksUnavailable is a Pilot whose turn ended well but lucy check could not run at all after its
+// retries: the runner ends the run for the owner (LUCY-VAL-002).
+func ChecksUnavailable() Step { return Step{kind: stepChecksUnavailable} }
 
 // OpenPR is the Pilot pushing its branch and opening a pull request that runs checks, which
 // ends the session successfully.
@@ -180,6 +185,9 @@ func (r *Runtime) advance(s *session) {
 			return
 		case stepChecksFail:
 			s.report, s.final = tower.PilotReport{State: tower.PilotNeedsOwner, Need: "checks_failed", Runner: "sim-runner"}, true
+			return
+		case stepChecksUnavailable:
+			s.report, s.final = tower.PilotReport{State: tower.PilotNeedsOwner, Need: "checks_unavailable", Runner: "sim-runner"}, true
 			return
 		case stepHang: // running, silent since it hung
 			s.report = tower.PilotReport{State: tower.PilotRunning, Activity: s.at}
