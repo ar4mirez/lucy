@@ -604,6 +604,40 @@ func TestTheMergeGatesNeedTheHeadsProof(t *testing.T) {
 		t.Fatalf("a path blocked since the push: %+v", g)
 	}
 	f.proofs.blocked = blocked
+	// A clone the diff cannot be read in, or no clone at all: the gates are unavailable, an error
+	// the Tower checks again later, not gates that ran and failed.
+	clone, ok := f.proofs.worktrees.GitDir("acme", "web")
+	if !ok {
+		t.Fatal("no clone")
+	}
+	objects := filepath.Join(clone, "objects")
+	if err := os.Rename(objects, objects+".aside"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(objects, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if gs, err := f.proofs.MergeGates(ctx, "acme", "web", commit); err == nil || !strings.Contains(err.Error(), "reading the final diff") {
+		t.Fatalf("an unreadable diff: %+v %v", gs, err)
+	}
+	if err := os.Remove(objects); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(clone, clone+".aside"); err != nil {
+		t.Fatal(err)
+	}
+	if gs, err := f.proofs.MergeGates(ctx, "acme", "web", commit); err == nil || !strings.Contains(err.Error(), "clone is not available") {
+		t.Fatalf("no clone: %+v %v", gs, err)
+	}
+	if err := os.Rename(clone+".aside", clone); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(objects+".aside", objects); err != nil {
+		t.Fatal(err)
+	}
+	if g := gates(commit); !g[policy.GateProofVerified].Passed || !g[policy.GateBlockedPaths].Passed {
+		t.Fatalf("the clone back: %+v", g)
+	}
 	// The owner revokes the key: its proof no longer lets the head merge.
 	keyID := proof.KeyID(proofTestKey.Public().(ed25519.PublicKey))
 	if err := f.c.Call(ctx, api.MethodProofRevoke, api.ProofRevokeParams{Org: "acme", KeyID: keyID}, &api.ProofKeyInfo{}); err != nil {

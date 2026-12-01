@@ -269,13 +269,11 @@ func (p *proofs) MergeGates(ctx context.Context, org, project, head string) ([]p
 		blocked.Why = "the proof names no base commit"
 		return gates(), nil
 	case !ok:
-		blocked.Why = "the Runway's repository clone is not available"
-		return gates(), nil
+		return nil, errors.New("the Runway's repository clone is not available")
 	}
 	changed, err := gitOut(ctx, dir, "diff", "--name-only", "--no-renames", "-z", "--end-of-options", base, head, "--")
 	if err != nil {
-		blocked.Why = "the final diff could not be read"
-		return gates(), nil
+		return nil, fmt.Errorf("reading the final diff: %w", err)
 	}
 	var hit []string
 	globs := p.blocked(org)

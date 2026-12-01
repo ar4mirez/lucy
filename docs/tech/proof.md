@@ -82,7 +82,8 @@ pull request a Pilot or a person opened outside the push gate never merges throu
 revoked key's proofs hold every merge they would have allowed. The hold names the failed gate and
 why, in lucy's words.
 
-When the gates cannot be evaluated at all (a store or git read error), the merge holds too, with
+When the gates cannot be evaluated at all (a store read error, a missing Runway clone, or a final
+diff git cannot read), the merge holds too, with
 the reason `merge gates unavailable: <error>`, and the clearance records why
 (`task.clearance`'s `gates_unavailable`). The Tower then checks the gates again on its own, without
 the owner, after one poll interval, then two, then four, timed from the recorded events so a
