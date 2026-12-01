@@ -22,6 +22,13 @@
 //	    dailyTokens: 400000    # with the supervisor's, the org's model tokens for a UTC day
 //	    securityPaths: ["internal/auth/**"]
 //	    maxContextBytes: 200000
+//	    docs:                  # the docs check (LUCY-VAL-004); optional
+//	      model: <a cheaper model on the same route>
+//	      surfaces:
+//	        - name: cli
+//	          paths: ["cmd/lucy/**"]               # the code a surface's documents describe
+//	          docs: ["README.md", "docs/cli/**"]   # those documents
+//	          enforcement: soft                    # stale docs recorded, not blocking; hard by default
 //
 // It is read through an allowlist, as lucy-check is: anything else refuses the binding, a refused
 // binding is not used, and a Runway named by more than one has none. A Runway without a reviewer
@@ -50,7 +57,30 @@ const (
 	DefaultContextBytes = 200_000
 	MaxContextBytes     = 1_000_000
 	MaxSecurityPaths    = 64
+	MaxSurfaces         = 32
+	maxSurfaceGlobs     = 32
 )
+
+// Enforcement of a documented surface: stale documentation of a hard surface is a blocker; of a
+// soft one it is recorded and shown, never blocking.
+const (
+	Hard = "hard"
+	Soft = "soft"
+)
+
+// Docs is a Runway's docs check: the documented surfaces, and the cheaper model that checks them.
+type Docs struct {
+	Model    string
+	Surfaces []Surface
+}
+
+// Surface is one documented surface: the code, by globs from the repository's root, and the
+// documents that describe it.
+type Surface struct {
+	Name        string
+	Paths, Docs []string
+	Enforcement string
+}
 
 // Config is one Runway's reviewer.
 type Config struct {
@@ -60,6 +90,7 @@ type Config struct {
 	DailyTokens   int64
 	SecurityPaths []string
 	ContextBytes  int
+	Docs          *Docs // nil: no docs check
 }
 
 var (
@@ -102,7 +133,7 @@ func BindingFrom(r spec.Resource) (c Config, id string, ok bool, err error) {
 		return fail("has no config")
 	}
 	for k := range cfg {
-		if !slices.Contains([]string{"runway", "route", "model", "family", "dailyTokens", "securityPaths", "maxContextBytes"}, k) {
+		if !slices.Contains([]string{"runway", "route", "model", "family", "dailyTokens", "securityPaths", "maxContextBytes", "docs"}, k) {
 			return fail("config.%s is not read by lucy-review", k)
 		}
 	}
@@ -145,7 +176,78 @@ func BindingFrom(r spec.Resource) (c Config, id string, ok bool, err error) {
 			c.SecurityPaths = append(c.SecurityPaths, s)
 		}
 	}
+	if v, set := cfg["docs"]; set {
+		d, err := docsFrom(v)
+		if err != nil {
+			return fail("config.docs: %v", err)
+		}
+		c.Docs = d
+	}
 	return c, id, true, nil
+}
+
+func docsFrom(v any) (*Docs, error) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("must be a map of model and surfaces")
+	}
+	for k := range m {
+		if k != "model" && k != "surfaces" {
+			return nil, fmt.Errorf("%s is not read by lucy-review", k)
+		}
+	}
+	d := &Docs{}
+	d.Model, _ = m["model"].(string)
+	if !modelRE.MatchString(d.Model) {
+		return nil, fmt.Errorf("model must name a model")
+	}
+	list, ok := m["surfaces"].([]any)
+	if !ok || len(list) == 0 || len(list) > MaxSurfaces {
+		return nil, fmt.Errorf("surfaces must list 1 to %d surfaces", MaxSurfaces)
+	}
+	seen := map[string]bool{}
+	for i, v := range list {
+		sm, ok := v.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("surfaces[%d] must be a map", i)
+		}
+		for k := range sm {
+			if !slices.Contains([]string{"name", "paths", "docs", "enforcement"}, k) {
+				return nil, fmt.Errorf("surfaces[%d].%s is not read by lucy-review", i, k)
+			}
+		}
+		s := Surface{Enforcement: Hard}
+		s.Name, _ = sm["name"].(string)
+		if !nameRE.MatchString(s.Name) || seen[s.Name] {
+			return nil, fmt.Errorf("surfaces[%d].name must be a unique short name", i)
+		}
+		seen[s.Name] = true
+		if e, set := sm["enforcement"]; set {
+			s.Enforcement, _ = e.(string)
+			if s.Enforcement != Hard && s.Enforcement != Soft {
+				return nil, fmt.Errorf("surfaces[%d].enforcement must be hard or soft", i)
+			}
+		}
+		for _, key := range []string{"paths", "docs"} {
+			globs, ok := sm[key].([]any)
+			if !ok || len(globs) == 0 || len(globs) > maxSurfaceGlobs {
+				return nil, fmt.Errorf("surfaces[%d].%s must list 1 to %d globs", i, key, maxSurfaceGlobs)
+			}
+			for j, g := range globs {
+				gs, _ := g.(string)
+				if !pathguard.ValidGlob(gs) {
+					return nil, fmt.Errorf("surfaces[%d].%s[%d] is not a glob", i, key, j)
+				}
+				if key == "paths" {
+					s.Paths = append(s.Paths, gs)
+				} else {
+					s.Docs = append(s.Docs, gs)
+				}
+			}
+		}
+		d.Surfaces = append(d.Surfaces, s)
+	}
+	return d, nil
 }
 
 func number(v any) (int64, bool) {

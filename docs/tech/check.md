@@ -2,9 +2,9 @@
 id: tech-check
 title: lucy check
 status: active
-version: 11
+version: 12
 owner: ar4mirez
-requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008]
+requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004]
 ---
 
 # lucy check
@@ -166,8 +166,8 @@ the runner ignores it and notes it in the run's events, and `runner.finish` refu
 The daemon reviews a run's commit before it is pushed (LUCY-VAL-003, LUCY-SEC-008), never the runner
 or the Pilot, so the result cannot be forged. A Runway's reviewer is a CodeAnalysis AdapterBinding of
 type `lucy-review` (`internal/review`): the org's gateway route for model calls, the model and its
-family, a daily token budget, security-sensitive path globs and a context cap, read through the same
-allowlist as lucy-check. Once the checks pass, the runner asks for the review (`review.request`)
+family, a daily token budget, security-sensitive path globs, a context cap and, optionally, its
+[documented surfaces](#docs-check), read through the same allowlist as lucy-check. Once the checks pass, the runner asks for the review (`review.request`)
 and waits for it (`review.status`), asking again when a daemon restart lost it; a refused request
 is not retried. The daemon reviews in the background and records `review.completed`.
 
@@ -193,3 +193,29 @@ is not retried. The daemon reviews in the background and records `review.complet
   session within the same two fix rounds as check failures; after them, or when the review could
   not run, the run ends `needs_owner` with `review_failed`, and nothing is pushed. A Runway without
   a reviewer fails the gate, and its work waits for the owner.
+
+## Docs check
+
+The docs check (LUCY-VAL-004) is part of the review: it asks whether the change made a documented
+surface's documents wrong or incomplete. A Runway declares its surfaces on its `lucy-review`
+binding, under `docs`:
+
+| Key | Meaning |
+|---|---|
+| `docs.model` | a cheaper model, on the binding's gateway route |
+| `docs.surfaces[].name` | the surface's short name, unique in the binding |
+| `docs.surfaces[].paths` | globs, from the repository's root, of the code the surface's documents describe |
+| `docs.surfaces[].docs` | globs of those documents |
+| `docs.surfaces[].enforcement` | `hard` (the default): stale documents are blockers; `soft`: recorded as minor findings, never blocking |
+
+- **When it runs.** Only when the diff touches a surface's `paths`, after the review's own call
+  succeeded. Otherwise the review's record says it was skipped, and why.
+- **What it sees.** For each touched surface, the diff of its code and its documents' text at the
+  commit (so a change that also updated them is still checked), redacted, secret-like files only
+  named, fenced as untrusted data, within the binding's context cap.
+- **What it answers.** One JSON object, `{"stale": [{surface, doc, section, why}]}`, each naming a
+  checked surface and one of its documents; anything else fails the review.
+- **Outcome.** Each stale document becomes a finding of the same review record (`review.completed`):
+  a blocker for a hard surface, which goes back to the Pilot within the same two fix rounds, and a
+  minor finding for a soft one. Its tokens count under the org's daily budget (tier `docs`); a
+  budget spent before it fails the review to the owner, as a failed docs call does.

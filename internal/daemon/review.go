@@ -120,6 +120,14 @@ func (r *reviews) Request(ctx context.Context, ri runner.RunInfo, commit string)
 			r.mu.Unlock()
 		}()
 		pack, err := review.BuildPack(r.ctx, dir, slot.BaseSHA, commit, ri.Goal, acceptance, cfg.SecurityPaths, cfg.ContextBytes)
+		if err == nil && cfg.Docs != nil {
+			if touched := cfg.Docs.Touched(pack.Changed); len(touched) > 0 {
+				var dp review.DocsPack
+				if dp, err = review.BuildDocsPack(r.ctx, dir, slot.BaseSHA, commit, touched, pack.Changed, cfg.ContextBytes); err == nil {
+					pack.Docs = &dp
+				}
+			}
+		}
 		if err != nil {
 			c := review.Completed{Run: ri.Run, Commit: commit, Model: cfg.Model, Family: cfg.Family, Error: "the context could not be built: " + err.Error()}
 			if _, aerr := r.reviewer.Store.Append(r.ctx, review.Stream(ri.Org), eventstore.AnyVersion, "daemon", c); aerr != nil {

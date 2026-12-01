@@ -24,8 +24,10 @@ type Pack struct {
 	Files            []File
 	Omitted          []string // "omitted: secret-like file <path>", or a cap reached
 	Instructions     string
-	Security         bool     // the diff touches a security-sensitive path: the security lens applies
-	SecurityPaths    []string // the touched paths that did
+	Security         bool      // the diff touches a security-sensitive path: the security lens applies
+	SecurityPaths    []string  // the touched paths that did
+	Changed          []string  // every path the diff touches
+	Docs             *DocsPack // the touched documented surfaces, for the docs check; nil when none
 }
 
 // File is one touched file's text at the commit.
@@ -75,6 +77,7 @@ func BuildPack(ctx context.Context, dir, base, commit, goal, acceptance string, 
 		if name == "" {
 			continue
 		}
+		p.Changed = append(p.Changed, name)
 		if SecretLike(name) || matchAny(securitySensitive, name) || matchAny(extraSecurity, name) {
 			p.Security = true
 			p.SecurityPaths = append(p.SecurityPaths, name)

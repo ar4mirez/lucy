@@ -85,12 +85,60 @@ func (r *Reviewer) Review(ctx context.Context, cfg Config, run, commit string, p
 		return c, r.record(ctx, cfg.Org, c)
 	}
 	c.Findings = findings
-	for _, f := range findings {
+	if cfg.Docs != nil {
+		if err := r.docs(ctx, cfg, run, pack, &c); err != nil {
+			return Completed{}, err
+		}
+	}
+	for _, f := range c.Findings {
 		if f.Severity == Blocker {
 			c.Blockers++
 		}
 	}
 	return c, r.record(ctx, cfg.Org, c)
+}
+
+// docs runs the docs check into c when the diff touches a documented surface: its stale documents
+// become c's findings; a spent budget or a failed check fails c, as a failed review does.
+func (r *Reviewer) docs(ctx context.Context, cfg Config, run string, pack Pack, c *Completed) error {
+	c.Docs = &DocsCheck{Model: cfg.Docs.Model}
+	if pack.Docs == nil || len(pack.Docs.Surfaces) == 0 {
+		c.Docs.Skipped = "the diff touches no documented surface"
+		return nil
+	}
+	var surfaces []Surface
+	for _, s := range pack.Docs.Surfaces {
+		surfaces = append(surfaces, s.Surface)
+		c.Docs.Surfaces = append(c.Docs.Surfaces, s.Name)
+	}
+	day := supervise.Day(r.now())
+	used, err := supervise.Used(ctx, r.Store, cfg.Org, day)
+	if err != nil {
+		return err
+	}
+	if used >= cfg.DailyTokens {
+		c.Error = fmt.Sprintf("the docs check: the org's daily model token budget of %d is spent", cfg.DailyTokens)
+		return nil
+	}
+	text, input, output, err := r.ask(ctx, cfg.Org, cfg.Route, cfg.Docs.Model, docsSystemPrompt, DocsPrompt(*pack.Docs))
+	if input+output > 0 {
+		if rerr := r.record(ctx, cfg.Org, nil, supervise.Called{Flight: run, Tier: "docs", Model: cfg.Docs.Model, InputTokens: input, OutputTokens: output, Day: day}); rerr != nil {
+			return rerr
+		}
+	}
+	c.Docs.Tokens = input + output
+	c.Tokens += input + output
+	var stale []Stale
+	if err == nil {
+		stale, err = ParseStale(text, surfaces)
+	}
+	if err != nil {
+		c.Error = capText("the docs check: "+err.Error(), 512)
+		return nil
+	}
+	c.Docs.Stale = len(stale)
+	c.Findings = append(c.Findings, staleFindings(stale, surfaces)...)
+	return nil
 }
 
 func (r *Reviewer) record(ctx context.Context, org string, c any, extra ...eventstore.Payload) error {
@@ -140,39 +188,50 @@ func Prompt(p Pack) string {
 }
 
 func (r *Reviewer) call(ctx context.Context, cfg Config, p Pack) (findings []Finding, input, output int64, err error) {
-	token, _, err := r.Issuer.IssueSupervisor(ctx, cfg.Org, cfg.Route, 0)
-	if err != nil {
-		return nil, 0, 0, err
-	}
 	system := systemPrompt
 	if p.Security {
 		system += securityLens
 	}
-	body, err := json.Marshal(map[string]any{"model": cfg.Model, "max_tokens": maxTokensReply, "system": system,
-		"messages": []map[string]any{{"role": "user", "content": Prompt(p)}}})
+	text, input, output, err := r.ask(ctx, cfg.Org, cfg.Route, cfg.Model, system, Prompt(p))
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, input, output, err
+	}
+	findings, err = ParseFindings(text)
+	return findings, input, output, err
+}
+
+// ask sends one message to model through the org's gateway route and returns the answer's text and
+// the tokens it used.
+func (r *Reviewer) ask(ctx context.Context, org, route, model, system, user string) (text string, input, output int64, err error) {
+	token, _, err := r.Issuer.IssueSupervisor(ctx, org, route, 0)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	body, err := json.Marshal(map[string]any{"model": model, "max_tokens": maxTokensReply, "system": system,
+		"messages": []map[string]any{{"role": "user", "content": user}}})
+	if err != nil {
+		return "", 0, 0, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://gateway/"+cfg.Route+"/v1/messages", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://gateway/"+route+"/v1/messages", bytes.NewReader(body))
 	if err != nil {
-		return nil, 0, 0, err
+		return "", 0, 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Anthropic-Version", "2023-06-01")
 	req.Header.Set("X-Lucy-Capability", token)
-	resp, err := (&http.Client{Transport: r.Transport(cfg.Org), Timeout: callTimeout}).Do(req)
+	resp, err := (&http.Client{Transport: r.Transport(org), Timeout: callTimeout}).Do(req)
 	if err != nil {
-		return nil, 0, 0, err
+		return "", 0, 0, err
 	}
 	defer resp.Body.Close() //nolint:errcheck // read-only
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
 	if err != nil {
-		return nil, 0, 0, err
+		return "", 0, 0, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, 0, 0, fmt.Errorf("the gateway or the model answered %s", resp.Status)
+		return "", 0, 0, fmt.Errorf("the gateway or the model answered %s", resp.Status)
 	}
 	var m struct {
 		Content []struct {
@@ -185,18 +244,17 @@ func (r *Reviewer) call(ctx context.Context, cfg Config, p Pack) (findings []Fin
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(data, &m); err != nil {
-		return nil, 0, 0, errors.New("the model's response is not a Messages API response")
+		return "", 0, 0, errors.New("the model's response is not a Messages API response")
 	}
 	clamp := func(n int64) int64 { return max(0, min(n, 1<<30)) }
 	input, output = clamp(m.Usage.Input), clamp(m.Usage.Output)
-	var text strings.Builder
+	var b strings.Builder
 	for _, c := range m.Content {
 		if c.Type == "text" {
-			text.WriteString(c.Text)
+			b.WriteString(c.Text)
 		}
 	}
-	findings, err = ParseFindings(text.String())
-	return findings, input, output, err
+	return b.String(), input, output, nil
 }
 
 // ParseFindings reads a reviewer's answer strictly: one JSON object with only a findings list, each

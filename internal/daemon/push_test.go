@@ -159,7 +159,8 @@ func newPushFixture(t *testing.T, withChecks bool) pushFixture {
 			"spec:\n  interface: CodeAnalysis\n  type: lucy-check\n  version: 1.0.0\n  config:\n    runway: web\n    stages:\n      - { name: test, run: [sh, -c, 'test -f ok.txt'] }\n" +
 			"      - { name: sast, run: [sh, -c, 'true'], kind: sast }\n      - { name: deps, run: [sh, -c, 'true'], kind: dependencies }\n"
 		docs["review.yaml"] = "apiVersion: ai-sdlc.io/v1alpha1\nkind: AdapterBinding\nmetadata: { name: web-review, namespace: acme }\n" +
-			"spec:\n  interface: CodeAnalysis\n  type: lucy-review\n  version: 1.0.0\n  config: { runway: web, route: models, model: review-test, family: openai, dailyTokens: 100000 }\n"
+			"spec:\n  interface: CodeAnalysis\n  type: lucy-review\n  version: 1.0.0\n  config: { runway: web, route: models, model: review-test, family: openai, dailyTokens: 100000,\n" +
+			"    docs: { model: small-test, surfaces: [{ name: ok, paths: [ok.txt], docs: [README.md] }] } }\n"
 	}
 	for name, doc := range docs {
 		if err := os.WriteFile(filepath.Join(o.ResourcesDir, name), []byte(doc), 0o600); err != nil {
@@ -253,7 +254,28 @@ func TestThePushGate(t *testing.T) {
 	f.model.reply = `{"findings": [{"severity": "minor", "file": "ok.txt", "line": 1, "title": "style", "detail": "a nit"}]}`
 	f.model.mu.Unlock()
 	f.write("ok.txt", "ok, fixed\n")
+	f.write("README.md", "the README: ok\n")
 	commit = f.commit("the fix")
+	f.check(true)
+	// The change touches the documented surface ok: the docs check sees its documents and finds
+	// them stale, a blocker in the same review.
+	f.model.mu.Lock()
+	f.model.docsReply = `{"stale": [{"surface": "ok", "doc": "README.md", "section": "ok", "why": "says ok, not fixed"}]}`
+	f.model.mu.Unlock()
+	if info := f.review(commit); info.Passed || info.Blockers != 1 || len(info.Findings) != 2 {
+		t.Fatalf("a review with stale docs: %+v", info)
+	}
+	if !strings.Contains(f.model.lastDocs, "the README") || !strings.Contains(f.model.lastDocs, "small-test") {
+		t.Fatalf("the docs check's request: %s", f.model.lastDocs)
+	}
+	if d := f.request(commit); d.Cleared || strings.Join(failed(d), ",") != "review-passed" {
+		t.Fatalf("with stale docs: %+v", d)
+	}
+	f.model.mu.Lock()
+	f.model.docsReply = ""
+	f.model.mu.Unlock()
+	f.write("README.md", "the README: ok, fixed\n")
+	commit = f.commit("the docs")
 	f.check(true)
 	if info := f.review(commit); !info.Passed || info.Blockers != 0 || len(info.Findings) != 1 {
 		t.Fatalf("a passing review: %+v", info)
@@ -354,18 +376,27 @@ func runEvents(t *testing.T, c *client.Client) (int, string, error) {
 
 // fakeReviewModel is a fake Messages API for reviews: no real model is called.
 type fakeReviewModel struct {
-	mu    sync.Mutex
-	reply string
-	calls int
-	last  string
+	mu        sync.Mutex
+	reply     string
+	docsReply string // the docs check's answer; none stale when empty
+	calls     int
+	last      string // the last review's request
+	lastDocs  string // the last docs check's request
 }
 
 func (m *fakeReviewModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	m.mu.Lock()
 	m.calls++
-	m.last = string(body)
 	reply := m.reply
+	if strings.Contains(string(body), `\"stale\"`) {
+		m.lastDocs, reply = string(body), m.docsReply
+		if reply == "" {
+			reply = `{"stale": []}`
+		}
+	} else {
+		m.last = string(body)
+	}
 	m.mu.Unlock()
 	_ = json.NewEncoder(w).Encode(map[string]any{"content": []map[string]any{{"type": "text", "text": reply}},
 		"usage": map[string]any{"input_tokens": 100, "output_tokens": 20}})

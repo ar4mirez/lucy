@@ -217,11 +217,16 @@ func TestParseFindingsIsStrict(t *testing.T) {
 	}
 }
 
-type fakeModel struct{ reply string }
+// fakeModel answers the review with reply and the docs check with docsReply.
+type fakeModel struct{ reply, docsReply string }
 
 func (m fakeModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	_, _ = io.ReadAll(r.Body)
-	_ = json.NewEncoder(w).Encode(map[string]any{"content": []map[string]any{{"type": "text", "text": m.reply}},
+	body, _ := io.ReadAll(r.Body)
+	reply := m.reply
+	if strings.Contains(string(body), `\"stale\"`) {
+		reply = m.docsReply
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"content": []map[string]any{{"type": "text", "text": reply}},
 		"usage": map[string]any{"input_tokens": 300, "output_tokens": 50}})
 }
 
@@ -237,6 +242,11 @@ func (s rewrite) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func reviewer(t *testing.T, reply string) (*review.Reviewer, *eventstore.Store) {
 	t.Helper()
+	return reviewerWithDocs(t, reply, "")
+}
+
+func reviewerWithDocs(t *testing.T, reply, docsReply string) (*review.Reviewer, *eventstore.Store) {
+	t.Helper()
 	dir := t.TempDir()
 	reg, err := eventstore.NewRegistry(append(append(append(runner.Payloads(), capability.Payloads()...), supervise.Payloads()...), review.Payloads()...)...)
 	if err != nil {
@@ -249,7 +259,7 @@ func reviewer(t *testing.T, reply string) (*review.Reviewer, *eventstore.Store) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	srv := httptest.NewServer(fakeModel{reply: reply})
+	srv := httptest.NewServer(fakeModel{reply: reply, docsReply: docsReply})
 	t.Cleanup(srv.Close)
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	return &review.Reviewer{Store: st, Issuer: &capability.Issuer{Store: st, Leases: runner.NewBroker(st, nil)},
