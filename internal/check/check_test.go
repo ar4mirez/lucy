@@ -428,7 +428,7 @@ func TestADirtySubmoduleBypassesTheCache(t *testing.T) {
 			if dirty != nil {
 				dirty(t, lib)
 			}
-			got, err := check.DirtySubmodules(ctx, dir)
+			got, err := check.Uncovered(ctx, dir)
 			rs, err2 := r.Run(ctx, dir, cfg)
 			if err != nil || err2 != nil {
 				t.Fatal(err, err2)
@@ -439,9 +439,39 @@ func TestADirtySubmoduleBypassesTheCache(t *testing.T) {
 				}
 				return
 			}
-			if strings.Join(got, ",") != "lib" || rs[0].Cached || rs[0].CacheBypassed != "dirty submodule lib" || cache.records != 1 {
+			if strings.Join(got, ",") != "dirty submodule lib" || rs[0].Cached || rs[0].CacheBypassed != "dirty submodule lib" || cache.records != 1 {
 				t.Fatalf("dirty: %v, %+v, %d records", got, rs, cache.records)
 			}
 		})
+	}
+}
+
+// A nested repository that is not a registered submodule is in the tree hash only as a gitlink,
+// so a change inside it is not covered: the cache is bypassed and the run says why.
+func TestANestedRepositoryBypassesTheCache(t *testing.T) {
+	dir := committed(t)
+	lib := filepath.Join(dir, "lib")
+	if err := os.Mkdir(lib, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, lib, "init", "-q")
+	gitIn(t, lib, "config", "user.email", "t@example.invalid")
+	gitIn(t, lib, "config", "user.name", "t")
+	write(t, lib, "foo.go", "package lib\n")
+	gitIn(t, lib, "add", "-A")
+	gitIn(t, lib, "commit", "-q", "-m", "one")
+	cache := &memCache{kept: map[string]check.Result{}}
+	r := &check.Runner{Cache: cache}
+	cfg := check.Config{Stages: []check.Stage{sh("build", "exit 0", check.Hard)}}
+	const why = "nested repository lib is not a registered submodule"
+	for _, change := range []string{"", "package lib // broken\n"} {
+		if change != "" {
+			write(t, lib, "foo.go", change)
+		}
+		got, err := check.Uncovered(ctx, dir)
+		rs, err2 := r.Run(ctx, dir, cfg)
+		if err != nil || err2 != nil || strings.Join(got, ",") != why || rs[0].Cached || rs[0].CacheBypassed != why || cache.records != 0 {
+			t.Fatalf("change %q: %v, %+v, %d records, %v, %v", change, got, rs, cache.records, err, err2)
+		}
 	}
 }

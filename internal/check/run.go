@@ -63,11 +63,12 @@ type Runner struct {
 }
 
 // Run hashes the work tree at dir, then runs each stage in order, reusing a result kept for the
-// same tree and stage config. A dirty submodule is not in the tree hash, so while any is dirty the
-// cache is bypassed: nothing is reused or kept, and each result says so. It returns every stage's result; the check passes when no hard stage
-// failed. Every stage runs, so one run shows every failure.
+// same tree and stage config. While any part of the tree is not covered by its hash (see
+// Uncovered), the cache is bypassed: nothing is reused or kept, and each result says why. It
+// returns every stage's result; the check passes when no hard stage failed. Every stage runs, so
+// one run shows every failure.
 func (r *Runner) Run(ctx context.Context, dir string, c Config) ([]Result, error) {
-	tree, err := TreeHash(ctx, dir)
+	top, tree, gitlinks, err := hashTree(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -75,13 +76,13 @@ func (r *Runner) Run(ctx context.Context, dir string, c Config) ([]Result, error
 	for i, s := range c.Stages {
 		keys[i] = s.Key(tree)
 	}
-	dirty, err := DirtySubmodules(ctx, dir)
+	uncovered, err := uncoveredIn(ctx, top, gitlinks)
 	if err != nil {
 		return nil, err
 	}
 	cache, bypassed := r.Cache, ""
-	if len(dirty) > 0 {
-		cache, bypassed = nil, "dirty submodule "+strings.Join(dirty, ", ")
+	if len(uncovered) > 0 {
+		cache, bypassed = nil, strings.Join(uncovered, "; ")
 	}
 	cached := map[string]Result{}
 	if cache != nil {
@@ -221,25 +222,30 @@ func Scrubbed(env []string) []string {
 // so every file's content is hashed (no stat cache, no index flags to trust), and the work tree's
 // own index is only read, never written.
 func TreeHash(ctx context.Context, dir string) (string, error) {
+	_, tree, _, err := hashTree(ctx, dir)
+	return tree, err
+}
+
+// hashTree is TreeHash, with the top of the work tree and every gitlink the hash holds.
+func hashTree(ctx context.Context, dir string) (top, tree string, gitlinks []string, err error) {
 	f, err := os.CreateTemp("", "lucy-check-index-")
 	if err != nil {
-		return "", err
+		return "", "", nil, err
 	}
 	index := f.Name()
 	_ = f.Close()
 	_ = os.Remove(index) // git wants to create the index itself
 	defer func() { _ = os.Remove(index) }()
-	top, err := topLevel(ctx, dir)
-	if err != nil {
-		return "", err
+	if top, err = topLevel(ctx, dir); err != nil {
+		return "", "", nil, err
 	}
 	tracked, err := git(ctx, top, nil, "", "ls-files", "-z")
 	if err != nil {
-		return "", err
+		return "", "", nil, err
 	}
 	throwaway := []string{"GIT_INDEX_FILE=" + index}
 	if _, err := git(ctx, top, throwaway, "", "add", "-A", "--", "."); err != nil {
-		return "", err
+		return "", "", nil, err
 	}
 	var present strings.Builder
 	for _, path := range strings.Split(tracked, "\x00") {
@@ -253,28 +259,62 @@ func TreeHash(ctx context.Context, dir string) (string, error) {
 	if present.Len() > 0 {
 		if _, err := git(ctx, top, append(throwaway, "GIT_LITERAL_PATHSPECS=1"), present.String(),
 			"add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
-			return "", err
+			return "", "", nil, err
 		}
 	}
-	tree, err := git(ctx, top, throwaway, "", "write-tree")
-	return strings.TrimSpace(tree), err
+	staged, err := git(ctx, top, throwaway, "", "ls-files", "-s", "-z")
+	if err != nil {
+		return "", "", nil, err
+	}
+	for _, e := range strings.Split(staged, "\x00") {
+		if meta, path, ok := strings.Cut(e, "\t"); ok && strings.HasPrefix(meta, "160000 ") {
+			gitlinks = append(gitlinks, path)
+		}
+	}
+	if tree, err = git(ctx, top, throwaway, "", "write-tree"); err != nil {
+		return "", "", nil, err
+	}
+	return top, strings.TrimSpace(tree), gitlinks, nil
 }
 
-// DirtySubmodules lists, by path from the top of the work tree dir is in, each submodule with
-// uncommitted or untracked changes or not at the commit its gitlink records. The tree hash covers
-// a submodule only by its gitlink, so a result is reused or kept only while this list is empty,
-// and the push gate must refuse to push while it is not.
-func DirtySubmodules(ctx context.Context, dir string) ([]string, error) {
-	top, err := topLevel(ctx, dir)
+// Uncovered lists, each with its reason, what the tree hash of the work tree dir is in does not
+// cover: the hash holds a nested repository only as a gitlink to its commit, which covers it only
+// when it is a registered submodule (named in .gitmodules) that is clean (no uncommitted or
+// untracked changes, at the commit its gitlink records). A result is reused or kept only while this
+// list is empty, and the push gate must refuse to push while it is not.
+func Uncovered(ctx context.Context, dir string) ([]string, error) {
+	top, _, gitlinks, err := hashTree(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	out, err := git(ctx, top, nil, "", "status", "--porcelain=v2", "-z", "--ignore-submodules=none", "--untracked-files=normal")
+	return uncoveredIn(ctx, top, gitlinks)
+}
+
+func uncoveredIn(ctx context.Context, top string, gitlinks []string) ([]string, error) {
+	registered := map[string]bool{}
+	if _, err := os.Lstat(filepath.Join(top, ".gitmodules")); err == nil {
+		out, err := git(ctx, top, nil, "", "config", "-f", ".gitmodules", "--get-regexp", `^submodule\..*\.path$`)
+		var exit *exec.ExitError
+		if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1) {
+			return nil, err
+		}
+		for _, line := range strings.Split(out, "\n") {
+			if _, path, ok := strings.Cut(line, " "); ok {
+				registered[path] = true
+			}
+		}
+	}
+	var out []string
+	for _, path := range gitlinks {
+		if !registered[path] {
+			out = append(out, "nested repository "+path+" is not a registered submodule")
+		}
+	}
+	status, err := git(ctx, top, nil, "", "status", "--porcelain=v2", "-z", "--ignore-submodules=none", "--untracked-files=normal")
 	if err != nil {
 		return nil, err
 	}
-	var dirty []string
-	entries := strings.Split(out, "\x00")
+	entries := strings.Split(status, "\x00")
 	for i := 0; i < len(entries); i++ {
 		e := entries[i]
 		fields := map[byte]int{'1': 9, '2': 10, 'u': 11}[firstByte(e)]
@@ -286,10 +326,10 @@ func DirtySubmodules(ctx context.Context, dir string) ([]string, error) {
 			i++ // a rename's original path follows
 		}
 		if len(f) == fields && strings.HasPrefix(f[2], "S") && f[2] != "S..." {
-			dirty = append(dirty, f[fields-1])
+			out = append(out, "dirty submodule "+f[fields-1])
 		}
 	}
-	return dirty, nil
+	return out, nil
 }
 
 func firstByte(s string) byte {
@@ -314,7 +354,7 @@ func git(ctx context.Context, dir string, env []string, stdin string, args ...st
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("check: git %s in %s: %v: %s", args[0], dir, err, strings.TrimSpace(stderr.String()))
+		return string(out), fmt.Errorf("check: git %s in %s: %w: %s", args[0], dir, err, strings.TrimSpace(stderr.String()))
 	}
 	return string(out), nil
 }
