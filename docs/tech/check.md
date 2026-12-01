@@ -2,9 +2,9 @@
 id: tech-check
 title: lucy check
 status: active
-version: 12
+version: 13
 owner: ar4mirez
-requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004]
+requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007]
 ---
 
 # lucy check
@@ -144,9 +144,11 @@ run's own worktree slot and its own records, never on what a runner or Pilot say
 | `own-branch` | the target is the run's own branch, never the base or the default branch |
 | `fast-forward` | the commit descends from the run's base |
 | `takeover-gate` | the takeover gate allows the Runway's remote (until #36, only local fixtures) |
+| `proof-signable` | the org's gateway can sign the push's proof with a key the owner has not revoked ([proof](proof.md)) |
 
-The push policy decision (kind `push`, only the daemon's) is recorded with every gate's result, and a
-cleared push as `run.push_cleared` on the run. The runner then pushes exactly that commit to that
+The push policy decision (kind `push`, only the daemon's) is recorded with every gate's result. A
+cleared decision clears the push on the run (`run.push_cleared`) only once its signed proof is
+recorded ([proof](proof.md)); a proof that cannot be signed clears nothing. The runner then pushes exactly that commit to that
 branch with an explicit refspec and no `+` or `--force`, so git refuses anything but a fast-forward,
 and reports it; the broker accepts a run's pushed commit only when it is the one cleared under the
 same lease. The Tower then opens the pull request from that branch through its forge (once per

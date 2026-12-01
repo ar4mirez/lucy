@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 63
+version: 64
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,13 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- Every push lucy clears has a signed proof: an in-toto statement about the commit, made from
+  lucy's own records (the checks a runner recorded, the review, the push decision and its gates),
+  signed by the org's gateway with the org's Ed25519 key from its vault, as a Sigstore bundle that
+  verifies offline. A new push gate, `proof-signable`, holds the push when no proof can be signed.
+  `lucy proof show`, `lucy proof verify`, `lucy proof key ls` and `lucy proof key revoke` show and
+  verify proofs and let the owner revoke a key, after which its proofs no longer verify (OpenRPC
+  revision 33: `proof.show`, `proof.keys`, `proof.revoke`; policy rule set version 10).
 - lucy checks a run's documentation as part of its review. A `lucy-review` binding can declare
   documented surfaces (code globs and the documents that describe them) and a cheaper model; when a
   change touches a surface's code, that model reports documents the change made wrong or

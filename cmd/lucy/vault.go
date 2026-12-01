@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"flag"
 	"fmt"
 	"io"
@@ -232,4 +233,12 @@ func (o orgVault) Credential(ctx context.Context, org, name string) ([]byte, err
 		return nil, fmt.Errorf("vault: the %s gateway asked for org %s's credential", o.org, org)
 	}
 	return o.v.Credential(ctx, org, name)
+}
+
+// ProofKey implements gateway.Signer: only this gateway's org's key.
+func (o orgVault) ProofKey(org string) (ed25519.PrivateKey, error) {
+	if org != o.org {
+		return nil, fmt.Errorf("vault: the %s gateway asked for org %s's proof key", o.org, org)
+	}
+	return o.v.ProofKey(org)
 }

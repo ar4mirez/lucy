@@ -2,8 +2,11 @@ package daemon
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"github.com/ar4mirez/lucy/internal/gateway"
+	"github.com/ar4mirez/lucy/internal/proof"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -29,6 +32,7 @@ import (
 // fast-forward; and only the commit cleared counts as the run's work. The remote is a local fixture.
 
 type pushFixture struct {
+	gw     *http.Server // the org's gateway, signing proofs with a fixed test key
 	model  *fakeReviewModel
 	t      *testing.T
 	c      *client.Client
@@ -173,6 +177,7 @@ func newPushFixture(t *testing.T, withChecks bool) pushFixture {
 	srv := httptest.NewServer(model)
 	t.Cleanup(srv.Close)
 	o.ReviewTransport = func(string) http.RoundTripper { return toServer{srv.URL} }
+	o.GatewayDir = filepath.Join(dir, "gw")
 	ctx := context.Background()
 	reg, err := Registry()
 	if err != nil {
@@ -205,7 +210,7 @@ func newPushFixture(t *testing.T, withChecks bool) pushFixture {
 			t.Fatalf("the worktree is not ready: %+v", beat)
 		}
 	}
-	return pushFixture{model: model, t: t, c: c, wt: l.Run.Worktree, remote: remote, fence: l.Run.Fence, branch: l.Run.Branch}
+	return pushFixture{gw: startProofGateway(t, c, o.GatewayDir), model: model, t: t, c: c, wt: l.Run.Worktree, remote: remote, fence: l.Run.Fence, branch: l.Run.Branch}
 }
 
 func TestThePushGate(t *testing.T) {
@@ -282,7 +287,7 @@ func TestThePushGate(t *testing.T) {
 	}
 	// Every gate passes now, and the push is cleared to the run's own branch.
 	d := f.request(commit)
-	if !d.Cleared || d.Branch != f.branch || d.Commit != commit || len(failed(d)) != 0 || len(d.Gates) != 10 {
+	if !d.Cleared || d.Branch != f.branch || d.Commit != commit || len(failed(d)) != 0 || len(d.Gates) != 11 {
 		t.Fatalf("cleared: %+v", d)
 	}
 	ctx := context.Background()
@@ -430,4 +435,109 @@ func (f pushFixture) review(commit string) api.ReviewInfo {
 		}
 	}
 	return info
+}
+
+// proofTestKey is the org's proof key in these tests: fixed, never a real one.
+var proofTestKey = ed25519.NewKeyFromSeed([]byte(strings.Repeat("p", ed25519.SeedSize)))
+
+type proofSigner struct{}
+
+func (proofSigner) Credential(context.Context, string, string) ([]byte, error) {
+	return nil, errors.New("no credentials in this test")
+}
+
+func (proofSigner) ProofKey(string) (ed25519.PrivateKey, error) {
+	return append(ed25519.PrivateKey(nil), proofTestKey...), nil
+}
+
+// startProofGateway serves the org's gateway as lucy gateway does, over the API, with a test signer.
+func startProofGateway(t *testing.T, c *client.Client, dir string) *http.Server {
+	t.Helper()
+	g, err := gateway.New(gateway.Config{Org: "acme", Recorder: gateway.Remote{Client: c}, Credentials: proofSigner{}, Signer: proofSigner{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Close)
+	ln, err := gateway.ListenUnix(filepath.Join(dir, "acme.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := &http.Server{Handler: g, ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = hs.Serve(ln) }()
+	t.Cleanup(func() { _ = hs.Close() })
+	return hs
+}
+
+// clear brings f's commit to a cleared push: checks recorded under the lease, a passing review.
+func (f pushFixture) clear(commit string) api.PushDecision {
+	f.t.Helper()
+	f.check(true)
+	if info := f.review(commit); !info.Passed {
+		f.t.Fatalf("the review: %+v", info)
+	}
+	return f.request(commit)
+}
+
+// The proof (LUCY-VAL-007): a cleared push is cleared on the run only with its proof signed by the
+// org's gateway and recorded; it verifies offline with the org's recorded key, attests the
+// daemon's own records, and counts for nothing once the owner revokes the key, which also holds
+// every later push.
+func TestAClearedPushHasASignedProof(t *testing.T) {
+	f := newPushFixture(t, true)
+	f.write("ok.txt", "ok\n")
+	commit := f.commit("the work")
+	d := f.clear(commit)
+	if !d.Cleared || len(d.Gates) != 11 {
+		t.Fatalf("cleared: %+v", d)
+	}
+	ctx := context.Background()
+	var p api.ProofInfo
+	if err := f.c.Call(ctx, api.MethodProofShow, api.ProofShowParams{Org: "acme", Run: "f1#1"}, &p); err != nil {
+		t.Fatal(err)
+	}
+	keyID := proof.KeyID(proofTestKey.Public().(ed25519.PublicKey))
+	if !p.Verified || p.Commit != commit || p.KeyID != keyID || p.Decision != d.Decision {
+		t.Fatalf("the proof %+v", p)
+	}
+	// Verified offline, with only the public key the org recorded.
+	st, err := proof.Verify([]byte(p.Bundle), map[string]proof.Key{keyID: {ID: keyID, Public: proofTestKey.Public().(ed25519.PublicKey)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr := st.Predicate
+	if st.Commit() != commit || pr.Run != "f1#1" || pr.Branch != f.branch || pr.Decision != d.Decision || len(pr.Checks) != 3 ||
+		pr.Checks[0].Outcome != "pass" || pr.Review.Seq == 0 || pr.Review.Docs == nil || len(pr.Gates) != 11 || pr.Tree == "" || pr.Base == "" {
+		t.Fatalf("the statement %+v", st)
+	}
+	if strings.Contains(p.Bundle, "ok.txt") {
+		t.Fatal("the proof holds a file's name or content")
+	}
+	var ks api.ProofKeys
+	if err := f.c.Call(ctx, api.MethodProofKeys, api.ProofKeysParams{Org: "acme"}, &ks); err != nil || len(ks.Keys) != 1 || ks.Keys[0].KeyID != keyID {
+		t.Fatalf("keys %+v %v", ks, err)
+	}
+	// The owner revokes the key: its proof counts for nothing, and no push clears.
+	var k api.ProofKeyInfo
+	if err := f.c.Call(ctx, api.MethodProofRevoke, api.ProofRevokeParams{Org: "acme", KeyID: keyID[:16], Reason: "leaked"}, &k); err != nil || !k.Revoked {
+		t.Fatalf("revoke %+v %v", k, err)
+	}
+	if err := f.c.Call(ctx, api.MethodProofShow, api.ProofShowParams{Org: "acme", Run: "f1#1"}, &p); err != nil || p.Verified || !strings.Contains(p.Why, "revoked") {
+		t.Fatalf("after the revocation %+v %v", p, err)
+	}
+	if d := f.request(commit); d.Cleared || strings.Join(failed(d), ",") != "proof-signable" || !strings.Contains(d.Gates[10].Why, "revoked") {
+		t.Fatalf("a push after the revocation: %+v", d)
+	}
+}
+
+// Without the org's gateway no proof can be signed, so no push clears.
+func TestNoGatewayNoClearedPush(t *testing.T) {
+	f := newPushFixture(t, true)
+	if err := f.gw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.write("ok.txt", "ok\n")
+	commit := f.commit("the work")
+	if d := f.clear(commit); d.Cleared || strings.Join(failed(d), ",") != "proof-signable" {
+		t.Fatalf("without a gateway: %+v", d)
+	}
 }

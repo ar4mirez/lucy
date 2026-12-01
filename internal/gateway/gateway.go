@@ -91,6 +91,8 @@ type Config struct {
 	Recorder    Recorder // the daemon's log, in process (StoreRecorder) or over the API (Remote)
 	Routes      []Route
 	Credentials Credentials
+	// Signer, when set, signs the daemon's proofs with the org's key (LUCY-VAL-007).
+	Signer Signer
 	// Resolver looks upstream hosts up; net.DefaultResolver when nil.
 	Resolver Resolver
 	// Addresses is the address policy; PublicOnly when nil. Only tests set another.
@@ -277,6 +279,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !slices.Contains(Methods, r.Method) {
 		deny(http.StatusMethodNotAllowed, "", "the method is not an HTTP method lucy forwards")
+		return
+	}
+	if p := r.URL.EscapedPath(); p == ProofKeyPath || p == ProofSignPath {
+		g.proof(w, r)
 		return
 	}
 	name, rest, err := workerPath(r)

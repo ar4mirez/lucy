@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.32.0"
+    "version": "1.33.0"
   },
   "servers": [
     {
@@ -4439,6 +4439,208 @@
         }
       },
       "x-lucy-scope": "run",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
+    },
+    {
+      "name": "proof.show",
+      "summary": "A run's latest signed proof (LUCY-VAL-007): its Sigstore bundle, the commit it proves, the key that signed it, and whether it verifies now with the org's recorded keys.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "The org.",
+          "required": true,
+          "schema": {
+            "maxLength": 63,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "run",
+          "description": "The run.",
+          "required": true,
+          "schema": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "bundle": {
+              "description": "The Sigstore bundle's JSON, as signed.",
+              "type": "string"
+            },
+            "commit": {
+              "description": "The commit the proof is about.",
+              "type": "string"
+            },
+            "decision": {
+              "description": "The push policy decision it proves.",
+              "type": "integer"
+            },
+            "key_id": {
+              "description": "The key that signed it.",
+              "type": "string"
+            },
+            "run": {
+              "type": "string"
+            },
+            "verified": {
+              "description": "Whether it verifies now with the org's recorded keys: false once its key is revoked.",
+              "type": "boolean"
+            },
+            "why": {
+              "description": "When it does not verify: why.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "run",
+            "commit",
+            "key_id",
+            "decision",
+            "verified",
+            "bundle"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "read",
+      "x-lucy-mutating": false,
+      "x-lucy-group": "query"
+    },
+    {
+      "name": "proof.keys",
+      "summary": "Every key an org's gateway ever signed a proof with, oldest first, and whether the owner revoked it.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "The org.",
+          "required": true,
+          "schema": {
+            "maxLength": 63,
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "keys": {
+              "items": {
+                "properties": {
+                  "key_id": {
+                    "description": "The hex SHA-256 of the raw public key.",
+                    "type": "string"
+                  },
+                  "public_key": {
+                    "description": "The raw Ed25519 public key, base64.",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "Why it was revoked.",
+                    "type": "string"
+                  },
+                  "revoked": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "key_id",
+                  "public_key",
+                  "revoked"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "keys"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "read",
+      "x-lucy-mutating": false,
+      "x-lucy-group": "query"
+    },
+    {
+      "name": "proof.revoke",
+      "summary": "Revoke one of an org's proof keys (owner only): it signs no new proof, and every proof it signed counts for nothing from then on. Recorded as proof.key_revoked.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "The org.",
+          "required": true,
+          "schema": {
+            "maxLength": 63,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "key_id",
+          "description": "The key's id, in full or its first 16 hex digits or more.",
+          "required": true,
+          "schema": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "reason",
+          "description": "Why.",
+          "required": false,
+          "schema": {
+            "maxLength": 500,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "key_id": {
+              "description": "The hex SHA-256 of the raw public key.",
+              "type": "string"
+            },
+            "public_key": {
+              "description": "The raw Ed25519 public key, base64.",
+              "type": "string"
+            },
+            "reason": {
+              "description": "Why it was revoked.",
+              "type": "string"
+            },
+            "revoked": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "key_id",
+            "public_key",
+            "revoked"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "admin",
       "x-lucy-mutating": true,
       "x-lucy-group": "command"
     },

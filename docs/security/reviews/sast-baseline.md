@@ -2,7 +2,7 @@
 id: sast-baseline
 title: "SAST baseline: reviewed gosec suppressions"
 status: active
-version: 20
+version: 21
 owner: ar4mirez
 requirements: [LUCY-SEC-002]
 ---
@@ -25,6 +25,7 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 
 | File | Rule | Why it is safe |
 |---|---|---|
+| `cmd/lucy/proof.go` | G304 | Opens the bundle file the owner named to `lucy proof verify`, only to read at most 128 KiB of it; nothing is written or executed |
 | `internal/check/run.go` | G204 | Runs a check stage the owner configured in a Runway's lucy-check binding: an argv array read through an allowlist, never a shell string or text from a task; a scrubbed environment (no token, no lucy socket), its own process group, and a timeout of at most 1 h |
 | `internal/check/run.go` | G204 | Runs git with fixed subcommands (`rev-parse --show-toplevel`, `ls-files -z`, `status --porcelain=v2 -z --ignore-submodules=none`, `ls-files -s -z` on the throwaway index and, read only, on the work tree's own, `config -z -f .gitmodules --get-regexp`, `add -A -- .`, `add -f --pathspec-from-file=- --pathspec-file-nul` with literal pathspecs, `write-tree`) at the top of the work tree being checked, through a fresh throwaway index file, with a scrubbed environment and no optional locks, so the work tree's own index is never written; no shell |
 | `internal/check/run.go` | G204 | Asks git for the top of a directory's work tree (`rev-parse --show-toplevel`), a fixed subcommand, with the run's environment scrubbed and no optional locks; no shell |

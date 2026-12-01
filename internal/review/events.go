@@ -90,17 +90,24 @@ type Querier interface {
 
 // Latest returns the latest review of run's commit, and whether there is one.
 func Latest(ctx context.Context, q Querier, org, run, commit string) (Completed, bool, error) {
+	c, _, ok, err := LatestSeq(ctx, q, org, run, commit)
+	return c, ok, err
+}
+
+// LatestSeq is Latest with the seq of the review's event.
+func LatestSeq(ctx context.Context, q Querier, org, run, commit string) (Completed, int64, bool, error) {
 	var res string
-	err := q.QueryRowContext(ctx, `SELECT result FROM review_results WHERE org = ? AND run = ? AND commit_sha = ?`, org, run, commit).Scan(&res)
+	var seq int64
+	err := q.QueryRowContext(ctx, `SELECT result, seq FROM review_results WHERE org = ? AND run = ? AND commit_sha = ?`, org, run, commit).Scan(&res, &seq)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Completed{}, false, nil
+		return Completed{}, 0, false, nil
 	}
 	if err != nil {
-		return Completed{}, false, err
+		return Completed{}, 0, false, err
 	}
 	var c Completed
 	if err := json.Unmarshal([]byte(res), &c); err != nil {
-		return Completed{}, false, err
+		return Completed{}, 0, false, err
 	}
-	return c, true, nil
+	return c, seq, true, nil
 }

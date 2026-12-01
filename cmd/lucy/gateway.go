@@ -107,6 +107,7 @@ func runGateway(args []string, stdout, stderr io.Writer) int {
 // serveGateway serves org's gateway on ln until ctx ends, with routes from the daemon and every
 // request recorded through it.
 func serveGateway(ctx context.Context, c *client.Client, org string, ln net.Listener, creds gateway.Credentials, log *slog.Logger) error {
+	signer, _ := creds.(gateway.Signer)
 	defer ln.Close() //nolint:errcheck // closed by Shutdown too
 	rec := gateway.Remote{Client: c}
 	rctx, cancel := context.WithTimeout(ctx, client.DefaultTimeout)
@@ -118,7 +119,7 @@ func serveGateway(ctx context.Context, c *client.Client, org string, ln net.List
 	if len(routes) == 0 {
 		return fmt.Errorf("the daemon has no gateway binding for org %s (an AdapterBinding with interface SecretStore and type lucy-gateway)", org)
 	}
-	g, err := gateway.New(gateway.Config{Org: org, Recorder: rec, Routes: routes, Credentials: creds})
+	g, err := gateway.New(gateway.Config{Org: org, Recorder: rec, Routes: routes, Credentials: creds, Signer: signer})
 	if err != nil {
 		return err
 	}

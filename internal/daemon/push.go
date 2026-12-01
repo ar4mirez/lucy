@@ -21,6 +21,7 @@ import (
 // pushGate gathers the facts a push decision needs, itself, from the run's own worktree slot and
 // the daemon's records (LUCY-VAL-005): never from what a runner or a Pilot says.
 type pushGate struct {
+	proofs    *proofs
 	reviews   *reviews
 	store     *eventstore.Store
 	worktrees *worktree.Source
@@ -159,6 +160,12 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 	default:
 		terr := g.takeover(remote)
 		set(policy.GateTakeover, terr == nil, "the takeover gate is closed for the Runway's remote")
+	}
+	if g.proofs == nil {
+		set(policy.GateProofSignable, false, "this daemon signs no proofs")
+	} else {
+		why := g.proofs.signable(ctx, ri.Org)
+		set(policy.GateProofSignable, why == "", why)
 	}
 	f.Gates = gateList(gates)
 	return slot.Branch, f, nil

@@ -82,8 +82,9 @@ const Version = 1
 // commit is pushed only once every push gate passed on it, and runner.finish refuses a pr, since a
 // run's work reaches the Tower only as the commit the push gate cleared.
 // Revision 32 added review.request and review.status, and lucy-check stages' kind: a run's
-// commit is reviewed by the daemon before it is pushed.
-const SchemaRevision = 32
+// commit is reviewed by the daemon before it is pushed. Revision 33 added proof.show, proof.keys and
+// proof.revoke: each cleared push has a signed proof, and the owner may revoke an org's proof key.
+const SchemaRevision = 33
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"
