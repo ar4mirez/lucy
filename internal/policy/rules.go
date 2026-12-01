@@ -218,6 +218,9 @@ var rules = []Rule{
 	}},
 	{"merge.closing-refs", "Never merge a pull request that closes issues its task did not intend.", func(c *evalCtx) (verdict, bool) {
 		if c.kindIs(KindMerge) && c.facts.UnintendedClosing {
+			if len(c.facts.ClosingIssues) > 0 {
+				return deny("the pull request closes issues its task did not intend: " + strings.Join(c.facts.ClosingIssues, ", "))
+			}
 			return deny("the pull request closes issues its task did not intend")
 		}
 		return pass()
@@ -396,6 +399,18 @@ var rules = []Rule{
 		return c.approved(ByOwner, fmt.Sprintf("the {owner} confirmed stopping %s", sessions(n)),
 			fmt.Sprintf("%s live in the org's container would stop", sessions(n)))
 	}},
+	{"reopen.daemon", "Only the daemon reopens an issue, and only one its flight's own merge closed though the flight did not name it.", func(c *evalCtx) (verdict, bool) {
+		if !c.kindIs(KindReopen) {
+			return pass()
+		}
+		if c.req.Actor.Role != RoleDaemon {
+			return deny(actorName(c.req.Actor.Role) + " never reopens an issue")
+		}
+		if !slices.Contains(c.facts.ClosingIssues, c.req.Target.Resource) {
+			return deny("the flight's merge did not close " + c.req.Target.Resource + " unintended")
+		}
+		return allow("the daemon reopens an issue its flight's merge closed though the flight did not name it")
+	}},
 	{"default.deny", "Anything no rule allows is denied.", func(*evalCtx) (verdict, bool) {
 		return deny("no rule allows this action")
 	}},
@@ -433,7 +448,7 @@ func validRequest(r Request) string {
 		KindForcePush: {"project", "resource"}, KindBranchDelete: {"project", "resource"},
 		KindHistoryRewrite: {"project", "resource"}, KindCredentialUse: {"resource"},
 		KindExec: {"project", "resource"}, KindFetch: {"resource"}, KindContainer: {"resource"},
-		KindPush: {"project", "resource"},
+		KindPush: {"project", "resource"}, KindReopen: {"project", "resource"},
 	}
 	for _, field := range needs[r.Kind] {
 		if field == "project" && r.Target.Project == "" || field == "resource" && r.Target.Resource == "" {
@@ -478,6 +493,14 @@ func validFacts(f Facts) string {
 	if len(f.Exceptions) > MaxFactItems || len(f.Roots) > MaxFactItems || len(f.Approvals) > MaxFactItems ||
 		len(f.LiveSessions) > MaxFactItems {
 		return fmt.Sprintf("more than %d exceptions, roots, approvals or live sessions", MaxFactItems)
+	}
+	if len(f.ClosingIssues) > MaxFactItems {
+		return fmt.Sprintf("more than %d closing issues", MaxFactItems)
+	}
+	for _, i := range f.ClosingIssues {
+		if e := label(i, MaxLabelBytes); e != "" {
+			return "closing issue " + e
+		}
 	}
 	if len(f.Gates) > MaxFactItems {
 		return fmt.Sprintf("more than %d gates", MaxFactItems)

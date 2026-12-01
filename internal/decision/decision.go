@@ -19,6 +19,7 @@ package decision
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -27,6 +28,7 @@ const (
 	KindQuestion  = "question"
 	KindMerge     = "merge"
 	KindContainer = "container"
+	KindReopened  = "reopened" // lucy reopened an issue a flight's merge closed though the flight did not name it (LUCY-VAL-009)
 )
 
 // Lifecycles, the spec's (RFC-0035 4.2): lucy uses open, answered, superseded and archived.
@@ -69,6 +71,10 @@ func (r Row) Scope() string {
 	if r.Kind == KindContainer {
 		return "container:" + r.Org
 	}
+	if r.Kind == KindReopened {
+		flight, _, _ := strings.Cut(r.Subject, "#")
+		return "flight:" + r.Org + "/" + flight
+	}
 	return "flight:" + r.Org + "/" + r.Subject
 }
 
@@ -86,6 +92,8 @@ func Options(k, org, subject string) []Option {
 		return []Option{{ID: "answer", Description: "answer the Pilot: lucy answer " + subject + " <answer>"}}
 	case KindMerge:
 		return []Option{{ID: "approve", Description: "approve the merge as the owner: lucy approve " + subject}}
+	case KindReopened:
+		return []Option{{ID: "ack", Description: "acknowledge the report as the owner: lucy decisions ack <id>; it changes nothing else"}}
 	default:
 		return []Option{{ID: "confirm", Description: "confirm stopping the sessions it names: lucy sandbox confirm " + org + " " + subject + " <decision>"}}
 	}
@@ -93,7 +101,7 @@ func Options(k, org, subject string) []Option {
 
 // answeredOption is the option an answered decision of kind k was settled with.
 func answeredOption(k string) string {
-	return map[string]string{KindQuestion: "answer", KindMerge: "approve", KindContainer: "confirm"}[k]
+	return map[string]string{KindQuestion: "answer", KindMerge: "approve", KindContainer: "confirm", KindReopened: "ack"}[k]
 }
 
 // Resource is a decision in the spec's Decision shape (decision.v1.schema.json).
@@ -168,4 +176,17 @@ func (r Row) Resource() Resource {
 		res.Status.SupersededBy = &id
 	}
 	return res
+}
+
+// ReopenedSubject is the subject of a reopened issue's decision: the flight and the issue.
+func ReopenedSubject(flight string, issue int) string { return fmt.Sprintf("%s#%d", flight, issue) }
+
+// ParseReopened reads a reopened decision's subject back into its flight and issue.
+func ParseReopened(subject string) (flight string, issue int, ok bool) {
+	flight, n, ok := strings.Cut(subject, "#")
+	if !ok {
+		return "", 0, false
+	}
+	_, err := fmt.Sscanf(n, "%d", &issue)
+	return flight, issue, err == nil && issue > 0 && flight != ""
 }

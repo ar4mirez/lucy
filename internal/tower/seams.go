@@ -97,6 +97,12 @@ type Forge interface {
 	// OpenPullRequest opens a pull request of branch, at head, onto base, or returns the one
 	// already open for that branch: calling it again never opens a second (LUCY-VAL-005).
 	OpenPullRequest(ctx context.Context, repo, branch, head, base, title, body string) (number int, err error)
+	// Texts returns the pull request's body and every commit message on it (LUCY-VAL-009).
+	Texts(ctx context.Context, repo string, number int) (body string, commits []string, err error)
+	// ClosedIssues returns the repository's issues the pull request's merge closed.
+	ClosedIssues(ctx context.Context, repo string, number int) ([]int, error)
+	// ReopenIssue reopens one of the repository's issues.
+	ReopenIssue(ctx context.Context, repo string, issue int) error
 }
 
 // Proofs checks, before the Tower merges a pull request, lucy's signed proof of its exact head

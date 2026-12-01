@@ -395,11 +395,10 @@ func Run(ctx context.Context, opts Options) error {
 		Reviews:      revs,
 		Proofs:       prfs,
 		PushFacts: (&pushGate{public: public.get, prText: func(ri runner.RunInfo, commit string) (string, string) {
-			acceptance := ""
-			if revs.acceptance != nil {
-				acceptance = revs.acceptance(ri.Flight)
-			}
-			return tower.PullRequestText(ri.Goal, acceptance, commit)
+			hosted.mu.Lock()
+			st, _ := hosted.tw.Flight(ri.Flight)
+			hosted.mu.Unlock()
+			return tower.PullRequestText(ri.Goal, st.Acceptance, commit, st.Closes)
 		}, proofs: prfs, reviews: revs, store: store, worktrees: worktrees, checks: checks, takeover: takeoverGate,
 			blocked: func(org string) []string { return roles.BlockedPaths(org, string(policy.RoleWorker)) }}).Facts,
 		Shadow:      shadowRecorder(store, opts.DBPath, hosted.admitsOrg, log),

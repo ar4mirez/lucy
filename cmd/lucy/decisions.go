@@ -15,6 +15,7 @@ import (
 
 const decisionsUsage = `Usage:
   lucy decisions [--socket <path>] [--all] [--json]
+  lucy decisions ack [--socket <path>] <id>
 
 Lists the decisions that wait on you, oldest first: a Pilot's question (settle it with lucy
 answer), a merge that holds for your approval (lucy approve) and an operation on an org's
@@ -22,6 +23,10 @@ container that holds until you confirm the sessions it stops (lucy sandbox confi
 projected from the event log; only your recorded word closes one, nothing expires it and no agent
 can answer it. --all lists the answered, superseded and archived ones too. --json prints each as
 the spec's Decision resource (ai-sdlc.io/v1alpha1, RFC-0035), one JSON object per line.
+
+A report that lucy reopened an issue, which a flight's merge closed though the flight did not name
+it, waits for your acknowledgement: lucy decisions ack DEC-NNNN records your word on the flight
+and closes the report; it changes nothing else.
 `
 
 const approveUsage = `Usage:
@@ -33,6 +38,9 @@ base moves. lucy decisions lists the merges that wait on you.
 `
 
 func runDecisions(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "ack" {
+		return runDecisionsAck(args[1:], stdout, stderr)
+	}
 	fs := flag.NewFlagSet("decisions", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	sock := fs.String("socket", "", "")
@@ -120,5 +128,32 @@ func runApprove(args []string, stdout, stderr io.Writer) int {
 		return callFailed(err, c, stderr)
 	}
 	fmt.Fprintf(stdout, "approved: %s\nstate: %s\n", res.Flight, res.State)
+	return 0
+}
+
+// runDecisionsAck acknowledges, as the owner, the report of an issue lucy reopened.
+func runDecisionsAck(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("decisions ack", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	sock := fs.String("socket", "", "")
+	if code, ok := parseFlagsAllowingArgs(fs, args, decisionsUsage, "lucy decisions --help", stdout, stderr); !ok {
+		return code
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprint(stderr, "error: lucy decisions ack takes one decision id\nhelp: run `lucy decisions --help`\n")
+		return 2
+	}
+	c, code := dial(*sock, stderr)
+	if c == nil {
+		return code
+	}
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), client.DefaultTimeout)
+	defer cancel()
+	var res api.AckResult
+	if err := c.Call(ctx, api.MethodDecAck, api.AckParams{ID: fs.Arg(0)}, &res); err != nil {
+		return callFailed(err, c, stderr)
+	}
+	fmt.Fprintf(stdout, "acknowledged: %s\nflight: %s\nissue: #%d\n", res.ID, untrusted(res.Flight), res.Issue)
 	return 0
 }

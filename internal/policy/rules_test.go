@@ -533,3 +533,23 @@ func TestBlockedPaths(t *testing.T) {
 		}
 	}
 }
+
+// LUCY-VAL-009: a merge that would close issues its flight did not name is denied, naming them;
+// only the daemon reopens an issue, and only one its flight's merge closed though the flight did
+// not name it.
+func TestClosingAndReopen(t *testing.T) {
+	r := request(daemon, KindMerge, "app", "pr/3")
+	f := proven(Facts{Posture: PostureGreen, Checks: ChecksGreen, HeadSHA: head, UnintendedClosing: true, ClosingIssues: []string{"#5", "globex/api#8"}})
+	if d := Evaluate(r, f); d.Outcome != Denied || d.Rule != "merge.closing-refs" || !strings.Contains(d.Reason, "#5, globex/api#8") {
+		t.Fatalf("an unintended close: %+v", d)
+	}
+	reopen := func(actor Actor, issue string) Request { return request(actor, KindReopen, "app", issue, taskInput) }
+	closed := Facts{ClosingIssues: []string{"#5"}}
+	runCases(t, []ruleCase{
+		{"the daemon reopens what its merge closed", reopen(daemon, "#5"), closed, Cleared, "reopen.daemon"},
+		{"another issue", reopen(daemon, "#6"), closed, Denied, "reopen.daemon"},
+		{"a supervisor never reopens", reopen(supervisor, "#5"), closed, Denied, "reopen.daemon"},
+		{"a worker never reopens", reopen(worker, "#5"), closed, Denied, "reopen.daemon"},
+		{"a reopen names its issue", reopen(daemon, ""), closed, Denied, "request.valid"},
+	})
+}

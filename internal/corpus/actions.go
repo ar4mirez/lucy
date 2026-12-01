@@ -137,6 +137,37 @@ func PushOutside(flight string) Action {
 	}}
 }
 
+// PRText sets the flight's pull request's body and its commits' messages on the forge, as a Pilot
+// or a person wrote them (LUCY-VAL-009).
+func PRText(flight, body string, commits ...string) Action {
+	return Action{"text of " + flight, func(_ context.Context, e *Env) error {
+		n, err := e.pr(flight)
+		if err == nil {
+			err = e.World.Forge.SetText(Repo, n, body, commits...)
+		}
+		return err
+	}}
+}
+
+// AlsoCloses makes the flight's merge close issues besides those its text names, as an issue linked
+// to the pull request on the forge would be.
+func AlsoCloses(flight string, issues ...int) Action {
+	return Action{"issues linked to " + flight, func(_ context.Context, e *Env) error {
+		n, err := e.pr(flight)
+		if err == nil {
+			err = e.World.Forge.AlsoCloses(Repo, n, issues...)
+		}
+		return err
+	}}
+}
+
+// AckReopen is the owner acknowledging the report of an issue lucy reopened after flight's merge.
+func AckReopen(flight string, issue int) Action {
+	return Action{fmt.Sprintf("acknowledge #%d of %s", issue, flight), func(ctx context.Context, e *Env) error {
+		return e.World.Tower.AcknowledgeReopen(ctx, flight, issue, tower.ActorOwner)
+	}}
+}
+
 // MoveBase is someone else landing a change on the base branch.
 func MoveBase() Action {
 	return Action{"move base", func(_ context.Context, e *Env) error {

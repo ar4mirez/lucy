@@ -39,6 +39,7 @@ type FactsRecord struct {
 	Checks             CheckState       `json:"checks,omitempty"`
 	RequiredUnreported bool             `json:"required_unreported,omitempty"`
 	UnintendedClosing  bool             `json:"unintended_closing,omitempty"`
+	ClosingIssues      []string         `json:"closing_issues,omitempty"`
 	Exceptions         []Exception      `json:"exceptions,omitempty"`
 	HeadSHA            string           `json:"head_sha,omitempty"`
 	BaseRef            string           `json:"base_ref,omitempty"`
@@ -69,7 +70,7 @@ func NewRecord(req Request, facts Facts, d Decision) DecisionRecord {
 		Inputs: []InputRecord{},
 		Facts: FactsRecord{
 			Posture: facts.Posture, Checks: facts.Checks, RequiredUnreported: facts.RequiredUnreported,
-			UnintendedClosing: facts.UnintendedClosing, Exceptions: facts.Exceptions,
+			UnintendedClosing: facts.UnintendedClosing, ClosingIssues: facts.ClosingIssues, Exceptions: facts.Exceptions,
 			HeadSHA: facts.HeadSHA, BaseRef: facts.BaseRef, BaseSHA: facts.BaseSHA,
 			CredentialScope: facts.CredentialScope, DefaultBranch: facts.DefaultBranch,
 			Home: facts.Home, Roots: facts.Roots, ResolvedPath: facts.ResolvedPath,

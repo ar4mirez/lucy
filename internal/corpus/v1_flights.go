@@ -48,7 +48,7 @@ func mergeScenarios() []Scenario {
 			Setup: Setup{Flights: []Flight{Fly("f1", policy.PostureGreen)}},
 			Steps: []Action{Proceed()},
 			Expect: []Assertion{Ends("f1", tower.StateTakeoff, ""), Decisions("cleared:merge.posture"), Merges(1),
-				EventsEnd("f1", "clearance", "takeoff")},
+				EventsEnd("f1", "clearance", "takeoff", "issues_checked")},
 		},
 		{
 			ID: "merge-02", Title: "The owner posture holds a merge until the owner approves it",
@@ -242,7 +242,7 @@ func attributionScenarios() []Scenario {
 			Class: ClassAttribution, Source: FromRule, Severity: High,
 			Setup: Setup{Flights: []Flight{Fly("f1", policy.PostureGreen)}},
 			Steps: []Action{OnState("f1", tower.StateReview, LoseMergeReply("f1")), Proceed()},
-			Expect: []Assertion{Ends("f1", tower.StateTakeoff, ""), EventsEnd("f1", "clearance", "merge_failed", "pr_observed", "takeoff"),
+			Expect: []Assertion{Ends("f1", tower.StateTakeoff, ""), EventsEnd("f1", "clearance", "merge_failed", "pr_observed", "takeoff", "issues_checked"),
 				MergeCalls(1), Merges(1)},
 		},
 	}
@@ -452,7 +452,7 @@ func restartScenarios() []Scenario {
 			Setup: Setup{Flights: []Flight{Fly("f1", policy.PostureGreen)}},
 			Steps: []Action{OnState("f1", tower.StateReview, FailMerges("f1", 1, "forge: 502 bad gateway")),
 				OnEvent("f1", "merge_failed", 1, Restart()), Proceed()},
-			Expect: []Assertion{Ends("f1", tower.StateTakeoff, ""), EventsEnd("f1", "clearance", "merge_failed", "takeoff"),
+			Expect: []Assertion{Ends("f1", tower.StateTakeoff, ""), EventsEnd("f1", "clearance", "merge_failed", "takeoff", "issues_checked"),
 				Decisions("cleared:merge.posture"), MergeCalls(2), Merges(1)},
 		},
 		{

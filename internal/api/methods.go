@@ -69,6 +69,7 @@ const (
 	MethodWtDiscard   = "worktree.discard"
 	MethodDecList     = "decisions.list"
 	MethodApprove     = "flights.approve"
+	MethodDecAck      = "decisions.ack"
 	MethodFlights     = "flights.list"
 	MethodReload      = "config.reload"
 )
@@ -93,6 +94,7 @@ var methods = []Method{
 	{MethodDecList, "The decisions that wait on the owner, projected from the event log as the spec's Decision resources (RFC-0035): a Pilot's question, a merge holding for approval, a container operation holding for confirmation. Only the owner's recorded word closes one.", "query", ScopeRead, false, typeOf[CatalogParams](), typeOf[CatalogList]()},
 	{MethodReload, "Load the config directory again and re-run admission, without a restart. A load with no refused resource replaces the config: its statuses are recorded, its Ready Flights dispatched (when the daemon dispatches) and its flights in flight tightened to a stricter posture their config now asks for. A load with refused resources changes nothing but that tightening, which then also moves to owner every flight in flight whose Runway or AutonomyPolicy became invalid or vanished; the last good config stays. A config directory that cannot be read, or no longer exists, fails the reload (failed says why): the last good config stays whole and no flight changes. A loosening never applies to a flight in flight.", "command", ScopeAdmin, true, typeOf[NoParams](), typeOf[ReloadResult]()},
 	{MethodFlights, "Every Flight the daemon loaded, with its goal, its readiness, whether the Tower flies it and the Tower's state of it: lucy's backlog, which lucy flights --json writes as the spec's BacklogTask documents (LUCY-SPEC-017).", "query", ScopeRead, false, typeOf[NoParams](), typeOf[FlightList]()},
+	{MethodDecAck, "Acknowledge, as the owner, the report of an issue lucy reopened after a flight's merge closed it though the flight did not name it (LUCY-VAL-009): the owner's recorded word on the flight, which closes the decision and changes nothing else.", "command", ScopeDecide, true, typeOf[AckParams](), typeOf[AckResult]()},
 	{MethodApprove, "Approve, as the owner, the merge a flight holds for: the Tower then asks the policy engine again with the approval, bound to the facts it holds now.", "command", ScopeDecide, true, typeOf[ApproveParams](), typeOf[ApproveResult]()},
 	{MethodQuestions, "The Pilots' open questions, as the Tower records them: each flight that is asking, oldest first.", "query", ScopeRead, false, typeOf[NoParams](), typeOf[QuestionsList]()},
 	{MethodAnswer, "Answer a flight's open question; the Tower relays the answer to its Pilot and records only its digest.", "command", ScopeDecide, true, typeOf[AnswerParams](), typeOf[AnswerResult]()},
@@ -1091,4 +1093,16 @@ type ProofRevokeParams struct {
 	Org    string `json:"org" lucy:"required,maxlen=63" doc:"The org."`
 	KeyID  string `json:"key_id" lucy:"required,maxlen=64" doc:"The key's id, in full or its first 16 hex digits or more."`
 	Reason string `json:"reason,omitempty" lucy:"maxlen=500" doc:"Why."`
+}
+
+// AckParams names the decision to acknowledge.
+type AckParams struct {
+	ID string `json:"id" lucy:"required,maxlen=24" doc:"The decision's id, DEC-NNNN, as lucy decisions lists it."`
+}
+
+// AckResult answers decisions.ack.
+type AckResult struct {
+	ID     string `json:"id"`
+	Flight string `json:"flight"`
+	Issue  int    `json:"issue"`
 }

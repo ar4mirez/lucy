@@ -63,6 +63,17 @@
           "type": "string",
           "maxLength": 4096,
           "description": "The acceptance test: what must hold for the Flight to be done."
+        },
+        "closes": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999999999
+          },
+          "description": "The issues of the Runway's repository the Flight's pull request closes (LUCY-VAL-009). A pull request that would close any other issue, through a closing keyword in its body or any commit, never merges; a Flight that names none closes none, and its work is 'Part of' an issue at most."
         }
       },
       "additionalProperties": false

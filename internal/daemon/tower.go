@@ -3,6 +3,7 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -51,6 +52,14 @@ func (stubForge) Merge(context.Context, string, int, string) (string, error) { r
 func (stubForge) OpenPullRequest(context.Context, string, string, string, string, string, string) (int, error) {
 	return 0, errNoForge
 }
+
+func (stubForge) Texts(context.Context, string, int) (string, []string, error) {
+	return "", nil, errNoForge
+}
+
+func (stubForge) ClosedIssues(context.Context, string, int) ([]int, error) { return nil, errNoForge }
+
+func (stubForge) ReopenIssue(context.Context, string, int) error { return errNoForge }
 
 type wallClock struct{}
 
@@ -294,7 +303,7 @@ func (h *hostedTower) dispatch(ctx context.Context, set *spec.Set, enabled bool,
 		}
 		s := tower.Spec{ID: r.Metadata.Name, Org: org, Project: project, Goal: str("goal"),
 			Base: bases[org+"/"+project], Delivery: str("delivery"),
-			Posture: policy.Posture(str("autonomy")), Acceptance: str("acceptance")}
+			Posture: policy.Posture(str("autonomy")), Acceptance: str("acceptance"), Closes: closes(r.Spec["closes"])}
 		shape := str("shape")
 		if shape == "" {
 			shape = pipeline.Ship
@@ -624,3 +633,17 @@ func (h *hostedTower) lastReloadOutcome() api.ReloadOutcome {
 }
 
 func reloadTime() string { return time.Now().UTC().Format(time.RFC3339) }
+
+// closes reads a Flight's spec.closes: the issue numbers, as the schema admitted them.
+func closes(v any) []int {
+	list, _ := v.([]any)
+	var out []int
+	for _, e := range list {
+		if n, ok := e.(json.Number); ok {
+			if i, err := n.Int64(); err == nil && i > 0 && i < 1e9 {
+				out = append(out, int(i))
+			}
+		}
+	}
+	return out
+}

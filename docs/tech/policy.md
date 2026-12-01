@@ -2,7 +2,7 @@
 id: tech-policy
 title: "lucy: the policy engine"
 status: active
-version: 10
+version: 11
 owner: ar4mirez
 requirements: [LUCY-POL-001, LUCY-POL-002, LUCY-POL-003, LUCY-POL-004, LUCY-POL-006, LUCY-POL-007, LUCY-SBX-003]
 ---
@@ -40,7 +40,7 @@ LUCY-SPEC-010) feed them data, not code.
   operation), so an approval lapses when those
   change: a matching approval made under other facts is a deny, not an escalation (LUCY-POL-002,
   rule set version 2; version 3 renamed the outcomes, roles and postures to the glossary's terms;
-  version 4 only annotated two names for the static analyser; version 5 added `exec` and `fetch`; version 6 added `container`; version 7 added `role.blocked-paths`; version 8 added `push` and its rules `push.role`, `push.branch` and `push.gates`; version 9 added the push gates `scans-configured` and `review-passed`; version 10 added `proof-signable`; version 11 added `merge.proof`; version 12 added the push gate `public-text`).
+  version 4 only annotated two names for the static analyser; version 5 added `exec` and `fetch`; version 6 added `container`; version 7 added `role.blocked-paths`; version 8 added `push` and its rules `push.role`, `push.branch` and `push.gates`; version 9 added the push gates `scans-configured` and `review-passed`; version 10 added `proof-signable`; version 11 added `merge.proof`; version 12 added the push gate `public-text`; version 13 added `reopen` and its rule `reopen.daemon`, and names the closing issues in `merge.closing-refs`).
 - **Rules, in order; the first with an opinion decides:** `request.valid`, `facts.valid`,
   `org.isolation` (an org-bound role acts only in its org), `taint.trusted-basis` (a privileged
   request needs a trusted input), `role.blocked-paths` (a Pilot's file write or delete of a path
@@ -49,7 +49,7 @@ LUCY-SPEC-010) feed them data, not code.
   number of segments; a shell command is an exec request, refused by default, and is not checked
   against them), `read.in-org`, `write.worker-only`, `credential.gateway-only`,
   `merge.role`, `merge.head-known` (deny when the PR's head SHA is unknown), `merge.checks-green` (never red, pending, unknown or with a required check
-  unreported), `merge.closing-refs`, `merge.proof` (holds without lucy's verified proof of the exact head and a diff with no blocked path), `merge.fixed-list` (needs the owner's approval, then lets
+  unreported), `merge.closing-refs` (denies a pull request that would close an issue its flight does not name, naming them: [closing](closing.md)), `merge.proof` (holds without lucy's verified proof of the exact head and a diff with no blocked path), `merge.fixed-list` (needs the owner's approval, then lets
   the posture decide, so a client-posture fixed-list merge needs both the owner's approval and
   the relayed client confirmation), `merge.posture`, `destructive.role`, `delete.path-guard`,
   `delete.scratch` (cleared), `delete.project` (owner), `git.default-branch` (denied; the target
@@ -57,7 +57,7 @@ LUCY-SPEC-010) feed them data, not code.
   `git.owner`, `container.role` (only the owner and the daemon start, restart or stop an org's
   container), `container.live-sessions` (denied when the live sessions are unknown, cleared when
   there are none, else the owner's confirmation of exactly those sessions:
-  [sandbox](sandbox.md), LUCY-SBX-003), and `default.deny`.
+  [sandbox](sandbox.md), LUCY-SBX-003), `reopen.daemon` (only the daemon reopens an issue, and only one its flight's merge closed unintended), and `default.deny`.
 - **Decision** (a clearance). `cleared`, `denied` or `holding` (waiting on the owner), with the
   rule, a reason, every approval it rested on (`approvals_used`, in the order the rules used them;
   empty unless cleared), whether any input was untrusted, and the rule set's version and SHA-256 (LUCY-POL-006). The hash
