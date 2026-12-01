@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -98,8 +99,94 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, caller api
 	if !s.limits.device.Allow(d.ID) {
 		return refuse(http.StatusTooManyRequests, api.NewError(api.CodeRateLimited, "this device is calling too often; slow down"))
 	}
+	if err := remote.MarkUsed(r.Context(), s.opts.Store, d, s.opts.Now()); err != nil {
+		s.opts.Log.Warn("remote: a device's last use was not recorded", "device", d.ID, "err", err)
+	}
 	caller.Device, caller.Scopes = d.ID, d.Scopes
 	return api.WithCaller(r.Context(), caller), true
+}
+
+// pairDevice answers POST /pair/v1 on the remote transport: the one request that needs no
+// credential. A device that pinned the certificate's fingerprint sends the owner's one-time code
+// and gets its credential, once. Every refusal looks the same to the device and spends one of its
+// address's failure tokens; an address out of them is refused before the code is looked at.
+func (s *Server) pairDevice(w http.ResponseWriter, r *http.Request) {
+	refuse := func(status int, e *api.Error) {
+		s.write(w, status, api.NewErrorResponse([]byte("null"), e))
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		refuse(http.StatusMethodNotAllowed, api.NewError(api.CodeInvalidRequest, "use POST"))
+		return
+	}
+	addr, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		addr = r.RemoteAddr
+	}
+	if s.limits.fails.Blocked(addr) {
+		refuse(http.StatusTooManyRequests, api.NewError(api.CodeRateLimited, "too many failed attempts from this address; wait a minute"))
+		return
+	}
+	var p struct {
+		Code string `json:"code"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil || p.Code == "" || len(p.Code) > 64 {
+		s.limits.fails.Allow(addr)
+		refuse(http.StatusBadRequest, api.NewError(api.CodeInvalidRequest, `send {"code": "<the code lucy devices pair printed>"}`))
+		return
+	}
+	id, cred, err := remote.Pair(r.Context(), s.opts.Store, "https/pair/"+addr, p.Code, s.opts.Now())
+	switch {
+	case errors.Is(err, remote.ErrNoOffer), errors.Is(err, remote.ErrWrongCode), errors.Is(err, remote.ErrExpired):
+		s.limits.fails.Allow(addr)
+		s.opts.Log.Warn("remote: a pairing attempt failed", "addr", addr, "why", err)
+		refuse(http.StatusForbidden, api.NewError(api.CodeForbidden, "the code did not pair: ask for a new one with lucy devices pair"))
+		return
+	case err != nil:
+		s.opts.Log.Error("remote: pairing failed", "err", err)
+		refuse(http.StatusServiceUnavailable, api.NewError(api.CodeUnavailable, "try again"))
+		return
+	}
+	d, _, err := remote.Lookup(r.Context(), s.opts.Store, cred)
+	if err != nil {
+		s.opts.Log.Error("remote: the paired device does not read back", "err", err)
+	}
+	s.opts.Log.Info("remote: a device paired", "device", id, "name", d.Name, "addr", addr)
+	w.Header().Set("Cache-Control", "no-store")
+	resp, err := api.NewResult([]byte("null"), api.Pairing{DeviceID: id, Credential: cred, Name: d.Name, Scopes: d.Scopes})
+	if err != nil {
+		refuse(http.StatusInternalServerError, api.NewError(api.CodeInternal, "try again"))
+		return
+	}
+	s.write(w, http.StatusOK, resp)
+}
+
+func (s *Server) pairOffer(ctx context.Context, p *api.PairOfferParams) (api.PairOffer, error) {
+	var info *api.RemoteInfo
+	if s.opts.Remote != nil {
+		info = s.opts.Remote()
+	}
+	if info == nil {
+		return api.PairOffer{}, api.NewError(api.CodeUnavailable, "turn the remote transport on first: [remote] listen in config.toml")
+	}
+	caller, _ := api.CallerFrom(ctx)
+	code, expires, err := remote.Offer(ctx, s.opts.Store, caller.Actor(), p.Name, p.Scopes, s.opts.Now())
+	if errors.Is(err, remote.ErrInvalid) {
+		return api.PairOffer{}, api.FieldError(api.CodeInvalidParams, "scopes", "a device holds only read, decide, steer, attach-view and attach-input, and needs a name")
+	}
+	if err != nil {
+		return api.PairOffer{}, err
+	}
+	scopes := slices.Clone(p.Scopes)
+	if len(scopes) == 0 {
+		scopes = slices.Clone(remote.DefaultPairScopes)
+	}
+	slices.Sort(scopes)
+	scopes = slices.Compact(scopes)
+	return api.PairOffer{Code: remote.FormatCode(code), Expires: expires, Fingerprint: info.Fingerprint, Listen: info.Listen,
+		Name: p.Name, Scopes: scopes}, nil
 }
 
 // OwnerAndDevices grants every scope to the local owner (the user the daemon runs as, over the
@@ -138,7 +225,8 @@ func (s *Server) devices(ctx context.Context, _ *api.NoParams) (api.DeviceList, 
 	}
 	out := api.DeviceList{Devices: []api.DeviceInfo{}}
 	for _, d := range ds {
-		out.Devices = append(out.Devices, api.DeviceInfo{ID: d.ID, Name: d.Name, Scopes: d.Scopes, Revoked: d.Revoked, Paired: d.Paired})
+		out.Devices = append(out.Devices, api.DeviceInfo{ID: d.ID, Name: d.Name, Scopes: d.Scopes, Revoked: d.Revoked, Paired: d.Paired,
+			PairedAt: d.PairedAt.UTC(), LastUsed: d.LastUsed.UTC()})
 	}
 	return out, nil
 }

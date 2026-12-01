@@ -80,6 +80,7 @@ const (
 	MethodAttach      = "attach.read"
 	MethodDevices     = "devices.list"
 	MethodDevRevoke   = "devices.revoke"
+	MethodPairOffer   = "devices.pair_offer"
 )
 
 var methods = []Method{
@@ -109,6 +110,7 @@ var methods = []Method{
 	{MethodAnswer, "Answer a flight's open question; the Tower relays the answer to its Pilot and records only its digest.", "command", ScopeDecide, true, typeOf[AnswerParams](), typeOf[AnswerResult]()},
 	{MethodDevices, "The devices paired with the remote transport (LUCY-VIEW-006), revoked ones too: each one's id, name and scopes. A device's credential is recorded only as its SHA-256 and never shown again.", "query", ScopeAdmin, false, typeOf[NoParams](), typeOf[DeviceList]()},
 	{MethodDevRevoke, "Revoke, as the owner, a paired device: its credential stops working at once, on every call. Recorded; revoking a revoked device changes nothing.", "command", ScopeAdmin, true, typeOf[DeviceRevokeParams](), typeOf[DeviceRevokeResult]()},
+	{MethodPairOffer, "Offer, as the owner, a one-time code that pairs one device with the remote transport (LUCY-VIEW-006): single-use, working for 5 minutes, recorded only as its SHA-256, replacing any outstanding code; 5 wrong codes cancel it. The device pins the certificate's fingerprint returned here and pairs over HTTPS at /pair/v1 with the code. Never admin: a device holds at most read, decide, steer, attach-view and attach-input.", "command", ScopeAdmin, true, typeOf[PairOfferParams](), typeOf[PairOffer]()},
 	{MethodAttach, "A run's live session, for lucy attach (LUCY-VIEW-001): the run's state, its open question, and its streamed events after a sequence number, waiting up to wait_ms for one when none is new yet. Reading never touches the session.", "query", ScopeAttachView, false, typeOf[AttachParams](), typeOf[AttachPage]()},
 	{MethodRuns, "Runs and their leases, in the order they were queued.", "query", ScopeRead, false, typeOf[RunsParams](), typeOf[RunsPage]()},
 	{MethodHeld, "Operations on an org's container that wait on the owner: each would stop the sessions live in it, oldest first.", "query", ScopeRead, false, typeOf[NoParams](), typeOf[HeldList]()},
@@ -1283,12 +1285,42 @@ type DeviceList struct {
 
 // DeviceInfo is one paired device.
 type DeviceInfo struct {
-	ID      string  `json:"id"`
-	Name    string  `json:"name" doc:"The name the owner gave it."`
-	Scopes  []Scope `json:"scopes"`
-	Revoked bool    `json:"revoked"`
-	Paired  int64   `json:"paired" doc:"The sequence of the event that paired it."`
+	ID       string    `json:"id"`
+	Name     string    `json:"name" doc:"The name the owner gave it."`
+	Scopes   []Scope   `json:"scopes"`
+	Revoked  bool      `json:"revoked"`
+	Paired   int64     `json:"paired" doc:"The sequence of the event that paired it."`
+	PairedAt time.Time `json:"paired_at" doc:"When it was paired, UTC."`
+	LastUsed time.Time `json:"last_used,omitzero" doc:"When it last called the API, UTC, recorded at most once an hour; absent when never."`
 }
+
+// PairOfferParams names the device a pairing code is for.
+type PairOfferParams struct {
+	Name   string  `json:"name" lucy:"required,maxlen=64" doc:"The device's name, as lucy devices ls will show it."`
+	Scopes []Scope `json:"scopes,omitempty" lucy:"maxitems=5" doc:"Its scopes, from read, decide, steer, attach-view and attach-input; read, decide and attach-view when empty."`
+}
+
+// PairOffer answers devices.pair_offer.
+type PairOffer struct {
+	Code        string    `json:"code" doc:"The one-time code, as XXXXX-XXXXX. Shown once; only its SHA-256 is recorded."`
+	Expires     time.Time `json:"expires" doc:"When the code stops working, UTC."`
+	Fingerprint string    `json:"fingerprint" doc:"The certificate's fingerprint, which the device pins before it sends the code."`
+	Listen      []string  `json:"listen" doc:"Where the remote transport listens."`
+	Name        string    `json:"name"`
+	Scopes      []Scope   `json:"scopes"`
+}
+
+// Pairing is what /pair/v1 answers a device that paired: its id and its credential, which it
+// keeps (0600) and sends as Authorization: Bearer on every call. Shown once.
+type Pairing struct {
+	DeviceID   string  `json:"device_id"`
+	Credential string  `json:"credential"`
+	Name       string  `json:"name"`
+	Scopes     []Scope `json:"scopes"`
+}
+
+// PairPath is where a device pairs over the remote transport: POST {"code": "..."}.
+const PairPath = "/pair/v1"
 
 // DeviceRevokeParams names the device to revoke.
 type DeviceRevokeParams struct {

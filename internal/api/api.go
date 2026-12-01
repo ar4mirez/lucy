@@ -90,8 +90,9 @@ const Version = 1
 // and each case's replay in bench.list. Revision 38 added bench.report.
 // Revision 39 added the takeover gate to bench.report. Revision 40 added check catches.
 // Revision 41 added attach.read. Revision 42 added the remote transport: devices.list,
-// devices.revoke and status.get's remote.
-const SchemaRevision = 42
+// devices.revoke and status.get's remote. Revision 43 added pairing: devices.pair_offer and
+// devices.list's paired_at and last_used.
+const SchemaRevision = 43
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

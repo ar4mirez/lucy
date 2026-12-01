@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/ar4mirez/lucy/internal/selfupdate"
 )
@@ -33,7 +34,9 @@ Usage:
   lucy attach [--input] <org>/<run>
   lucy mcp
   lucy tui
-  lucy devices ls | revoke <id>
+  lucy devices ls | pair --name <n> | revoke <id>
+  lucy remote add <name> <url> --fingerprint <fp> --code <code> | ls
+  lucy --remote <name> <command> ...
   lucy questions
   lucy answer <flight> <answer>...
   lucy decisions [--all] [--json]
@@ -90,6 +93,19 @@ func main() {
 
 // run executes lucy with args and returns the process exit code.
 func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && (args[0] == "--remote" || strings.HasPrefix(args[0], "--remote=")) {
+		name, ok := strings.CutPrefix(args[0], "--remote=")
+		args = args[1:]
+		if !ok {
+			if len(args) == 0 {
+				fmt.Fprint(stderr, "error: --remote needs a name\nhelp: run `lucy remote --help`\n")
+				return 2
+			}
+			name, args = args[0], args[1:]
+		}
+		remoteTarget = name
+		defer func() { remoteTarget = "" }()
+	}
 	if len(args) == 0 {
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -119,6 +135,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runMCP(args[1:], stdout, stderr)
 	case "tui":
 		return runTUI(args[1:], stdout, stderr)
+	case "remote":
+		return runRemote(args[1:], stdout, stderr)
 	case "devices":
 		return runDevices(args[1:], stdout, stderr)
 	case "questions":

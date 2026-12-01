@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/api/client"
@@ -13,6 +14,7 @@ import (
 
 const devicesUsage = `Usage:
   lucy devices ls [--socket <path>]
+  lucy devices pair [--socket <path>] --name <name> [--scopes <s,s>]
   lucy devices revoke [--socket <path>] <id>
 
 The devices paired with lucy's remote transport (LUCY-VIEW-006): each one's id, name and scopes,
@@ -26,6 +28,8 @@ The remote transport is off until config.toml names its addresses, loopback or t
   listen = "127.0.0.1:7443, 100.101.102.103:7443"
 
 lucy status shows where it listens and the fingerprint of its certificate, which a device pins.
+lucy devices pair offers a one-time code that pairs one device (see lucy devices pair --help);
+lucy devices ls shows each device's pairing time and when it last called the API, to the hour.
 `
 
 func runDevices(args []string, stdout, stderr io.Writer) int {
@@ -37,6 +41,8 @@ func runDevices(args []string, stdout, stderr io.Writer) int {
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, devicesUsage)
 		return 0
+	case "pair":
+		return runDevicesPair(args[1:], stdout, stderr)
 	case "ls", "revoke":
 	default:
 		fmt.Fprintf(stderr, "error: unknown devices command %q\nhelp: run `lucy devices --help`\n", args[0])
@@ -80,13 +86,18 @@ func runDevices(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, "devices[0]: none paired\n")
 		return 0
 	}
-	fmt.Fprintf(stdout, "devices[%d]{id,name,scopes,revoked,paired}:\n", len(list.Devices))
+	fmt.Fprintf(stdout, "devices[%d]{id,name,scopes,revoked,paired_at,last_used}:\n", len(list.Devices))
 	for _, d := range list.Devices {
 		scopes := make([]string, len(d.Scopes))
 		for i, s := range d.Scopes {
 			scopes[i] = string(s)
 		}
-		fmt.Fprintf(stdout, "  %s,%s,%s,%t,%d\n", d.ID, csv(untrusted(d.Name)), csv(strings.Join(scopes, " ")), d.Revoked, d.Paired)
+		used := "never"
+		if !d.LastUsed.IsZero() {
+			used = d.LastUsed.Format(time.RFC3339)
+		}
+		fmt.Fprintf(stdout, "  %s,%s,%s,%t,%s,%s\n", d.ID, csv(untrusted(d.Name)), csv(strings.Join(scopes, " ")), d.Revoked,
+			d.PairedAt.Format(time.RFC3339), used)
 	}
 	return 0
 }

@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 63
+version: 64
 owner: ar4mirez
 requirements: []
 ---
@@ -187,7 +187,7 @@ status](m1-status.md).
   work on the host before it lands, since a host Pilot shares the daemon's uid and API authority.
   Shadow mode (slice 10) runs no Pilot and is unaffected.
 - **14.** In order: `lucy attach` (built: [viewers](../tech/viewers.md)); the MCP server for Claude
-  chat (built); the TUI (built); herdr panes (built); the HTTPS transport (built: [remote](../tech/remote.md)) and pairing; the phone-first web page. m0 ships
+  chat (built); the TUI (built); herdr panes (built); the HTTPS transport and pairing (built: [remote](../tech/remote.md)); the phone-first web page. m0 ships
   only the unix socket, so this adds the HTTPS transport for the one API: the same `/rpc/v1`
   handler, loopback and tailnet binds, TLS, and paired-device credentials checked per call. The
   listener is off until the owner enables it; it binds only loopback or explicitly named tailnet

@@ -51,6 +51,7 @@ func (s *Server) bindAll() map[string]handler {
 		api.MethodAttach:      bind(s.attach),
 		api.MethodDevices:     bind(s.devices),
 		api.MethodDevRevoke:   bind(s.devRevoke),
+		api.MethodPairOffer:   bind(s.pairOffer),
 		api.MethodHeld:        bind(s.sandboxHeld),
 		api.MethodConfirm:     bind(s.sandboxConfirm),
 		api.MethodGwRoutes:    bind(s.gatewayRoutes),

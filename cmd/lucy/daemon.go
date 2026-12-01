@@ -135,8 +135,15 @@ func parseFlagsAllowingArgs(fs *flag.FlagSet, args []string, usage, helpCmd stri
 	return 0, true
 }
 
+// remoteTarget is the paired remote daemon lucy --remote <name> names for this run; empty for the
+// local socket.
+var remoteTarget string
+
 // dial returns a client for the socket (the default when empty), or nil and an exit code.
 func dial(sock string, stderr io.Writer) (*client.Client, int) {
+	if remoteTarget != "" {
+		return dialRemote(remoteTarget, stderr)
+	}
 	if sock == "" {
 		var err error
 		if sock, err = daemon.DefaultSocketPath(); err != nil {
