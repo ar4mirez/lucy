@@ -55,6 +55,9 @@ func (s *Server) bindAll() map[string]handler {
 		api.MethodShList:    bind(s.shadowList),
 		api.MethodShReplay:  bind(s.shadowReplay),
 		api.MethodShReport:  bind(s.shadowReport),
+		api.MethodChConfig:  bind(s.checksConfig),
+		api.MethodChLookup:  bind(s.checksLookup),
+		api.MethodChRecord:  bind(s.checksRecord),
 		api.MethodWtList:    bind(s.worktreeList),
 		api.MethodWtDiscard: bind(s.worktreeDiscard),
 	}

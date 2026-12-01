@@ -1,0 +1,94 @@
+---
+id: tech-check
+title: lucy check
+status: active
+version: 8
+owner: ar4mirez
+requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016]
+---
+
+# lucy check
+
+`lucy check <org>/<runway> [<dir>]` runs a Runway's build, test and lint, and any other stage its
+config names, as plain processes in a git work tree: no agent drives them (LUCY-VAL-001, decision
+record [D4](../decisions/D4-lean-validation.md)). The code is `internal/check`.
+
+## Config
+
+A Runway's checks are an ai-sdlc AdapterBinding (LUCY-SPEC-016) in its org's namespace, interface
+`CodeAnalysis`, type `lucy-check`, version 1.x:
+
+```yaml
+apiVersion: ai-sdlc.io/v1alpha1
+kind: AdapterBinding
+metadata: { name: web-checks, namespace: acme }
+spec:
+  interface: CodeAnalysis
+  type: lucy-check
+  version: 1.0.0
+  config:
+    runway: web
+    stages:
+      - { name: build, run: [go, build, ./...] }
+      - { name: test, run: [go, test, ./...], timeout: 20m }
+      - { name: lint, run: [golangci-lint, run], enforcement: soft }
+```
+
+| Field | Value |
+|---|---|
+| `runway` | the Runway, in the binding's namespace |
+| `stages[].name` | `[a-z0-9][a-z0-9-]{0,31}`, once per binding |
+| `stages[].run` | the program and its arguments: a list of 1 to 64 strings, never a shell string |
+| `stages[].timeout` | a whole number of seconds, written as a duration (`90s`, `20m`), up to `1h`; `10m` when left out |
+| `stages[].enforcement` | `hard` (a failure fails the check; the default) or `soft` (reported only) |
+
+At most 16 stages. The config is read through an allowlist: any other key, a run that is a single
+command line, a stage named twice or a value out of bounds (a timeout of `500ms` included) refuses
+the binding, and the daemon logs why. A refused binding is not used. A Runway named by more than
+one lucy-check binding, read or refused, uses none of them. A Runway with no checks has none to
+pass, so its pull requests wait for the owner rather than being pushed unchecked.
+
+Each lucy-check binding gets a `Checks` condition in the config's statuses, recorded with the
+resources at start and on each applied reload, and shown by `lucy config status`: `True`,
+`Applied` for a binding in use; `False`, `Refused` with the reason for a refused one; `False`,
+`Conflict` naming the other bindings for each binding of a Runway with more than one.
+
+## Run
+
+Each stage runs in the work tree, in its own process group, stopped with all its processes when
+its timeout runs out. It gets only `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `LC_CTYPE`,
+`TERM`, `TZ` and `TMPDIR` from its caller's environment: no token, no gateway socket, no SSH agent,
+no cloud or forge setting. Every stage runs, so one check shows every failure. Only failures are
+shown: the stage, its exit status (or that it timed out or could not start) and the end of its
+output, at most 40 lines and 4096 bytes of valid UTF-8. `lucy check` exits 1 when a hard stage
+failed, and also when the daemon refuses to keep the results, after showing the failures. An
+interrupt stops the running stage with all its processes.
+
+## Cache
+
+A stage's result is kept by its key, the SHA-256 of the work tree's git tree hash and the stage's
+config hash (LUCY-VAL-006). The tree hash covers the whole work tree, whatever subdirectory
+`lucy check` runs from: tracked and untracked files, ignored ones left out, but a tracked file kept
+even when an ignore pattern matches it. It is computed from the top of the work tree through a
+fresh, empty throwaway index: `git add -A`, then a forced add of the tracked files the work tree
+still has, as the work tree's own index lists them, then `git write-tree`. With no stat data in that
+index, git hashes every file's content, so a racy timestamp or an assume-unchanged or skip-worktree
+flag cannot hide a change; the work tree's own index is only read, never written.
+
+A nested repository is in the tree hash only by its gitlink, the commit it records. A registered
+submodule (named in `.gitmodules`, its gitlink in the work tree's own index) that is clean is
+covered by it, so caching stays as it is. Any other gitlink the hash holds is not covered: a dirty submodule (uncommitted or untracked changes,
+or checked out at another commit than its gitlink, as `git status` reports it), or a nested
+repository that is not a registered submodule, such as a dependency cloned into `./lib`, or one
+named in `.gitmodules` whose gitlink is not in the index (after `git rm --cached`). While any
+is uncovered the cache is bypassed for the whole run: nothing is looked up or kept, every stage
+runs, and `lucy check` prints why, as `cache bypassed: dirty submodule <path>`,
+`cache bypassed: nested repository <path> is not a registered submodule` or
+`cache bypassed: nested repository <path> is a registered submodule not in the index`. `check.Uncovered` lists
+them, so the push gate (PR 3) can refuse to push while any is uncovered. The
+same stage on the same tree is not run again: its kept pass or fail, with its output's tail, is
+reused. A timeout or a stage that could not start is never kept. Results are recorded as
+`check.stage_ran` on the org's `check/<org>` stream, by whoever ran them (`checks.record`); the
+daemon keeps only a pass or a fail, for a stage the Runway's checks name with that exact config,
+its key matching its tree and config. `checks.lookup` returns kept results with who recorded them,
+so a later gate can trust only the results the runner recorded.

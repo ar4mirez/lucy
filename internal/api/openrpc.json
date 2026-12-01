@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.28.0"
+    "version": "1.29.0"
   },
   "servers": [
     {
@@ -3810,6 +3810,346 @@
       "x-lucy-scope": "read",
       "x-lucy-mutating": false,
       "x-lucy-group": "query"
+    },
+    {
+      "name": "checks.config",
+      "summary": "A Runway's checks, as its CodeAnalysis AdapterBinding of type lucy-check sets them: each stage's name, argv, timeout and enforcement. Refused with invalid_params on runway when the Runway has none, whose pull requests then wait for the owner.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "The org.",
+          "required": true,
+          "schema": {
+            "maxLength": 63,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "runway",
+          "description": "The Runway.",
+          "required": true,
+          "schema": {
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "org": {
+              "description": "The org.",
+              "type": "string"
+            },
+            "runway": {
+              "description": "The Runway.",
+              "type": "string"
+            },
+            "stages": {
+              "description": "Its stages, in order.",
+              "items": {
+                "properties": {
+                  "enforcement": {
+                    "description": "hard: a failure fails the check; soft: reported only.",
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "The stage's name.",
+                    "type": "string"
+                  },
+                  "run": {
+                    "description": "The program and its arguments, an argv array, never a shell string.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "timeout_seconds": {
+                    "description": "How long it may run before it is stopped.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "name",
+                  "run",
+                  "timeout_seconds",
+                  "enforcement"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "org",
+            "runway",
+            "stages"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "read",
+      "x-lucy-mutating": false,
+      "x-lucy-group": "query"
+    },
+    {
+      "name": "checks.lookup",
+      "summary": "The kept results of a Runway's check stages, by their keys: a stage's result is kept by the work tree's hash and the stage's config hash, so the same stage on the same tree is not run again.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "The org.",
+          "required": true,
+          "schema": {
+            "maxLength": 63,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "runway",
+          "description": "The Runway.",
+          "required": true,
+          "schema": {
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "keys",
+          "description": "The stage keys: SHA-256 of the tree hash and the stage's config hash.",
+          "required": true,
+          "schema": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "type": "array"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "results": {
+              "description": "The kept results among the keys asked.",
+              "items": {
+                "properties": {
+                  "actor": {
+                    "description": "Who recorded it; set by the daemon.",
+                    "type": "string"
+                  },
+                  "config": {
+                    "description": "The stage's config hash.",
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "duration_ms": {
+                    "description": "How long it ran.",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "enforcement": {
+                    "description": "hard or soft.",
+                    "maxLength": 8,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "exit": {
+                    "description": "The exit status.",
+                    "type": "integer"
+                  },
+                  "key": {
+                    "description": "The stage key: SHA-256 of the tree hash and the config hash.",
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "outcome": {
+                    "description": "pass or fail.",
+                    "maxLength": 8,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "stage": {
+                    "description": "The stage.",
+                    "maxLength": 32,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "tail": {
+                    "description": "A failure's last output lines, at most 40 and 4096 bytes. Untrusted.",
+                    "maxLength": 4096,
+                    "type": "string"
+                  },
+                  "tree": {
+                    "description": "The work tree's git tree hash.",
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "stage",
+                  "enforcement",
+                  "tree",
+                  "config",
+                  "key",
+                  "outcome",
+                  "exit",
+                  "duration_ms"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "results"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "run",
+      "x-lucy-mutating": false,
+      "x-lucy-group": "query"
+    },
+    {
+      "name": "checks.record",
+      "summary": "Keep check stage results (check.stage_ran), by whoever ran them: only a pass or a fail, each for a stage the Runway's checks name with that exact config, its key matching its tree and config.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "The org.",
+          "required": true,
+          "schema": {
+            "maxLength": 63,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "runway",
+          "description": "The Runway.",
+          "required": true,
+          "schema": {
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "results",
+          "description": "The results to keep.",
+          "required": true,
+          "schema": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "actor": {
+                  "description": "Who recorded it; set by the daemon.",
+                  "type": "string"
+                },
+                "config": {
+                  "description": "The stage's config hash.",
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "duration_ms": {
+                  "description": "How long it ran.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "enforcement": {
+                  "description": "hard or soft.",
+                  "maxLength": 8,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "exit": {
+                  "description": "The exit status.",
+                  "type": "integer"
+                },
+                "key": {
+                  "description": "The stage key: SHA-256 of the tree hash and the config hash.",
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "outcome": {
+                  "description": "pass or fail.",
+                  "maxLength": 8,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "stage": {
+                  "description": "The stage.",
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "tail": {
+                  "description": "A failure's last output lines, at most 40 and 4096 bytes. Untrusted.",
+                  "maxLength": 4096,
+                  "type": "string"
+                },
+                "tree": {
+                  "description": "The work tree's git tree hash.",
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "stage",
+                "enforcement",
+                "tree",
+                "config",
+                "key",
+                "outcome",
+                "exit",
+                "duration_ms"
+              ],
+              "type": "object"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "type": "array"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "recorded": {
+              "description": "How many results were kept.",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "recorded"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "run",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
     },
     {
       "name": "runner.host_org",
