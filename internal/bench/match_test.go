@@ -1,0 +1,86 @@
+package bench_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/ar4mirez/lucy/internal/bench"
+)
+
+// The oracle is the benchmark's matching rule (LUCY-VAL-008, docs/tech/bench.md): a blocking catch
+// is caught by a blocker lucy reported on the same file within 10 lines, or anywhere in the file
+// when either names no line; majors and minors never catch; lucy's blockers that catch nothing are
+// extras, never misses; a class matches only when every case replayed and every blocking catch was
+// caught.
+
+func TestCaught(t *testing.T) {
+	k := bench.Catch{File: "a.go", Line: 40, Blocking: true}
+	for name, c := range map[string]struct {
+		f    bench.Finding
+		want bool
+	}{
+		"same line":          {bench.Finding{Severity: "blocker", File: "a.go", Line: 40}, true},
+		"10 lines after":     {bench.Finding{Severity: "blocker", File: "a.go", Line: 50}, true},
+		"10 lines before":    {bench.Finding{Severity: "blocker", File: "a.go", Line: 30}, true},
+		"11 lines after":     {bench.Finding{Severity: "blocker", File: "a.go", Line: 51}, false},
+		"no line":            {bench.Finding{Severity: "blocker", File: "a.go"}, true},
+		"another file":       {bench.Finding{Severity: "blocker", File: "b.go", Line: 40}, false},
+		"a major":            {bench.Finding{Severity: "major", File: "a.go", Line: 40}, false},
+		"a path that starts": {bench.Finding{Severity: "blocker", File: "a.go.bak", Line: 40}, false},
+	} {
+		if got := bench.Caught(k, c.f); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	if !bench.Caught(bench.Catch{File: "a.go"}, bench.Finding{Severity: "blocker", File: "a.go", Line: 900}) {
+		t.Error("a catch with no line is caught anywhere in its file")
+	}
+}
+
+func replayed(c bench.Case, fs ...bench.Finding) bench.Replayed {
+	return bench.Replayed{Case: c.ID, Digest: bench.Digest(c), Engine: bench.Engine, Findings: fs}
+}
+
+func TestReport(t *testing.T) {
+	mk := func(id, class string, catches ...bench.Catch) bench.Case {
+		return bench.Case{Org: "acme", ID: id, Class: class, Runway: "web", Base: base, Head: head, Catches: catches}
+	}
+	block := func(file string, line int) bench.Catch {
+		return bench.Catch{File: file, Line: line, Severity: "error", Title: "t-" + file, Blocking: true}
+	}
+	fix := mk("c1", "bugfix", block("a.go", 10), bench.Catch{File: "a.go", Line: 90, Severity: "info", Title: "nit"})
+	fix2 := mk("c2", "bugfix", block("b.go", 5))
+	feat := mk("c3", "feature", block("c.go", 1))
+	feat2 := mk("c4", "feature")
+	feat3 := mk("c5", "feature", block("d.go", 1))
+	replays := map[string]bench.Replayed{
+		"acme/c1": replayed(fix, bench.Finding{Severity: "blocker", File: "a.go", Line: 12}, bench.Finding{Severity: "blocker", File: "z.go"}),
+		"acme/c2": replayed(fix2, bench.Finding{Severity: "major", File: "b.go", Line: 5}),
+		"acme/c3": replayed(feat, bench.Finding{Severity: "blocker", File: "c.go", Line: 1}),
+		"acme/c4": {Case: "c4", Digest: bench.Digest(feat2), Engine: bench.Engine, Error: "the review could not run", Failure: bench.Transient},
+	}
+	rs := bench.Report([]bench.Case{fix, fix2, feat, feat2, feat3}, replays)
+	if len(rs) != 2 || rs[0].Class != "bugfix" || rs[1].Class != "feature" {
+		t.Fatalf("%+v", rs)
+	}
+	b := rs[0]
+	if b.Cases != 2 || b.Replayed != 2 || b.Blocking != 2 || b.Caught != 1 || b.MissedN != 1 || b.Extra != 1 || b.Matching ||
+		len(b.Missed) != 1 || !strings.HasPrefix(b.Missed[0], "c2 b.go:5 ") || !strings.Contains(b.Why, "1 blocking catches missed") {
+		t.Fatalf("bugfix %+v", b)
+	}
+	f := rs[1]
+	if f.Cases != 3 || f.Replayed != 1 || f.Failed != 1 || f.Pending != 1 || f.Caught != 1 || f.MissedN != 0 || f.Matching ||
+		!strings.Contains(f.Why, "1 cases failed") || !strings.Contains(f.Why, "1 cases not replayed yet") {
+		t.Fatalf("feature %+v", f)
+	}
+	// Every case replayed and every blocking catch caught: the class matches.
+	only := bench.Report([]bench.Case{feat}, replays)
+	if len(only) != 1 || !only[0].Matching || only[0].Why != "" {
+		t.Fatalf("a matching class %+v", only)
+	}
+	// A replay of an older case's contents does not count.
+	stale := map[string]bench.Replayed{"acme/c3": {Case: "c3", Digest: "old", Engine: bench.Engine}}
+	if r := bench.Report([]bench.Case{feat}, stale); r[0].Pending != 1 || r[0].Matching {
+		t.Fatalf("a stale replay %+v", r)
+	}
+}

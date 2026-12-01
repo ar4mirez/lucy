@@ -897,6 +897,16 @@ func TestTheBenchReplaysCasesThroughLucysPipeline(t *testing.T) {
 	if got := gitOutput(t, f.remote, "for-each-ref"); got != refs {
 		t.Fatalf("the remote changed:\n%s\nwas\n%s", got, refs)
 	}
+	// The report: pr-12's blocking catch is caught by lucy's blocker on the same line; pr-13's, after
+	// its retried replay found nothing, is missed, so the class is not matching.
+	var rep api.BenchReport
+	if err := f.c.Call(context.Background(), api.MethodBenchReport, api.ShadowListParams{Org: "acme"}, &rep); err != nil || len(rep.Classes) != 1 {
+		t.Fatalf("report %+v %v", rep, err)
+	}
+	if k := rep.Classes[0]; k.Class != "bugfix" || k.Cases != 2 || k.Replayed != 2 || k.Failed != 0 || k.Blocking != 2 || k.Caught != 1 ||
+		k.Missed != 1 || len(k.Misses) != 1 || !strings.HasPrefix(k.Misses[0], "pr-13 ok.txt:1 ") || k.Matching || !strings.Contains(k.Why, "1 blocking catches missed") {
+		t.Fatalf("the class %+v", k)
+	}
 }
 
 // A replay that fails for a passing reason (here the org's daily budget, spent by the replay's own

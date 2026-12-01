@@ -1,0 +1,130 @@
+package bench
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// Window is how many lines away from a blocking catch a blocker lucy reported on the same file may
+// be and still catch it (LUCY-VAL-008).
+const Window = 10
+
+// MaxMisses bounds the misses a class's report lists.
+const MaxMisses = 20
+
+// Caught reports whether finding f, lucy's, catches catch k: a blocker on the same file within
+// Window lines of it, or anywhere in the file when either names no line.
+func Caught(k Catch, f Finding) bool {
+	if f.Severity != "blocker" || f.File != k.File {
+		return false
+	}
+	if k.Line == 0 || f.Line == 0 {
+		return true
+	}
+	d := f.Line - k.Line
+	return d >= -Window && d <= Window
+}
+
+// Match matches a case's blocking catches with a replay's findings: the catches lucy caught, those
+// it missed, and lucy's blockers that caught none (extras, never misses).
+func Match(c Case, r Replayed) (caught, missed []Catch, extra []Finding) {
+	used := make([]bool, len(r.Findings))
+	for _, k := range c.Blocking() {
+		hit := false
+		for i, f := range r.Findings {
+			if Caught(k, f) {
+				hit, used[i] = true, true
+			}
+		}
+		if hit {
+			caught = append(caught, k)
+		} else {
+			missed = append(missed, k)
+		}
+	}
+	for i, f := range r.Findings {
+		if f.Severity == "blocker" && !used[i] {
+			extra = append(extra, f)
+		}
+	}
+	return caught, missed, extra
+}
+
+// ClassReport is one org's task class in the benchmark's report.
+type ClassReport struct {
+	Org, Class string
+	Cases      int
+	Replayed   int
+	Failed     int
+	Pending    int
+	Blocking   int // the blocking catches of the replayed cases
+	Caught     int
+	Missed     []string // each missed catch, "case file:line title", at most MaxMisses
+	MissedN    int      // how many were missed
+	Extra      int      // lucy's blockers that caught no catch
+	SameFamily int      // replays by a reviewer of the implementer's family
+	Matching   bool     // every blocking catch caught, every case replayed
+	Why        string   // when not matching: why, in lucy's words
+}
+
+// Report matches every case with its replay and reports per org and class, sorted.
+func Report(cases []Case, replays map[string]Replayed) []ClassReport {
+	by := map[string]*ClassReport{}
+	var keys []string
+	for _, c := range cases {
+		key := c.Org + "/" + c.Class
+		cr, ok := by[key]
+		if !ok {
+			cr = &ClassReport{Org: c.Org, Class: c.Class}
+			by[key] = cr
+			keys = append(keys, key)
+		}
+		cr.Cases++
+		r, ok := replays[c.Org+"/"+c.ID]
+		switch {
+		case !Current(c, r, ok):
+			cr.Pending++
+			continue
+		case r.Error != "":
+			cr.Failed++
+			continue
+		}
+		cr.Replayed++
+		if r.SameFamily {
+			cr.SameFamily++
+		}
+		caught, missed, extra := Match(c, r)
+		cr.Blocking += len(caught) + len(missed)
+		cr.Caught += len(caught)
+		cr.MissedN += len(missed)
+		cr.Extra += len(extra)
+		for _, k := range missed {
+			if len(cr.Missed) < MaxMisses {
+				where := k.File
+				if k.Line > 0 {
+					where = fmt.Sprintf("%s:%d", k.File, k.Line)
+				}
+				cr.Missed = append(cr.Missed, fmt.Sprintf("%s %s %s", c.ID, where, k.Title))
+			}
+		}
+	}
+	slices.Sort(keys)
+	out := make([]ClassReport, 0, len(keys))
+	for _, key := range keys {
+		cr := by[key]
+		var why []string
+		if cr.MissedN > 0 {
+			why = append(why, fmt.Sprintf("%d blocking catches missed", cr.MissedN))
+		}
+		if cr.Failed > 0 {
+			why = append(why, fmt.Sprintf("%d cases failed to replay and are not comparable", cr.Failed))
+		}
+		if cr.Pending > 0 {
+			why = append(why, fmt.Sprintf("%d cases not replayed yet", cr.Pending))
+		}
+		cr.Matching, cr.Why = len(why) == 0, strings.Join(why, "; ")
+		out = append(out, *cr)
+	}
+	return out
+}

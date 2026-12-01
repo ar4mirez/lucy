@@ -2,7 +2,7 @@
 id: m1-status
 title: "m1: requirement status"
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: []
 ---
@@ -54,7 +54,7 @@ Slices 1 to 7a. "Built" means merged with its tests; "partial" names what is sti
 | LUCY-VAL-007 | Built: signed per push, verified at merge ([proof](../tech/proof.md)) |
 | LUCY-VAL-005 | Partial: the push gate ([check](../tech/check.md#push)). TODO(LUCY-VAL-005): a real forge |
 | LUCY-VAL-006 | Built: results kept by tree and stage config hash |
-| LUCY-VAL-008 | Partial: the import and the replay ([bench](../tech/bench.md)). TODO(LUCY-VAL-008): match, report, gate |
+| LUCY-VAL-008 | Partial: the import, the replay and the per-class report ([bench](../tech/bench.md)). TODO(LUCY-VAL-008): the takeover gate |
 | LUCY-VAL-009 | Built: one merge function ([merge](../tech/merge.md)), closing references ([closing](../tech/closing.md)) |
 | LUCY-VAL-011 | Built: the public-text push gate ([public text](../tech/public-text.md)) |
 | LUCY-VAL-010 | Met by lucy's own pipeline; the no-mistakes import is m2: it pushes, which the push gate forbids |

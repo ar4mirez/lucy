@@ -2,7 +2,7 @@
 id: tech-bench
 title: The validation benchmark
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-VAL-008]
 ---
@@ -82,8 +82,21 @@ A case id imported again with other contents is refused (it needs a new id). A n
 a transient failure on the next run, or `--retry-failed` replays a case again. `lucy bench ls`
 shows each case's replay: pending, replayed or failed, with the failure's kind and why.
 
+## Report
+
+`lucy bench report [--org <org>]` (`bench.report`) matches each replayed case's blocking catches
+with the blockers lucy reported (`internal/bench/match.go`):
+
+- **Caught.** A blocking catch is caught by a blocker lucy reported on the same file within 10
+  lines of it, or anywhere in the file when either names no line. Majors and minors never catch.
+- **Extra.** Each of lucy's blockers that caught no catch is counted as an extra, never as a miss.
+- **Per org and task class:** cases, replayed, failed and pending; the blocking catches of the
+  replayed cases, how many were caught, and each one missed (up to 20, as `case file:line title`);
+  the extras; and how many replays a reviewer of the implementer's family made.
+- **Matching.** A class matches only when every case replayed (none failed, none pending) and every
+  blocking catch was caught; otherwise the report says why.
+
 ## Not yet
 
-- TODO(LUCY-VAL-008): matching blocking catches (same file, within 10 lines), the per-class report,
-  and the takeover gate (every blocking catch caught by default); lucy-check stages in a bench run,
-  off by default.
+- TODO(LUCY-VAL-008): the takeover gate (every blocking catch caught by default, recorded and
+  visible); lucy-check stages in a bench run, off by default.
