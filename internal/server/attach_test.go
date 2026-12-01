@@ -132,3 +132,59 @@ func TestAttachShowsAnOpenQuestion(t *testing.T) {
 		t.Fatalf("an asking run %+v", page)
 	}
 }
+
+// chattyExec streams more lines in one beat than one attach.read returns, then finishes.
+type chattyExec struct{ polls int }
+
+func (x *chattyExec) Poll() runner.Update {
+	x.polls++
+	if x.polls == 1 {
+		evs := make([]runner.Event, attachLimit+20)
+		for i := range evs {
+			evs[i] = runner.Event{Kind: runner.KindOutput, Text: "line"}
+		}
+		return runner.Update{Events: evs}
+	}
+	return runner.Update{Result: &runner.Result{Outcome: runner.OutcomeDone}}
+}
+func (x *chattyExec) Stop() {}
+
+type chattyExecutor struct{}
+
+func (chattyExecutor) Start(context.Context, runner.Lease) (runner.Execution, error) {
+	return &chattyExec{}, nil
+}
+
+func TestAttachEndsOnlyAtTheEndOfAFinishedRunsStream(t *testing.T) {
+	f := start(t, os.Geteuid(), 0, withBroker)
+	if err := f.srv.opts.Runs.Submit(ctx, runner.Task{Run: "f3#1", Org: "acme", Project: "web", Flight: "f3", Generation: 1, Goal: "g"}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := runner.New(runner.Config{ID: "local", Org: "acme", Protocol: runner.Remote{Client: f.client}, Executor: chattyExecutor{},
+		Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if err := r.Step(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The run is over, but a full page is not the end of its stream.
+	page := attachRead(t, f, api.AttachParams{Run: "acme/f3#1"})
+	if page.Final || page.Reason != "" || page.State != "done" {
+		t.Fatalf("a full page of a finished run %+v", page)
+	}
+	shown := len(page.Events)
+	var last api.AttachEvent
+	for !page.Final {
+		page = attachRead(t, f, api.AttachParams{Run: "acme/f3#1", AfterSeq: page.Next, WaitMS: 15000})
+		shown += len(page.Events)
+		if len(page.Events) > 0 {
+			last = page.Events[len(page.Events)-1]
+		}
+	}
+	if shown != attachLimit+21 || last.Kind != "lucy" || last.Text != "the run finished: done" {
+		t.Fatalf("%d events shown, the last %+v", shown, last)
+	}
+}

@@ -28,6 +28,7 @@ type fakeDaemon struct {
 	answered chan api.AnswerParams
 	answers  []api.AnswerParams
 	calls    []string
+	hold     chan struct{} // when set, the page after an answer waits for it to close
 }
 
 func (d *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -55,6 +56,13 @@ func (d *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			select {
 			case a := <-d.answered:
 				d.answered <- a
+				if d.hold != nil {
+					select {
+					case <-d.hold:
+					case <-r.Context().Done():
+						return
+					}
+				}
 				page = api.AttachPage{Run: p.Run, Flight: "f1", State: "leased", Next: p.AfterSeq + 1,
 					Events: []api.AttachEvent{{Seq: p.AfterSeq + 1, Kind: "lucy", Text: "the owner answered the question"}}}
 			case <-r.Context().Done():
@@ -101,7 +109,7 @@ func serveFake(t *testing.T, d *fakeDaemon) string {
 var at = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 
 func TestAttachAnswersAnOpenQuestionAndEndsWithTheRun(t *testing.T) {
-	d := &fakeDaemon{answered: make(chan api.AnswerParams, 1), pages: map[int64]api.AttachPage{
+	d := &fakeDaemon{answered: make(chan api.AnswerParams, 1), hold: make(chan struct{}), pages: map[int64]api.AttachPage{
 		0: {Run: "acme/f1#1", Flight: "f1", State: "leased", Asking: true, Question: "which account?\x1b[2K", Next: 2, Events: []api.AttachEvent{
 			{Seq: 1, Time: at, Kind: "output", Text: "reading the repo\x1b]0;owned\x07"},
 			{Seq: 2, Time: at, Kind: "asking", Text: "which account?\x1b[2K"}}},
@@ -121,6 +129,15 @@ func TestAttachAnswersAnOpenQuestionAndEndsWithTheRun(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	_, _ = io.WriteString(stdinW, "  \nstaging\n")
+	for !strings.Contains(out.String(), "answered: f1") && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	// Answered, and before the daemon's next page: a second line is not sent.
+	_, _ = io.WriteString(stdinW, "production\n")
+	for !strings.Contains(out.String(), "not sent") && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	close(d.hold)
 	select {
 	case code := <-done:
 		if code != 0 {
@@ -136,6 +153,7 @@ func TestAttachAnswersAnOpenQuestionAndEndsWithTheRun(t *testing.T) {
 		`output: reading the repo\u001B]0;owned\u0007` + "\n",
 		`asking: which account?\u001B[2K` + "\n",
 		"answered: f1 (flying)\n",
+		"not sent: the run is not asking\n",
 		"lucy: the owner answered the question\n",
 		"lucy: the run finished: done\n",
 		"ended: done\n",

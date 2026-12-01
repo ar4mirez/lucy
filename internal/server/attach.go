@@ -59,12 +59,12 @@ func (s *Server) attach(ctx context.Context, p *api.AttachParams) (api.AttachPag
 }
 
 func attachPage(run string, after int64, ri runner.RunInfo, evs []eventstore.Event) api.AttachPage {
-	page := api.AttachPage{Run: run, Flight: ri.Flight, State: string(ri.State), Final: ri.State.Final(), Asking: ri.Asking,
-		Events: []api.AttachEvent{}, Next: after}
+	page := api.AttachPage{Run: run, Flight: ri.Flight, State: string(ri.State), Final: ri.State.Final() && len(evs) < attachLimit,
+		Asking: ri.Asking, Events: []api.AttachEvent{}, Next: after}
 	if ri.Asking {
 		page.Question = ri.Question
 	}
-	if ri.State.Final() {
+	if page.Final {
 		page.Reason = ri.Reason
 	}
 	for _, e := range evs {

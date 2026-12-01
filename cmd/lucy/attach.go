@@ -101,7 +101,9 @@ func attach(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 			inputDone = nil // input ended: keep watching; only a detach or the run's end stops this
 			fmt.Fprint(stdout, "input ended: watching only\n")
 		case line := <-lines:
-			answerLine(ctx, c, cur, line, stdout, stderr)
+			if answerLine(ctx, c, cur, line, stdout, stderr) {
+				cur.Asking = false
+			}
 		case r := <-reads:
 			if r.err != nil {
 				if ctx.Err() != nil {
@@ -143,15 +145,15 @@ type readResult struct {
 }
 
 // answerLine sends a typed line as the answer to the run's open question, and nothing when the run
-// is not asking.
-func answerLine(ctx context.Context, c *client.Client, cur api.AttachPage, line string, stdout, stderr io.Writer) {
+// is not asking. It reports whether the answer was taken.
+func answerLine(ctx context.Context, c *client.Client, cur api.AttachPage, line string, stdout, stderr io.Writer) bool {
 	line = strings.TrimSpace(line)
 	switch {
 	case line == "":
-		return
+		return false
 	case !cur.Asking:
 		fmt.Fprint(stdout, "not sent: the run is not asking\n")
-		return
+		return false
 	}
 	actx, cancel := context.WithTimeout(ctx, client.DefaultTimeout)
 	defer cancel()
@@ -160,10 +162,11 @@ func answerLine(ctx context.Context, c *client.Client, cur api.AttachPage, line 
 		var e *api.Error
 		if errors.As(err, &e) {
 			fmt.Fprintf(stderr, "error: not answered: %s\n", e.Message)
-			return
+			return false
 		}
 		fmt.Fprintf(stderr, "error: not answered: %v\n", err)
-		return
+		return false
 	}
 	fmt.Fprintf(stdout, "answered: %s (%s)\n", res.Flight, res.State)
+	return true
 }
