@@ -20,6 +20,8 @@ type Approvals interface {
 	// AcknowledgeReopen records the owner's acknowledgement of the report of issue, which flight's
 	// merge closed and lucy reopened (LUCY-VAL-009).
 	AcknowledgeReopen(ctx context.Context, flight string, issue int) error
+	// MergeNow has the Tower decide the flight's merge now, through its one merge function.
+	MergeNow(ctx context.Context, flight string) (tower.Status, error)
 }
 
 // ErrNotHolding refuses an approval of a flight that holds for no merge.
@@ -119,4 +121,28 @@ func (s *Server) decisionsAck(ctx context.Context, p *api.AckParams) (api.AckRes
 		return api.AckResult{}, err
 	}
 	return api.AckResult{ID: d.ID(), Flight: flight, Issue: issue}, nil
+}
+
+// MergeNow implements Approvals.
+func (q TowerQuestions) MergeNow(ctx context.Context, flight string) (tower.Status, error) {
+	q.Lock.Lock()
+	defer q.Lock.Unlock()
+	return q.Tower.MergeNow(ctx, flight)
+}
+
+func (s *Server) flightsMerge(ctx context.Context, p *api.MergeParams) (api.MergeResult, error) {
+	if s.opts.Approvals == nil {
+		return api.MergeResult{}, api.NewError(api.CodeUnavailable, "this daemon hosts no Tower")
+	}
+	st, err := s.opts.Approvals.MergeNow(ctx, p.Flight)
+	if errors.Is(err, tower.ErrNoFlight) {
+		return api.MergeResult{}, api.NewError(api.CodeInvalidParams, "no flight "+p.Flight+"; lucy flights lists them")
+	}
+	if errors.Is(err, tower.ErrNotInReview) {
+		return api.MergeResult{}, api.NewError(api.CodeInvalidParams, "flight "+p.Flight+" has no pull request in review or holding; lucy flights shows its state")
+	}
+	if err != nil {
+		return api.MergeResult{}, err
+	}
+	return api.MergeResult{Flight: st.ID, State: string(st.State), Outcome: string(st.Outcome), Rule: st.Rule, Reason: st.Why}, nil
 }

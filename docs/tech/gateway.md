@@ -2,9 +2,9 @@
 id: tech-gateway
 title: The credential gateway
 status: active
-version: 8
+version: 9
 owner: ar4mirez
-requirements: [LUCY-CRED-001, LUCY-CRED-004, LUCY-CRED-005, LUCY-SPEC-016, LUCY-VAL-007]
+requirements: [LUCY-CRED-001, LUCY-CRED-004, LUCY-CRED-005, LUCY-SPEC-016, LUCY-VAL-007, LUCY-VAL-009]
 ---
 
 # The credential gateway
@@ -114,3 +114,11 @@ their names or values reaches the Pilot (LUCY-CRED-005).
   harness) pointed at it.
 - TODO(LUCY-CRED-005): `lucy preflight --check` scans containers' environments and mounts for
   tokens (slice 15).
+- **No merge.** The gateway refuses every request that asks the forge to merge, whatever the
+  route allows, judged on the path it would forward (the upstream's base path plus the rest): any
+  method but GET and HEAD on `.../pulls/<n>/merge` and `.../auto-merge`, `POST .../merges`, and a
+  GraphQL request (`POST .../graphql`, read up to 1 MiB) with a JSON-decoded string naming
+  `mergePullRequest`, `enablePullRequestAutoMerge`, `mergeBranch` or `enqueuePullRequest`, in one
+  request or a batch; a larger body, or one that is not JSON, is taken as one. Each refusal is a
+  `gateway.denied` event. lucy merges only through its one merge function ([merge](merge.md),
+  LUCY-VAL-009).

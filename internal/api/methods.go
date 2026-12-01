@@ -70,6 +70,7 @@ const (
 	MethodDecList     = "decisions.list"
 	MethodApprove     = "flights.approve"
 	MethodDecAck      = "decisions.ack"
+	MethodMerge       = "flights.merge"
 	MethodFlights     = "flights.list"
 	MethodReload      = "config.reload"
 )
@@ -94,6 +95,7 @@ var methods = []Method{
 	{MethodDecList, "The decisions that wait on the owner, projected from the event log as the spec's Decision resources (RFC-0035): a Pilot's question, a merge holding for approval, a container operation holding for confirmation. Only the owner's recorded word closes one.", "query", ScopeRead, false, typeOf[CatalogParams](), typeOf[CatalogList]()},
 	{MethodReload, "Load the config directory again and re-run admission, without a restart. A load with no refused resource replaces the config: its statuses are recorded, its Ready Flights dispatched (when the daemon dispatches) and its flights in flight tightened to a stricter posture their config now asks for. A load with refused resources changes nothing but that tightening, which then also moves to owner every flight in flight whose Runway or AutonomyPolicy became invalid or vanished; the last good config stays. A config directory that cannot be read, or no longer exists, fails the reload (failed says why): the last good config stays whole and no flight changes. A loosening never applies to a flight in flight.", "command", ScopeAdmin, true, typeOf[NoParams](), typeOf[ReloadResult]()},
 	{MethodFlights, "Every Flight the daemon loaded, with its goal, its readiness, whether the Tower flies it and the Tower's state of it: lucy's backlog, which lucy flights --json writes as the spec's BacklogTask documents (LUCY-SPEC-017).", "query", ScopeRead, false, typeOf[NoParams](), typeOf[FlightList]()},
+	{MethodMerge, "Ask, as the owner, for a flight's merge to be decided now (LUCY-VAL-009): the Tower reads the pull request's facts afresh and decides through its one merge function, every gate and rule applying, so it never merges what it would otherwise refuse. The forge merges only on the Tower's order from a recorded cleared decision.", "command", ScopeDecide, true, typeOf[MergeParams](), typeOf[MergeResult]()},
 	{MethodDecAck, "Acknowledge, as the owner, the report of an issue lucy reopened after a flight's merge closed it though the flight did not name it (LUCY-VAL-009): the owner's recorded word on the flight, which closes the decision and changes nothing else.", "command", ScopeDecide, true, typeOf[AckParams](), typeOf[AckResult]()},
 	{MethodApprove, "Approve, as the owner, the merge a flight holds for: the Tower then asks the policy engine again with the approval, bound to the facts it holds now.", "command", ScopeDecide, true, typeOf[ApproveParams](), typeOf[ApproveResult]()},
 	{MethodQuestions, "The Pilots' open questions, as the Tower records them: each flight that is asking, oldest first.", "query", ScopeRead, false, typeOf[NoParams](), typeOf[QuestionsList]()},
@@ -1105,4 +1107,18 @@ type AckResult struct {
 	ID     string `json:"id"`
 	Flight string `json:"flight"`
 	Issue  int    `json:"issue"`
+}
+
+// MergeParams names the flight whose merge to decide now.
+type MergeParams struct {
+	Flight string `json:"flight" lucy:"required,maxlen=200" doc:"The flight."`
+}
+
+// MergeResult answers flights.merge: the flight's state and its merge decision.
+type MergeResult struct {
+	Flight  string `json:"flight"`
+	State   string `json:"state" doc:"The flight's state after the decision: takeoff when it merged."`
+	Outcome string `json:"outcome" doc:"The merge decision: cleared, denied or holding."`
+	Rule    string `json:"rule" doc:"The rule that decided."`
+	Reason  string `json:"reason" doc:"Why, in lucy's words."`
 }

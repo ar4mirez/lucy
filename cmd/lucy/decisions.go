@@ -157,3 +157,39 @@ func runDecisionsAck(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "acknowledged: %s\nflight: %s\nissue: #%d\n", res.ID, untrusted(res.Flight), res.Issue)
 	return 0
 }
+
+const mergeUsage = `Usage:
+  lucy merge [--socket <path>] <flight>
+
+Asks the Tower to decide a flight's merge now, on facts it reads afresh from the forge. It goes
+through lucy's one merge function: every gate and rule applies as on any step (green checks, the
+signed proof of the exact head, closing references, the posture and your approvals), so it never
+merges what lucy would otherwise refuse; it only decides sooner. The forge merges only on the
+Tower's order from a recorded cleared decision. It prints the decision and the flight's state.
+`
+
+func runMerge(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("merge", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	sock := fs.String("socket", "", "")
+	if code, ok := parseFlagsAllowingArgs(fs, args, mergeUsage, "lucy merge --help", stdout, stderr); !ok {
+		return code
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprint(stderr, "error: lucy merge needs one flight\nhelp: run `lucy merge --help`; `lucy flights` lists them\n")
+		return 2
+	}
+	c, code := dial(*sock, stderr)
+	if c == nil {
+		return code
+	}
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), client.DefaultTimeout)
+	defer cancel()
+	var res api.MergeResult
+	if err := c.Call(ctx, api.MethodMerge, api.MergeParams{Flight: fs.Arg(0)}, &res); err != nil {
+		return callFailed(err, c, stderr)
+	}
+	fmt.Fprintf(stdout, "flight: %s\nstate: %s\ndecision: %s\nrule: %s\nreason: %s\n", res.Flight, res.State, res.Outcome, res.Rule, untrusted(res.Reason))
+	return 0
+}

@@ -1,0 +1,37 @@
+---
+id: tech-merge
+title: The merge function
+status: active
+version: 1
+owner: ar4mirez
+requirements: [LUCY-VAL-009]
+---
+
+# The merge function
+
+Every merge lucy makes goes through one typed function (LUCY-VAL-009): the Tower's `merge`, called
+only on a cleared policy decision it recorded. Nothing else can merge.
+
+- **One decision.** Before any merge the Tower decides through the policy engine on facts it
+  gathered itself: never red, pending or unknown checks, never with a required check unreported
+  (`merge.checks-green`); no issue closed that the flight does not name (`merge.closing-refs`,
+  [closing](closing.md)); lucy's signed proof of the exact head and no blocked path in its diff
+  (`merge.proof`, [proof](proof.md)); the fixed list and the posture, with the owner's approvals
+  (`merge.fixed-list`, `merge.posture`). The decision is recorded before anything happens.
+- **One order.** The forge merges only on a `tower.MergeOrder`: the pull request, the head it may
+  merge at, and the recorded decision that cleared it. Its fields are unexported, so only the
+  Tower's merge function makes one; every forge refuses any other (`tower.ErrNoOrder`), and the
+  forge refuses a head that moved since the decision (`tower.ErrHeadMoved`).
+- **One command.** `lucy merge <flight>` (`flights.merge`, the owner, decide scope) asks the
+  Tower to decide a flight's merge now, on facts it reads afresh from the forge, through the same
+  function: it never merges what a step would refuse, it only decides sooner. A flight with no
+  pull request in review or holding has nothing to merge.
+- **No other path.** A Pilot never holds a forge credential, and the org's gateway refuses every
+  way to ask the forge to merge, on the path it would forward ([gateway](gateway.md)): the REST
+  pull request merge and auto-merge (a GET or HEAD only reads), the branch merge, and the GraphQL
+  merge mutations (`mergePullRequest`, `enablePullRequestAutoMerge`, `mergeBranch`,
+  `enqueuePullRequest`) as the JSON body decodes, each refusal recorded as
+  `gateway.denied`. So no shell pipeline can turn a refused merge into a landing.
+
+TODO(LUCY-VAL-009): the real GitHub client (m1's forge slice); the daemon's forge is still a stub,
+so the hosted Tower merges nothing yet.

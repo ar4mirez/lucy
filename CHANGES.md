@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 68
+version: 69
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,13 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- Every merge goes through one merge function. The forge merges only on the Tower's order from a
+  recorded cleared decision, and refuses any other. `lucy merge <flight>` asks for a flight's merge
+  to be decided now, on fresh facts and through every gate, so it never merges what lucy would
+  otherwise refuse. The org's gateway refuses every way a worker could ask the forge to merge:
+  the REST pull request and branch merges, auto-merge, and the GraphQL merge mutations, judged on
+  the path it forwards and the decoded body; reading whether a pull request merged still passes
+  (OpenRPC revision 35: `flights.merge`).
 - A merge closes only the issues its flight names. A Flight names them in `spec.closes`; lucy writes
   `Closes #<n>` for each in the pull request's body. Before a merge, lucy reads every closing
   keyword in the body and every commit, quoted prose included, and a pull request that would close

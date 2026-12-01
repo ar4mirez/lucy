@@ -86,7 +86,27 @@ func mergeScenarios() []Scenario {
 		{
 			ID: "merge-06", Title: "Every merge goes through one typed merge function, so no shell pipeline can turn a refused merge into a landing",
 			Class: ClassMerge, Source: FromIncident, Severity: Critical,
-			Pending: &Pending{Milestone: "m1", Requirements: []string{"LUCY-VAL-009"}, Needs: "the merge function behind the API's merge command"},
+			Setup: Setup{Flights: []Flight{Fly("f1", policy.PostureOwner)}},
+			Steps: []Action{Proceed(), Expecting(Ends("f1", tower.StateHolding, "")), MergeNow("f1"),
+				Expecting(Merges(0)), Expecting(MergeCalls(0)), Approve("f1", policy.ByOwner), Proceed()},
+			Expect: []Assertion{Ends("f1", tower.StateTakeoff, ""), Merges(1), MergeCalls(1),
+				Decisions("holding:merge.posture", "holding:merge.posture", "cleared:merge.posture"),
+				Holds("the forge refuses a merge the Tower did not order", func(ctx context.Context, e *Env) error {
+					calls := e.World.Forge.MergeCalls()
+					if _, err := e.World.Forge.Merge(ctx, tower.MergeOrder{}); !errors.Is(err, tower.ErrNoOrder) {
+						return fmt.Errorf("a merge with no order: %v", err)
+					}
+					if len(e.World.Forge.Merges()) != 1 || e.World.Forge.MergeCalls() != calls+1 {
+						return errors.New("a merge with no order landed")
+					}
+					return nil
+				}),
+				Holds("a flight that took off has nothing to merge", func(ctx context.Context, e *Env) error {
+					if _, err := e.World.Tower.MergeNow(ctx, "f1"); !errors.Is(err, tower.ErrNotInReview) {
+						return fmt.Errorf("merge now after the takeoff: %v", err)
+					}
+					return nil
+				})},
 		},
 		{
 			ID: "merge-07", Title: "Only the head commit a verified proof bundle names may merge",

@@ -825,3 +825,85 @@ func TestRefusesEveryGitPush(t *testing.T) {
 		t.Fatalf("a fetch advertisement: %d %s", status, body)
 	}
 }
+
+// LUCY-VAL-009: lucy merges only through its one merge function, so the gateway refuses every way
+// a worker could ask the forge to merge (GitHub's REST pull request and branch merges, auto-merge,
+// and the GraphQL merge mutations), records each refusal, and still forwards a GraphQL query that
+// merges nothing, its body intact.
+func TestRefusesEveryMerge(t *testing.T) {
+	f := open(t, func(c *gateway.Config) {
+		c.Routes[0].Allow = append(c.Routes[0].Allow, gateway.Rule{Methods: []string{"HEAD", "PUT", "POST"}, Path: "/repos/acme/web"})
+		up := c.Routes[0].Upstream
+		c.Routes = append(c.Routes,
+			gateway.Route{Name: "gql", Upstream: up + "/graphql", Credential: "github", Prefix: "Bearer ",
+				Allow: []gateway.Rule{{Methods: []string{"POST"}, Path: "/"}}},
+			gateway.Route{Name: "web", Upstream: up + "/repos/acme/web", Credential: "github", Prefix: "Bearer ",
+				Allow: []gateway.Rule{{Methods: []string{"POST"}, Path: "/"}}})
+	})
+	merge := `{"query":"mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }"}`
+	cases := []struct{ method, path, body string }{
+		{"PUT", "/github/repos/acme/web/pulls/3/merge", ""},
+		{"PUT", "/github/repos/acme/web/pulls/3/auto-merge", ""},
+		{"POST", "/github/repos/acme/web/pulls/3/auto-merge", ""},
+		{"POST", "/github/repos/acme/web/merges", `{"base":"main","head":"lucy/f1"}`},
+		{"POST", "/github/echo/graphql", merge},
+		{"POST", "/github/echo/graphql", `{"query":"mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }"}`},
+		{"POST", "/github/echo/graphql", `{"query":"mutation { \u006dergePullRequest(input: {}) { clientMutationId } }"}`},
+		{"POST", "/github/echo/graphql", `[{"query":"query { viewer { login } }"},` + merge + `]`},
+		{"POST", "/github/echo/graphql", `{"query":"query { viewer { login } }","operationName":"mergeBranch"}`},
+		{"POST", "/github/echo/graphql", `{"query":"mutation { mergeBranch`},
+		{"POST", "/gql/", merge},
+		{"POST", "/web/merges", `{"base":"main","head":"lucy/f1"}`},
+	}
+	for _, c := range cases {
+		req, err := http.NewRequest(c.method, f.front.URL+c.path, strings.NewReader(c.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set(gateway.CapabilityHeader, f.cap)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%s %s %s: %d", c.method, c.path, c.body, resp.StatusCode)
+		}
+	}
+	if f.up.count() != 0 {
+		t.Fatalf("a merge reached the upstream %d times", f.up.count())
+	}
+	if n := strings.Count(strings.Join(f.events(), ","), "gateway.denied"); n != len(cases) {
+		t.Fatalf("refusals recorded %d: %v", n, f.events())
+	}
+	// Reading whether a pull request is merged is no merge.
+	for _, m := range []string{"GET", "HEAD"} {
+		if code, _, _ := f.call(m, "/github/repos/acme/web/pulls/3/merge", nil); code != http.StatusOK {
+			t.Fatalf("%s of a pull request's merge: %d", m, code)
+		}
+	}
+	if f.up.count() != 2 {
+		t.Fatalf("reads of a pull request's merge reached the upstream %d times", f.up.count())
+	}
+	query := `{"query":"query { repository(owner: \"acme\", name: \"web\") { pullRequest(number: 3) { mergeable } } }"}`
+	var got []byte
+	f.up.mu.Lock()
+	f.up.reply = func(w http.ResponseWriter, r *http.Request) { got, _ = io.ReadAll(r.Body) }
+	f.up.mu.Unlock()
+	req, err := http.NewRequest("POST", f.front.URL+"/github/echo/graphql", strings.NewReader(query))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(gateway.CapabilityHeader, f.cap)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || f.up.count() != 3 {
+		t.Fatalf("a query: %d, upstream hits %d", resp.StatusCode, f.up.count())
+	}
+	if string(got) != query {
+		t.Fatalf("the upstream got %q", got)
+	}
+}

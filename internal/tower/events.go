@@ -139,6 +139,8 @@ type Cleared struct {
 	// GatesUnavailable, when the merge gates could not be evaluated (LUCY-VAL-007): why, capped. The
 	// decision holds, and the Tower checks the gates again on its own backoff.
 	GatesUnavailable string `json:"gates_unavailable,omitempty"`
+	// Reason is the decision's reason, capped: why it holds or is denied, in lucy's words.
+	Reason string `json:"reason,omitempty"`
 }
 
 // MergeFailed records a merge the forge refused after a clearance.

@@ -186,19 +186,23 @@ type Status struct {
 	Closes     []int  // the issues its pull request closes (LUCY-VAL-009)
 	// IssuesPending is set after its takeoff until the issues its merge closed are checked.
 	IssuesPending bool
-	ID            string
-	Org           string
-	Project       string
-	Posture       policy.Posture // the posture it was dispatched under, as recorded in its task.dispatched
-	State         State
-	Session       string
-	Generation    int
-	Question      string // when asking
-	PR            int
-	Observed      PullRequest // the pull request's last recorded facts
-	Reason        string      // when grounded; when holding after its merges failed, the last merge error, or its merge gates unavailable, why; when outside, the attribution
-	Since         time.Time   // when the flight entered its state
-	StepError     string      // why its last step failed; empty after a clean step
+	// Outcome, Rule and Why are its last merge decision's (LUCY-VAL-009): empty before one.
+	Outcome    policy.Outcome
+	Rule       string
+	Why        string
+	ID         string
+	Org        string
+	Project    string
+	Posture    policy.Posture // the posture it was dispatched under, as recorded in its task.dispatched
+	State      State
+	Session    string
+	Generation int
+	Question   string // when asking
+	PR         int
+	Observed   PullRequest // the pull request's last recorded facts
+	Reason     string      // when grounded; when holding after its merges failed, the last merge error, or its merge gates unavailable, why; when outside, the attribution
+	Since      time.Time   // when the flight entered its state
+	StepError  string      // why its last step failed; empty after a clean step
 
 	// ProposalID, ProposedBy and Proposed are a supervisor's proposed answer to the open question:
 	// a suggestion, waiting on the owner's answer (LUCY-RUN-010). The id is "p" and the stream
@@ -392,7 +396,8 @@ func (t *Tower) Flights() []Status {
 
 func (f *flight) status(b converge.Options) Status {
 	s := Status{Acceptance: f.spec.Acceptance, Closes: f.spec.Closes, ID: f.spec.ID, Org: f.spec.Org, Project: f.spec.Project, Posture: f.spec.Posture, State: f.state, Session: f.session, Generation: f.generation, Question: f.question,
-		PR: f.pr, Observed: f.observed, Reason: f.reason, Since: f.since, Failures: f.failures, RetryAt: f.stepAt, IssuesPending: f.issuesPending()}
+		PR: f.pr, Observed: f.observed, Reason: f.reason, Since: f.since, Failures: f.failures, RetryAt: f.stepAt, IssuesPending: f.issuesPending(),
+		Outcome: f.decision.Outcome, Rule: f.decision.Rule, Why: f.decision.Reason}
 	if f.stepErr != nil {
 		s.StepError = f.stepErr.Error()
 	}
@@ -725,7 +730,7 @@ func (t *Tower) clearMerge(ctx context.Context, f *flight) error {
 			return err
 		}
 		c = Cleared{DecisionSeq: evs[0].Seq, Outcome: d.Outcome, Rule: d.Rule, HeadSHA: facts.HeadSHA,
-			ActionSHA256: d.ActionSHA256, FactsSHA256: d.FactsSHA256, GatesUnavailable: unavailable}
+			ActionSHA256: d.ActionSHA256, FactsSHA256: d.FactsSHA256, GatesUnavailable: unavailable, Reason: capText(d.Reason)}
 		return t.appendTx(ctx, tx, f, ActorDaemon, c)
 	})
 	if err != nil {
@@ -739,7 +744,10 @@ func (t *Tower) clearMerge(ctx context.Context, f *flight) error {
 
 // merge merges the pull request at the head c cleared, and records the takeoff or the failure.
 func (t *Tower) merge(ctx context.Context, f *flight, c Cleared) error {
-	mergeSHA, err := t.cfg.Forge.Merge(ctx, f.repo(), f.pr, c.HeadSHA)
+	if c.Outcome != policy.Cleared || c.DecisionSeq <= 0 {
+		return fmt.Errorf("tower: flight %s has no cleared decision to merge on", f.spec.ID)
+	}
+	mergeSHA, err := t.cfg.Forge.Merge(ctx, MergeOrder{repo: f.repo(), number: f.pr, head: c.HeadSHA, decision: c.DecisionSeq})
 	if err != nil {
 		reason := MergeError
 		switch {
@@ -1129,4 +1137,43 @@ func (t *Tower) AcknowledgeReopen(ctx context.Context, id string, issue int, by 
 		return fmt.Errorf("tower: flight %s reopened no issue #%d", id, issue)
 	}
 	return t.record(ctx, f, by, ReopenAcknowledged{Issue: issue})
+}
+
+// ErrNoFlight refuses a merge of a flight the Tower does not have.
+var ErrNoFlight = errors.New("tower: no such flight")
+
+// ErrNotInReview refuses a merge of a flight with no pull request in review or holding.
+var ErrNotInReview = errors.New("tower: the flight has no pull request in review or holding")
+
+// MergeNow is the owner asking the Tower to decide a flight's merge now (LUCY-VAL-009): it reads
+// the pull request's facts afresh and decides through the one merge function, every gate and rule
+// applying as on any step, so it never merges what a step would refuse. It returns the flight's
+// status after the decision.
+func (t *Tower) MergeNow(ctx context.Context, id string) (Status, error) {
+	f, ok := t.flights[id]
+	if !ok {
+		return Status{}, fmt.Errorf("%w: %q", ErrNoFlight, id)
+	}
+	if f.state != StateReview && f.state != StateHolding || f.pr == 0 {
+		return Status{}, ErrNotInReview
+	}
+	pr, err := t.cfg.Forge.PullRequest(ctx, f.repo(), f.pr)
+	if err != nil {
+		return Status{}, err
+	}
+	if pr != f.observed {
+		if err := t.record(ctx, f, ActorDaemon, PRObserved{pr}); err != nil {
+			return Status{}, err
+		}
+	}
+	if pr.Merged {
+		if err := t.watchPR(ctx, f); err != nil {
+			return Status{}, err
+		}
+		return f.status(t.cfg.Backoff), nil
+	}
+	if err := t.clearMerge(ctx, f); err != nil {
+		return Status{}, err
+	}
+	return f.status(t.cfg.Backoff), nil
 }

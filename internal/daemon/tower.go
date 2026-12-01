@@ -47,7 +47,7 @@ func (stubForge) PullRequest(context.Context, string, int) (tower.PullRequest, e
 	return tower.PullRequest{}, errNoForge
 }
 
-func (stubForge) Merge(context.Context, string, int, string) (string, error) { return "", errNoForge }
+func (stubForge) Merge(context.Context, tower.MergeOrder) (string, error) { return "", errNoForge }
 
 func (stubForge) OpenPullRequest(context.Context, string, string, string, string, string, string) (int, error) {
 	return 0, errNoForge

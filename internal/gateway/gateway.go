@@ -15,8 +15,10 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,6 +27,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -299,6 +302,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		deny(http.StatusNotFound, "", "no such route")
 		return
 	}
+	if merges(r, rt.upstream.Path+rest) {
+		deny(http.StatusForbidden, name, mergeReason)
+		return
+	}
 	if !rt.allowed(r.Method, rest) {
 		deny(http.StatusForbidden, name, "the route does not allow "+r.Method+" on this path")
 		return
@@ -456,4 +463,56 @@ func label(s string, max int) string {
 		}
 	}
 	return ""
+}
+
+// mergeReason is why a merge through the gateway is refused: lucy merges only through its one merge
+// function, on a recorded clearance (LUCY-VAL-009).
+const mergeReason = "a merge goes only through lucy's merge function, never through the gateway"
+
+// maxGraphQL is how much of a GraphQL request's body the gateway reads to look for a merge.
+const maxGraphQL = 1 << 20
+
+var (
+	// pullMerge is the REST merge of a pull request (PUT /repos/{owner}/{repo}/pulls/{n}/merge)
+	// and its auto-merge; branchMerge merges one branch into another (POST /repos/{o}/{r}/merges).
+	pullMerge   = regexp.MustCompile(`(?i)/pulls/[0-9]+/(merge|auto-merge)/?$`)
+	branchMerge = regexp.MustCompile(`(?i)/repos/[^/]+/[^/]+/merges/?$`)
+	// graphMerge names the GraphQL mutations that merge or queue a merge.
+	graphMerge = regexp.MustCompile(`(?i)\b(mergePullRequest|enablePullRequestAutoMerge|mergeBranch|enqueuePullRequest)\b`)
+)
+
+// merges reports whether r, bound for the upstream path p, asks the forge to merge: anything but a
+// read of a pull request's merge or auto-merge, a branch merge, or a GraphQL request with a decoded
+// string naming a merge mutation. A GraphQL body that cannot be read whole (over maxGraphQL) or
+// decoded as JSON is taken as one, so nothing slips past unread.
+func merges(r *http.Request, p string) bool {
+	if pullMerge.MatchString(p) && r.Method != http.MethodGet && r.Method != http.MethodHead ||
+		r.Method == http.MethodPost && branchMerge.MatchString(p) {
+		return true
+	}
+	if r.Method != http.MethodPost || !strings.HasSuffix(strings.ToLower(strings.TrimSuffix(p, "/")), "/graphql") || r.Body == nil {
+		return false
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxGraphQL+1))
+	_ = r.Body.Close()
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return err != nil || len(body) > maxGraphQL || graphMerges(body)
+}
+
+// graphMerges reports whether a GraphQL body is not one JSON value or holds a string, as the forge
+// decodes it, that names a merge mutation: a query or operation name, one request or a batch.
+func graphMerges(body []byte) bool {
+	if !json.Valid(body) {
+		return true
+	}
+	d := json.NewDecoder(bytes.NewReader(body))
+	for {
+		tok, err := d.Token()
+		if err != nil {
+			return err != io.EOF
+		}
+		if s, ok := tok.(string); ok && graphMerge.MatchString(s) {
+			return true
+		}
+	}
 }

@@ -36,7 +36,7 @@ Toolchain: `mise install` (Go is pinned in `mise.toml` and `go.mod`). On shared 
 ## Layout
 
 - `cmd/lucy/`: the lucy binary (version, help, self-update, `daemon`, `status`, `events`, `config`,
-  `audit`, `runner`, `questions`, `answer`, `decisions`, `flights`, `approve`, `sandbox`, `gateway`, `vault`,
+  `audit`, `runner`, `questions`, `answer`, `decisions`, `flights`, `approve`, `merge`, `sandbox`, `gateway`, `vault`,
   `capability`, `proof`, `worktree` and `shadow` so far).
 - `internal/doccheck/`: the doc-rules checker and its test.
 - `docs/`: PRD, milestones, decisions, runbooks, security, changes, and the generated index.

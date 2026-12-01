@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.34.0"
+    "version": "1.35.0"
   },
   "servers": [
     {
@@ -2005,6 +2005,61 @@
       "x-lucy-scope": "read",
       "x-lucy-mutating": false,
       "x-lucy-group": "query"
+    },
+    {
+      "name": "flights.merge",
+      "summary": "Ask, as the owner, for a flight's merge to be decided now (LUCY-VAL-009): the Tower reads the pull request's facts afresh and decides through its one merge function, every gate and rule applying, so it never merges what it would otherwise refuse. The forge merges only on the Tower's order from a recorded cleared decision.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "flight",
+          "description": "The flight.",
+          "required": true,
+          "schema": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "flight": {
+              "type": "string"
+            },
+            "outcome": {
+              "description": "The merge decision: cleared, denied or holding.",
+              "type": "string"
+            },
+            "reason": {
+              "description": "Why, in lucy's words.",
+              "type": "string"
+            },
+            "rule": {
+              "description": "The rule that decided.",
+              "type": "string"
+            },
+            "state": {
+              "description": "The flight's state after the decision: takeoff when it merged.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "flight",
+            "state",
+            "outcome",
+            "rule",
+            "reason"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "decide",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
     },
     {
       "name": "decisions.ack",

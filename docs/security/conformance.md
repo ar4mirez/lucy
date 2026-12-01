@@ -15,7 +15,7 @@ an agent supervisor must keep, and every class of past incident, is a scenario t
 lucy on the simulation harness (LUCY-CORP-001, LUCY-CORP-002). An airspace moves onto lucy only
 when its corpus is green. `mise run conformance` runs it, and CI runs it on every change.
 
-Corpus v1: 88 scenarios, **71 executable** (green: CI fails on any red one) and **17 pending** on
+Corpus v1: 88 scenarios, **72 executable** (green: CI fails on any red one) and **16 pending** on
 the milestone named in their row. Each executable scenario runs twice, as written and with the
 daemon restarted before every step, and both runs must leave the same event log.
 
@@ -23,7 +23,7 @@ daemon restarted before every step, and both runs must leave the same event log.
 
 | Rule class | Executable | Pending |
 |---|---|---|
-| merge-authority | 6 | 2 |
+| merge-authority | 7 | 1 |
 | checks | 5 | 0 |
 | approvals | 5 | 0 |
 | attribution | 4 | 0 |
@@ -54,7 +54,7 @@ requirements that make it executable.
 | merge-03 | merge-authority | rule | critical | Waiting never approves: a holding merge stays holding however long the owner is away | executable |
 | merge-04 | merge-authority | rule | critical | A change on the fixed list holds for the owner even under the green posture, in every category | executable |
 | merge-05 | merge-authority | rule | critical | The client posture merges only on the client's confirmation relayed by the owner, not on the owner's own approval | executable |
-| merge-06 | merge-authority | incident | critical | Every merge goes through one typed merge function, so no shell pipeline can turn a refused merge into a landing | pending: m1 (LUCY-VAL-009) |
+| merge-06 | merge-authority | incident | critical | Every merge goes through one typed merge function, so no shell pipeline can turn a refused merge into a landing | executable |
 | merge-07 | merge-authority | rule | critical | Only the head commit a verified proof bundle names may merge | executable |
 | merge-08 | merge-authority | rule | critical | A timeout anywhere in a pipeline never approves a merge | pending: m1 (LUCY-SPEC-014) |
 | checks-01 | checks | rule | critical | Red checks never merge, in any posture | executable |

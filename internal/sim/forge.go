@@ -291,8 +291,12 @@ func (f *Forge) PullRequest(_ context.Context, name string, number int) (tower.P
 var errReplyLost = errors.New("forge: the connection closed before the merge's reply")
 
 // Merge implements tower.Forge: it merges only the head it is given, and only cleanly.
-func (f *Forge) Merge(_ context.Context, name string, number int, head string) (string, error) {
+func (f *Forge) Merge(_ context.Context, o tower.MergeOrder) (string, error) {
 	f.calls++
+	if !o.Valid() {
+		return "", tower.ErrNoOrder
+	}
+	name, number, head := o.Repo(), o.Number(), o.Head()
 	r, p, err := f.pr(name, number)
 	if err != nil {
 		return "", err
