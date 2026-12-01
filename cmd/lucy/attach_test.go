@@ -225,11 +225,16 @@ func TestAttachIsViewOnlyByDefault(t *testing.T) {
 	d := &fakeDaemon{answered: make(chan api.AnswerParams, 1), pages: map[int64]api.AttachPage{
 		0: {Run: "acme/f1#1", Flight: "f1", State: "leased", Asking: true, Question: "which account?", Next: 1, Events: []api.AttachEvent{
 			{Seq: 1, Time: at, Kind: "asking", Text: "which account?"}}},
-		1: {Run: "acme/f1#1", Flight: "f1", State: "done", Final: true, Next: 2, Events: []api.AttachEvent{
-			{Seq: 2, Time: at, Kind: "lucy", Text: "the run finished: done"}}},
+		1: {Run: "acme/f1#1", Flight: "f1", State: "leased", Next: 2, Events: []api.AttachEvent{
+			{Seq: 2, Time: at, Kind: "lucy", Text: "the owner answered the question"}}},
+		2: {Run: "acme/f1#1", Flight: "f1", State: "leased", Asking: true, Question: "which account?", Next: 3, Events: []api.AttachEvent{
+			{Seq: 3, Time: at, Kind: "asking", Text: "which account?"}}},
+		3: {Run: "acme/f1#1", Flight: "f1", State: "done", Final: true, Next: 4, Events: []api.AttachEvent{
+			{Seq: 4, Time: at, Kind: "lucy", Text: "the run finished: done"}}},
 	}}
 	sock := serveFake(t, d)
 	var out, errb lockedBuffer
+	// The same question asked, answered and asked again is shown, with its pointer, each time.
 	// A line is there to read while the run asks; without --input it is never read or sent.
 	if code := attach(context.Background(), []string{"--socket", sock, "acme/f1#1"}, strings.NewReader("staging\n"), &out, &errb); code != 0 {
 		t.Fatalf("exit %d: %s", code, errb.String())
@@ -237,8 +242,11 @@ func TestAttachIsViewOnlyByDefault(t *testing.T) {
 	got := out.String()
 	if !strings.Contains(got, "asking: which account?\n") ||
 		!strings.Contains(got, "answer with `lucy answer <flight> <answer>`, or attach with --input\n") ||
-		strings.Contains(got, "answer: type it") || strings.Contains(got, "answered") || !strings.Contains(got, "ended: done\n") {
+		strings.Contains(got, "answer: type it") || strings.Contains(got, "answered: ") || !strings.Contains(got, "ended: done\n") {
 		t.Fatalf("output:\n%s", got)
+	}
+	if n, m := strings.Count(got, "\nasking: which account?\n"), strings.Count(got, "or attach with --input\n"); n != 2 || m != 2 {
+		t.Fatalf("asked twice, shown %d times with %d pointers:\n%s", n, m, got)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()

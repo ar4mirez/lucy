@@ -120,7 +120,9 @@ func attach(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 			for _, e := range cur.Events {
 				fmt.Fprintf(stdout, "%s %s: %s\n", e.Time.Local().Format("15:04:05"), e.Kind, untrusted(e.Text))
 			}
-			if cur.Asking && cur.Question != asked {
+			if !cur.Asking {
+				asked = ""
+			} else if cur.Question != asked {
 				asked = cur.Question
 				fmt.Fprintf(stdout, "asking: %s\n", untrusted(cur.Question))
 				if *input {
