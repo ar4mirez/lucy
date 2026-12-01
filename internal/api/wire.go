@@ -297,7 +297,8 @@ func jsonName(f reflect.StructField) (string, bool) {
 
 func omitEmpty(f reflect.StructField) bool {
 	_, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
-	return strings.Contains(","+opts+",", ",omitempty,")
+	opts = "," + opts + ","
+	return strings.Contains(opts, ",omitempty,") || strings.Contains(opts, ",omitzero,")
 }
 
 // jsonKind names a Go type as the JSON value a client should send.

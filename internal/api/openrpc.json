@@ -284,7 +284,6 @@
             "uptime_seconds",
             "event_head",
             "refused_connections",
-            "remote",
             "supervisors"
           ],
           "type": "object"
@@ -969,8 +968,7 @@
             "resources",
             "refused",
             "next",
-            "more",
-            "last_reload"
+            "more"
           ],
           "type": "object"
         }
@@ -1327,8 +1325,7 @@
               },
               "required": [
                 "seq",
-                "kind",
-                "tokens"
+                "kind"
               ],
               "type": "object"
             },
@@ -2016,8 +2013,7 @@
                   "name",
                   "shape",
                   "ready",
-                  "dispatched",
-                  "tokens"
+                  "dispatched"
                 ],
                 "type": "object"
               },
@@ -2687,7 +2683,6 @@
                   "state",
                   "accepted",
                   "activity",
-                  "tokens",
                   "position"
                 ],
                 "type": "object"
