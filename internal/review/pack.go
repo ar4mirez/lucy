@@ -75,13 +75,13 @@ func BuildPack(ctx context.Context, dir, base, commit, goal, acceptance string, 
 		if name == "" {
 			continue
 		}
+		if SecretLike(name) || matchAny(securitySensitive, name) || matchAny(extraSecurity, name) {
+			p.Security = true
+			p.SecurityPaths = append(p.SecurityPaths, name)
+		}
 		if SecretLike(name) {
 			p.Omitted = append(p.Omitted, "omitted: secret-like file "+name)
 			continue
-		}
-		if matchAny(securitySensitive, name) || matchAny(extraSecurity, name) {
-			p.Security = true
-			p.SecurityPaths = append(p.SecurityPaths, name)
 		}
 		d, err := gitText(ctx, dir, "diff", "--no-color", "--no-ext-diff", "--no-renames", "--end-of-options", base, commit, "--", name)
 		if err != nil {

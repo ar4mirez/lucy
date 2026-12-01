@@ -126,7 +126,7 @@ func TestThePackIsDiffScopedAndSanitized(t *testing.T) {
 			t.Errorf("the prompt holds %q", never)
 		}
 	}
-	if !p.Security || len(p.SecurityPaths) != 1 || p.SecurityPaths[0] != "internal/auth/login.go" {
+	if !p.Security || strings.Join(p.SecurityPaths, ",") != ".env,deploy/id_rsa,internal/auth/login.go" {
 		t.Fatalf("security %v %v", p.Security, p.SecurityPaths)
 	}
 	// A small cap leaves things out, and says so.
@@ -169,6 +169,33 @@ func TestATouchedFileNameIsOnlyItself(t *testing.T) {
 	}
 	if len(p.Files) != len(magic) {
 		t.Fatalf("files %+v", p.Files)
+	}
+}
+
+func TestASecretLikeFileAloneAppliesTheSecurityLens(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	for _, name := range []string{"config/secrets/prod.key", ".env"} {
+		dir := t.TempDir()
+		git(t, dir, "init", "--quiet")
+		write(t, dir, "README", "x\n")
+		git(t, dir, "add", "-A")
+		git(t, dir, "commit", "--quiet", "-m", "base")
+		base := git(t, dir, "rev-parse", "HEAD")
+		write(t, dir, name, "plain-committed-secret\n")
+		git(t, dir, "add", "-A")
+		git(t, dir, "commit", "--quiet", "-m", "change")
+		p, err := review.BuildPack(ctx, dir, base, git(t, dir, "rev-parse", "HEAD"), "g", "a", nil, review.DefaultContextBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !p.Security || len(p.SecurityPaths) != 1 || p.SecurityPaths[0] != name {
+			t.Errorf("%s: security %v %v", name, p.Security, p.SecurityPaths)
+		}
+		if prompt := review.Prompt(p); strings.Contains(prompt, "plain-committed-secret") || len(p.Files) != 0 || p.Diff != "" {
+			t.Errorf("%s: the pack holds the file's text", name)
+		}
 	}
 }
 
