@@ -78,6 +78,8 @@ const (
 	MethodFlights     = "flights.list"
 	MethodReload      = "config.reload"
 	MethodAttach      = "attach.read"
+	MethodDevices     = "devices.list"
+	MethodDevRevoke   = "devices.revoke"
 )
 
 var methods = []Method{
@@ -105,6 +107,8 @@ var methods = []Method{
 	{MethodApprove, "Approve, as the owner, the merge a flight holds for: the Tower then asks the policy engine again with the approval, bound to the facts it holds now.", "command", ScopeDecide, true, typeOf[ApproveParams](), typeOf[ApproveResult]()},
 	{MethodQuestions, "The Pilots' open questions, as the Tower records them: each flight that is asking, oldest first.", "query", ScopeRead, false, typeOf[NoParams](), typeOf[QuestionsList]()},
 	{MethodAnswer, "Answer a flight's open question; the Tower relays the answer to its Pilot and records only its digest.", "command", ScopeDecide, true, typeOf[AnswerParams](), typeOf[AnswerResult]()},
+	{MethodDevices, "The devices paired with the remote transport (LUCY-VIEW-006), revoked ones too: each one's id, name and scopes. A device's credential is recorded only as its SHA-256 and never shown again.", "query", ScopeAdmin, false, typeOf[NoParams](), typeOf[DeviceList]()},
+	{MethodDevRevoke, "Revoke, as the owner, a paired device: its credential stops working at once, on every call. Recorded; revoking a revoked device changes nothing.", "command", ScopeAdmin, true, typeOf[DeviceRevokeParams](), typeOf[DeviceRevokeResult]()},
 	{MethodAttach, "A run's live session, for lucy attach (LUCY-VIEW-001): the run's state, its open question, and its streamed events after a sequence number, waiting up to wait_ms for one when none is new yet. Reading never touches the session.", "query", ScopeAttachView, false, typeOf[AttachParams](), typeOf[AttachPage]()},
 	{MethodRuns, "Runs and their leases, in the order they were queued.", "query", ScopeRead, false, typeOf[RunsParams](), typeOf[RunsPage]()},
 	{MethodHeld, "Operations on an org's container that wait on the owner: each would stop the sessions live in it, oldest first.", "query", ScopeRead, false, typeOf[NoParams](), typeOf[HeldList]()},
@@ -197,6 +201,7 @@ type Status struct {
 	UptimeSeconds      int64             `json:"uptime_seconds" doc:"Seconds since the daemon started."`
 	EventHead          int64             `json:"event_head" doc:"Sequence number of the last event in the log; 0 when empty."`
 	RefusedConnections int64             `json:"refused_connections" doc:"Socket connections refused since start (another user, or no peer credentials)."`
+	Remote             RemoteInfo        `json:"remote,omitzero" doc:"The remote transport, when the owner enabled it in config.toml: its addresses and its certificate's fingerprint."`
 	Supervisors        []SupervisorUsage `json:"supervisors" doc:"Each org that opts into a model supervisor: its tokens today against its daily budget."`
 }
 
@@ -1262,4 +1267,36 @@ type AttachEvent struct {
 	Time time.Time `json:"time"`
 	Kind string    `json:"kind" doc:"output, activity, asking, hook or usage; or lucy for what the daemon recorded about the run (answered, stop requested, lease expired, replaced, finished)."`
 	Text string    `json:"text,omitempty" doc:"What it said. Untrusted: agent and tool output."`
+}
+
+// RemoteInfo is the remote transport as status.get reports it.
+type RemoteInfo struct {
+	Listen      []string  `json:"listen" doc:"The addresses it listens on, loopback or tailnet only."`
+	Fingerprint string    `json:"fingerprint" doc:"Its certificate's SHA-256, which a paired device pins."`
+	NotAfter    time.Time `json:"not_after" doc:"When its certificate expires, UTC."`
+}
+
+// DeviceList answers devices.list.
+type DeviceList struct {
+	Devices []DeviceInfo `json:"devices" doc:"Every paired device, in the order they were paired."`
+}
+
+// DeviceInfo is one paired device.
+type DeviceInfo struct {
+	ID      string  `json:"id"`
+	Name    string  `json:"name" doc:"The name the owner gave it."`
+	Scopes  []Scope `json:"scopes"`
+	Revoked bool    `json:"revoked"`
+	Paired  int64   `json:"paired" doc:"The sequence of the event that paired it."`
+}
+
+// DeviceRevokeParams names the device to revoke.
+type DeviceRevokeParams struct {
+	ID string `json:"id" lucy:"required,maxlen=32" doc:"The device's id, as devices.list shows it."`
+}
+
+// DeviceRevokeResult answers devices.revoke.
+type DeviceRevokeResult struct {
+	ID      string `json:"id"`
+	Already bool   `json:"already" doc:"Whether it was revoked already: nothing changed."`
 }

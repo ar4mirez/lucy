@@ -1,0 +1,190 @@
+package server
+
+import (
+	"bytes"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ar4mirez/lucy/internal/api"
+	"github.com/ar4mirez/lucy/internal/eventstore"
+	"github.com/ar4mirez/lucy/internal/remote"
+)
+
+// The oracle is LUCY-VIEW-006 and LUCY-SEC-006 as decided: the same API over TLS on loopback or
+// tailnet; every call names a paired device by its credential, checked before anything else; a
+// device holds only its recorded scopes, never admin; a revoked device's credential stops working
+// at once; failed authentications from an address and each device's calls are rate limited; and a
+// device pins the certificate's fingerprint.
+
+type remoteFixture struct {
+	*fixture
+	url         string
+	fingerprint string
+}
+
+func startRemote(t *testing.T, now func() time.Time) *remoteFixture {
+	t.Helper()
+	f := start(t, os.Geteuid(), 0, func(o *Options) {
+		if now != nil {
+			o.Now = now
+		}
+	})
+	dir := filepath.Join(shortTempDir(t), "remote")
+	cert, err := remote.LoadOrCreate(dir, []netip.Addr{netip.MustParseAddr("127.0.0.1")}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rl := NewRemoteListener(ln, cert.TLS, 8)
+	hs := f.srv.HTTPServer()
+	go hs.Serve(rl) //nolint:errcheck // returns ErrServerClosed at cleanup
+	t.Cleanup(func() { _ = hs.Close() })
+	return &remoteFixture{fixture: f, url: "https://" + ln.Addr().String() + api.Path, fingerprint: cert.Fingerprint}
+}
+
+// pinned is an HTTPS client that trusts exactly the certificate whose fingerprint it was given.
+func pinned(fingerprint string) *http.Client {
+	return &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{
+		InsecureSkipVerify: true, // #nosec G402 -- the test pins the certificate's fingerprint below, as a device does
+		MinVersion:         tls.VersionTLS13,
+		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+			if len(raw) == 0 || remote.Fingerprint(raw[0]) != fingerprint {
+				return errors.New("the certificate is not the pinned one")
+			}
+			return nil
+		}}}}
+}
+
+func (r *remoteFixture) call(t *testing.T, cred, method, params string) (int, api.Response) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, r.url, bytes.NewReader(rpc(method, params)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if cred != "" {
+		req.Header.Set("Authorization", "Bearer "+cred)
+	}
+	hc := pinned(r.fingerprint)
+	defer hc.CloseIdleConnections()
+	resp, err := hc.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	var out api.Response
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatalf("not JSON-RPC: %q", data)
+	}
+	return resp.StatusCode, out
+}
+
+func TestRemoteCallsNeedAPairedDevice(t *testing.T) {
+	r := startRemote(t, nil)
+	// No credential, or one no device holds: refused before anything runs.
+	for _, cred := range []string{"", "lucy_dev_nope", "not-a-credential"} {
+		if code, resp := r.call(t, cred, api.MethodStatus, ""); code != http.StatusUnauthorized || resp.Error == nil || resp.Error.Code != api.CodeForbidden {
+			t.Fatalf("%q: %d %+v", cred, code, resp.Error)
+		}
+	}
+	id, cred, err := remote.Register(ctx, r.store, "local/uid/1000", "phone", []api.Scope{api.ScopeRead, api.ScopeDecide})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, resp := r.call(t, cred, api.MethodStatus, ""); code != http.StatusOK || resp.Error != nil {
+		t.Fatalf("status.get from a paired device: %d %+v", code, resp.Error)
+	}
+	// A device never holds admin: it cannot list or revoke devices, or do anything outside its scopes.
+	for _, m := range []string{api.MethodDevices, api.MethodShutdown, api.MethodReload} {
+		if _, resp := r.call(t, cred, m, ""); resp.Error == nil || resp.Error.Code != api.CodeForbidden {
+			t.Fatalf("%s from a device: %+v", m, resp.Error)
+		}
+	}
+	// A device's mutating call is recorded as the device's, on the https transport.
+	r.call(t, cred, api.MethodAnswer, `{"flight":"f1","answer":"yes"}`)
+	evs, err := r.store.ReadStream(ctx, CommandStream, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec *CommandEvent
+	for _, e := range evs {
+		c, err := eventstore.DecodeAs[CommandEvent](r.store.Registry(), e)
+		if err == nil && c.Method == api.MethodAnswer {
+			rec = &c
+			if e.Actor != "https/device/"+id {
+				t.Fatalf("recorded as %q", e.Actor)
+			}
+		}
+	}
+	if rec == nil || rec.Transport != "https" || rec.Device != id {
+		t.Fatalf("the device's answer was not recorded as the device's: %+v", rec)
+	}
+	// Revoked, the device's credential stops working at once.
+	if _, err := remote.Revoke(ctx, r.store, "local/uid/1000", id); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := r.call(t, cred, api.MethodStatus, ""); code != http.StatusUnauthorized {
+		t.Fatalf("a revoked device: %d", code)
+	}
+	// The owner lists and revokes devices over the socket, never a device.
+	var list api.DeviceList
+	if err := r.client.Call(ctx, api.MethodDevices, api.NoParams{}, &list); err != nil || len(list.Devices) != 1 || !list.Devices[0].Revoked {
+		t.Fatalf("devices.list %+v %v", list, err)
+	}
+	// A client that pins another fingerprint refuses the daemon's certificate.
+	other := pinned("sha256:" + strings.Repeat("0", 64))
+	defer other.CloseIdleConnections()
+	if _, err := other.Post(r.url, "application/json", bytes.NewReader(rpc(api.MethodStatus, ""))); err == nil {
+		t.Fatal("a client pinning another fingerprint connected")
+	}
+}
+
+func TestRemoteRateLimits(t *testing.T) {
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	r := startRemote(t, func() time.Time { return at }) // the clock stands still: no bucket refills
+	_, cred, err := remote.Register(ctx, r.store, "local/uid/1000", "phone", []api.Scope{api.ScopeRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range remote.DeviceBurst {
+		if code, _ := r.call(t, cred, api.MethodStatus, ""); code != http.StatusOK {
+			t.Fatalf("call %d: %d", i, code)
+		}
+	}
+	if code, resp := r.call(t, cred, api.MethodStatus, ""); code != http.StatusTooManyRequests || resp.Error.Code != api.CodeRateLimited {
+		t.Fatalf("past the device's burst: %d %+v", code, resp.Error)
+	}
+	// Failed authentications from an address: after FailBurst, even a good credential is refused
+	// from it until the address earns a try back.
+	_, cred2, err := remote.Register(ctx, r.store, "local/uid/1000", "laptop", []api.Scope{api.ScopeRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range remote.FailBurst {
+		if code, _ := r.call(t, "lucy_dev_guess", api.MethodStatus, ""); code != http.StatusUnauthorized {
+			t.Fatalf("a guess: %d", code)
+		}
+	}
+	if code, resp := r.call(t, cred2, api.MethodStatus, ""); code != http.StatusTooManyRequests || resp.Error.Code != api.CodeRateLimited {
+		t.Fatalf("after %d failures: %d %+v", remote.FailBurst, code, resp.Error)
+	}
+	at = at.Add(time.Minute)
+	if code, _ := r.call(t, cred2, api.MethodStatus, ""); code != http.StatusOK {
+		t.Fatalf("a minute later: %d", code)
+	}
+}

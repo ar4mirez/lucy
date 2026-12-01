@@ -33,6 +33,7 @@ Usage:
   lucy attach [--input] <org>/<run>
   lucy mcp
   lucy tui
+  lucy devices ls | revoke <id>
   lucy questions
   lucy answer <flight> <answer>...
   lucy decisions [--all] [--json]
@@ -118,6 +119,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runMCP(args[1:], stdout, stderr)
 	case "tui":
 		return runTUI(args[1:], stdout, stderr)
+	case "devices":
+		return runDevices(args[1:], stdout, stderr)
 	case "questions":
 		return runQuestions(args[1:], stdout, stderr)
 	case "answer":

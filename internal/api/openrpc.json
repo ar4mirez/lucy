@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.41.0"
+    "version": "1.42.0"
   },
   "servers": [
     {
@@ -193,6 +193,33 @@
             "refused_connections": {
               "description": "Socket connections refused since start (another user, or no peer credentials).",
               "type": "integer"
+            },
+            "remote": {
+              "description": "The remote transport, when the owner enabled it in config.toml: its addresses and its certificate's fingerprint.",
+              "properties": {
+                "fingerprint": {
+                  "description": "Its certificate's SHA-256, which a paired device pins.",
+                  "type": "string"
+                },
+                "listen": {
+                  "description": "The addresses it listens on, loopback or tailnet only.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "not_after": {
+                  "description": "When its certificate expires, UTC.",
+                  "format": "date-time",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "listen",
+                "fingerprint",
+                "not_after"
+              ],
+              "type": "object"
             },
             "server_version": {
               "description": "The daemon's lucy version.",
@@ -941,8 +968,7 @@
             "resources",
             "refused",
             "next",
-            "more",
-            "last_reload"
+            "more"
           ],
           "type": "object"
         }
@@ -1299,8 +1325,7 @@
               },
               "required": [
                 "seq",
-                "kind",
-                "tokens"
+                "kind"
               ],
               "type": "object"
             },
@@ -1988,8 +2013,7 @@
                   "name",
                   "shape",
                   "ready",
-                  "dispatched",
-                  "tokens"
+                  "dispatched"
                 ],
                 "type": "object"
               },
@@ -2293,6 +2317,103 @@
       "x-lucy-group": "command"
     },
     {
+      "name": "devices.list",
+      "summary": "The devices paired with the remote transport (LUCY-VIEW-006), revoked ones too: each one's id, name and scopes. A device's credential is recorded only as its SHA-256 and never shown again.",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "devices": {
+              "description": "Every paired device, in the order they were paired.",
+              "items": {
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "The name the owner gave it.",
+                    "type": "string"
+                  },
+                  "paired": {
+                    "description": "The sequence of the event that paired it.",
+                    "type": "integer"
+                  },
+                  "revoked": {
+                    "type": "boolean"
+                  },
+                  "scopes": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "scopes",
+                  "revoked",
+                  "paired"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "devices"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "admin",
+      "x-lucy-mutating": false,
+      "x-lucy-group": "query"
+    },
+    {
+      "name": "devices.revoke",
+      "summary": "Revoke, as the owner, a paired device: its credential stops working at once, on every call. Recorded; revoking a revoked device changes nothing.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "id",
+          "description": "The device's id, as devices.list shows it.",
+          "required": true,
+          "schema": {
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "already": {
+              "description": "Whether it was revoked already: nothing changed.",
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "already"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "admin",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
+    },
+    {
       "name": "attach.read",
       "summary": "A run's live session, for lucy attach (LUCY-VIEW-001): the run's state, its open question, and its streamed events after a sequence number, waiting up to wait_ms for one when none is new yet. Reading never touches the session.",
       "paramStructure": "by-name",
@@ -2562,7 +2683,6 @@
                   "state",
                   "accepted",
                   "activity",
-                  "tokens",
                   "position"
                 ],
                 "type": "object"
@@ -5524,6 +5644,10 @@
       "placement_proof": {
         "code": -32010,
         "message": "container placement not proven"
+      },
+      "rate_limited": {
+        "code": -32011,
+        "message": "too many requests"
       },
       "runner_org": {
         "code": -32008,

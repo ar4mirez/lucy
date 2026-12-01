@@ -6,6 +6,7 @@ import (
 	"flag"
 	"os"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -41,6 +42,42 @@ func TestOpenRPCDocument(t *testing.T) {
 	}
 	if doc.OpenRPC == "" || len(doc.Methods) != len(Methods()) {
 		t.Errorf("document has %d methods, table has %d", len(doc.Methods), len(Methods()))
+	}
+}
+
+// TestOmitzeroOptional checks a result member tagged omitzero, absent from the wire when zero, is
+// not listed as required in the published document.
+func TestOmitzeroOptional(t *testing.T) {
+	var doc struct {
+		Methods []struct {
+			Name   string `json:"name"`
+			Result struct {
+				Schema struct {
+					Required   []string       `json:"required"`
+					Properties map[string]any `json:"properties"`
+				} `json:"schema"`
+			} `json:"result"`
+		} `json:"methods"`
+	}
+	if err := json.Unmarshal(Document, &doc); err != nil {
+		t.Fatal(err)
+	}
+	optional := map[string]string{"status.get": "remote", "resources.list": "last_reload"}
+	for _, m := range doc.Methods {
+		field, ok := optional[m.Name]
+		if !ok {
+			continue
+		}
+		delete(optional, m.Name)
+		if _, ok := m.Result.Schema.Properties[field]; !ok {
+			t.Errorf("%s: result has no %s member", m.Name, field)
+		}
+		if slices.Contains(m.Result.Schema.Required, field) {
+			t.Errorf("%s: %s is listed as required but is omitted when zero", m.Name, field)
+		}
+	}
+	for name := range optional {
+		t.Errorf("method %s not in the document", name)
 	}
 }
 

@@ -2,7 +2,7 @@
 id: security-checklist
 title: Security checklist mapped to milestones
 status: active
-version: 10
+version: 11
 owner: ar4mirez
 requirements: [LUCY-EVT-005, LUCY-POL-001, LUCY-POL-004, LUCY-POL-006, LUCY-POL-007, LUCY-API-003, LUCY-API-004, LUCY-API-005, LUCY-API-006, LUCY-API-008, LUCY-VIEW-006, LUCY-SEC-001, LUCY-SEC-002, LUCY-SEC-003, LUCY-SEC-004, LUCY-SEC-005, LUCY-SEC-006, LUCY-SEC-007, LUCY-SEC-008, LUCY-SEC-009, LUCY-SEC-010, LUCY-SEC-011, LUCY-SEC-012, LUCY-SEC-013]
 ---
@@ -107,10 +107,12 @@ changes as needing a decision, and every "later" becomes a backlog record.
 - **STRIDE 1-R, repudiation:** every mutating call is appended as an `api.command` event naming the
   actor, pid and device before it runs, and does not run if the append fails (LUCY-API-005); the
   hash chain over it is slice 6.
-- **Deferred, remote authentication:** no network listener exists in m0. Remote HTTPS with device
-  pairing, scoped credentials (hashed, revocable) and TLS on loopback and tailnet binds lands in m1
-  with remote control (LUCY-VIEW-006, checklist 2.4); the passkey step-up for privileged remote actions in m3 (LUCY-OWN-003). Until then
-  the API cannot be reached from another machine.
+- **Remote authentication (m1 slice 14):** the remote transport is off until the owner names
+  loopback or tailnet addresses; TLS 1.3 with a pinned self-signed certificate; every request
+  names a paired device, whose credential is stored hashed, scoped (never admin) and revocable;
+  rate limits per device and on failed authentications ([remote](../tech/remote.md)). Pairing is
+  next (LUCY-VIEW-006, checklist 2.4); the passkey step-up for privileged remote actions is m3
+  (LUCY-OWN-003).
 
 ## Applied in m0 slice 5 (the policy engine)
 

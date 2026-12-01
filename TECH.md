@@ -2,7 +2,7 @@
 id: tech
 title: "lucy: technical specification"
 status: active
-version: 43
+version: 44
 owner: ar4mirez
 requirements: [LUCY-EVT-001, LUCY-EVT-002, LUCY-EVT-003, LUCY-EVT-004, LUCY-EVT-005, LUCY-EVT-006, LUCY-API-001, LUCY-API-002, LUCY-API-003, LUCY-API-004, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-001, LUCY-POL-002, LUCY-POL-003, LUCY-POL-004, LUCY-POL-005, LUCY-POL-006, LUCY-POL-007, LUCY-SPEC-004, LUCY-SPEC-009, LUCY-SIM-001, LUCY-SIM-002, LUCY-RUN-001, LUCY-RUN-002, LUCY-RUN-003, LUCY-RUN-013, LUCY-CRED-001, LUCY-OPS-001, LUCY-REPO-007, LUCY-SEC-002]
 ---
@@ -117,19 +117,20 @@ Operations: [daemon runbook](docs/runbooks/daemon.md).
   Linux, LOCAL_PEERCRED on macOS) must name the daemon's own uid, or it is closed unread; the
   accepted caller (uid, gid, pid, device `local`) rides on the request context (LUCY-API-003).
 - **Authorization seam.** An `Authorizer` grants scopes (read, decide, steer, attach-view,
-  attach-input, admin, run) and checks each call's scope before its params are decoded. Today only the
-  local owner holds scopes; the policy engine adds org and task checks (LUCY-API-004).
+  attach-input, admin, run) and checks each call's scope before its params are decoded. The local
+  owner on the socket holds every scope; a paired device over HTTPS holds only its recorded scopes,
+  never admin, run or gateway; the policy engine adds org and task checks (LUCY-API-004).
 - **Recording.** A mutating call is appended as an `api.command` event (method, request id, caller,
   params digest) before it runs, and does not run if the append fails (LUCY-API-005).
 - **Limits** (LUCY-API-006): 64 KiB bodies, 32 levels of nesting, 8 KiB headers; 5 s to read
   headers, 15 s per request body, 30 s to write, 60 s idle, 10 s per call; 64 connections. Params
   are decoded strictly: no unknown, duplicate or case-folded members, bounds from struct tags.
-- **Errors** (LUCY-API-008): JSON-RPC codes plus lucy's, -32001 to -32010 (forbidden, unsupported
+- **Errors** (LUCY-API-008): JSON-RPC codes plus lucy's, -32001 to -32011 (forbidden, unsupported
   version, too large, unavailable, timeout, fenced, sandbox busy, runner org, host org, placement
-  proof), one fixed message and `kind` per code; an internal error is logged; the caller sees only its correlation id.
-- **Remote transport (m1).** The handler is transport-neutral; HTTPS needs only a TLS listener and a
-  device authenticator. No network listener exists in m0: remote HTTPS with device pairing, scoped
-  credentials and TLS lands in m1 (LUCY-VIEW-006).
+  proof, rate limited), one fixed message and `kind` per code; an internal error is logged; the caller sees only its correlation id.
+- **Remote transport (m1).** The same handler over HTTPS, off until the owner names loopback or
+  tailnet addresses, with TLS 1.3 and paired devices' hashed, scoped, revocable credentials checked
+  per call ([remote](docs/tech/remote.md), LUCY-VIEW-006). Pairing is not built yet.
 - **Clients.** `internal/api/client` is the Go client: strict about the envelope, tolerant of new
   result fields. The CLI's `lucy status`, `lucy events` and `lucy daemon stop` use it.
 
@@ -222,6 +223,7 @@ gateway, pipeline, TUI, dashboard and MCP server. lucy's own Go dependencies are
 | `internal/api/` | The API's method table, wire format, errors and generated OpenRPC schema (section 4) |
 | `internal/api/client/` | The Go client of the API |
 | `internal/server/` | The API's HTTP handler, peer-credential listener and authorizer seam |
+| `internal/remote/` | The remote transport's binds, certificate, devices and rate limits ([remote](docs/tech/remote.md)) |
 | `internal/daemon/` | `lucy daemon`: runtime dir, lock, socket, store, graceful stop |
 | `internal/config/` | `config.toml`: lucy's settings, and rendering the owner's display title |
 | `internal/skills/` | lucy's bundled skills and their SHA-256 manifest, installed and verified in an org's home before every spawn (LUCY-RUN-009) |

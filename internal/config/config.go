@@ -45,7 +45,19 @@ const maxFileBytes = 64 << 10
 
 // Config is lucy's settings file.
 type Config struct {
-	You You
+	You    You
+	Remote Remote
+}
+
+// Remote is the [remote] section: the remote transport (LUCY-VIEW-006), off until listen names
+// its addresses, each a loopback or tailnet ip:port, comma-separated:
+//
+//	[remote]
+//	listen = "127.0.0.1:7443, 100.101.102.103:7443"
+//
+// The daemon checks each address when it starts and refuses any other, 0.0.0.0 included.
+type Remote struct {
+	Listen []string
 }
 
 // You is the [you] section: how lucy refers to its owner. The zero value is the
@@ -187,8 +199,8 @@ func Parse(data []byte) (Config, error) {
 			if !ok || !emptyOrComment(rest) || strings.HasPrefix(name, "[") {
 				return fail("want a [section] header")
 			}
-			if name != "you" {
-				return fail("unknown section [%s]; lucy knows [you]", name)
+			if name != "you" && name != "remote" {
+				return fail("unknown section [%s]; lucy knows [you] and [remote]", name)
 			}
 			if seenSections[name] {
 				return fail("section [%s] appears twice", name)
@@ -204,8 +216,11 @@ func Parse(data []byte) (Config, error) {
 		if section == "" {
 			return fail("key %q is outside a section; put it under [you]", key)
 		}
-		if key != "title" && key != "name" {
-			return fail("unknown key %q in [%s]; lucy knows title and name", key, section)
+		switch {
+		case section == "you" && key != "title" && key != "name":
+			return fail("unknown key %q in [you]; lucy knows title and name", key)
+		case section == "remote" && key != "listen":
+			return fail("unknown key %q in [remote]; lucy knows listen", key)
 		}
 		if seenKeys[section+"."+key] {
 			return fail("key %q appears twice in [%s]", key, section)
@@ -214,6 +229,17 @@ func Parse(data []byte) (Config, error) {
 		v, err := parseString(strings.TrimSpace(rest))
 		if err != "" {
 			return fail("%s: %s", key, err)
+		}
+		if section == "remote" {
+			if len(v) > 512 || strings.ContainsFunc(v, unicode.IsControl) {
+				return fail("listen is longer than 512 bytes or holds a control character")
+			}
+			for _, a := range strings.Split(v, ",") {
+				if a = strings.TrimSpace(a); a != "" {
+					c.Remote.Listen = append(c.Remote.Listen, a)
+				}
+			}
+			continue
 		}
 		if err := checkValue(v); err != "" {
 			return fail("%s %s", key, err)

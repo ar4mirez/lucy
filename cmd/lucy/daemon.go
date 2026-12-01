@@ -13,6 +13,7 @@ import (
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/api/client"
+	"github.com/ar4mirez/lucy/internal/config"
 	"github.com/ar4mirez/lucy/internal/daemon"
 )
 
@@ -66,10 +67,16 @@ func runDaemon(args []string, stdout, stderr io.Writer) int {
 	if code, ok := parseFlags(fs, args, daemonUsage, "lucy daemon --help", stdout, stderr); !ok {
 		return code
 	}
+	cfg, err := config.LoadDefault()
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\nhelp: fix config.toml, or remove it to use the defaults\n", err)
+		return 2
+	}
 	ctx, cancel := signalContext()
 	defer cancel()
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	err := daemon.Run(ctx, daemon.Options{SocketPath: *sock, DBPath: *db, ResourcesDir: *resources, Dispatch: *dispatch, Supervise: *supervise, Version: version, Log: log})
+	err = daemon.Run(ctx, daemon.Options{SocketPath: *sock, DBPath: *db, ResourcesDir: *resources, Dispatch: *dispatch, Supervise: *supervise,
+		RemoteListen: cfg.Remote.Listen, Version: version, Log: log})
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		if errors.Is(err, daemon.ErrAlreadyRunning) {
