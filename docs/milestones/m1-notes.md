@@ -10,7 +10,8 @@ requirements: []
 # m1: notes per slice
 
 What each slice of [m1](m1.md) built and what it still waits on, in the plan's build order. The
-slice table, requirement status and exit tests stay in the plan.
+slice table and exit tests stay in the plan; requirement status is in [m1 requirement
+status](m1-status.md).
 
 - **1 to 5.** Runner protocol, the Claude Code adapter, the berth sandbox, the credential gateway,
   the vault and capability tokens, and session ownership: see [notes for slices 1 to 5](m1-notes-1.md).
