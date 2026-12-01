@@ -25,12 +25,41 @@ type Imported struct {
 	Digest string `json:"digest"`
 }
 
+// Engine is the version of lucy's replay of a case: a case replayed by an older engine is replayed
+// again.
+const Engine = 1
+
+// Finding is one thing lucy's pipeline found replaying a case: untrusted text, data only.
+type Finding struct {
+	Severity string `json:"severity"`
+	File     string `json:"file"`
+	Line     int    `json:"line,omitempty"`
+	Title    string `json:"title"`
+}
+
+// Replayed records one replay of a case through lucy's own pipeline (LUCY-VAL-008): the review's
+// findings (the docs check's among them), the public-text lint's findings on its commit messages,
+// or why the replay failed, which makes the case not comparable.
+type Replayed struct {
+	Case       string    `json:"case"`
+	Digest     string    `json:"digest"` // the case's, as replayed
+	Engine     int       `json:"engine"`
+	Model      string    `json:"model,omitempty"`
+	SameFamily bool      `json:"same_family,omitempty"`
+	ReviewSeq  int64     `json:"review_seq,omitempty"` // the review's event (review.completed)
+	Findings   []Finding `json:"findings,omitempty"`
+	PublicText []string  `json:"public_text,omitempty"`
+	Error      string    `json:"error,omitempty"` // when the replay failed: why
+}
+
 // EventType and EventVersion implement eventstore.Payload.
 func (Imported) EventType() string { return "bench.imported" }
 func (Imported) EventVersion() int { return 1 }
+func (Replayed) EventType() string { return "bench.replayed" }
+func (Replayed) EventVersion() int { return 1 }
 
 // Payloads are the benchmark's events.
-func Payloads() []eventstore.Payload { return []eventstore.Payload{Imported{}} }
+func Payloads() []eventstore.Payload { return []eventstore.Payload{Imported{}, Replayed{}} }
 
 // Digest is a case's digest: what an import compares to know the same case again.
 func Digest(c Case) string {
@@ -46,7 +75,7 @@ type Projector struct{}
 func (Projector) Name() string { return "bench" }
 
 // Version implements eventstore.Projector.
-func (Projector) Version() int { return 1 }
+func (Projector) Version() int { return 2 }
 
 // Reset implements eventstore.Projector.
 func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
@@ -54,6 +83,9 @@ func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
 		`DROP TABLE IF EXISTS bench_cases`,
 		`CREATE TABLE bench_cases (org TEXT NOT NULL, id TEXT NOT NULL, class TEXT NOT NULL, runway TEXT NOT NULL,
 			digest TEXT NOT NULL, record TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (org, id))`,
+		`DROP TABLE IF EXISTS bench_replays`,
+		`CREATE TABLE bench_replays (org TEXT NOT NULL, id TEXT NOT NULL, digest TEXT NOT NULL, engine INTEGER NOT NULL,
+			record TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (org, id))`,
 	} {
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return err
@@ -65,7 +97,20 @@ func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
 // Apply implements eventstore.Projector.
 func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.Event) error {
 	org, ok := strings.CutPrefix(e.Stream, StreamPrefix)
-	if !ok || e.Type != (Imported{}).EventType() {
+	if !ok {
+		return nil
+	}
+	if e.Type == (Replayed{}).EventType() {
+		var r Replayed
+		if err := json.Unmarshal(e.Payload, &r); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO bench_replays (org, id, digest, engine, record, seq) VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT (org, id) DO UPDATE SET digest = excluded.digest, engine = excluded.engine, record = excluded.record, seq = excluded.seq`,
+			org, r.Case, r.Digest, r.Engine, string(e.Payload), e.Seq)
+		return err
+	}
+	if e.Type != (Imported{}).EventType() {
 		return nil
 	}
 	var p Imported
@@ -205,4 +250,35 @@ func List(ctx context.Context, q Querier, org string) ([]Case, error) {
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// Replays returns each case's latest replay, of org or every org when org is "", keyed "org/case".
+func Replays(ctx context.Context, q Querier, org string) (map[string]Replayed, error) {
+	query, args := `SELECT org, id, record FROM bench_replays`, []any{}
+	if org != "" {
+		query, args = query+` WHERE org = ?`, append(args, org)
+	}
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // read-only
+	out := map[string]Replayed{}
+	for rows.Next() {
+		var o, id, rec string
+		if err := rows.Scan(&o, &id, &rec); err != nil {
+			return nil, err
+		}
+		var r Replayed
+		if err := json.Unmarshal([]byte(rec), &r); err != nil {
+			return nil, err
+		}
+		out[o+"/"+id] = r
+	}
+	return out, rows.Err()
+}
+
+// Current reports whether r, when ok, is a replay of c by this engine: c needs no replay.
+func Current(c Case, r Replayed, ok bool) bool {
+	return ok && r.Digest == Digest(c) && r.Engine == Engine
 }

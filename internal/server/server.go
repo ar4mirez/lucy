@@ -126,6 +126,8 @@ type Options struct {
 	Shadow *shadow.Recorder
 	// Bench records the validation benchmark's imports (LUCY-VAL-008); nil refuses every case.
 	Bench *bench.Recorder
+	// BenchRun replays the benchmark's cases; nil refuses bench.run.
+	BenchRun BenchRunner
 	// Worktrees reserves each host-placed run a slot of its project's repository when the run is
 	// leased, reports how its preparation stands on each heartbeat, gives it back when the run
 	// finishes, and serves worktree.list and worktree.discard (LUCY-RUN-007). Nil means runs get no

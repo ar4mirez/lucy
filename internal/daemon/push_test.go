@@ -774,3 +774,71 @@ func TestTheBenchImportReadsOnlyLucysClone(t *testing.T) {
 		t.Fatalf("list %+v %v", list, err)
 	}
 }
+
+// The benchmark's replay (LUCY-VAL-008): each case is reviewed by the Runway's reviewer through the
+// fake model, on lucy's own bare clone, in the background, and the result recorded once; a case whose
+// review cannot run is recorded as failed. Nothing is pushed: the remote's refs do not change.
+func TestTheBenchReplaysCasesThroughLucysPipeline(t *testing.T) {
+	f := newPushFixture(t, true)
+	f.write("ok.txt", "ok\n")
+	head := f.commit("the work")
+	base := strings.TrimSpace(f.git("rev-parse", "HEAD~1"))
+	refs := gitOutput(t, f.remote, "for-each-ref")
+	ctx := context.Background()
+	var imp api.BenchImported
+	for _, id := range []string{"pr-12", "pr-13"} {
+		c := api.BenchCase{Org: "acme", Case: id, Class: "bugfix", Runway: "web", Base: base, Head: head,
+			Catches: []api.BenchCatch{{File: "ok.txt", Line: 1, Severity: "error", Title: "wrong", Blocking: true}}}
+		if err := f.c.Call(ctx, api.MethodBenchImport, c, &imp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replayed := func(want map[string]string) api.BenchList {
+		t.Helper()
+		var list api.BenchList
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if err := f.c.Call(ctx, api.MethodBenchList, api.ShadowListParams{Org: "acme"}, &list); err != nil {
+				t.Fatal(err)
+			}
+			done := true
+			for _, k := range list.Cases {
+				done = done && k.Replay == want[k.Case]
+			}
+			if done {
+				return list
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the replays: %+v", list.Cases)
+			}
+		}
+	}
+	f.model.mu.Lock()
+	f.model.reply = `{"findings": [{"severity": "blocker", "file": "ok.txt", "line": 1, "title": "wrong", "detail": "fix it"}]}`
+	f.model.mu.Unlock()
+	var run api.BenchRun
+	if err := f.c.Call(ctx, api.MethodBenchRun, api.BenchRunParams{Org: "acme", Limit: 1}, &run); err != nil || run.Queued != 1 {
+		t.Fatalf("run %+v %v", run, err)
+	}
+	list := replayed(map[string]string{"pr-12": "replayed", "pr-13": "pending"})
+	if list.Cases[0].Findings != 1 {
+		t.Fatalf("the replay's findings %+v", list.Cases[0])
+	}
+	// A review that cannot run (an answer that is not the JSON asked for) fails the replay.
+	f.model.mu.Lock()
+	f.model.reply = "Looks fine to me."
+	f.model.mu.Unlock()
+	if err := f.c.Call(ctx, api.MethodBenchRun, api.BenchRunParams{Org: "acme"}, &run); err != nil || run.Queued != 1 {
+		t.Fatalf("the second run %+v %v", run, err)
+	}
+	list = replayed(map[string]string{"pr-12": "replayed", "pr-13": "failed"})
+	if !strings.Contains(list.Cases[1].Error, "the review could not run") {
+		t.Fatalf("the failed replay %+v", list.Cases[1])
+	}
+	// Replayed in their current contents, nothing is queued again.
+	if err := f.c.Call(ctx, api.MethodBenchRun, api.BenchRunParams{Org: "acme"}, &run); err != nil || run.Queued != 0 {
+		t.Fatalf("a third run %+v %v", run, err)
+	}
+	if got := gitOutput(t, f.remote, "for-each-ref"); got != refs {
+		t.Fatalf("the remote changed:\n%s\nwas\n%s", got, refs)
+	}
+}

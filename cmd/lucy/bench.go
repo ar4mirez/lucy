@@ -15,6 +15,7 @@ import (
 const benchUsage = `Usage:
   lucy bench import [--socket <path>] <file>
   lucy bench ls [--socket <path>] [--org <org>]
+  lucy bench run [--socket <path>] [--org <org>] [--class <class>] [--limit <n>]
 
 The validation benchmark (LUCY-VAL-008): past pull requests, with the findings no-mistakes made on
 them, replayed through lucy's own pipeline before lucy takes a task class over. You produce the
@@ -24,7 +25,14 @@ repository, and refuses a case whose commits that clone does not hold.
 
   import   checks the file and records each case once: the same case again changes nothing, and
            a case id imported before with other contents is refused.
-  ls       lists the imported cases, with their findings and how many blocked.
+  ls       lists the imported cases, with their findings and how many blocked, and each case's
+           replay: pending, replayed (with how many findings lucy made) or failed (and why).
+  run      replays, in the daemon's background, each case not yet replayed by this lucy in its
+           current contents (at most --limit, 50 at most): the Runway's lucy-review binding reviews
+           it (the docs check among it) through the org's gateway within its daily budget, and its
+           commit messages are linted, all on lucy's own clone at the case's commits. A replay that
+           cannot run is recorded as failed, and the case is not comparable. lucy bench ls shows the
+           progress.
 `
 
 func runBench(args []string, stdout, stderr io.Writer) int {
@@ -36,7 +44,7 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, benchUsage)
 		return 0
-	case "import", "ls":
+	case "import", "ls", "run":
 	default:
 		fmt.Fprintf(stderr, "error: unknown bench command %q\nhelp: run `lucy bench --help`\n", args[0])
 		return 2
@@ -45,12 +53,15 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(io.Discard)
 	sock := fs.String("socket", "", "")
 	org := fs.String("org", "", "")
+	class := fs.String("class", "", "")
+	limit := fs.Int("limit", 0, "")
 	if code, ok := parseFlagsAllowingArgs(fs, args[1:], benchUsage, "lucy bench --help", stdout, stderr); !ok {
 		return code
 	}
-	if args[0] == "import" && (fs.NArg() != 1 || *org != "") || args[0] == "ls" && fs.NArg() != 0 {
+	if args[0] == "import" && (fs.NArg() != 1 || *org != "" || *class != "" || *limit != 0) || args[0] == "ls" && (fs.NArg() != 0 || *class != "" || *limit != 0) ||
+		args[0] == "run" && (fs.NArg() != 0 || *limit < 0) {
 		fmt.Fprintf(stderr, "error: lucy bench %s takes %s\nhelp: run `lucy bench --help`\n", args[0],
-			map[string]string{"import": "one file", "ls": "no arguments"}[args[0]])
+			map[string]string{"import": "one file", "ls": "no arguments", "run": "no arguments, and a limit of 0 or more"}[args[0]])
 		return 2
 	}
 	var cases []bench.Case
@@ -72,6 +83,16 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	defer c.Close()
+	if args[0] == "run" {
+		ctx, cancel := context.WithTimeout(context.Background(), client.DefaultTimeout)
+		defer cancel()
+		var res api.BenchRun
+		if err := c.Call(ctx, api.MethodBenchRun, api.BenchRunParams{Org: *org, Class: *class, Limit: *limit}, &res); err != nil {
+			return callFailed(err, c, stderr)
+		}
+		fmt.Fprintf(stdout, "queued: %d\nwaiting: %d\nrunning: %t\nhelp: run `lucy bench ls` to follow each case's replay\n", res.Queued, res.Waiting, res.Running)
+		return 0
+	}
 	if args[0] == "ls" {
 		ctx, cancel := context.WithTimeout(context.Background(), client.DefaultTimeout)
 		defer cancel()
@@ -83,9 +104,10 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprint(stdout, "cases[0]: none\n")
 			return 0
 		}
-		fmt.Fprintf(stdout, "cases[%d]{org,class,case,runway,head,catches,blocking}:\n", len(list.Cases))
+		fmt.Fprintf(stdout, "cases[%d]{org,class,case,runway,head,catches,blocking,replay,findings,error}:\n", len(list.Cases))
 		for _, k := range list.Cases {
-			fmt.Fprintf(stdout, "  %s,%s,%s,%s,%s,%d,%d\n", csv(k.Org), csv(k.Class), csv(k.Case), csv(k.Runway), k.Head[:12], k.Catches, k.Blocking)
+			fmt.Fprintf(stdout, "  %s,%s,%s,%s,%s,%d,%d,%s,%d,%s\n", csv(k.Org), csv(k.Class), csv(k.Case), csv(k.Runway), k.Head[:12], k.Catches, k.Blocking,
+				k.Replay, k.Findings, csv(untrusted(k.Error)))
 		}
 		return 0
 	}

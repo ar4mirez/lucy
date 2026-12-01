@@ -43,7 +43,7 @@ Usage:
   lucy proof show <org>/<run> | verify --org <org> <file> | key ls <org> | key revoke <org> <id>
   lucy worktree ls | discard <org>/<repo>/<slot> --confirm <org>/<repo>/<slot>
   lucy shadow import <file> | ls [--org <org>]
-  lucy bench import <file> | ls [--org <org>]
+  lucy bench import <file> | ls [--org <org>] | run [--org <org>] [--class <c>]
   lucy check <org>/<runway> [<dir>]
   lucy runner [--socket <path>] [--id <name>] [--root <dir>] -- <command> [<args>...]
 
