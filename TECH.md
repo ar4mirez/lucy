@@ -2,7 +2,7 @@
 id: tech
 title: "lucy: technical specification"
 status: active
-version: 44
+version: 45
 owner: ar4mirez
 requirements: [LUCY-EVT-001, LUCY-EVT-002, LUCY-EVT-003, LUCY-EVT-004, LUCY-EVT-005, LUCY-EVT-006, LUCY-API-001, LUCY-API-002, LUCY-API-003, LUCY-API-004, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-001, LUCY-POL-002, LUCY-POL-003, LUCY-POL-004, LUCY-POL-005, LUCY-POL-006, LUCY-POL-007, LUCY-SPEC-004, LUCY-SPEC-009, LUCY-SIM-001, LUCY-SIM-002, LUCY-RUN-001, LUCY-RUN-002, LUCY-RUN-003, LUCY-RUN-013, LUCY-CRED-001, LUCY-OPS-001, LUCY-REPO-007, LUCY-SEC-002]
 ---
@@ -24,7 +24,7 @@ One Go binary ([D1](docs/decisions/D1-language-go.md)); every box is a mode of i
 | `lucy daemon` | The Tower, the control plane: API, policy engine, event store, scheduler, supervisor loop, forge pollers, validation orchestrator |
 | `lucy runner` | Owns agent processes on one machine or inside one org container; speaks the runner protocol |
 | `lucy gateway` | Per-org egress credential gateway, a separate process outside the agents' container; the only reader of its org's vault |
-| `lucy mcp` | MCP server for Claude chat; `--remote` forwards to a daemon over the tailnet |
+| `lucy mcp` | MCP server for Claude chat; `lucy --remote <name> mcp` forwards to a paired daemon over HTTPS |
 | `lucy hook <event>` | Hook entrypoint for harnesses with only command hooks; not built yet (Claude Code hooks arrive as stream-json host callbacks: [harness](docs/tech/harness.md)) |
 | CLI, TUI, `lucy attach` | Thin clients of the API |
 
