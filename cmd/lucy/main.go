@@ -43,6 +43,7 @@ Usage:
   lucy proof show <org>/<run> | verify --org <org> <file> | key ls <org> | key revoke <org> <id>
   lucy worktree ls | discard <org>/<repo>/<slot> --confirm <org>/<repo>/<slot>
   lucy shadow import <file> | ls [--org <org>]
+  lucy bench import <file> | ls [--org <org>]
   lucy check <org>/<runway> [<dir>]
   lucy runner [--socket <path>] [--id <name>] [--root <dir>] -- <command> [<args>...]
 
@@ -69,6 +70,7 @@ Commands:
   capability     list and revoke the runs' gateway capability tokens
   proof          show and verify the signed proofs of pushes; list and revoke an org's proof keys
   shadow         import the existing supervisor's tasks from an offline file, and list them
+  bench          import the validation benchmark: past pull requests and what no-mistakes caught
   check          run a Runway's build, test and lint as plain processes, showing only failures
   worktree       list the worktree pool's slots; discard a quarantined or broken one
 
@@ -133,6 +135,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runProof(args[1:], stdout, stderr)
 	case "worktree":
 		return runWorktree(args[1:], stdout, stderr)
+	case "bench":
+		return runBench(args[1:], stdout, stderr)
 	case "shadow":
 		return runShadow(args[1:], stdout, stderr)
 	case "check":

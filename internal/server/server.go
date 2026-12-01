@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/api"
+	"github.com/ar4mirez/lucy/internal/bench"
 	"github.com/ar4mirez/lucy/internal/capability"
 	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/eventstore"
@@ -123,6 +124,8 @@ type Options struct {
 	Checks func(org, runway string) (check.Config, bool)
 	// Shadow records shadow mode's imports; nil means shadow.import refuses every task.
 	Shadow *shadow.Recorder
+	// Bench records the validation benchmark's imports (LUCY-VAL-008); nil refuses every case.
+	Bench *bench.Recorder
 	// Worktrees reserves each host-placed run a slot of its project's repository when the run is
 	// leased, reports how its preparation stands on each heartbeat, gives it back when the run
 	// finishes, and serves worktree.list and worktree.discard (LUCY-RUN-007). Nil means runs get no

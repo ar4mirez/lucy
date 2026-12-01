@@ -730,3 +730,42 @@ func TestListFindingsKeepsThePullRequestsFirst(t *testing.T) {
 		t.Fatalf("%s", got)
 	}
 }
+
+// The validation benchmark's import (LUCY-VAL-008): a case is recorded only when lucy's own bare
+// clone of the Runway's repository holds its commits, once; the same case again changes nothing, a
+// reused id with other contents, an unknown commit and an org without an Airspace are refused.
+func TestTheBenchImportReadsOnlyLucysClone(t *testing.T) {
+	f := newPushFixture(t, true)
+	f.write("ok.txt", "ok\n")
+	head := f.commit("the work")
+	base := strings.TrimSpace(f.git("rev-parse", "HEAD~1"))
+	ctx := context.Background()
+	c := api.BenchCase{Org: "acme", Case: "pr-12", Class: "bugfix", Runway: "web", Base: base, Head: head,
+		Catches: []api.BenchCatch{{File: "ok.txt", Line: 1, Severity: "error", Title: "wrong", Blocking: true}, {File: "ok.txt", Severity: "info", Title: "nit"}}}
+	var res api.BenchImported
+	if err := f.c.Call(ctx, api.MethodBenchImport, c, &res); err != nil || res.Outcome != "recorded" || res.Blocking != 1 {
+		t.Fatalf("import %+v %v", res, err)
+	}
+	if err := f.c.Call(ctx, api.MethodBenchImport, c, &res); err != nil || res.Outcome != "unchanged" {
+		t.Fatalf("again %+v %v", res, err)
+	}
+	refused := func(name string, edit func(*api.BenchCase), field string) {
+		t.Helper()
+		k := c
+		k.Catches = append([]api.BenchCatch(nil), c.Catches...)
+		edit(&k)
+		var ae *api.Error
+		if err := f.c.Call(ctx, api.MethodBenchImport, k, &res); !errors.As(err, &ae) || ae.Code != api.CodeInvalidParams || field != "" && (ae.Data == nil || ae.Data.Field != field) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	refused("other contents", func(k *api.BenchCase) { k.Catches[0].Title = "other" }, "case")
+	refused("a commit the clone does not hold", func(k *api.BenchCase) { k.Case, k.Head = "pr-13", strings.Repeat("c", 40) }, "head")
+	refused("an org without an Airspace", func(k *api.BenchCase) { k.Case, k.Org = "pr-14", "initech" }, "org")
+	refused("a path outside", func(k *api.BenchCase) { k.Case, k.Catches[0].File = "pr-15", "../x" }, "")
+	var list api.BenchList
+	if err := f.c.Call(ctx, api.MethodBenchList, api.ShadowListParams{Org: "acme"}, &list); err != nil || len(list.Cases) != 1 ||
+		list.Cases[0].Case != "pr-12" || list.Cases[0].Blocking != 1 || list.Cases[0].Catches != 2 {
+		t.Fatalf("list %+v %v", list, err)
+	}
+}

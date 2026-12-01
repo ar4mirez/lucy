@@ -16,6 +16,11 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- `lucy bench import <file>` and `lucy bench ls` start the validation benchmark: past pull requests,
+  with the findings no-mistakes made on them and whether each blocked, imported from an offline
+  file you produce (docs/tech/bench.md). lucy fetches nothing for it, pushes nothing and touches no
+  working copy: a case is recorded only when lucy's own clone of the Runway's repository holds its
+  commits (OpenRPC revision 36: `bench.import`, `bench.list`).
 - Every merge goes through one merge function. The forge merges only on the Tower's order from a
   recorded cleared decision, and refuses any other. `lucy merge <flight>` asks for a flight's merge
   to be decided now, on fresh facts and through every gate, so it never merges what lucy would

@@ -2,7 +2,7 @@
 id: tech
 title: "lucy: technical specification"
 status: active
-version: 41
+version: 42
 owner: ar4mirez
 requirements: [LUCY-EVT-001, LUCY-EVT-002, LUCY-EVT-003, LUCY-EVT-004, LUCY-EVT-005, LUCY-EVT-006, LUCY-API-001, LUCY-API-002, LUCY-API-003, LUCY-API-004, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-001, LUCY-POL-002, LUCY-POL-003, LUCY-POL-004, LUCY-POL-005, LUCY-POL-006, LUCY-POL-007, LUCY-SPEC-004, LUCY-SPEC-009, LUCY-SIM-001, LUCY-SIM-002, LUCY-RUN-001, LUCY-RUN-002, LUCY-RUN-003, LUCY-RUN-013, LUCY-CRED-001, LUCY-OPS-001, LUCY-REPO-007, LUCY-SEC-002]
 ---
@@ -245,6 +245,7 @@ gateway, pipeline, TUI, dashboard and MCP server. lucy's own Go dependencies are
 | `internal/publictext/` | The public-text lint of commit messages and pull request text before a push ([public text](docs/tech/public-text.md), LUCY-VAL-011) |
 | `internal/closing/` | Closing references: the issues a pull request's body and commits would close ([closing](docs/tech/closing.md), LUCY-VAL-009) |
 | `internal/proof/` | Signed proofs: an in-toto statement per cleared push, DSSE-signed by the org's gateway, as a Sigstore bundle verified offline ([proof](docs/tech/proof.md), LUCY-VAL-007) |
+| `internal/bench/` | The validation benchmark: past pull requests and no-mistakes' blocking catches, imported offline and matched by lucy's pipeline ([bench](docs/tech/bench.md), LUCY-VAL-008) |
 | `internal/supervise/` | The supervisor: proposes answers to Pilots' questions by rules, then models through the org's gateway within a daily token budget (LUCY-RUN-010) |
 | `internal/sim/` | The simulation harness: virtual clock, fake forge, fake Pilot runtime, fault hooks (section 11) |
 | `internal/converge/` | converge loops: level-triggered reconcilers woken by the event log, with resync and backoff (LUCY-SPEC-008) |
