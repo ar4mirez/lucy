@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -352,6 +353,36 @@ func Runs(flight string, n int) Assertion {
 		}
 		if c != n {
 			return fmt.Errorf("%d runs", c)
+		}
+		return nil
+	}}
+}
+
+// HeldByProof asserts every merge decision on flight's pull request held by merge.proof, and that
+// there was one after the owner's approval as well as before: no posture or approval merged a head
+// without lucy's verified proof (LUCY-VAL-007).
+func HeldByProof(flight string) Assertion {
+	return Assertion{flight + " held by merge.proof", func(ctx context.Context, e *Env) error {
+		n, err := e.pr(flight)
+		if err != nil {
+			return err
+		}
+		ds, err := e.World.Decisions(ctx)
+		if err != nil {
+			return err
+		}
+		held := 0
+		for _, d := range ds {
+			if d.Record.Kind != policy.KindMerge || d.Record.Target.Resource != "pr/"+strconv.Itoa(n) {
+				continue
+			}
+			if d.Record.Outcome != policy.Holding || d.Record.Rule != "merge.proof" {
+				return fmt.Errorf("decision %d on %s: %s by %s", d.Seq, flight, d.Record.Outcome, d.Record.Rule)
+			}
+			held++
+		}
+		if held < 2 {
+			return fmt.Errorf("%d merge.proof holds on %s, want one before and one after the approval", held, flight)
 		}
 		return nil
 	}}

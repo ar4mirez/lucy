@@ -121,6 +121,22 @@ func Push(flight string) Action {
 	}}
 }
 
+// PushOutside is a commit pushed to the flight's pull request outside lucy's push gate: the head
+// moves, and no lucy proof names it (LUCY-VAL-007).
+func PushOutside(flight string) Action {
+	return Action{"push to " + flight + " outside lucy", func(_ context.Context, e *Env) error {
+		n, err := e.pr(flight)
+		if err != nil {
+			return err
+		}
+		head, err := e.World.Forge.Push(Repo, n)
+		if err == nil {
+			e.World.Proofs.Unproven(head)
+		}
+		return err
+	}}
+}
+
 // MoveBase is someone else landing a change on the base branch.
 func MoveBase() Action {
 	return Action{"move base", func(_ context.Context, e *Env) error {
