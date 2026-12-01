@@ -168,8 +168,8 @@ or the Pilot, so the result cannot be forged. A Runway's reviewer is a CodeAnaly
 type `lucy-review` (`internal/review`): the org's gateway route for model calls, the model and its
 family, a daily token budget, security-sensitive path globs and a context cap, read through the same
 allowlist as lucy-check. Once the checks pass, the runner asks for the review (`review.request`)
-and waits for it (`review.status`); the daemon reviews in the background and records
-`review.completed`.
+and waits for it (`review.status`), asking again when a daemon restart lost it; a refused request
+is not retried. The daemon reviews in the background and records `review.completed`.
 
 - **Context pack.** Built by the daemon from the run's worktree slot: the diff from the base to the
   commit, each touched file's text at the commit, the repository's agent instructions, the flight's

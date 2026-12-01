@@ -40,7 +40,8 @@ var ErrReviewRefused = errors.New("runner: the daemon refused the review request
 // reviewTurn asks the daemon to review the work tree's HEAD and waits for it. A review that passed
 // goes on to the push gate (done); blockers go back to the same session while fix rounds remain
 // (fix), and end the run for the owner after them (review_failed), as does a review that could not
-// run. A Runway with no reviewer goes on to the push gate, which holds it.
+// run. A Runway with no reviewer goes on to the push gate, which holds it. A status of none means
+// the daemon lost the review (a restart), so it is asked for again for the same HEAD.
 func (pe *processExecution) reviewTurn() (next string, prompt string) {
 	head, err := runGit(pe.ctx, pe.work, pe.env, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
