@@ -163,7 +163,9 @@ func TestMCPToolsCallOnlyTheirReadOrOwnerMethods(t *testing.T) {
 		call(1, "status", `{}`), call(2, "flights", `{}`), call(3, "events", `{"run":"acme/f1#2","after":4}`),
 		call(4, "questions", `{}`), call(5, "decisions", `{"all":true}`), call(6, "bench_report", `{"org":"acme"}`),
 		call(7, "shadow_report", `{}`), call(8, "approve", `{"flight":"f1"}`), call(9, "answer", `{"flight":"f1","answer":"staging"}`),
-		call(10, "merge", `{"flight":"f1"}`), call(11, "approve", `{"flight":"f1","force":true}`))
+		call(10, "merge", `{"flight":"f1"}`), call(11, "approve", `{"flight":"f1","force":true}`),
+		call(12, "flights", `{"org":"acme"}`), call(13, "approve", `{"flight":"f1","proposal":"p7.x"}`),
+		call(14, "status", `{"flight":"f1"}`))
 	allowed := []string{api.MethodStatus, api.MethodFlights, api.MethodEvents, api.MethodQuestions, api.MethodAnswer, api.MethodDecList,
 		api.MethodApprove, api.MethodBenchReport, api.MethodShReport}
 	d.mu.Lock()
@@ -180,8 +182,10 @@ func TestMCPToolsCallOnlyTheirReadOrOwnerMethods(t *testing.T) {
 	if out["10"]["error"] == nil {
 		t.Fatalf("an unknown tool: %v", out["10"])
 	}
-	if txt, isErr := text(t, out["11"]); !isErr || !strings.Contains(txt, "schema") {
-		t.Fatalf("an argument the tool does not take: %q", txt)
+	for _, id := range []string{"11", "12", "13", "14"} {
+		if txt, isErr := text(t, out[id]); !isErr || !strings.Contains(txt, "schema") {
+			t.Fatalf("call %s: an argument the tool does not take: %q", id, txt)
+		}
 	}
 	// Untrusted text comes back escaped.
 	if txt, _ := text(t, out["2"]); !strings.Contains(txt, `fix it\u001B[2K`) || strings.Contains(txt, "\x1b") {

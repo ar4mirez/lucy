@@ -9,10 +9,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/api"
@@ -177,6 +175,8 @@ var mcpTools = []mcpTool{
 
 type errMCPArgs string
 
+const errMCPSchema = "error: the arguments do not fit the tool's schema"
+
 func (e errMCPArgs) Error() string { return string(e) }
 
 func runMCP(args []string, stdout, stderr io.Writer) int {
@@ -191,9 +191,7 @@ func runMCP(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	defer c.Close()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	if err := serveMCP(ctx, c, os.Stdin, stdout); err != nil {
+	if err := serveMCP(context.Background(), c, os.Stdin, stdout); err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
@@ -207,7 +205,7 @@ type mcpRequest struct {
 	Params  json.RawMessage `json:"params,omitempty"`
 }
 
-// serveMCP answers MCP requests, one JSON-RPC message per line, until in ends or ctx does.
+// serveMCP answers MCP requests, one JSON-RPC message per line, until in ends.
 func serveMCP(ctx context.Context, c *client.Client, in io.Reader, out io.Writer) error {
 	r := bufio.NewReaderSize(in, 64<<10)
 	enc := json.NewEncoder(out)
@@ -218,9 +216,6 @@ func serveMCP(ctx context.Context, c *client.Client, in io.Reader, out io.Writer
 		}
 		if err != nil {
 			return err
-		}
-		if ctx.Err() != nil {
-			return nil
 		}
 		if strings.TrimSpace(string(line)) == "" {
 			continue
@@ -298,10 +293,20 @@ func handleMCP(ctx context.Context, c *client.Client, req mcpRequest) map[string
 		}
 		var a mcpArgs
 		if len(p.Arguments) > 0 && string(p.Arguments) != "null" {
+			var named map[string]json.RawMessage
+			if err := json.Unmarshal(p.Arguments, &named); err != nil {
+				return mcpResult(req.ID, toolText(errMCPSchema, true))
+			}
+			props := mcpTools[i].InputSchema["properties"].(map[string]any)
+			for k := range named {
+				if _, ok := props[k]; !ok {
+					return mcpResult(req.ID, toolText(errMCPSchema, true))
+				}
+			}
 			dec := json.NewDecoder(strings.NewReader(string(p.Arguments)))
 			dec.DisallowUnknownFields()
 			if err := dec.Decode(&a); err != nil {
-				return mcpResult(req.ID, toolText("error: the arguments do not fit the tool's schema", true))
+				return mcpResult(req.ID, toolText(errMCPSchema, true))
 			}
 		}
 		var b strings.Builder
