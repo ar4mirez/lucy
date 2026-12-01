@@ -89,12 +89,16 @@ with the blockers lucy reported (`internal/bench/match.go`):
 
 - **Caught.** A blocking catch is caught by a blocker lucy reported on the same file within 10
   lines of it, or anywhere in the file when either names no line. Majors and minors never catch.
-- **Extra.** Each of lucy's blockers that caught no catch is counted as an extra, never as a miss.
+  lucy's path is cleaned first: a leading `./`, or a diff header's `a/` or `b/` when the rest names
+  the catch's file, does not count.
+- **Extra.** Each of lucy's blockers that caught no catch is an extra, never a miss: counted, and
+  listed (up to 20, as `case file:line title`).
 - **Per org and task class:** cases, replayed, failed and pending; the blocking catches of the
   replayed cases, how many were caught, and each one missed (up to 20, as `case file:line title`);
   the extras; and how many replays a reviewer of the implementer's family made.
-- **Matching.** A class matches only when every case replayed (none failed, none pending) and every
-  blocking catch was caught; otherwise the report says why.
+- **Matching.** A class matches only when every case replayed (none failed, none pending), its
+  replayed cases hold at least one blocking catch, and every blocking catch was caught; otherwise
+  the report says why (with no blocking catch, "no blocking catches to measure").
 
 ## Not yet
 

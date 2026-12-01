@@ -2,6 +2,7 @@ package bench
 
 import (
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 )
@@ -10,13 +11,13 @@ import (
 // be and still catch it (LUCY-VAL-008).
 const Window = 10
 
-// MaxMisses bounds the misses a class's report lists.
-const MaxMisses = 20
+// MaxListed bounds the misses, and the extras, a class's report lists.
+const MaxListed = 20
 
 // Caught reports whether finding f, lucy's, catches catch k: a blocker on the same file within
 // Window lines of it, or anywhere in the file when either names no line.
 func Caught(k Catch, f Finding) bool {
-	if f.Severity != "blocker" || f.File != k.File {
+	if f.Severity != "blocker" || !sameFile(k.File, f.File) {
 		return false
 	}
 	if k.Line == 0 || f.Line == 0 {
@@ -24,6 +25,28 @@ func Caught(k Catch, f Finding) bool {
 	}
 	d := f.Line - k.Line
 	return d >= -Window && d <= Window
+}
+
+// sameFile reports whether file, as lucy's reviewer named it, names a catch's file: cleaned, so a
+// leading "./" does not count, and with a diff header's leading "a/" or "b/" when the rest names it.
+func sameFile(catch, file string) bool {
+	p := path.Clean(file)
+	if p == catch {
+		return true
+	}
+	rest, ok := strings.CutPrefix(p, "a/")
+	if !ok {
+		rest, ok = strings.CutPrefix(p, "b/")
+	}
+	return ok && rest == catch
+}
+
+// listed is how a report lists a catch or a finding: "case file:line title".
+func listed(id, file string, line int, title string) string {
+	if line > 0 {
+		file = fmt.Sprintf("%s:%d", file, line)
+	}
+	return fmt.Sprintf("%s %s %s", id, file, title)
 }
 
 // Match matches a case's blocking catches with a replay's findings: the catches lucy caught, those
@@ -60,11 +83,12 @@ type ClassReport struct {
 	Pending    int
 	Blocking   int // the blocking catches of the replayed cases
 	Caught     int
-	Missed     []string // each missed catch, "case file:line title", at most MaxMisses
+	Missed     []string // each missed catch, "case file:line title", at most MaxListed
 	MissedN    int      // how many were missed
-	Extra      int      // lucy's blockers that caught no catch
+	Extras     []string // each of lucy's blockers that caught no catch, as Missed, at most MaxListed
+	Extra      int      // how many of lucy's blockers caught no catch
 	SameFamily int      // replays by a reviewer of the implementer's family
-	Matching   bool     // every blocking catch caught, every case replayed
+	Matching   bool     // some blocking catch to measure, every one caught, every case replayed
 	Why        string   // when not matching: why, in lucy's words
 }
 
@@ -100,12 +124,13 @@ func Report(cases []Case, replays map[string]Replayed) []ClassReport {
 		cr.MissedN += len(missed)
 		cr.Extra += len(extra)
 		for _, k := range missed {
-			if len(cr.Missed) < MaxMisses {
-				where := k.File
-				if k.Line > 0 {
-					where = fmt.Sprintf("%s:%d", k.File, k.Line)
-				}
-				cr.Missed = append(cr.Missed, fmt.Sprintf("%s %s %s", c.ID, where, k.Title))
+			if len(cr.Missed) < MaxListed {
+				cr.Missed = append(cr.Missed, listed(c.ID, k.File, k.Line, k.Title))
+			}
+		}
+		for _, f := range extra {
+			if len(cr.Extras) < MaxListed {
+				cr.Extras = append(cr.Extras, listed(c.ID, f.File, f.Line, f.Title))
 			}
 		}
 	}
@@ -122,6 +147,9 @@ func Report(cases []Case, replays map[string]Replayed) []ClassReport {
 		}
 		if cr.Pending > 0 {
 			why = append(why, fmt.Sprintf("%d cases not replayed yet", cr.Pending))
+		}
+		if cr.Blocking == 0 {
+			why = append(why, "no blocking catches to measure")
 		}
 		cr.Matching, cr.Why = len(why) == 0, strings.Join(why, "; ")
 		out = append(out, *cr)

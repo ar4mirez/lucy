@@ -15,8 +15,8 @@ import (
 const benchUsage = `Usage:
   lucy bench import [--socket <path>] <file>
   lucy bench ls [--socket <path>] [--org <org>]
-  lucy bench run [--socket <path>] [--org <org>] [--class <class>] [--limit <n>]
-  lucy bench report [--socket <path>] [--org <org>] [--retry-failed]
+  lucy bench run [--socket <path>] [--org <org>] [--class <class>] [--limit <n>] [--retry-failed]
+  lucy bench report [--socket <path>] [--org <org>]
 
 The validation benchmark (LUCY-VAL-008): past pull requests, with the findings no-mistakes made on
 them, replayed through lucy's own pipeline before lucy takes a task class over. You produce the
@@ -40,8 +40,9 @@ repository, and refuses a case whose commits that clone does not hold.
            bench ls shows the progress.
   report   matches each replayed case's blocking catches with lucy's blockers (same file, within
            10 lines, or anywhere in it when either names no line) and reports per org and task class:
-           caught, each miss, lucy's extra blockers, failed and pending cases, and whether the class
-           matches: every case replayed and every blocking catch caught.
+           caught, each miss, each of lucy's extra blockers, failed and pending cases, and whether
+           the class matches: every case replayed, some blocking catch to measure, and every one
+           caught.
 `
 
 func runBench(args []string, stdout, stderr io.Writer) int {
@@ -113,6 +114,11 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 		for _, k := range rep.Classes {
 			for _, m := range k.Misses {
 				fmt.Fprintf(stdout, "missed: %s/%s %s\n", untrusted(k.Org), untrusted(k.Class), untrusted(m))
+			}
+		}
+		for _, k := range rep.Classes {
+			for _, x := range k.Extras {
+				fmt.Fprintf(stdout, "extra: %s/%s %s\n", untrusted(k.Org), untrusted(k.Class), untrusted(x))
 			}
 		}
 		return 0

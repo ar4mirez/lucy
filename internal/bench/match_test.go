@@ -27,6 +27,11 @@ func TestCaught(t *testing.T) {
 		"another file":       {bench.Finding{Severity: "blocker", File: "b.go", Line: 40}, false},
 		"a major":            {bench.Finding{Severity: "major", File: "a.go", Line: 40}, false},
 		"a path that starts": {bench.Finding{Severity: "blocker", File: "a.go.bak", Line: 40}, false},
+		"a leading ./":       {bench.Finding{Severity: "blocker", File: "./a.go", Line: 40}, true},
+		"a diff's b/":        {bench.Finding{Severity: "blocker", File: "b/a.go", Line: 40}, true},
+		"a diff's a/":        {bench.Finding{Severity: "blocker", File: "a/a.go", Line: 40}, true},
+		"another directory":  {bench.Finding{Severity: "blocker", File: "c/a.go", Line: 40}, false},
+		"a parent directory": {bench.Finding{Severity: "blocker", File: "../a.go", Line: 40}, false},
 	} {
 		if got := bench.Caught(k, c.f); got != c.want {
 			t.Errorf("%s: %v", name, got)
@@ -34,6 +39,18 @@ func TestCaught(t *testing.T) {
 	}
 	if !bench.Caught(bench.Catch{File: "a.go"}, bench.Finding{Severity: "blocker", File: "a.go", Line: 900}) {
 		t.Error("a catch with no line is caught anywhere in its file")
+	}
+	x := bench.Catch{File: "internal/x.go", Line: 40, Blocking: true}
+	for _, file := range []string{"./internal/x.go", "b/internal/x.go", "a/internal/x.go", "internal/./x.go"} {
+		if !bench.Caught(x, bench.Finding{Severity: "blocker", File: file, Line: 40}) {
+			t.Errorf("%s does not catch internal/x.go", file)
+		}
+	}
+	if !bench.Caught(bench.Catch{File: "b/x.go", Line: 1}, bench.Finding{Severity: "blocker", File: "b/x.go", Line: 1}) {
+		t.Error("a catch in a directory named b is not caught by its own path")
+	}
+	if bench.Caught(bench.Catch{File: "x.go", Line: 1}, bench.Finding{Severity: "blocker", File: "b/c/x.go", Line: 1}) {
+		t.Error("a diff prefix is removed only when the rest names the catch's file")
 	}
 }
 
@@ -54,7 +71,7 @@ func TestReport(t *testing.T) {
 	feat2 := mk("c4", "feature")
 	feat3 := mk("c5", "feature", block("d.go", 1))
 	replays := map[string]bench.Replayed{
-		"acme/c1": replayed(fix, bench.Finding{Severity: "blocker", File: "a.go", Line: 12}, bench.Finding{Severity: "blocker", File: "z.go"}),
+		"acme/c1": replayed(fix, bench.Finding{Severity: "blocker", File: "a.go", Line: 12}, bench.Finding{Severity: "blocker", File: "z.go", Title: "extra"}),
 		"acme/c2": replayed(fix2, bench.Finding{Severity: "major", File: "b.go", Line: 5}),
 		"acme/c3": replayed(feat, bench.Finding{Severity: "blocker", File: "c.go", Line: 1}),
 		"acme/c4": {Case: "c4", Digest: bench.Digest(feat2), Engine: bench.Engine, Error: "the review could not run", Failure: bench.Transient},
@@ -65,6 +82,7 @@ func TestReport(t *testing.T) {
 	}
 	b := rs[0]
 	if b.Cases != 2 || b.Replayed != 2 || b.Blocking != 2 || b.Caught != 1 || b.MissedN != 1 || b.Extra != 1 || b.Matching ||
+		len(b.Extras) != 1 || b.Extras[0] != "c1 z.go extra" ||
 		len(b.Missed) != 1 || !strings.HasPrefix(b.Missed[0], "c2 b.go:5 ") || !strings.Contains(b.Why, "1 blocking catches missed") {
 		t.Fatalf("bugfix %+v", b)
 	}
@@ -77,6 +95,12 @@ func TestReport(t *testing.T) {
 	only := bench.Report([]bench.Case{feat}, replays)
 	if len(only) != 1 || !only[0].Matching || only[0].Why != "" {
 		t.Fatalf("a matching class %+v", only)
+	}
+	// Every case replayed, but none holds a blocking catch: nothing measured, so not matching.
+	feat2ok := map[string]bench.Replayed{"acme/c4": replayed(feat2, bench.Finding{Severity: "blocker", File: "e.go", Line: 3, Title: "x"})}
+	if r := bench.Report([]bench.Case{feat2}, feat2ok); len(r) != 1 || r[0].Replayed != 1 || r[0].Blocking != 0 || r[0].Matching ||
+		r[0].Why != "no blocking catches to measure" || len(r[0].Extras) != 1 || r[0].Extras[0] != "c4 e.go:3 x" {
+		t.Fatalf("a class with no blocking catch %+v", r)
 	}
 	// A replay of an older case's contents does not count.
 	stale := map[string]bench.Replayed{"acme/c3": {Case: "c3", Digest: "old", Engine: bench.Engine}}

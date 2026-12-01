@@ -93,7 +93,7 @@ func (s *Server) benchReport(ctx context.Context, p *api.ShadowListParams) (api.
 	for _, r := range bench.Report(cases, replays) {
 		out.Classes = append(out.Classes, api.BenchClass{Org: r.Org, Class: r.Class, Cases: r.Cases, Replayed: r.Replayed, Failed: r.Failed,
 			Pending: r.Pending, Blocking: r.Blocking, Caught: r.Caught, Missed: r.MissedN, Misses: append([]string{}, r.Missed...),
-			Extra: r.Extra, SameFamily: r.SameFamily, Matching: r.Matching, Why: r.Why})
+			Extra: r.Extra, Extras: append([]string{}, r.Extras...), SameFamily: r.SameFamily, Matching: r.Matching, Why: r.Why})
 	}
 	return out, nil
 }

@@ -1211,8 +1211,9 @@ type BenchClass struct {
 	Caught     int      `json:"caught"`
 	Missed     int      `json:"missed"`
 	Misses     []string `json:"misses" doc:"Each missed catch, as case file:line title, at most 20. Untrusted."`
-	Extra      int      `json:"extra" doc:"lucy's blockers that caught no catch: listed, never counted as misses."`
+	Extra      int      `json:"extra" doc:"lucy's blockers that caught no catch: extras, never counted as misses."`
+	Extras     []string `json:"extras" doc:"Each extra, as case file:line title, at most 20. Untrusted."`
 	SameFamily int      `json:"same_family" doc:"Replays reviewed by a model of the implementer's family."`
-	Matching   bool     `json:"matching" doc:"Every case replayed and every blocking catch caught."`
+	Matching   bool     `json:"matching" doc:"Every case replayed, some blocking catch to measure, and every one caught."`
 	Why        string   `json:"why,omitempty" doc:"When not matching: why."`
 }

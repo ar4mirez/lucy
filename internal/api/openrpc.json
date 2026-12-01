@@ -3874,15 +3874,22 @@
                     "type": "string"
                   },
                   "extra": {
-                    "description": "lucy's blockers that caught no catch: listed, never counted as misses.",
+                    "description": "lucy's blockers that caught no catch: extras, never counted as misses.",
                     "type": "integer"
+                  },
+                  "extras": {
+                    "description": "Each extra, as case file:line title, at most 20. Untrusted.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   },
                   "failed": {
                     "description": "Cases whose replay failed: not comparable.",
                     "type": "integer"
                   },
                   "matching": {
-                    "description": "Every case replayed and every blocking catch caught.",
+                    "description": "Every case replayed, some blocking catch to measure, and every one caught.",
                     "type": "boolean"
                   },
                   "missed": {
@@ -3926,6 +3933,7 @@
                   "missed",
                   "misses",
                   "extra",
+                  "extras",
                   "same_family",
                   "matching"
                 ],
