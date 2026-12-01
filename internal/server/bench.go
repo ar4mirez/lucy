@@ -19,14 +19,15 @@ func (s *Server) benchImport(ctx context.Context, p *api.BenchCase) (api.BenchIm
 	}
 	caller, _ := api.CallerFrom(ctx)
 	out, err := s.opts.Bench.Import(ctx, caller.Actor(), c)
+	var nc *bench.NoCommitError
 	switch {
 	case errors.Is(err, bench.ErrUnknownOrg):
 		return api.BenchImported{}, api.FieldError(api.CodeInvalidParams, "org", "the daemon's config has no admitted Airspace for this org")
 	case errors.Is(err, bench.ErrConflict):
 		return api.BenchImported{}, api.FieldError(api.CodeInvalidParams, "case", "a case with this id was imported before with other contents; give it a new id")
-	case errors.Is(err, bench.ErrNoCommit):
-		return api.BenchImported{}, api.FieldError(api.CodeInvalidParams, "head",
-			"lucy's clone of the Runway's repository does not hold the case's base and head commits; lucy fetches nothing for the benchmark")
+	case errors.As(err, &nc):
+		return api.BenchImported{}, api.FieldError(api.CodeInvalidParams, nc.Field,
+			"lucy's clone of the Runway's repository does not hold the case's "+nc.Field+" commit: "+nc.Err.Error()+"; lucy fetches nothing for the benchmark")
 	case errors.Is(err, bench.ErrRefused):
 		return api.BenchImported{}, api.NewError(api.CodeInvalidParams, strings.TrimPrefix(err.Error(), "bench: refused: "))
 	case err != nil:

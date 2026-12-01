@@ -742,22 +742,20 @@ func (p *publicOrgs) get(org string) publictext.Org {
 	return p.orgs[org]
 }
 
-// benchCommits says whether lucy's own bare clone of a Runway's repository holds each commit, for
-// the validation benchmark (LUCY-VAL-008): it reads only that clone, and never fetches, pushes or
+// benchCommits says whether lucy's own bare clone of a Runway's repository holds a commit, for the
+// validation benchmark (LUCY-VAL-008): it reads only that clone, and never fetches, pushes or
 // touches a working copy.
 func benchCommits(worktrees *worktree.Source) bench.Commits {
-	return func(ctx context.Context, org, runway string, commits ...string) error {
+	return func(ctx context.Context, org, runway, c string) error {
 		dir, ok := worktrees.GitDir(org, runway)
 		if !ok {
 			return fmt.Errorf("the Runway %s/%s has no clone of its repository yet", org, runway)
 		}
-		for _, c := range commits {
-			if !fullSHA.MatchString(c) {
-				return fmt.Errorf("%q is not a full commit id", c)
-			}
-			if _, err := gitOut(ctx, dir, "cat-file", "-e", "--end-of-options", c+"^{commit}"); err != nil {
-				return fmt.Errorf("the clone has no commit %s", c[:12])
-			}
+		if !fullSHA.MatchString(c) {
+			return fmt.Errorf("%q is not a full commit id", c)
+		}
+		if _, err := gitOut(ctx, dir, "cat-file", "-e", "--end-of-options", c+"^{commit}"); err != nil {
+			return fmt.Errorf("the clone has no commit %s", c[:12])
 		}
 		return nil
 	}

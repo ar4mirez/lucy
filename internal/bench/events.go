@@ -97,9 +97,22 @@ var (
 	ErrNoCommit   = errors.New("bench: lucy's clone of the Runway's repository does not hold the case's commits")
 )
 
-// Commits says whether lucy's own bare clone of org's Runway holds each commit. It reads only that
-// clone: it never fetches, pushes or touches a working copy.
-type Commits func(ctx context.Context, org, runway string, commits ...string) error
+// Commits says whether lucy's own bare clone of org's Runway holds commit. It reads only that clone:
+// it never fetches, pushes or touches a working copy.
+type Commits func(ctx context.Context, org, runway, commit string) error
+
+// NoCommitError is ErrNoCommit for one of a case's commits: Field is "head" or "base", and Err says
+// why the clone does not hold it.
+type NoCommitError struct {
+	Field string
+	Err   error
+}
+
+func (e *NoCommitError) Error() string {
+	return fmt.Sprintf("%v: the %s commit: %v", ErrNoCommit, e.Field, e.Err)
+}
+
+func (e *NoCommitError) Unwrap() []error { return []error{ErrNoCommit, e.Err} }
 
 // Recorder records imports.
 type Recorder struct {
@@ -110,7 +123,7 @@ type Recorder struct {
 
 // Import validates c again and records it, once: the same case again is Unchanged, a case id
 // imported before with other contents is ErrConflict, and a case whose commits lucy's clone of the
-// Runway's repository does not hold is ErrNoCommit.
+// Runway's repository does not hold is a *NoCommitError naming the head first, then the base.
 func (r *Recorder) Import(ctx context.Context, actor string, c Case) (Outcome, error) {
 	if err := Validate(c); err != nil {
 		return "", err
@@ -130,10 +143,12 @@ func (r *Recorder) Import(ctx context.Context, actor string, c Case) (Outcome, e
 		return "", err
 	}
 	if r.Commits == nil {
-		return "", ErrNoCommit
+		return "", &NoCommitError{Field: "head", Err: errors.New("this daemon reads no clones")}
 	}
-	if err := r.Commits(ctx, c.Org, c.Runway, c.Base, c.Head); err != nil {
-		return "", fmt.Errorf("%w: %v", ErrNoCommit, err)
+	for _, k := range []struct{ field, commit string }{{"head", c.Head}, {"base", c.Base}} {
+		if err := r.Commits(ctx, c.Org, c.Runway, k.commit); err != nil {
+			return "", &NoCommitError{Field: k.field, Err: err}
+		}
 	}
 	var out Outcome
 	err = r.Store.Update(ctx, func(tx *eventstore.Tx) error {

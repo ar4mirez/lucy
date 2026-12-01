@@ -733,7 +733,8 @@ func TestListFindingsKeepsThePullRequestsFirst(t *testing.T) {
 
 // The validation benchmark's import (LUCY-VAL-008): a case is recorded only when lucy's own bare
 // clone of the Runway's repository holds its commits, once; the same case again changes nothing, a
-// reused id with other contents, an unknown commit and an org without an Airspace are refused.
+// reused id with other contents, an unknown head or base, a Runway with no clone and an org without
+// an Airspace are refused, naming the field at fault.
 func TestTheBenchImportReadsOnlyLucysClone(t *testing.T) {
 	f := newPushFixture(t, true)
 	f.write("ok.txt", "ok\n")
@@ -761,6 +762,8 @@ func TestTheBenchImportReadsOnlyLucysClone(t *testing.T) {
 	}
 	refused("other contents", func(k *api.BenchCase) { k.Catches[0].Title = "other" }, "case")
 	refused("a commit the clone does not hold", func(k *api.BenchCase) { k.Case, k.Head = "pr-13", strings.Repeat("c", 40) }, "head")
+	refused("a base the clone does not hold", func(k *api.BenchCase) { k.Case, k.Base = "pr-16", strings.Repeat("d", 40) }, "base")
+	refused("a Runway with no clone yet", func(k *api.BenchCase) { k.Case, k.Runway = "pr-17", "api" }, "head")
 	refused("an org without an Airspace", func(k *api.BenchCase) { k.Case, k.Org = "pr-14", "initech" }, "org")
 	refused("a path outside", func(k *api.BenchCase) { k.Case, k.Catches[0].File = "pr-15", "../x" }, "")
 	var list api.BenchList
