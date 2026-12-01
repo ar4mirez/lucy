@@ -337,6 +337,10 @@ func MergeRequest(name, flight string, actor policy.Actor, inputs []policy.Input
 		o := st.Observed
 		facts := policy.Facts{Posture: spec.Posture, Exceptions: spec.Exceptions, Checks: o.Checks,
 			RequiredUnreported: o.RequiredUnreported, HeadSHA: o.HeadSHA, BaseRef: o.BaseRef, BaseSHA: o.BaseSHA}
+		// The merge gates as the Tower gathers them (LUCY-VAL-007): the world's proofs of the head.
+		if facts.Gates, err = e.World.Proofs.MergeGates(ctx, Org, Project, o.HeadSHA); err != nil {
+			return err
+		}
 		if err := e.apply(req, &facts, opts); err != nil {
 			return err
 		}

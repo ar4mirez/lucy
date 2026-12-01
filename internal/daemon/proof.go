@@ -11,12 +11,14 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/capability"
 	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/gateway"
+	"github.com/ar4mirez/lucy/internal/pathguard"
 	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/proof"
 	"github.com/ar4mirez/lucy/internal/review"
@@ -32,6 +34,7 @@ type proofs struct {
 	transport func(org string) http.RoundTripper // the org's gateway
 	worktrees *worktree.Source
 	checks    *checkSet
+	blocked   func(org string) []string // the worker role's blocked paths, as the push gate checks them
 	now       func() time.Time
 }
 
@@ -222,4 +225,71 @@ func (p *proofs) predicate(ctx context.Context, ri runner.RunInfo, commit, branc
 		pred.Review.Docs = &proof.Docs{Model: d.Model, Surfaces: d.Surfaces, Skipped: d.Skipped, Stale: d.Stale}
 	}
 	return pred, nil
+}
+
+// MergeGates implements tower.Proofs: before a merge, lucy's proof of the pull request's exact head
+// must verify with a key the org recorded and did not revoke, and be the proof of that org's
+// Runway; and the diff it proves, from the run's base to the head, read again in the Runway's
+// clone, must touch no path the worker role blocks now (LUCY-VAL-007). A pull request whose head
+// has no proof (one a Pilot or a person opened outside the push gate) never merges through lucy.
+func (p *proofs) MergeGates(ctx context.Context, org, project, head string) ([]policy.Gate, error) {
+	verified := policy.Gate{Name: policy.GateProofVerified}
+	blocked := policy.Gate{Name: policy.GateBlockedPaths, Why: "no verified proof names the diff to check"}
+	gates := func() []policy.Gate { return []policy.Gate{verified, blocked} }
+	if !fullSHA.MatchString(head) {
+		verified.Why = "the pull request's head is not a full commit id"
+		return gates(), nil
+	}
+	pr, err := proof.ForCommit(ctx, p.store, org, head)
+	if errors.Is(err, proof.ErrNone) {
+		verified.Why = "no lucy proof of the head commit: only a commit lucy's push gate cleared merges through lucy"
+		return gates(), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	keys, err := proof.KeySet(ctx, p.store, org)
+	if err != nil {
+		return nil, err
+	}
+	st, err := proof.Verify([]byte(pr.Bundle), keys)
+	switch {
+	case err != nil:
+		verified.Why = "the head's proof does not verify: " + err.Error()
+		return gates(), nil
+	case st.Commit() != head || st.Predicate.Org != org || st.Predicate.Runway != project:
+		verified.Why = "the proof is of another commit, org or Runway"
+		return gates(), nil
+	}
+	verified.Passed = true
+	base := st.Predicate.Base
+	dir, ok := p.worktrees.GitDir(org, project)
+	switch {
+	case !fullSHA.MatchString(base):
+		blocked.Why = "the proof names no base commit"
+		return gates(), nil
+	case !ok:
+		blocked.Why = "the Runway's repository clone is not available"
+		return gates(), nil
+	}
+	changed, err := gitOut(ctx, dir, "diff", "--name-only", "--no-renames", "-z", "--end-of-options", base, head, "--")
+	if err != nil {
+		blocked.Why = "the final diff could not be read"
+		return gates(), nil
+	}
+	var hit []string
+	globs := p.blocked(org)
+	for _, name := range strings.Split(strings.TrimRight(changed, "\x00"), "\x00") {
+		if name == "" {
+			continue
+		}
+		if glob, ok := pathguard.BlockedBy("", name, globs); ok {
+			hit = append(hit, name+" ("+glob+")")
+		}
+	}
+	blocked.Passed, blocked.Why = len(hit) == 0, capWhy("the diff changes blocked paths: "+strings.Join(hit, ", "))
+	if blocked.Passed {
+		blocked.Why = ""
+	}
+	return gates(), nil
 }

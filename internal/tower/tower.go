@@ -73,10 +73,13 @@ const (
 type Config struct {
 	// Supervisor proposes answers to Pilot questions (LUCY-RUN-010); nil leaves every question to
 	// the owner.
-	Supervisor    Supervisor
-	Store         *eventstore.Store
-	Runtime       Runtime
-	Forge         Forge
+	Supervisor Supervisor
+	Store      *eventstore.Store
+	Runtime    Runtime
+	Forge      Forge
+	// Proofs checks the proof of a pull request's head before a merge (LUCY-VAL-007). Nil checks
+	// none, so every merge holds.
+	Proofs        Proofs
 	Clock         Clock
 	ForgeIdentity string // the forge account lucy merges as: a merge by any other is not lucy's
 
@@ -670,6 +673,16 @@ func (f *flight) mergeRequest() (policy.Request, policy.Facts) {
 
 func (t *Tower) clearMerge(ctx context.Context, f *flight) error {
 	req, facts := f.mergeRequest()
+	if t.cfg.Proofs != nil && facts.HeadSHA != "" {
+		gates, err := t.cfg.Proofs.MergeGates(ctx, f.spec.Org, f.spec.Project, facts.HeadSHA)
+		if err != nil {
+			gates = nil
+			for _, name := range policy.MergeGates {
+				gates = append(gates, policy.Gate{Name: name, Why: capBytes("the proof could not be checked: "+err.Error(), 512)})
+			}
+		}
+		facts.Gates = gates
+	}
 	d := policy.Evaluate(req, facts)
 	var c Cleared
 	err := t.cfg.Store.Update(ctx, func(tx *eventstore.Tx) error {

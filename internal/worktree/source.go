@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -289,6 +290,20 @@ func (s *Source) spawn(what, run string, f func(ctx context.Context) error) {
 			log.Warn("worktree: could not "+what+" a run's slot", "run", run, "err", err)
 		}
 	})
+}
+
+// GitDir returns the bare clone of org's project's repository, which holds every commit a run of it
+// pushed from a slot, whether or not the slot is still held; ok is false when there is none yet.
+func (s *Source) GitDir(org, project string) (string, bool) {
+	repo, _, ok, err := s.repo(org, project)
+	if !ok || err != nil {
+		return "", false
+	}
+	dir := s.Pool.basePath(repo)
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return "", false
+	}
+	return dir, true
 }
 
 // Checkout returns the worktree of the slot run holds of its project's repository, with every

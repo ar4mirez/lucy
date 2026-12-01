@@ -185,8 +185,8 @@ type Facts struct {
 	BlockedPaths       []string         `json:"blocked_paths,omitempty"`       // the actor role's AgentRole blockedPaths globs (LUCY-SPEC-015)
 	WorkRoot           string           `json:"work_root,omitempty"`           // the checkout blocked paths are relative to
 	Approvals          []Approval       `json:"approvals,omitempty"`
-	// Gates are the push gates the daemon checked itself on the exact commit (LUCY-VAL-005): a
-	// push is cleared only when every one passed.
+	// Gates are the gates the daemon checked itself on the exact commit: a push is cleared only when
+	// every push gate passed (LUCY-VAL-005), a merge only when every merge gate did (LUCY-VAL-007).
 	Gates []Gate `json:"gates,omitempty"`
 }
 
@@ -210,7 +210,12 @@ const (
 	GateScansConfigured  = "scans-configured"  // the Runway's checks hold a SAST and a dependency scan stage (LUCY-SEC-008)
 	GateReviewPassed     = "review-passed"     // a review the daemon recorded of the exact commit found no blocker (LUCY-VAL-003)
 	GateProofSignable    = "proof-signable"    // the org's gateway can sign the push's proof with a key not revoked (LUCY-VAL-007)
+	GateProofVerified    = "proof-verified"    // merge: lucy's proof of the exact head verifies with a key the org recorded and did not revoke (LUCY-VAL-007)
 )
+
+// MergeGates lists every gate a merge needs besides its checks and posture (LUCY-VAL-007): the proof
+// of the pull request's exact head, and no blocked path in the diff it proves.
+var MergeGates = []string{GateProofVerified, GateBlockedPaths}
 
 // PushGates lists every push gate a cleared push needs.
 var PushGates = []string{GateChecksConfigured, GateScansConfigured, GateTreeExact, GateChecksPassed, GateTreeCovered,

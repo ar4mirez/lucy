@@ -99,6 +99,13 @@ type Forge interface {
 	OpenPullRequest(ctx context.Context, repo, branch, head, base, title string) (number int, err error)
 }
 
+// Proofs checks, before the Tower merges a pull request, lucy's signed proof of its exact head
+// (LUCY-VAL-007): the merge gates policy.MergeGates names, each passed or failed with why in lucy's
+// words. A pull request without a lucy proof never merges through lucy.
+type Proofs interface {
+	MergeGates(ctx context.Context, org, project, head string) ([]policy.Gate, error)
+}
+
 // Supervisor proposes how to settle what the Tower's rules leave to a person (LUCY-RUN-010). It
 // proposes only and never acts: the Tower records every proposal and shows it beside the question,
 // and under every posture only the owner's words answer it and close the decision (corpus rule

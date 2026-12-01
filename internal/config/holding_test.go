@@ -23,7 +23,8 @@ func TestHoldingRendersPolicyReasons(t *testing.T) {
 		policy.PostureClient: "holding: waiting on the Commander: the client posture merges only after the Commander relays the client's confirmation",
 	}
 	for posture, want := range cases {
-		d := policy.Evaluate(req, policy.Facts{Posture: posture, Checks: policy.ChecksGreen, HeadSHA: "abc123"})
+		proven := []policy.Gate{{Name: policy.GateProofVerified, Passed: true}, {Name: policy.GateBlockedPaths, Passed: true}}
+		d := policy.Evaluate(req, policy.Facts{Posture: posture, Checks: policy.ChecksGreen, HeadSHA: "abc123", Gates: proven})
 		if d.Outcome != policy.Holding {
 			t.Fatalf("%s posture: got %s by %s (%s), want holding", posture, d.Outcome, d.Rule, d.Reason)
 		}

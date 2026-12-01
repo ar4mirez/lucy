@@ -146,6 +146,8 @@ type Options struct {
 	// ReviewTransport replaces the transport reviews reach the org's gateway by. Only tests set it,
 	// pointing it at a fake model server; the daemon never calls a model except through the gateway.
 	ReviewTransport func(org string) http.RoundTripper
+	// onProofs, in tests, is given the daemon's proof checker once it is made.
+	onProofs func(*proofs)
 	// TowerPollInterval is the longest the hosted Tower goes between steps while a flight is active
 	// (a change to the log steps it sooner); tower.DefaultPollInterval when zero.
 	TowerPollInterval time.Duration
@@ -327,14 +329,18 @@ func Run(ctx context.Context, opts Options) error {
 	if revTransport == nil {
 		revTransport = supervise.GatewayTransport(gwDir)
 	}
-	prfs := &proofs{store: store, issuer: caps, transport: supervise.GatewayTransport(gwDir), worktrees: worktrees, checks: checks}
+	prfs := &proofs{store: store, issuer: caps, transport: supervise.GatewayTransport(gwDir), worktrees: worktrees, checks: checks,
+		blocked: func(org string) []string { return roles.BlockedPaths(org, string(policy.RoleWorker)) }}
+	if opts.onProofs != nil {
+		opts.onProofs(prfs)
+	}
 	revs := &reviews{ctx: ctx, log: log, worktrees: worktrees,
 		reviewer: &review.Reviewer{Store: store, Issuer: caps, Transport: revTransport}}
 	if opts.ReviewTransport != nil {
 		revs.reviewer.Transport = opts.ReviewTransport
 	}
 	revs.set(set.Admitted())
-	hosted, err := startTower(ctx, store, broker, &set, pipelines, poll, log, opts.Dispatch, gate, sup)
+	hosted, err := startTower(ctx, store, broker, &set, pipelines, poll, log, opts.Dispatch, gate, sup, prfs)
 	if err == nil {
 		revs.acceptance = func(flight string) string {
 			hosted.mu.Lock()

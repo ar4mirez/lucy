@@ -2,7 +2,7 @@
 id: tech-proof
 title: Signed proofs
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-VAL-007, LUCY-CRED-003]
 ---
@@ -66,6 +66,22 @@ signature, so the history holds exactly the keys that ever signed. The owner rev
 recorded as `proof.key_revoked`): it signs no new proof, the push gate holds every push while it is
 the org's key, and every proof it signed fails verification from then on.
 
+## Verified before merge
+
+Before the Tower merges a pull request it asks for the merge gates (`tower.Proofs`, the daemon's
+`proofs.MergeGates`), and the policy rule `merge.proof` holds the merge unless both pass, in every
+posture and whatever the approvals:
+
+| Gate | Passes when |
+|---|---|
+| `proof-verified` | lucy recorded a proof whose subject is the pull request's exact head, it verifies with a key the org recorded and has not revoked, and it is the proof of that org's Runway |
+| `blocked-paths` | the diff the proof covers, from the run's base to the head, read again in the Runway's bare clone, touches no path the worker role blocks now |
+
+So only the proof's head commit merges: a head that moved since the push has no proof and holds, a
+pull request a Pilot or a person opened outside the push gate never merges through lucy, and a
+revoked key's proofs hold every merge they would have allowed. The hold names the failed gate and
+why, in lucy's words.
+
 ## Commands
 
 - `lucy proof show <org>/<run>`: the run's latest proof, and whether it verifies now.
@@ -76,8 +92,5 @@ the org's key, and every proof it signed fails verification from then on.
 
 ## Not yet
 
-- TODO(LUCY-VAL-007): the merge gate: the Tower verifies the proof of the pull request's exact head
-  before it merges, and re-checks blocked paths on the final diff; a pull request without a lucy
-  proof never merges through lucy.
 - TODO(LUCY-VAL-007): key rotation (m2). Until then a revoked key holds the org's pushes.
 - TODO(LUCY-VAL-005): attaching the bundle to the pull request on a real forge.

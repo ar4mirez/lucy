@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 64
+version: 65
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,12 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- lucy merges a pull request only with its signed proof: before a merge, the head must have a
+  lucy proof that verifies with a key the org recorded and did not revoke, and the diff it proves
+  must touch no blocked path, checked again with today's blocked paths. Otherwise the merge holds,
+  in every posture and with any approval, and the reason names the gate (policy rule
+  `merge.proof`, rule set version 11). A pull request opened outside lucy's push gate never merges
+  through lucy.
 - Every push lucy clears has a signed proof: an in-toto statement about the commit, made from
   lucy's own records (the checks a runner recorded, the review, the push decision and its gates),
   signed by the org's gateway with the org's Ed25519 key from its vault, as a Sigstore bundle that

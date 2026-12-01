@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/ar4mirez/lucy/internal/gateway"
+	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/proof"
 	"io"
 	"net/http"
@@ -32,6 +33,7 @@ import (
 // fast-forward; and only the commit cleared counts as the run's work. The remote is a local fixture.
 
 type pushFixture struct {
+	proofs *proofs      // the daemon's proof checker, for its merge gates
 	gw     *http.Server // the org's gateway, signing proofs with a fixed test key
 	model  *fakeReviewModel
 	t      *testing.T
@@ -178,6 +180,8 @@ func newPushFixture(t *testing.T, withChecks bool) pushFixture {
 	t.Cleanup(srv.Close)
 	o.ReviewTransport = func(string) http.RoundTripper { return toServer{srv.URL} }
 	o.GatewayDir = filepath.Join(dir, "gw")
+	var prfs *proofs
+	o.onProofs = func(p *proofs) { prfs = p }
 	ctx := context.Background()
 	reg, err := Registry()
 	if err != nil {
@@ -210,7 +214,7 @@ func newPushFixture(t *testing.T, withChecks bool) pushFixture {
 			t.Fatalf("the worktree is not ready: %+v", beat)
 		}
 	}
-	return pushFixture{gw: startProofGateway(t, c, o.GatewayDir), model: model, t: t, c: c, wt: l.Run.Worktree, remote: remote, fence: l.Run.Fence, branch: l.Run.Branch}
+	return pushFixture{proofs: prfs, gw: startProofGateway(t, c, o.GatewayDir), model: model, t: t, c: c, wt: l.Run.Worktree, remote: remote, fence: l.Run.Fence, branch: l.Run.Branch}
 }
 
 func TestThePushGate(t *testing.T) {
@@ -555,5 +559,64 @@ func TestNoGatewayNoClearedPush(t *testing.T) {
 	commit := f.commit("the work")
 	if d := f.clear(commit); d.Cleared || strings.Join(failed(d), ",") != "proof-signable" {
 		t.Fatalf("without a gateway: %+v", d)
+	}
+}
+
+// The merge gates (LUCY-VAL-007): only the exact head lucy's push gate cleared and proved merges,
+// its proof verified with a key the org recorded and did not revoke, and the diff it proves read
+// again in the Runway's clone with the blocked paths as they are now.
+func TestTheMergeGatesNeedTheHeadsProof(t *testing.T) {
+	f := newPushFixture(t, true)
+	f.write("ok.txt", "ok\n")
+	commit := f.commit("the work")
+	if d := f.clear(commit); !d.Cleared {
+		t.Fatalf("cleared: %+v", d)
+	}
+	ctx := context.Background()
+	gates := func(head string) map[string]policy.Gate {
+		t.Helper()
+		gs, err := f.proofs.MergeGates(ctx, "acme", "web", head)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]policy.Gate{}
+		for _, g := range gs {
+			out[g.Name] = g
+		}
+		return out
+	}
+	if g := gates(commit); !g[policy.GateProofVerified].Passed || !g[policy.GateBlockedPaths].Passed {
+		t.Fatalf("the cleared head: %+v", g)
+	}
+	// A head the push gate never cleared, such as a commit pushed to the branch outside lucy.
+	f.write("more.txt", "x\n")
+	other := f.commit("pushed by hand")
+	if g := gates(other); g[policy.GateProofVerified].Passed || !strings.Contains(g[policy.GateProofVerified].Why, "no lucy proof") || g[policy.GateBlockedPaths].Passed {
+		t.Fatalf("an unproven head: %+v", g)
+	}
+	if g := gates("--output=x"); g[policy.GateProofVerified].Passed {
+		t.Fatalf("a head that is not a commit id: %+v", g)
+	}
+	// A path blocked since the push: the diff the proof covers is checked with today's globs.
+	blocked := f.proofs.blocked
+	f.proofs.blocked = func(string) []string { return []string{"ok.txt"} }
+	if g := gates(commit); !g[policy.GateProofVerified].Passed || g[policy.GateBlockedPaths].Passed || !strings.Contains(g[policy.GateBlockedPaths].Why, "ok.txt") {
+		t.Fatalf("a path blocked since the push: %+v", g)
+	}
+	f.proofs.blocked = blocked
+	// The owner revokes the key: its proof no longer lets the head merge.
+	keyID := proof.KeyID(proofTestKey.Public().(ed25519.PublicKey))
+	if err := f.c.Call(ctx, api.MethodProofRevoke, api.ProofRevokeParams{Org: "acme", KeyID: keyID}, &api.ProofKeyInfo{}); err != nil {
+		t.Fatal(err)
+	}
+	if g := gates(commit); g[policy.GateProofVerified].Passed || !strings.Contains(g[policy.GateProofVerified].Why, "revoked") {
+		t.Fatalf("after the revocation: %+v", g)
+	}
+	// The policy holds such a merge, whatever the posture.
+	req := policy.Request{Actor: policy.Actor{ID: "daemon", Role: policy.RoleDaemon}, Kind: policy.KindMerge,
+		Target: policy.Target{Org: "acme", Project: "web", Resource: "pr/1"}, Inputs: []policy.Input{{Source: policy.SourceTask, Ref: "task/acme/f1"}}}
+	gs, _ := f.proofs.MergeGates(ctx, "acme", "web", commit)
+	if d := policy.Evaluate(req, policy.Facts{Posture: policy.PostureGreen, Checks: policy.ChecksGreen, HeadSHA: commit, Gates: gs}); d.Outcome != policy.Holding || d.Rule != "merge.proof" {
+		t.Fatalf("the merge decision: %+v", d)
 	}
 }
