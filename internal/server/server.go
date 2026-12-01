@@ -24,6 +24,7 @@ import (
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/capability"
+	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/gateway"
 	"github.com/ar4mirez/lucy/internal/policy"
@@ -108,6 +109,8 @@ type Options struct {
 	// Capabilities issues each leased run its capability token and serves capabilities.list and
 	// capability.revoke. Nil means no tokens are issued, so the gateway refuses every request.
 	Capabilities *capability.Issuer
+	// Checks gives each Runway's lucy check stages; nil means no Runway has any.
+	Checks func(org, runway string) (check.Config, bool)
 	// Shadow records shadow mode's imports; nil means shadow.import refuses every task.
 	Shadow *shadow.Recorder
 	// Worktrees reserves each host-placed run a slot of its project's repository when the run is

@@ -75,7 +75,9 @@ const Version = 1
 // each imported task replayed through lucy's Tower in simulation and compared per task class;
 // shadow.replay replays at most a batch per call and says how many tasks remain; a task whose replay
 // fails is recorded as failed, skipped, reported, and retried with retry_failed_before.
-const SchemaRevision = 28
+// Revision 29 added checks.config, checks.lookup and checks.record: a Runway's lucy check stages and
+// their results, kept by tree and stage config.
+const SchemaRevision = 29
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

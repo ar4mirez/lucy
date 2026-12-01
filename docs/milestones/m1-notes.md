@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 40
+version: 41
 owner: ar4mirez
 requirements: []
 ---
@@ -165,6 +165,12 @@ slice table, requirement status and exit tests stay in the plan.
   request, lucy's decisions compared at each. `lucy shadow report` gives each class matching,
   stricter, different or looser; a looser or unreplayed task blocks takeover of its class. lucy
   builds no exporter for any other tool.
+- **11a, lean validation (LUCY-VAL-001 to 007, VAL-010, SEC-008; [D4](../decisions/D4-lean-validation.md)).**
+  In order: `lucy check` ([check](../tech/check.md)); the runner runs it when a Pilot is done, with
+  at most two fix rounds in the warm session; the push gate on the exact tree, with the blocked-paths
+  check on the final diff; review by another model family with a security lens, SAST and dependency
+  scans as hard gates; the docs check; signed proof bundles (DSSE with in-toto, a per-org vault key,
+  no network), verified before merge, also checking blocked paths; the optional no-mistakes skill.
 - **13.** Hard prerequisite: [#36](https://github.com/ar4mirez/lucy/issues/36), runs with an OS boundary of their own. No Pilot runs real
   work on the host before it lands, since a host Pilot shares the daemon's uid and API authority.
   Shadow mode (slice 10) runs no Pilot and is unaffected.

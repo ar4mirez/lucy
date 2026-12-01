@@ -1,0 +1,217 @@
+package check_test
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ar4mirez/lucy/internal/check"
+	"github.com/ar4mirez/lucy/internal/spec"
+)
+
+// The oracle is LUCY-VAL-001 and LUCY-VAL-006: build, test and lint run as plain processes, only
+// failures shown, each stage's result reused for the same tree and stage config; the config is a
+// CodeAnalysis AdapterBinding of type lucy-check, argv arrays only, read through an allowlist.
+
+var ctx = context.Background()
+
+func binding(t *testing.T, config string) spec.Result {
+	t.Helper()
+	res := spec.LoadFile("checks.yaml", []byte("apiVersion: ai-sdlc.io/v1alpha1\nkind: AdapterBinding\nmetadata: { name: web-checks, namespace: acme }\n"+
+		"spec:\n  interface: CodeAnalysis\n  type: lucy-check\n  version: 1.0.0\n  config:\n"+config))
+	if len(res) != 1 || res[0].Resource == nil {
+		t.Fatalf("not admitted: %+v", res)
+	}
+	return res[0]
+}
+
+func TestBindingFrom(t *testing.T) {
+	c, ok, err := check.BindingFrom(*binding(t, "    runway: web\n    stages:\n      - { name: build, run: [go, build, ./...] }\n"+
+		"      - { name: test, run: [go, test, ./...], timeout: 20m }\n      - { name: lint, run: [golangci-lint, run], enforcement: soft }\n").Resource)
+	if err != nil || !ok || c.Org != "acme" || c.Runway != "web" || len(c.Stages) != 3 {
+		t.Fatalf("%+v, %v, %v", c, ok, err)
+	}
+	if s := c.Stages[1]; s.Timeout != 20*time.Minute || s.Enforcement != check.Hard || strings.Join(s.Run, " ") != "go test ./..." {
+		t.Fatalf("test stage %+v", s)
+	}
+	if c.Stages[0].Timeout != check.DefaultTimeout || c.Stages[2].Enforcement != check.Soft {
+		t.Fatalf("defaults %+v", c.Stages)
+	}
+	for name, cfg := range map[string]string{
+		"an unknown config key":    "    runway: web\n    shell: bash\n    stages: [ { name: b, run: [make] } ]\n",
+		"an unknown stage key":     "    runway: web\n    stages: [ { name: b, run: [make], env: { A: b } } ]\n",
+		"a shell string":           "    runway: web\n    stages: [ { name: b, run: 'make && make test' } ]\n",
+		"a command line in run[0]": "    runway: web\n    stages: [ { name: b, run: ['make test'] } ]\n",
+		"no stages":                "    runway: web\n    stages: []\n",
+		"no runway":                "    stages: [ { name: b, run: [make] } ]\n",
+		"a stage twice":            "    runway: web\n    stages: [ { name: b, run: [make] }, { name: b, run: [make, test] } ]\n",
+		"a bad timeout":            "    runway: web\n    stages: [ { name: b, run: [make], timeout: 2h } ]\n",
+		"a bad enforcement":        "    runway: web\n    stages: [ { name: b, run: [make], enforcement: maybe } ]\n",
+		"a non-string argument":    "    runway: web\n    stages: [ { name: b, run: [make, 3] } ]\n",
+	} {
+		if _, ok, err := check.BindingFrom(*binding(t, cfg).Resource); !ok || err == nil {
+			t.Errorf("%s: ok %v, err %v; want refused", name, ok, err)
+		}
+	}
+	// Two bindings for one Runway: none is used.
+	a, b := *binding(t, "    runway: web\n    stages: [ { name: b, run: [make] } ]\n").Resource, *binding(t, "    runway: web\n    stages: [ { name: t, run: [make, test] } ]\n").Resource
+	b.Metadata.Name = "other"
+	if byRunway, errs := check.Bindings([]spec.Resource{a, b}); len(byRunway) != 0 || len(errs) != 1 {
+		t.Fatalf("two bindings: %v, %v", byRunway, errs)
+	}
+}
+
+// repo makes a git work tree with one file.
+func repo(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	dir := t.TempDir()
+	for _, args := range [][]string{{"init", "-q"}, {"config", "user.email", "t@example.invalid"}, {"config", "user.name", "t"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	write(t, dir, "a.txt", "one\n")
+	return dir
+}
+
+func write(t *testing.T, dir, name, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTreeHashFollowsTheWorkTree(t *testing.T) {
+	dir := repo(t)
+	h1, err := check.TreeHash(ctx, dir)
+	if err != nil || len(h1) < 40 {
+		t.Fatalf("%q, %v", h1, err)
+	}
+	if h2, _ := check.TreeHash(ctx, dir); h2 != h1 {
+		t.Fatal("the same tree hashed twice differs")
+	}
+	write(t, dir, "b.txt", "two\n")
+	h3, _ := check.TreeHash(ctx, dir)
+	if h3 == h1 {
+		t.Fatal("an untracked file did not change the hash")
+	}
+	write(t, dir, ".gitignore", "ignored.txt\n")
+	h4, _ := check.TreeHash(ctx, dir)
+	write(t, dir, "ignored.txt", "x\n")
+	if h5, _ := check.TreeHash(ctx, dir); h5 != h4 {
+		t.Fatal("an ignored file changed the hash")
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git", "index")); err == nil {
+		t.Fatal("the work tree's own index was written")
+	}
+	if _, err := check.TreeHash(ctx, t.TempDir()); err == nil {
+		t.Fatal("a directory that is not a git work tree was hashed")
+	}
+}
+
+type memCache struct {
+	kept    map[string]check.Result
+	records int
+}
+
+func (m *memCache) Lookup(_ context.Context, keys []string) (map[string]check.Result, error) {
+	out := map[string]check.Result{}
+	for _, k := range keys {
+		if r, ok := m.kept[k]; ok {
+			out[k] = r
+		}
+	}
+	return out, nil
+}
+
+func (m *memCache) Record(_ context.Context, rs []check.Result) error {
+	m.records++
+	for _, r := range rs {
+		m.kept[r.Key] = r
+	}
+	return nil
+}
+
+func sh(name, script string, enforcement string) check.Stage {
+	return check.Stage{Name: name, Run: []string{"sh", "-c", script}, Timeout: 10 * time.Second, Enforcement: enforcement}
+}
+
+func TestRunShowsFailuresAndReusesResults(t *testing.T) {
+	dir := repo(t)
+	cache := &memCache{kept: map[string]check.Result{}}
+	r := &check.Runner{Cache: cache}
+	counter := filepath.Join(t.TempDir(), "runs")
+	cfg := check.Config{Org: "acme", Runway: "web", Stages: []check.Stage{
+		sh("build", "echo built >> "+counter, check.Hard),
+		sh("test", "for i in $(seq 1 100); do echo line $i; done; exit 3", check.Hard),
+		sh("lint", "echo style; exit 1", check.Soft),
+	}}
+	rs, err := r.Run(ctx, dir, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rs[0].Outcome != check.Pass || rs[0].Tail != "" || rs[1].Outcome != check.Fail || rs[1].Exit != 3 || rs[2].Outcome != check.Fail {
+		t.Fatalf("results %+v", rs)
+	}
+	if lines := strings.Split(rs[1].Tail, "\n"); len(lines) != check.TailLines || lines[len(lines)-1] != "line 100" {
+		t.Fatalf("the failure's tail %q", rs[1].Tail)
+	}
+	if check.Passed(rs) || !rs[1].Failed() || rs[2].Failed() {
+		t.Fatal("a failed hard stage must fail the check, a soft one must not")
+	}
+	// The same tree and configs: every result is reused, nothing runs again.
+	rs2, err := r.Run(ctx, dir, cfg)
+	if err != nil || !rs2[0].Cached || !rs2[1].Cached || rs2[1].Tail != rs[1].Tail {
+		t.Fatalf("again: %+v, %v", rs2, err)
+	}
+	if b, _ := os.ReadFile(counter); strings.Count(string(b), "built") != 1 {
+		t.Fatalf("the build ran %q", b)
+	}
+	// Another tree, or another stage config, runs again.
+	write(t, dir, "c.txt", "three\n")
+	if rs3, _ := r.Run(ctx, dir, cfg); rs3[0].Cached {
+		t.Fatal("a changed tree reused a result")
+	}
+	cfg.Stages[0].Run = append(cfg.Stages[0].Run, "again")
+	if rs4, _ := r.Run(ctx, dir, cfg); rs4[0].Cached || !rs4[1].Cached {
+		t.Fatalf("a changed stage config: %+v", rs4)
+	}
+}
+
+func TestATimeoutStopsTheStage(t *testing.T) {
+	dir := repo(t)
+	s := check.Stage{Name: "hang", Run: []string{"sh", "-c", "sleep 30 & sleep 30"}, Timeout: 200 * time.Millisecond, Enforcement: check.Hard}
+	start := time.Now()
+	rs, err := (&check.Runner{}).Run(ctx, dir, check.Config{Stages: []check.Stage{s}})
+	if err != nil || rs[0].Outcome != check.Timeout || !strings.Contains(rs[0].Tail, "ran past its timeout") {
+		t.Fatalf("%+v, %v", rs, err)
+	}
+	if time.Since(start) > 10*time.Second {
+		t.Fatal("the stage's processes were not stopped at its timeout")
+	}
+	rs, _ = (&check.Runner{}).Run(ctx, dir, check.Config{Stages: []check.Stage{{Name: "missing", Run: []string{"no-such-program-lucy"}, Timeout: time.Second, Enforcement: check.Hard}}})
+	if rs[0].Outcome != check.Error || !rs[0].Failed() {
+		t.Fatalf("a program that cannot start: %+v", rs[0])
+	}
+}
+
+// A stage gets no credential from the caller's environment.
+func TestStagesGetAScrubbedEnvironment(t *testing.T) {
+	dir := repo(t)
+	env := check.Scrubbed([]string{"PATH=" + os.Getenv("PATH"), "HOME=/h", "GITHUB_TOKEN=x", "ANTHROPIC_API_KEY=y", "LUCY_RUN_GATEWAY=/s", "SSH_AUTH_SOCK=/a", "AWS_SECRET_ACCESS_KEY=z", "LANG=C"})
+	if strings.Join(env, " ") != "PATH="+os.Getenv("PATH")+" HOME=/h LANG=C" {
+		t.Fatalf("scrubbed %v", env)
+	}
+	t.Setenv("GITHUB_TOKEN", "should-not-leak")
+	rs, err := (&check.Runner{}).Run(ctx, dir, check.Config{Stages: []check.Stage{sh("env", "env; exit 1", check.Hard)}})
+	if err != nil || strings.Contains(rs[0].Tail, "should-not-leak") || !strings.Contains(rs[0].Tail, "PATH=") {
+		t.Fatalf("%+v, %v", rs, err)
+	}
+}

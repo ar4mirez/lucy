@@ -56,6 +56,9 @@ const (
 	MethodShList    = "shadow.list"
 	MethodShReplay  = "shadow.replay"
 	MethodShReport  = "shadow.report"
+	MethodChConfig  = "checks.config"
+	MethodChLookup  = "checks.lookup"
+	MethodChRecord  = "checks.record"
 	MethodWtList    = "worktree.list"
 	MethodWtDiscard = "worktree.discard"
 	MethodDecList   = "decisions.list"
@@ -104,6 +107,9 @@ var methods = []Method{
 	{MethodShList, "The imported tasks of the existing supervisor, by org, class and task.", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[ShadowList]()},
 	{MethodShReplay, "Replay, through lucy's Tower in simulation only (no Pilot, no forge, no network), each imported task that no replay by this lucy covers, and record what lucy would have done (shadow.task_replayed). shadow.import replays each task it records; this replays the rest, such as tasks imported by an older lucy. One call replays at most 20 tasks and says how many remain; call again while any do. Tasks replayed before an error stay recorded. A task whose replay fails is recorded as failed (shadow.task_replay_failed), named in the result and skipped from then on, until its record or this lucy's replay engine changes, or a call retries failures recorded before retry_failed_before; meanwhile its class is not comparable and stays blocked.", "command", ScopeAdmin, true, typeOf[ShadowReplayParams](), typeOf[ShadowReplayed]()},
 	{MethodShReport, "Shadow mode's comparison: for each task class, how lucy's replayed decisions compare with the existing supervisor's (matching, stricter, different or looser, the worst task deciding), and whether takeover of the class is blocked: by a looser task, a task not yet replayed, or a task whose replay failed (not comparable).", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[ShadowReport]()},
+	{MethodChConfig, "A Runway's checks, as its CodeAnalysis AdapterBinding of type lucy-check sets them: each stage's name, argv, timeout and enforcement. Refused with invalid_params on runway when the Runway has none, whose pull requests then wait for the owner.", "query", ScopeRead, false, typeOf[ChecksParams](), typeOf[ChecksConfig]()},
+	{MethodChLookup, "The kept results of a Runway's check stages, by their keys: a stage's result is kept by the work tree's hash and the stage's config hash, so the same stage on the same tree is not run again.", "query", ScopeRun, false, typeOf[ChecksLookupParams](), typeOf[ChecksResults]()},
+	{MethodChRecord, "Keep check stage results (check.stage_ran), by whoever ran them: only a pass or a fail, each for a stage the Runway's checks name with that exact config, its key matching its tree and config.", "command", ScopeRun, true, typeOf[ChecksRecordParams](), typeOf[ChecksRecorded]()},
 	{MethodHostOrg, "Make org the host org: the one org whose runs runners placed on the host lease, since every process on the host runs as one uid and can reach the others' sockets. The first host lease sets it; only this owner command changes it, recorded, and it is refused with host_org while any host run is live.", "command", ScopeAdmin, true, typeOf[HostOrgParams](), typeOf[HostOrgResult]()},
 }
 
@@ -920,4 +926,63 @@ type ShadowTaskInfo struct {
 	Posture string `json:"posture" doc:"The posture it ran under."`
 	Actions int    `json:"actions" doc:"How many actions it has."`
 	Seq     int64  `json:"seq" doc:"The sequence number of its shadow.task_imported event."`
+}
+
+// ChecksParams names a Runway.
+type ChecksParams struct {
+	Org    string `json:"org" lucy:"required,maxlen=63" doc:"The org."`
+	Runway string `json:"runway" lucy:"required,maxlen=32" doc:"The Runway."`
+}
+
+// ChecksConfig answers checks.config.
+type ChecksConfig struct {
+	Org    string       `json:"org" doc:"The org."`
+	Runway string       `json:"runway" doc:"The Runway."`
+	Stages []CheckStage `json:"stages" doc:"Its stages, in order."`
+}
+
+// CheckStage is one check stage.
+type CheckStage struct {
+	Name           string   `json:"name" doc:"The stage's name."`
+	Run            []string `json:"run" doc:"The program and its arguments, an argv array, never a shell string."`
+	TimeoutSeconds int      `json:"timeout_seconds" doc:"How long it may run before it is stopped."`
+	Enforcement    string   `json:"enforcement" doc:"hard: a failure fails the check; soft: reported only."`
+}
+
+// ChecksLookupParams asks checks.lookup.
+type ChecksLookupParams struct {
+	Org    string   `json:"org" lucy:"required,maxlen=63" doc:"The org."`
+	Runway string   `json:"runway" lucy:"required,maxlen=32" doc:"The Runway."`
+	Keys   []string `json:"keys" lucy:"required,maxitems=16,itemmax=64" doc:"The stage keys: SHA-256 of the tree hash and the stage's config hash."`
+}
+
+// ChecksResults answers checks.lookup.
+type ChecksResults struct {
+	Results []CheckResult `json:"results" doc:"The kept results among the keys asked."`
+}
+
+// CheckResult is one stage's result on one tree.
+type CheckResult struct {
+	Stage       string `json:"stage" lucy:"required,maxlen=32" doc:"The stage."`
+	Enforcement string `json:"enforcement" lucy:"required,maxlen=8" doc:"hard or soft."`
+	Tree        string `json:"tree" lucy:"required,maxlen=64" doc:"The work tree's git tree hash."`
+	Config      string `json:"config" lucy:"required,maxlen=64" doc:"The stage's config hash."`
+	Key         string `json:"key" lucy:"required,maxlen=64" doc:"The stage key: SHA-256 of the tree hash and the config hash."`
+	Outcome     string `json:"outcome" lucy:"required,maxlen=8" doc:"pass or fail."`
+	Exit        int    `json:"exit" doc:"The exit status."`
+	Tail        string `json:"tail,omitempty" lucy:"maxlen=4096" doc:"A failure's last output lines, at most 40 and 4096 bytes. Untrusted."`
+	DurationMS  int64  `json:"duration_ms" lucy:"min=0" doc:"How long it ran."`
+	Actor       string `json:"actor,omitempty" doc:"Who recorded it; set by the daemon."`
+}
+
+// ChecksRecordParams asks checks.record.
+type ChecksRecordParams struct {
+	Org     string        `json:"org" lucy:"required,maxlen=63" doc:"The org."`
+	Runway  string        `json:"runway" lucy:"required,maxlen=32" doc:"The Runway."`
+	Results []CheckResult `json:"results" lucy:"required,maxitems=16" doc:"The results to keep."`
+}
+
+// ChecksRecorded answers checks.record.
+type ChecksRecorded struct {
+	Recorded int `json:"recorded" doc:"How many results were kept."`
 }

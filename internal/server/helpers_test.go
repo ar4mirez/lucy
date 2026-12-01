@@ -18,6 +18,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/api/client"
 	"github.com/ar4mirez/lucy/internal/audit"
 	"github.com/ar4mirez/lucy/internal/capability"
+	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/gateway"
 	"github.com/ar4mirez/lucy/internal/policy"
@@ -65,13 +66,13 @@ type fixture struct {
 func start(t *testing.T, allowUID, maxConns int, tweak func(*Options), onRefuse ...func(PeerCred, error)) *fixture {
 	t.Helper()
 	dir := shortTempDir(t)
-	reg, err := eventstore.NewRegistry(append(append(spec.Payloads(), CommandEvent{}, policy.DecisionRecord{}, note{}), append(append(append(append(append(runner.Payloads(), sandbox.Payloads()...), gateway.Payloads()...), capability.Payloads()...), vault.Payloads()...), worktree.Payloads()...)...)...)
+	reg, err := eventstore.NewRegistry(append(append(spec.Payloads(), CommandEvent{}, policy.DecisionRecord{}, note{}), append(append(append(append(append(append(runner.Payloads(), sandbox.Payloads()...), gateway.Payloads()...), capability.Payloads()...), vault.Payloads()...), worktree.Payloads()...), check.Payloads()...)...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	store, err := eventstore.Open(context.Background(), filepath.Join(dir, "data", "lucy.db"),
 		eventstore.Options{Registry: reg, SnapshotDir: filepath.Join(dir, "snap"),
-			Projectors: []eventstore.Projector{spec.StatusProjector{}, runner.Projector{}, sandbox.Projector{}, capability.Projector{}, worktree.Projector{}, audit.Projector{}}})
+			Projectors: []eventstore.Projector{spec.StatusProjector{}, runner.Projector{}, sandbox.Projector{}, capability.Projector{}, worktree.Projector{}, audit.Projector{}, check.Projector{}}})
 	if err != nil {
 		t.Fatal(err)
 	}

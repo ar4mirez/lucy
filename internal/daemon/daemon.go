@@ -17,12 +17,14 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/audit"
 	"github.com/ar4mirez/lucy/internal/capability"
+	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/config"
 	"github.com/ar4mirez/lucy/internal/converge"
 	"github.com/ar4mirez/lucy/internal/decision"
@@ -90,6 +92,7 @@ func Registry() (*eventstore.Registry, error) {
 	payloads = append(append(append(payloads, runner.Payloads()...), sandbox.Payloads()...), gateway.Payloads()...)
 	payloads = append(append(append(payloads, capability.Payloads()...), vault.Payloads()...), worktree.Payloads()...)
 	payloads = append(append(append(payloads, tower.Payloads()...), supervise.Payloads()...), shadow.Payloads()...)
+	payloads = append(payloads, check.Payloads()...)
 	return eventstore.NewRegistry(payloads...)
 }
 
@@ -99,7 +102,7 @@ func Registry() (*eventstore.Registry, error) {
 // transaction.
 func Projectors() []eventstore.Projector {
 	return []eventstore.Projector{spec.StatusProjector{}, runner.Projector{}, sandbox.Projector{}, capability.Projector{}, worktree.Projector{},
-		decision.Projector{}, audit.Projector{}, supervise.Projector{}, shadow.Projector{}}
+		decision.Projector{}, audit.Projector{}, supervise.Projector{}, shadow.Projector{}, check.Projector{}}
 }
 
 // ExpiryInterval is how often the daemon expires runner leases that were not renewed in time.
@@ -304,6 +307,8 @@ func Run(ctx context.Context, opts Options) error {
 		sup.Transport = supervise.GatewayTransport(dir)
 	}
 	sup.SetOrgs(supervise.Configs(set.Admitted()))
+	checks := &checkSet{log: log}
+	checks.set(set.Admitted())
 	hosted, err := startTower(ctx, store, broker, &set, pipelines, poll, log, opts.Dispatch, gate, sup)
 	// refresh brings what the daemon built from the config at start up to an applied reload: the
 	// Pipelines and the worktree pool's Runways. TODO(LUCY-POL-005): the roles' blocked paths and the
@@ -320,6 +325,7 @@ func Run(ctx context.Context, opts Options) error {
 		hosted.pipelines = p
 		hosted.mu.Unlock()
 		worktrees.SetRunways(next.Admitted())
+		checks.set(next.Admitted())
 		sup.SetOrgs(supervise.Configs(next.Admitted()))
 		hosted.mu.Lock()
 		hosted.supervision = supervise.Configs(next.Admitted())
@@ -341,6 +347,7 @@ func Run(ctx context.Context, opts Options) error {
 		Runs:         broker,
 		Gateways:     gateways,
 		Capabilities: caps,
+		Checks:       checks.get,
 		Shadow:       shadowRecorder(store, opts.DBPath, hosted.admitsOrg, log),
 		Worktrees:    worktrees,
 		CallTimeout:  opts.CallTimeout,
@@ -620,4 +627,29 @@ func shadowRecorder(store *eventstore.Store, dbPath string, known func(string) b
 	}
 	rec.ReplayDir, rec.Guard = dir, guard
 	return rec
+}
+
+// checkSet holds each Runway's lucy check stages, from the config the daemon runs on
+// (LUCY-VAL-001); a refused binding is logged and not used.
+type checkSet struct {
+	log *slog.Logger
+	mu  sync.Mutex
+	by  map[string]check.Config
+}
+
+func (c *checkSet) set(rs []spec.Resource) {
+	by, errs := check.Bindings(rs)
+	for _, err := range errs {
+		c.log.Warn("lucy-check binding refused: its Runway has no checks, and its pull requests wait for the owner", "error", err)
+	}
+	c.mu.Lock()
+	c.by = by
+	c.mu.Unlock()
+}
+
+func (c *checkSet) get(org, runway string) (check.Config, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cfg, ok := c.by[org+"/"+runway]
+	return cfg, ok
 }

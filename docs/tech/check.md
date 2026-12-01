@@ -1,0 +1,70 @@
+---
+id: tech-check
+title: lucy check
+status: active
+version: 1
+owner: ar4mirez
+requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016]
+---
+
+# lucy check
+
+`lucy check <org>/<runway> [<dir>]` runs a Runway's build, test and lint, and any other stage its
+config names, as plain processes in a git work tree: no agent drives them (LUCY-VAL-001, decision
+record [D4](../decisions/D4-lean-validation.md)). The code is `internal/check`.
+
+## Config
+
+A Runway's checks are an ai-sdlc AdapterBinding (LUCY-SPEC-016) in its org's namespace, interface
+`CodeAnalysis`, type `lucy-check`, version 1.x:
+
+```yaml
+apiVersion: ai-sdlc.io/v1alpha1
+kind: AdapterBinding
+metadata: { name: web-checks, namespace: acme }
+spec:
+  interface: CodeAnalysis
+  type: lucy-check
+  version: 1.0.0
+  config:
+    runway: web
+    stages:
+      - { name: build, run: [go, build, ./...] }
+      - { name: test, run: [go, test, ./...], timeout: 20m }
+      - { name: lint, run: [golangci-lint, run], enforcement: soft }
+```
+
+| Field | Value |
+|---|---|
+| `runway` | the Runway, in the binding's namespace |
+| `stages[].name` | `[a-z0-9][a-z0-9-]{0,31}`, once per binding |
+| `stages[].run` | the program and its arguments: a list of 1 to 64 strings, never a shell string |
+| `stages[].timeout` | a duration up to `1h`; `10m` when left out |
+| `stages[].enforcement` | `hard` (a failure fails the check; the default) or `soft` (reported only) |
+
+At most 16 stages. The config is read through an allowlist: any other key, a run that is a single
+command line, a stage named twice or a value out of bounds refuses the binding, and the daemon logs
+why. A refused binding is not used, and a Runway with more than one binding uses none. A Runway
+with no checks has none to pass, so its pull requests wait for the owner rather than being pushed
+unchecked.
+
+## Run
+
+Each stage runs in the work tree, in its own process group, stopped with all its processes when
+its timeout runs out. It gets only `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `LC_CTYPE`,
+`TERM`, `TZ` and `TMPDIR` from its caller's environment: no token, no gateway socket, no SSH agent,
+no cloud or forge setting. Every stage runs, so one check shows every failure. Only failures are
+shown: the stage, its exit status (or that it timed out or could not start) and the end of its
+output, at most 40 lines and 4096 bytes. `lucy check` exits 1 when a hard stage failed.
+
+## Cache
+
+A stage's result is kept by its key, the SHA-256 of the work tree's git tree hash and the stage's
+config hash (LUCY-VAL-006). The tree hash covers tracked and untracked files, ignored ones left
+out, and is computed through a throwaway index, so the work tree's own index is untouched. The
+same stage on the same tree is not run again: its kept pass or fail, with its output's tail, is
+reused. A timeout or a stage that could not start is never kept. Results are recorded as
+`check.stage_ran` on the org's `check/<org>` stream, by whoever ran them (`checks.record`); the
+daemon keeps only a pass or a fail, for a stage the Runway's checks name with that exact config,
+its key matching its tree and config. `checks.lookup` returns kept results with who recorded them,
+so a later gate can trust only the results the runner recorded.
