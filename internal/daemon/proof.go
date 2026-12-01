@@ -77,7 +77,7 @@ func (p *proofs) gatewayKey(ctx context.Context, org string, msg []byte) (gatewa
 	return k, ed25519.PublicKey(pub), nil
 }
 
-// record records org's key the first time the daemon sees it, and says whether it is revoked.
+// record records org's key the first time it signs, and says whether it is revoked.
 func (p *proofs) record(ctx context.Context, org string, k gateway.ProofKey) (revoked bool, err error) {
 	keys, err := proof.KeySet(ctx, p.store, org)
 	if err != nil {
@@ -97,11 +97,11 @@ func (p *proofs) signable(ctx context.Context, org string) string {
 	if err != nil {
 		return "no proof can be signed: " + err.Error()
 	}
-	revoked, err := p.record(ctx, org, k)
+	keys, err := proof.KeySet(ctx, p.store, org)
 	switch {
 	case err != nil:
 		return "no proof can be signed: " + err.Error()
-	case revoked:
+	case keys[k.KeyID].Revoked:
 		return fmt.Sprintf("the org's proof key %s is revoked; a new key needs key rotation, which this lucy does not have yet", k.KeyID[:16])
 	}
 	return ""

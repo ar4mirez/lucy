@@ -61,8 +61,8 @@ bound to the reserved route `_proof` and to no run, for two minutes, never given
 Pilot), checked through `gateway.verify` like any capability; a refusal is recorded as
 `gateway.denied`. It signs only a DSSE encoding of an in-toto statement, at most 64 KiB.
 
-The daemon records each key the first time it sees it (`proof.key`), and keeps every key that ever
-signed. The owner revokes one with `lucy proof key revoke <org> <id>` (`proof.revoke`, admin scope,
+The daemon records a key (`proof.key`) the first time it signs, after it verifies the gateway's
+signature, so the history holds exactly the keys that ever signed. The owner revokes one with `lucy proof key revoke <org> <id>` (`proof.revoke`, admin scope,
 recorded as `proof.key_revoked`): it signs no new proof, the push gate holds every push while it is
 the org's key, and every proof it signed fails verification from then on.
 

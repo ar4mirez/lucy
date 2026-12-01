@@ -529,6 +529,22 @@ func TestAClearedPushHasASignedProof(t *testing.T) {
 	}
 }
 
+// The proof-signable gate only reads the org's keys: a push another gate refuses signs nothing, so
+// no key is recorded.
+func TestARefusedPushRecordsNoProofKey(t *testing.T) {
+	f := newPushFixture(t, true)
+	f.write("ok.txt", "ok\n")
+	commit := f.commit("the work")
+	f.check(true)
+	if d := f.request(commit); d.Cleared || strings.Join(failed(d), ",") != "review-passed" {
+		t.Fatalf("before the review: %+v", d)
+	}
+	var ks api.ProofKeys
+	if err := f.c.Call(context.Background(), api.MethodProofKeys, api.ProofKeysParams{Org: "acme"}, &ks); err != nil || len(ks.Keys) != 0 {
+		t.Fatalf("keys %+v %v", ks, err)
+	}
+}
+
 // Without the org's gateway no proof can be signed, so no push clears.
 func TestNoGatewayNoClearedPush(t *testing.T) {
 	f := newPushFixture(t, true)
