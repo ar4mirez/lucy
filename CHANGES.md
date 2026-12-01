@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 77
+version: 78
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,11 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- `lucy mcp` serves lucy to Claude chat as a stdio MCP server over the daemon's socket: nine tools
+  (status, flights, events, questions, decisions, the bench and shadow reports, answer, approve) in
+  under 2k tokens of schema. Answer and approve are the owner's recorded actions with the same
+  rules as `lucy answer` and `lucy approve`; no tool merges, pushes or touches config, and text a
+  run or forge wrote comes back escaped.
 - `lucy attach <org>/<run>` shows a run's live session in any terminal: what its Pilot streams and
   what lucy records about the run, escaped, as it happens. Ctrl-C detaches and the session keeps
   running. It is view-only by default; with `--input`, a line typed while the run asks a question
