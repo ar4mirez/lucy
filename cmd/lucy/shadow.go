@@ -244,7 +244,12 @@ func shadowReplay(c *client.Client, org string, retryFailed bool, stdout, stderr
 		cancel()
 		if err != nil {
 			code := callFailed(err, c, stderr)
-			fmt.Fprintf(stderr, "replayed_before_the_error: %d\nhelp: the tasks already replayed are kept; run `lucy shadow replay` again to continue\n", total)
+			again := "lucy shadow replay"
+			if retryFailed {
+				// Plain replay skips the failures not yet retried; only --retry-failed continues.
+				again += " --retry-failed"
+			}
+			fmt.Fprintf(stderr, "replayed_before_the_error: %d\nhelp: the tasks already replayed are kept; run `%s` again to continue\n", total, again)
 			return code
 		}
 		total += res.Replayed

@@ -2,13 +2,17 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/daemon"
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/shadow"
@@ -168,5 +172,52 @@ func TestShadowImportListsFailedReplays(t *testing.T) {
 	}
 	if code, out, _ := lucy("shadow", "replay", "--socket", sock, "--retry-failed"); code != 1 || !strings.Contains(out, "failed[2]") {
 		t.Fatalf("retry: %d %q", code, out)
+	}
+}
+
+// A lucy shadow replay stopped by an error prints no count on stdout, and its help names the
+// command that continues: with --retry-failed, that is --retry-failed again, since plain replay
+// skips the recorded failures not yet retried. A fake daemon answers status and one batch, then
+// fails.
+func TestShadowReplayInterruptedNamesTheCommandThatContinues(t *testing.T) {
+	for _, tc := range []struct {
+		args  []string
+		again string
+	}{
+		{nil, "run `lucy shadow replay` again"},
+		{[]string{"--retry-failed"}, "run `lucy shadow replay --retry-failed` again"},
+	} {
+		sock := filepath.Join(shortTempDir(t), "s.sock")
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replays := 0
+		hs := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var req struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, "bad request", http.StatusBadRequest)
+				return
+			}
+			res := `"error":{"code":-32603,"message":"the daemon stopped","data":{"kind":"internal"}}`
+			switch {
+			case req.Method == api.MethodStatus:
+				res = `"result":{"event_head":41}`
+			case req.Method == api.MethodShReplay && replays == 0:
+				replays++
+				res = `"result":{"replayed":20,"remaining":5}`
+			}
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,%s}`, req.ID, res)
+		})}
+		go hs.Serve(ln) //nolint:errcheck // closed below
+		code, out, errOut := lucy(append([]string{"shadow", "replay", "--socket", sock}, tc.args...)...)
+		hs.Close()
+		if code != 1 || out != "" || !strings.Contains(errOut, "replayed_before_the_error: 20\n") || !strings.Contains(errOut, tc.again) {
+			t.Errorf("%v: %d %q %q", tc.args, code, out, errOut)
+		}
 	}
 }
