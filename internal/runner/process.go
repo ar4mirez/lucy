@@ -281,7 +281,7 @@ type processExecution struct {
 	lines   []Event
 	dropped int
 	pr      int
-	exit    *harness.Exit // with a harness: the session's end, as the protocol reported it
+	exit    *harness.Exit // with a harness: the session's latest turn end, as the protocol reported it
 	need    string        // the session ended needing the owner: NeedChecks or NeedChecksUnavailable
 
 	// For lucy check after a Pilot's turn (Checks).
@@ -398,12 +398,18 @@ func (pe *processExecution) harnessLine(b []byte) {
 	}
 }
 
-// message records a session's end, and a note from lucy itself as an activity event.
+// message records a turn's end, and a note from lucy itself as an activity event. A session has a
+// turn per fix round: the latest end is the session's, keeping the latest pull request it reported,
+// and a failed end is final.
 func (pe *processExecution) message(exit *harness.Exit, note string) {
 	pe.mu.Lock()
 	defer pe.mu.Unlock()
-	if exit != nil && pe.exit == nil {
-		pe.exit = exit
+	if exit != nil && (pe.exit == nil || pe.exit.OK) {
+		latest := *exit
+		if latest.PR == 0 && pe.exit != nil {
+			latest.PR = pe.exit.PR
+		}
+		pe.exit = &latest
 	}
 	if note != "" {
 		pe.push(Event{Kind: KindActivity, Text: note})

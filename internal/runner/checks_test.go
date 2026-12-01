@@ -112,7 +112,7 @@ func runs(t *testing.T, counter string) int {
 func TestAFailedCheckGoesBackToTheSameSession(t *testing.T) {
 	counter := filepath.Join(t.TempDir(), "runs")
 	lines, res := runWithChecks(t, "harness", "fix-once", &fakeChecks{counter: counter, passAfter: 2}, true)
-	if res.Outcome != OutcomeDone || res.PR != 42 || runs(t, counter) != 2 {
+	if res.Outcome != OutcomeDone || res.PR != 42 || res.CostMicros != 20000 || runs(t, counter) != 2 {
 		t.Fatalf("result %+v after %d check runs; events %q", res, runs(t, counter), lines)
 	}
 	joined := strings.Join(lines, "|")
@@ -124,7 +124,7 @@ func TestAFailedCheckGoesBackToTheSameSession(t *testing.T) {
 func TestChecksThatStillFailGoToTheOwner(t *testing.T) {
 	counter := filepath.Join(t.TempDir(), "runs")
 	lines, res := runWithChecks(t, "harness", "fix-twice", &fakeChecks{counter: counter}, true)
-	if res.Outcome != OutcomeNeedsOwner || res.Need != NeedChecks || res.PR != 0 || !strings.Contains(res.Reason, "test: exit 2") || runs(t, counter) != 3 {
+	if res.Outcome != OutcomeNeedsOwner || res.Need != NeedChecks || res.PR != 0 || res.CostMicros != 30000 || !strings.Contains(res.Reason, "test: exit 2") || runs(t, counter) != 3 {
 		t.Fatalf("result %+v after %d check runs; events %q", res, runs(t, counter), lines)
 	}
 	if !strings.Contains(strings.Join(lines, "|"), "still fails after 2 fix rounds") {
@@ -206,5 +206,24 @@ func TestAHarnessExitingDuringTheChecksWaitsForThem(t *testing.T) {
 	lines, res := runWithChecks(t, "harness-exits", "fix-once", ch, true)
 	if res.Outcome != OutcomeDone || res.PR != 42 || !strings.Contains(strings.Join(lines, "|"), "lucy check passed (1 stages)") {
 		t.Fatalf("result %+v; events %q", res, lines)
+	}
+}
+
+// Each turn's end is the session's latest: a fix round that ends in failure ends the run failed,
+// with its reason and the session's cost so far, never done on the first turn's pull request.
+func TestAFixRoundThatFailsEndsTheRunFailed(t *testing.T) {
+	counter := filepath.Join(t.TempDir(), "runs")
+	lines, res := runWithChecks(t, "harness", "fix-fails", &fakeChecks{counter: counter}, true)
+	if res.Outcome != OutcomeFailed || res.Reason != "error_max_turns: Reached maximum number of turns (50)" || res.CostMicros != 50000 || runs(t, counter) != 1 {
+		t.Fatalf("result %+v after %d check runs; events %q", res, runs(t, counter), lines)
+	}
+}
+
+// A fix round's own pull request and the session's total cost are the run's.
+func TestAFixRoundReportsTheSessionsLatestPRAndCost(t *testing.T) {
+	counter := filepath.Join(t.TempDir(), "runs")
+	lines, res := runWithChecks(t, "harness", "fix-cost", &fakeChecks{counter: counter, passAfter: 2}, true)
+	if res.Outcome != OutcomeDone || res.PR != 43 || res.CostMicros != 40000 || runs(t, counter) != 2 {
+		t.Fatalf("result %+v after %d check runs; events %q", res, runs(t, counter), lines)
 	}
 }

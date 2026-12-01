@@ -74,16 +74,20 @@ func (pe *processExecution) checkTurn() (next string, prompt string) {
 		return "done", ""
 	}
 	failing := failingStages(results)
-	if pe.rounds >= MaxFixRounds {
-		pe.note(fmt.Sprintf("lucy: lucy check still fails after %d fix rounds (%s); the owner decides", MaxFixRounds, strings.Join(failing, ", ")))
-		pe.mu.Lock()
+	pe.mu.Lock()
+	round := pe.rounds + 1
+	if round <= MaxFixRounds {
+		pe.rounds = round
+	} else {
 		pe.needReason = strings.Join(failing, ", ")
-		pe.mu.Unlock()
+	}
+	pe.mu.Unlock()
+	if round > MaxFixRounds {
+		pe.note(fmt.Sprintf("lucy: lucy check still fails after %d fix rounds (%s); the owner decides", MaxFixRounds, strings.Join(failing, ", ")))
 		return "exhausted", ""
 	}
-	pe.rounds++
-	pe.note(fmt.Sprintf("lucy: lucy check failed (%s); fix round %d of %d in the same session", strings.Join(failing, ", "), pe.rounds, MaxFixRounds))
-	return "fix", fixPrompt(results, pe.rounds)
+	pe.note(fmt.Sprintf("lucy: lucy check failed (%s); fix round %d of %d in the same session", strings.Join(failing, ", "), round, MaxFixRounds))
+	return "fix", fixPrompt(results, round)
 }
 
 // retry runs step until it succeeds, at most MaxCheckAttempts times, waiting the executor's
@@ -156,6 +160,7 @@ func fixPrompt(results []check.Result, round int) string {
 // afterTurn decides how a Pilot's successful turn goes on: lucy check in the work tree, then either
 // the session ends, or it gets the failures back for another turn, or it ends for the owner.
 func (pe *processExecution) afterTurn(exit *harness.Exit) {
+	pe.message(exit, "")
 	next, prompt := "done", ""
 	if pe.checks != nil {
 		next, prompt = pe.checkTurn()
@@ -175,7 +180,6 @@ func (pe *processExecution) afterTurn(exit *harness.Exit) {
 		pe.need = NeedChecksUnavailable
 	}
 	pe.mu.Unlock()
-	pe.message(exit, "")
 	_ = pe.conn.Close() // the session is over: closing its input lets the harness exit
 }
 
