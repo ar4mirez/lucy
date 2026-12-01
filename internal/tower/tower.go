@@ -890,7 +890,7 @@ func (f *flight) apply(e eventstore.Event, p eventstore.Payload) {
 		f.cleared = f.clearanceKey()
 		f.unmerged = p.Outcome == policy.Cleared
 		f.mergeErrs, f.reason = 0, ""
-		if p.GatesUnavailable == "" {
+		if p.GatesUnavailable == "" || p.Outcome != policy.Holding || p.Rule != "merge.proof" {
 			f.gateErrs = 0
 		} else {
 			f.gateErrs, f.gateAt = f.gateErrs+1, e.Time

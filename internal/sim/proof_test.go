@@ -169,3 +169,19 @@ func TestFailedMergeGatesAreNotCheckedAgain(t *testing.T) {
 		t.Fatal("a merge with a failed gate")
 	}
 }
+
+// Red checks deny before the merge gates are looked at: when the gates are unavailable at the same
+// time, the flight's reason is not about the gates, and they are not checked again on their own.
+func TestRedChecksWithUnavailableGatesAreNotAboutTheGates(t *testing.T) {
+	p := &flakyProofs{errs: 1000}
+	w := flakyWorld(t, p)
+	dispatch(t, w, spec("f1", policy.PostureGreen), Work(time.Hour), OpenPR(Passing("lint", time.Minute), Failing("test", 10*time.Minute)))
+	if err := w.Run(context.Background(), RunOptions{For: 3 * time.Hour}); !errors.Is(err, ErrTimeout) {
+		t.Fatalf("run: %v", err)
+	}
+	wantState(t, w, "f1", tower.StateReview, "")
+	wantOutcomes(t, w, "denied:merge.checks-green")
+	if p.count() != 1 {
+		t.Fatalf("gates checked %d times, want once", p.count())
+	}
+}
