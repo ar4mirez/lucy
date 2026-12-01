@@ -374,6 +374,9 @@ func Run(ctx context.Context, opts Options) error {
 		for org, err := range worktree.PoolErrors(next.Results) {
 			log.Warn("an org's WorktreePool is refused: its Flights are held", "org", org, "err", err)
 		}
+		if _, err := bench.RecordGates(ctx, store, "daemon", bench.Gates(next.Admitted())); err != nil {
+			return fmt.Errorf("daemon: record the takeover gates: %w", err)
+		}
 		hosted.mu.Lock()
 		hosted.pipelines = p
 		hosted.mu.Unlock()
@@ -381,9 +384,6 @@ func Run(ctx context.Context, opts Options) error {
 		checks.set(next)
 		revs.set(next.Admitted())
 		public.set(next.Admitted())
-		if _, err := bench.RecordGates(ctx, store, "daemon", bench.Gates(next.Admitted())); err != nil {
-			return fmt.Errorf("daemon: record the takeover gates: %w", err)
-		}
 		sup.SetOrgs(supervise.Configs(next.Admitted()))
 		hosted.mu.Lock()
 		hosted.supervision = supervise.Configs(next.Admitted())
