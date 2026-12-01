@@ -90,6 +90,7 @@ func TestParseStaleIsStrict(t *testing.T) {
 		"a surface not checked": `{"stale": [{"surface": "api", "doc": "docs/api.md", "section": "s", "why": "w"}]}`,
 		"a doc not of it":       `{"stale": [{"surface": "cli", "doc": "internal/x.go", "section": "s", "why": "w"}]}`,
 		"no stale key":          `{"findings": []}`,
+		"an over-long doc path": `{"stale": [{"surface": "cli", "doc": "docs/cli/` + strings.Repeat("a", 512) + `.md", "section": "s", "why": "w"}]}`,
 	} {
 		if _, err := review.ParseStale(text, cli); err == nil {
 			t.Errorf("%s was accepted", name)

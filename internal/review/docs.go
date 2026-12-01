@@ -135,6 +135,9 @@ func DocsPrompt(p DocsPack) string {
 	return b.String()
 }
 
+// maxDocPath is the longest document path a stale entry may name, as long as a finding's file.
+const maxDocPath = 512
+
 // Stale is one piece of documentation the docs check found the change made wrong or incomplete.
 type Stale struct {
 	Surface string `json:"surface"`
@@ -166,7 +169,7 @@ func ParseStale(text string, surfaces []Surface) ([]Stale, error) {
 		if i < 0 {
 			return nil, fmt.Errorf("the docs check named %q, not a surface it checked", capText(st.Surface, 64))
 		}
-		if !matchFull(surfaces[i].Docs, st.Doc) {
+		if len(st.Doc) > maxDocPath || !matchFull(surfaces[i].Docs, st.Doc) {
 			return nil, fmt.Errorf("the docs check named %q, not a document of surface %s", capText(st.Doc, 256), st.Surface)
 		}
 		st.Section, st.Why = capText(st.Section, maxTitle), capText(st.Why, maxDetail)
