@@ -2,7 +2,7 @@
 id: tech
 title: "lucy: technical specification"
 status: active
-version: 38
+version: 39
 owner: ar4mirez
 requirements: [LUCY-EVT-001, LUCY-EVT-002, LUCY-EVT-003, LUCY-EVT-004, LUCY-EVT-005, LUCY-EVT-006, LUCY-API-001, LUCY-API-002, LUCY-API-003, LUCY-API-004, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-001, LUCY-POL-002, LUCY-POL-003, LUCY-POL-004, LUCY-POL-005, LUCY-POL-006, LUCY-POL-007, LUCY-SPEC-004, LUCY-SPEC-009, LUCY-SIM-001, LUCY-SIM-002, LUCY-RUN-001, LUCY-RUN-002, LUCY-RUN-003, LUCY-RUN-013, LUCY-CRED-001, LUCY-OPS-001, LUCY-REPO-007, LUCY-SEC-002]
 ---
@@ -192,7 +192,7 @@ installs through mise from a pinned manifest and `lucy preflight --check` checks
 | herdr, tmux | optional | checked | viewers only; never own a session |
 | Tailscale | optional | checked | loopback still works |
 | Node and the axi tools, lavish-axi | optional | mise, exact versions | supply chain: pinned, off unless enabled |
-| no-mistakes skill | optional, per org | pinned import with hash | drift: hash verified at spawn |
+| no-mistakes skill | optional, per org, from m2 | imported as fenced, hash-pinned instructions for a Pilot, never its push workflow; in m1 lucy's own pipeline meets LUCY-VAL-010 | drift: hash verified at spawn |
 | ai-memory | optional | mise, exact version and hash | off by default |
 
 Built in: GitHub API client, quota and usage data, SQLite, sigstore verification, policy engine,

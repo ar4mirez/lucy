@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 50
+version: 51
 owner: ar4mirez
 requirements: []
 ---
@@ -172,7 +172,9 @@ slice table, requirement status and exit tests stay in the plan.
   [review](../tech/check.md#review)); the push gate on the exact tree, with the blocked-paths
   check on the final diff, refusing to push while any nested repository is not covered by the tree hash (`check.Uncovered`, [check](../tech/check.md#cache)); review by another model family with a security lens, SAST and dependency
   scans as hard gates; the docs check (built: [docs check](../tech/check.md#docs-check)); signed proof bundles (built: [proof](../tech/proof.md); DSSE with in-toto, a per-org vault key,
-  no network), verified before merge, also checking blocked paths; the optional no-mistakes skill.
+  no network), verified before merge, also checking blocked paths. LUCY-VAL-010 is met in m1 by lucy's
+  own pipeline; importing the no-mistakes skill waits for m2, because its workflow pushes and opens
+  pull requests, which the push gate forbids; there it can come in as fenced, hash-pinned instructions.
 - **13.** Hard prerequisite: [#36](https://github.com/ar4mirez/lucy/issues/36), runs with an OS boundary of their own. No Pilot runs real
   work on the host before it lands, since a host Pilot shares the daemon's uid and API authority.
   Shadow mode (slice 10) runs no Pilot and is unaffected.

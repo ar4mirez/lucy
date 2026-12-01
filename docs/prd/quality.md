@@ -2,7 +2,7 @@
 id: prd-quality
 title: "PRD: simulation, conformance corpus and validation"
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-SIM-001, LUCY-SIM-002, LUCY-SIM-003, LUCY-CORP-001, LUCY-CORP-002, LUCY-CORP-003, LUCY-CORP-004, LUCY-VAL-001, LUCY-VAL-002, LUCY-VAL-003, LUCY-VAL-004, LUCY-VAL-005, LUCY-VAL-006, LUCY-VAL-007, LUCY-VAL-008, LUCY-VAL-009, LUCY-VAL-010, LUCY-VAL-011]
 ---
@@ -42,5 +42,5 @@ Areas `SIM`, `CORP` and `VAL`. Background: [R1 adversarial review](../decisions/
 | LUCY-VAL-007 | Each PR gets a sigstore-signed proof bundle, verified before merge; only the proof's head commit merges | m1 | D3b, RFC-0042 |
 | LUCY-VAL-008 | Before replacing anything, the pipeline replays past PRs and matches no-mistakes' blocking catches | m1 | P1-11 |
 | LUCY-VAL-009 | One merge function: never red, never with a required check unreported, closing references checked | m1 | P0-2, D4 |
-| LUCY-VAL-010 | Orgs may import the no-mistakes skill as an optional, pinned, hash-verified skill | m1 | D4 |
+| LUCY-VAL-010 | Orgs need no outside validation skill: in m1 lucy's own pipeline (checks, review, docs check, push gate, proofs) meets this; importing the no-mistakes skill as fenced, hash-pinned instructions is m2, since its workflow pushes and opens pull requests, which the push gate forbids | m1 | D4 |
 | LUCY-VAL-011 | Pull request text and commit messages are linted before push: no internal notes, local paths or other orgs' names, no bare `@` handles outside code, no secrets | m1 | Corpus v1 (public-01 to public-03) |
