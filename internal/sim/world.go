@@ -32,7 +32,7 @@ type World struct {
 	Clock   *Clock
 	Forge   *Forge
 	Runtime *Runtime
-	Proofs  *Proofs // the merge gates: every head proven unless a test fails one
+	Proofs  *Proofs // the merge gates: only the heads lucy's push gate produced are proven
 	Store   *eventstore.Store
 	Tower   *tower.Tower
 	// With Options.Runners: the daemon's broker (nil while the daemon is down) and the runners.
@@ -66,8 +66,9 @@ func Open(ctx context.Context, dir string, seed uint64, opts Options) (*World, e
 	}
 	rng := rand.New(rand.NewPCG(seed, seed^0x6c756379)) // #nosec G404 -- deterministic simulation from a test seed (0x6c756379 is "lucy"); never for secrets
 	clock := NewClock(start)
-	forge := newForge(clock, rng)
-	w := &World{Seed: seed, Clock: clock, Forge: forge, Runtime: newRuntime(clock, rng, forge), Proofs: &Proofs{}, dir: dir, config: opts.Tower,
+	proofs := &Proofs{}
+	forge := newForge(clock, rng, proofs)
+	w := &World{Seed: seed, Clock: clock, Forge: forge, Runtime: newRuntime(clock, rng, forge), Proofs: proofs, dir: dir, config: opts.Tower,
 		runners: opts.Runners > 0, sessions: map[string]string{}, cut: map[int]bool{}}
 	if err := w.open(ctx); err != nil {
 		return nil, err

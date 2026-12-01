@@ -7,23 +7,23 @@ import (
 	"github.com/ar4mirez/lucy/internal/policy"
 )
 
-// Proofs is the simulation's proof checker (LUCY-VAL-007): every head lucy pushed through its push
-// gate has a verified lucy proof and a diff with no blocked path. A head pushed outside lucy
-// (Unproven) has no proof, and a test may fail a gate for every head (FailAll).
+// Proofs is the simulation's proof checker (LUCY-VAL-007): a head has a verified lucy proof and a
+// diff with no blocked path only when lucy's push gate produced it (Prove); every other head has no
+// proof. A test may also fail a gate for every head (FailAll).
 type Proofs struct {
-	mu       sync.Mutex
-	all      *policy.Gate    // the gate that fails for every head, when set
-	unproven map[string]bool // heads pushed outside lucy's push gate
+	mu     sync.Mutex
+	all    *policy.Gate    // the gate that fails for every head, when set
+	proven map[string]bool // heads lucy's push gate produced
 }
 
-// Unproven records head as pushed outside lucy's push gate: no proof names it.
-func (p *Proofs) Unproven(head string) {
+// Prove records head as pushed through lucy's push gate: a verified proof names it.
+func (p *Proofs) Prove(head string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.unproven == nil {
-		p.unproven = map[string]bool{}
+	if p.proven == nil {
+		p.proven = map[string]bool{}
 	}
-	p.unproven[head] = true
+	p.proven[head] = true
 }
 
 // FailAll makes merge gate name fail for every head, with why.
@@ -41,9 +41,9 @@ func (p *Proofs) MergeGates(_ context.Context, _, _, head string) ([]policy.Gate
 	for _, name := range policy.MergeGates {
 		g := policy.Gate{Name: name, Passed: true}
 		switch {
-		case p.unproven[head] && name == policy.GateProofVerified:
+		case !p.proven[head] && name == policy.GateProofVerified:
 			g = policy.Gate{Name: name, Why: "no lucy proof of the head commit: only a commit lucy's push gate cleared merges through lucy"}
-		case p.unproven[head]:
+		case !p.proven[head]:
 			g = policy.Gate{Name: name, Why: "no verified proof names the diff to check"}
 		case p.all != nil && p.all.Name == name:
 			g = *p.all

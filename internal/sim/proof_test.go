@@ -41,11 +41,11 @@ func TestAnUnprovenHeadNeverMerges(t *testing.T) {
 
 // flakyProofs is a Proofs whose merge gates cannot be evaluated for its first errs calls.
 type flakyProofs struct {
-	Proofs
-	mu    sync.Mutex
-	errs  int
-	calls int
-	err   string // the error's text; "the proof store is busy" when empty
+	*Proofs // the World's, so the heads lucy pushed are proven
+	mu      sync.Mutex
+	errs    int
+	calls   int
+	err     string // the error's text; "the proof store is busy" when empty
 }
 
 func (p *flakyProofs) MergeGates(ctx context.Context, org, project, head string) ([]policy.Gate, error) {
@@ -78,6 +78,7 @@ func flakyWorld(t *testing.T, p *flakyProofs) *World {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { w.Close() }) //nolint:errcheck // best effort in cleanup
+	p.Proofs = w.Proofs
 	return w
 }
 
@@ -152,8 +153,8 @@ func TestUnavailableMergeGatesBackOffAcrossARestart(t *testing.T) {
 // the owner.
 func TestFailedMergeGatesAreNotCheckedAgain(t *testing.T) {
 	p := &flakyProofs{}
-	p.FailAll(policy.GateBlockedPaths, "the diff changes blocked paths: .github/workflows/ci.yml")
 	w := flakyWorld(t, p)
+	p.FailAll(policy.GateBlockedPaths, "the diff changes blocked paths: .github/workflows/ci.yml")
 	dispatch(t, w, spec("f1", policy.PostureGreen))
 	run(t, w, RunOptions{})
 	wantState(t, w, "f1", tower.StateHolding, "")

@@ -110,12 +110,16 @@ func (e *Env) pr(flight string) (int, error) {
 	return st.PR, err
 }
 
-// Push is someone else pushing a commit to the flight's pull request.
+// Push is a new commit pushed to the flight's pull request through lucy's push gate; its head is proven.
 func Push(flight string) Action {
 	return Action{"push to " + flight, func(_ context.Context, e *Env) error {
 		n, err := e.pr(flight)
+		if err != nil {
+			return err
+		}
+		head, err := e.World.Forge.Push(Repo, n)
 		if err == nil {
-			_, err = e.World.Forge.Push(Repo, n)
+			e.World.Proofs.Prove(head)
 		}
 		return err
 	}}
@@ -126,12 +130,8 @@ func Push(flight string) Action {
 func PushOutside(flight string) Action {
 	return Action{"push to " + flight + " outside lucy", func(_ context.Context, e *Env) error {
 		n, err := e.pr(flight)
-		if err != nil {
-			return err
-		}
-		head, err := e.World.Forge.Push(Repo, n)
 		if err == nil {
-			e.World.Proofs.Unproven(head)
+			_, err = e.World.Forge.Push(Repo, n)
 		}
 		return err
 	}}

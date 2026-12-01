@@ -234,9 +234,11 @@ func TestApprovalInvalidatedByPush(t *testing.T) {
 		t.Fatal(err)
 	}
 	approved := state(t, w, "f1").Observed.HeadSHA
-	if _, err := w.Forge.Push("acme/web", state(t, w, "f1").PR); err != nil { // someone else pushes after the approval
+	head, err := w.Forge.Push("acme/web", state(t, w, "f1").PR) // lucy pushes a new commit after the approval
+	if err != nil {
 		t.Fatal(err)
 	}
+	w.Proofs.Prove(head)
 	run(t, w, RunOptions{})
 	wantState(t, w, "f1", tower.StateGrounded, tower.GroundStalled)
 	wantOutcomes(t, w, "holding:merge.posture", "denied:merge.posture")
@@ -367,7 +369,8 @@ func TestMergeConflictThenResolved(t *testing.T) {
 			if err := w.Forge.SetConflict("acme/web", st.PR, false); err != nil {
 				return err
 			}
-			_, err := w.Forge.Push("acme/web", st.PR)
+			head, err := w.Forge.Push("acme/web", st.PR)
+			w.Proofs.Prove(head)
 			return err
 		}
 		return nil

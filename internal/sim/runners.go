@@ -130,6 +130,7 @@ func (x *execution) pushed(rep tower.PilotReport) *runner.Result {
 	if err := x.w.Broker.ClearPush(context.Background(), x.lease.Runner, x.lease.Run, x.lease.Fence, commit, branch, 1); err != nil {
 		return &runner.Result{Outcome: runner.OutcomeFailed, Reason: err.Error()}
 	}
+	x.w.Proofs.Prove(commit)
 	return &runner.Result{Outcome: runner.OutcomeDone, Commit: commit, Branch: branch}
 }
 
