@@ -41,6 +41,7 @@ func (s *Server) bindAll() map[string]handler {
 		api.MethodDecAck:      bind(s.decisionsAck),
 		api.MethodBenchImport: bind(s.benchImport),
 		api.MethodBenchList:   bind(s.benchList),
+		api.MethodBenchRun:    bind(s.benchRun),
 		api.MethodMerge:       bind(s.flightsMerge),
 		api.MethodFlights:     bind(s.flights),
 		api.MethodReload:      bind(s.reload),

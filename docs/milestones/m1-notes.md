@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 55
+version: 56
 owner: ar4mirez
 requirements: []
 ---
@@ -181,7 +181,7 @@ status](m1-status.md).
   text](../tech/public-text.md)); closing references (built: [closing](../tech/closing.md)); one merge function (built:
   [merge](../tech/merge.md)).
 - **12, the validation benchmark (LUCY-VAL-008).** In order: the offline import of past pull requests
-  and no-mistakes' catches (built: [bench](../tech/bench.md)); replay through lucy's own pipeline;
+  and no-mistakes' catches (built: [bench](../tech/bench.md)); replay through lucy's own pipeline (built);
   matching and the per-class report; the takeover gate; lucy-check stages in a bench run.
 - **13.** Hard prerequisite: [#36](https://github.com/ar4mirez/lucy/issues/36), runs with an OS boundary of their own. No Pilot runs real
   work on the host before it lands, since a host Pilot shares the daemon's uid and API authority.

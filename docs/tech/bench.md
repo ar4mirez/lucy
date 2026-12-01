@@ -2,7 +2,7 @@
 id: tech-bench
 title: The validation benchmark
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-VAL-008]
 ---
@@ -50,8 +50,40 @@ with no admitted Airspace, a case naming a Runway the org does not configure, an
 or head commit lucy's clone of the Runway's repository does not hold are refused.
 `lucy bench ls [--org <org>]` lists the cases (`bench.list`).
 
+## Replay
+
+`lucy bench run [--org <org>] [--class <class>] [--limit <n>] [--retry-failed]` (`bench.run`,
+admin scope) queues each case this lucy has not replayed in its current contents, or whose replay
+failed for a passing reason (at most 50 a call), and replays them in the daemon's background, one
+at a time, since a model call outlasts an API call. A case already queued or under replay is not
+queued again:
+
+- **The review.** The Runway's `lucy-review` binding reviews the change from `base` to `head`, with
+  the docs check when it has one ([check](check.md#review)): the same context pack, sanitized, the
+  same gateway, the same daily token budget, recorded as a review of the run `bench/<case>`.
+- **The public-text lint** of the case's commit messages ([public text](public-text.md)).
+- **Where.** Only lucy's own bare clone of the Runway's repository, at the case's commits: nothing
+  is fetched, pushed, opened or written to a working copy.
+
+Each replay is recorded once (`bench.replayed`): the review's findings, the lint's, the model and
+whether it is of the implementer's family, or why it failed. A replay that cannot run is recorded
+as failed, so the case is not comparable, with its failure's kind:
+
+- **transient**: the org's daily model token budget is spent; the gateway or the model was
+  unavailable (the call could not connect or timed out, or it answered 5xx or 429); the Runway's
+  clone is not ready yet. The next `lucy bench run` replays the case again; a spent budget only
+  records another transient failure, without a model call.
+- **deterministic**: the case itself does not replay: no `lucy-review` binding for the Runway, a
+  commit the clone does not hold, a context pack that cannot be built, a model answer that is not
+  the JSON asked for, commit messages that cannot be read. Only `lucy bench run --retry-failed`
+  replays it again.
+
+A case id imported again with other contents is refused (it needs a new id). A new replay engine,
+a transient failure on the next run, or `--retry-failed` replays a case again. `lucy bench ls`
+shows each case's replay: pending, replayed or failed, with the failure's kind and why.
+
 ## Not yet
 
-- TODO(LUCY-VAL-008): replaying each case through lucy's review, docs check and public-text lint,
-  matching blocking catches (same file, within 10 lines), the per-class report, and the takeover
-  gate (every blocking catch caught by default); lucy-check stages in a bench run, off by default.
+- TODO(LUCY-VAL-008): matching blocking catches (same file, within 10 lines), the per-class report,
+  and the takeover gate (every blocking catch caught by default); lucy-check stages in a bench run,
+  off by default.

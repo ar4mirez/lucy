@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.36.0"
+    "version": "1.37.0"
   },
   "servers": [
     {
@@ -3768,6 +3768,76 @@
       "x-lucy-group": "command"
     },
     {
+      "name": "bench.run",
+      "summary": "Replay the validation benchmark's cases through lucy's own pipeline (LUCY-VAL-008): each case not yet replayed by this lucy in its current contents, or whose replay failed transiently (or at all, with retry_failed), and not already queued or under replay, up to limit (at most 50), is reviewed by the Runway's lucy-review binding (the docs check among it) through the org's gateway within its daily budget, and its commit messages linted, on lucy's own bare clone at the case's commits, in the background, one at a time. It fetches nothing, pushes nothing, opens no pull request and touches no working copy. Each result is recorded (bench.replayed); a replay that cannot run is recorded as failed, transient or deterministic, so the case is not comparable. bench.list shows each case's replay.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "Only this org's cases.",
+          "required": false,
+          "schema": {
+            "maxLength": 63,
+            "type": "string"
+          }
+        },
+        {
+          "name": "class",
+          "description": "Only this class's cases.",
+          "required": false,
+          "schema": {
+            "maxLength": 32,
+            "type": "string"
+          }
+        },
+        {
+          "name": "limit",
+          "description": "At most this many cases (and never more than 50).",
+          "required": false,
+          "schema": {
+            "type": "integer"
+          }
+        },
+        {
+          "name": "retry_failed",
+          "description": "Also replay again the cases whose replay failed deterministically.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "queued": {
+              "description": "Cases this call queued for replay.",
+              "type": "integer"
+            },
+            "running": {
+              "description": "Whether a replay is under way.",
+              "type": "boolean"
+            },
+            "waiting": {
+              "description": "Cases waiting for replay, the queued ones included.",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "queued",
+            "waiting",
+            "running"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "admin",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
+    },
+    {
       "name": "bench.list",
       "summary": "The validation benchmark's imported cases, by org and id, with their blocking catches.",
       "paramStructure": "by-name",
@@ -3802,10 +3872,26 @@
                   "class": {
                     "type": "string"
                   },
+                  "error": {
+                    "description": "When failed: why.",
+                    "type": "string"
+                  },
+                  "failure": {
+                    "description": "When failed: transient (a spent budget, an unavailable gateway or model, a clone not ready yet; the next bench.run replays it again) or deterministic (only bench.run with retry_failed replays it again).",
+                    "type": "string"
+                  },
+                  "findings": {
+                    "description": "When replayed: how many findings lucy's review made.",
+                    "type": "integer"
+                  },
                   "head": {
                     "type": "string"
                   },
                   "org": {
+                    "type": "string"
+                  },
+                  "replay": {
+                    "description": "Its replay by this lucy: pending (not replayed in its current contents), replayed, or failed (not comparable).",
                     "type": "string"
                   },
                   "runway": {
@@ -3819,7 +3905,8 @@
                   "runway",
                   "head",
                   "catches",
-                  "blocking"
+                  "blocking",
+                  "replay"
                 ],
                 "type": "object"
               },

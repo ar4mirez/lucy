@@ -43,6 +43,26 @@ const (
 	maxTokensReply = 4096
 )
 
+// The kinds of a failed review.
+const (
+	FailBudget      = "budget"      // the org's daily model token budget is spent
+	FailUnavailable = "unavailable" // the gateway or the model could not be reached, timed out, or answered 5xx or 429
+	FailAnswer      = "answer"      // the call was refused, or its answer is not what was asked for
+)
+
+// unavailableError is a call that failed because the gateway or the model was unavailable.
+type unavailableError struct{ error }
+
+func (e unavailableError) Unwrap() error { return e.error }
+
+// failure is the kind of a failed model call.
+func failure(err error) string {
+	if errors.As(err, new(unavailableError)) {
+		return FailUnavailable
+	}
+	return FailAnswer
+}
+
 // Reviewer reviews runs' work through each org's credential gateway.
 type Reviewer struct {
 	Store     *eventstore.Store
@@ -70,7 +90,7 @@ func (r *Reviewer) Review(ctx context.Context, cfg Config, run, commit string, p
 		return Completed{}, err
 	}
 	if used >= cfg.DailyTokens {
-		c.Error = fmt.Sprintf("the org's daily model token budget of %d is spent", cfg.DailyTokens)
+		c.Error, c.Failure = fmt.Sprintf("the org's daily model token budget of %d is spent", cfg.DailyTokens), FailBudget
 		return c, r.record(ctx, cfg.Org, c)
 	}
 	findings, input, output, err := r.call(ctx, cfg, pack)
@@ -81,7 +101,7 @@ func (r *Reviewer) Review(ctx context.Context, cfg Config, run, commit string, p
 	}
 	c.Tokens = input + output
 	if err != nil {
-		c.Error = capText(err.Error(), 512)
+		c.Error, c.Failure = capText(err.Error(), 512), failure(err)
 		return c, r.record(ctx, cfg.Org, c)
 	}
 	c.Findings = findings
@@ -117,7 +137,7 @@ func (r *Reviewer) docs(ctx context.Context, cfg Config, run string, pack Pack, 
 		return err
 	}
 	if used >= cfg.DailyTokens {
-		c.Error = fmt.Sprintf("the docs check: the org's daily model token budget of %d is spent", cfg.DailyTokens)
+		c.Error, c.Failure = fmt.Sprintf("the docs check: the org's daily model token budget of %d is spent", cfg.DailyTokens), FailBudget
 		return nil
 	}
 	text, input, output, err := r.ask(ctx, cfg.Org, cfg.Route, cfg.Docs.Model, docsSystemPrompt, DocsPrompt(*pack.Docs))
@@ -133,7 +153,7 @@ func (r *Reviewer) docs(ctx context.Context, cfg Config, run string, pack Pack, 
 		stale, err = ParseStale(text, surfaces)
 	}
 	if err != nil {
-		c.Error = capText("the docs check: "+err.Error(), 512)
+		c.Error, c.Failure = capText("the docs check: "+err.Error(), 512), failure(err)
 		return nil
 	}
 	c.Docs.Stale = len(stale)
@@ -223,15 +243,19 @@ func (r *Reviewer) ask(ctx context.Context, org, route, model, system, user stri
 	req.Header.Set("X-Lucy-Capability", token)
 	resp, err := (&http.Client{Transport: r.Transport(org), Timeout: callTimeout}).Do(req)
 	if err != nil {
-		return "", 0, 0, err
+		return "", 0, 0, unavailableError{err}
 	}
 	defer resp.Body.Close() //nolint:errcheck // read-only
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
 	if err != nil {
-		return "", 0, 0, err
+		return "", 0, 0, unavailableError{err}
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", 0, 0, fmt.Errorf("the gateway or the model answered %s", resp.Status)
+		err := fmt.Errorf("the gateway or the model answered %s", resp.Status)
+		if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
+			err = unavailableError{err}
+		}
+		return "", 0, 0, err
 	}
 	var m struct {
 		Content []struct {

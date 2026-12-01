@@ -150,6 +150,8 @@ type Options struct {
 	ReviewTransport func(org string) http.RoundTripper
 	// onProofs, in tests, is given the daemon's proof checker once it is made.
 	onProofs func(*proofs)
+	// onBenches, in tests, is given the daemon's benchmark replays once they are made.
+	onBenches func(*benches)
 	// TowerPollInterval is the longest the hosted Tower goes between steps while a flight is active
 	// (a change to the log steps it sooner); tower.DefaultPollInterval when zero.
 	TowerPollInterval time.Duration
@@ -344,6 +346,10 @@ func Run(ctx context.Context, opts Options) error {
 	revs.set(set.Admitted())
 	public := &publicOrgs{}
 	public.set(set.Admitted())
+	benchRuns := &benches{ctx: ctx, store: store, worktrees: worktrees, reviews: revs, public: public.get, log: log}
+	if opts.onBenches != nil {
+		opts.onBenches(benchRuns)
+	}
 	hosted, err := startTower(ctx, store, broker, &set, pipelines, poll, log, opts.Dispatch, gate, sup, prfs)
 	if err == nil {
 		revs.acceptance = func(flight string) string {
@@ -404,6 +410,7 @@ func Run(ctx context.Context, opts Options) error {
 			blocked: func(org string) []string { return roles.BlockedPaths(org, string(policy.RoleWorker)) }}).Facts,
 		Shadow:      shadowRecorder(store, opts.DBPath, hosted.admitsOrg, log),
 		Bench:       &bench.Recorder{Store: store, Known: hosted.admitsOrg, Commits: benchCommits(worktrees)},
+		BenchRun:    benchRuns,
 		Worktrees:   worktrees,
 		CallTimeout: opts.CallTimeout,
 		Questions:   server.TowerQuestions{Tower: hosted.tw, Lock: &hosted.mu},
@@ -488,6 +495,7 @@ func Run(ctx context.Context, opts Options) error {
 	worktrees.Wait()
 	hosted.waitSupervisor()
 	revs.wait()
+	benchRuns.wait()
 	if _, err := store.Append(shutdownCtx, DaemonStream, eventstore.AnyVersion, "daemon",
 		Stopped{PID: os.Getpid(), Reason: reason}); err != nil {
 		log.Warn("could not record daemon.stopped", "err", err)

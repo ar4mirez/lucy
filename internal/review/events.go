@@ -28,8 +28,9 @@ type Completed struct {
 	Findings   []Finding  `json:"findings,omitempty"`
 	Blockers   int        `json:"blockers"`
 	Tokens     int64      `json:"tokens"`
-	Error      string     `json:"error,omitempty"` // when the review failed: why; the gate fails to the owner
-	Docs       *DocsCheck `json:"docs,omitempty"`  // the docs check, when the Runway has one; its stale documents are findings
+	Error      string     `json:"error,omitempty"`   // when the review failed: why; the gate fails to the owner
+	Failure    string     `json:"failure,omitempty"` // when the review failed: its kind (FailBudget, FailUnavailable or FailAnswer)
+	Docs       *DocsCheck `json:"docs,omitempty"`    // the docs check, when the Runway has one; its stale documents are findings
 }
 
 // EventType and EventVersion implement eventstore.Payload.

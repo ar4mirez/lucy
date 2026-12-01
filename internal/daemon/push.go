@@ -227,7 +227,7 @@ func (g *pushGate) publicText(ctx context.Context, dir string, ri runner.RunInfo
 	if g.public != nil {
 		org = g.public(ri.Org)
 	}
-	out, err := gitOut(ctx, dir, "log", "--format=%H%x00%B%x1e", "--end-of-options", base+".."+commit, "--")
+	commits, err := lintCommits(ctx, dir, base, commit, org)
 	if err != nil {
 		return "", err
 	}
@@ -239,16 +239,28 @@ func (g *pushGate) publicText(ctx context.Context, dir string, ri runner.RunInfo
 		}
 	}
 	prFindings := len(findings)
+	for _, f := range commits {
+		findings = append(findings, f.String())
+	}
+	return listFindings(findings, prFindings), nil
+}
+
+// lintCommits lints each commit message from base to commit, read from the git repository at dir
+// (a work tree or a bare clone), for org (LUCY-VAL-011).
+func lintCommits(ctx context.Context, dir, base, commit string, org publictext.Org) ([]publictext.Finding, error) {
+	out, err := gitOut(ctx, dir, "log", "--format=%H%x00%B%x1e", "--end-of-options", base+".."+commit, "--")
+	if err != nil {
+		return nil, err
+	}
+	var findings []publictext.Finding
 	for _, entry := range strings.Split(out, "\x1e") {
 		sha, msg, ok := strings.Cut(strings.TrimLeft(entry, "\n"), "\x00")
 		if !ok || len(sha) < 7 {
 			continue
 		}
-		for _, f := range publictext.Lint("commit "+sha[:7], msg, org) {
-			findings = append(findings, f.String())
-		}
+		findings = append(findings, publictext.Lint("commit "+sha[:7], msg, org)...)
 	}
-	return listFindings(findings, prFindings), nil
+	return findings, nil
 }
 
 // publicTextRoom is how much of the gate's reason the listed findings may take, leaving room for

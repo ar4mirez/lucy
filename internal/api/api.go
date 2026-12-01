@@ -86,8 +86,9 @@ const Version = 1
 // proof.revoke: each cleared push has a signed proof, and the owner may revoke an org's proof key.
 // Revision 34 added decisions.ack: the owner acknowledges the report of an issue lucy reopened.
 // Revision 35 added flights.merge: the owner asks for a flight's merge to be decided now. Revision
-// 36 added bench.import and bench.list: the validation benchmark's cases.
-const SchemaRevision = 36
+// 36 added bench.import and bench.list: the validation benchmark's cases. Revision 37 added bench.run
+// and each case's replay in bench.list.
+const SchemaRevision = 37
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"
