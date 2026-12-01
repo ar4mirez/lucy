@@ -2,7 +2,7 @@
 id: runbook-release
 title: Cutting a release
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-REL-001, LUCY-REL-002, LUCY-REL-003, LUCY-REL-004, LUCY-REL-005, LUCY-REL-006, LUCY-REL-008, LUCY-REPO-005]
 ---
@@ -39,6 +39,8 @@ has the binary at its top level: that is what mise's `github:` backend matches (
    git push origin v<version>
    ```
    Only `v*` tags start the workflow, and it refuses a tag whose commit is not on `main`.
+   A pre-1.0 (`v0.x`) release is tagged as soon as its release-notes PR merges green, with no
+   separate approval step.
    TODO(LUCY-REL-005): a release-PR tool (release-please) that proposes the version and tag from
    conventional commits. It needs a token that can trigger workflows, which is a decision for later.
 3. The workflow then, in one job:

@@ -31,6 +31,7 @@ Usage:
   lucy config reload
   lucy audit verify
   lucy attach [--input] <org>/<run>
+  lucy mcp
   lucy questions
   lucy answer <flight> <answer>...
   lucy decisions [--all] [--json]
@@ -112,6 +113,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runAudit(args[1:], stdout, stderr)
 	case "attach":
 		return runAttach(args[1:], stdout, stderr)
+	case "mcp":
+		return runMCP(args[1:], stdout, stderr)
 	case "questions":
 		return runQuestions(args[1:], stdout, stderr)
 	case "answer":

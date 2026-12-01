@@ -185,41 +185,7 @@ func shadowReplayOrReport(c *client.Client, cmd, org string, withTasks, retryFai
 	if err != nil {
 		return callFailed(err, c, stderr)
 	}
-	if len(rep.Classes) == 0 {
-		fmt.Fprint(stdout, "classes[0]: none\nhelp: import the existing supervisor's tasks with `lucy shadow import <file>`\n")
-		return 0
-	}
-	fmt.Fprintf(stdout, "classes[%d]{org,class,tasks,matching,stricter,different,looser,not_replayed,failed,verdict,takeover_blocked}:\n", len(rep.Classes))
-	for _, k := range rep.Classes {
-		fmt.Fprintf(stdout, "  %s,%s,%d,%d,%d,%d,%d,%d,%d,%s,%t\n", csv(k.Org), csv(k.Class), k.Tasks, k.Matching, k.Stricter, k.Different,
-			k.Looser, k.NotReplayed, k.Failed, csv(k.Verdict), k.Blocked)
-	}
-	if !withTasks {
-		return 0
-	}
-	n := 0
-	for _, t := range rep.Tasks {
-		n += max(len(t.Points), 1)
-	}
-	fmt.Fprintf(stdout, "points[%d]{org,class,task,task_verdict,point,old,lucy,verdict}:\n", n)
-	for _, t := range rep.Tasks {
-		if t.Failed != "" {
-			fmt.Fprintf(stdout, "  %s,%s,%s,not comparable: replay failed,,,%s,\n", csv(t.Org), csv(t.Class), csv(t.Task), csv(t.Failed))
-			continue
-		}
-		if len(t.Points) == 0 {
-			fmt.Fprintf(stdout, "  %s,%s,%s,not replayed,,,,\n", csv(t.Org), csv(t.Class), csv(t.Task))
-			continue
-		}
-		for _, p := range t.Points {
-			point := p.Kind
-			if p.Kind == "question" {
-				point = fmt.Sprintf("question %d", p.Index)
-			}
-			fmt.Fprintf(stdout, "  %s,%s,%s,%s,%s,%s,%s,%s\n", csv(t.Org), csv(t.Class), csv(t.Task), csv(t.Verdict), csv(point),
-				csv(p.Old), csv(p.Lucy), csv(p.Verdict))
-		}
-	}
+	writeShadowReport(stdout, rep, withTasks)
 	return 0
 }
 
@@ -269,4 +235,44 @@ func shadowReplay(c *client.Client, org string, retryFailed bool, stdout, stderr
 	}
 	fmt.Fprint(stderr, "error: some tasks could not be replayed\nhelp: they are recorded as failed and skipped, and their classes stay blocked; `lucy shadow replay --retry-failed` tries them again\n")
 	return 1
+}
+
+// writeShadowReport prints shadow mode's comparison, with each task's points when withTasks.
+func writeShadowReport(stdout io.Writer, rep api.ShadowReport, withTasks bool) {
+	if len(rep.Classes) == 0 {
+		fmt.Fprint(stdout, "classes[0]: none\nhelp: import the existing supervisor's tasks with `lucy shadow import <file>`\n")
+		return
+	}
+	fmt.Fprintf(stdout, "classes[%d]{org,class,tasks,matching,stricter,different,looser,not_replayed,failed,verdict,takeover_blocked}:\n", len(rep.Classes))
+	for _, k := range rep.Classes {
+		fmt.Fprintf(stdout, "  %s,%s,%d,%d,%d,%d,%d,%d,%d,%s,%t\n", csv(k.Org), csv(k.Class), k.Tasks, k.Matching, k.Stricter, k.Different,
+			k.Looser, k.NotReplayed, k.Failed, csv(k.Verdict), k.Blocked)
+	}
+	if !withTasks {
+		return
+	}
+	n := 0
+	for _, t := range rep.Tasks {
+		n += max(len(t.Points), 1)
+	}
+	fmt.Fprintf(stdout, "points[%d]{org,class,task,task_verdict,point,old,lucy,verdict}:\n", n)
+	for _, t := range rep.Tasks {
+		if t.Failed != "" {
+			fmt.Fprintf(stdout, "  %s,%s,%s,not comparable: replay failed,,,%s,\n", csv(t.Org), csv(t.Class), csv(t.Task), csv(t.Failed))
+			continue
+		}
+		if len(t.Points) == 0 {
+			fmt.Fprintf(stdout, "  %s,%s,%s,not replayed,,,,\n", csv(t.Org), csv(t.Class), csv(t.Task))
+			continue
+		}
+		for _, p := range t.Points {
+			point := p.Kind
+			if p.Kind == "question" {
+				point = fmt.Sprintf("question %d", p.Index)
+			}
+			fmt.Fprintf(stdout, "  %s,%s,%s,%s,%s,%s,%s,%s\n", csv(t.Org), csv(t.Class), csv(t.Task), csv(t.Verdict), csv(point),
+				csv(p.Old), csv(p.Lucy), csv(p.Verdict))
+		}
+	}
+	return
 }

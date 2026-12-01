@@ -70,25 +70,7 @@ func runDecisions(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	if len(list.Decisions) == 0 {
-		fmt.Fprint(stdout, "decisions[0]: nothing waits on you\n")
-		return 0
-	}
-	fmt.Fprintf(stdout, "decisions[%d]{id,lifecycle,scope,opened,summary,settle}:\n", len(list.Decisions))
-	for _, d := range list.Decisions {
-		settle := ""
-		if len(d.Options) > 0 {
-			settle = d.Options[0].Description
-		}
-		fmt.Fprintf(stdout, "  %s,%s,%s,%s,%s,%s\n", d.ID, d.Lifecycle, untrusted(d.Scope), d.Opened.Format(time.RFC3339), untrusted(d.Summary), untrusted(settle))
-		if d.Body != "" {
-			fmt.Fprintf(stdout, "    asks: %s\n", untrusted(d.Body))
-		}
-		if d.ProposedBy != "" {
-			fmt.Fprintf(stdout, "    suggested by %s (proposal %s; accept it as `lucy questions` shows it): %s%s\n", untrusted(d.ProposedBy),
-				untrusted(d.ProposalID), untrusted(d.Proposed), cutShort(d.ProposalTruncated))
-		}
-	}
+	writeDecisions(stdout, list)
 	return 0
 }
 
@@ -192,4 +174,27 @@ func runMerge(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "flight: %s\nstate: %s\ndecision: %s\nrule: %s\nreason: %s\n", res.Flight, res.State, res.Outcome, res.Rule, untrusted(res.Reason))
 	return 0
+}
+
+// writeDecisions prints the decisions that wait on the owner, one row each.
+func writeDecisions(stdout io.Writer, list api.CatalogList) {
+	if len(list.Decisions) == 0 {
+		fmt.Fprint(stdout, "decisions[0]: nothing waits on you\n")
+		return
+	}
+	fmt.Fprintf(stdout, "decisions[%d]{id,lifecycle,scope,opened,summary,settle}:\n", len(list.Decisions))
+	for _, d := range list.Decisions {
+		settle := ""
+		if len(d.Options) > 0 {
+			settle = d.Options[0].Description
+		}
+		fmt.Fprintf(stdout, "  %s,%s,%s,%s,%s,%s\n", d.ID, d.Lifecycle, untrusted(d.Scope), d.Opened.Format(time.RFC3339), untrusted(d.Summary), untrusted(settle))
+		if d.Body != "" {
+			fmt.Fprintf(stdout, "    asks: %s\n", untrusted(d.Body))
+		}
+		if d.ProposedBy != "" {
+			fmt.Fprintf(stdout, "    suggested by %s (proposal %s; accept it as `lucy questions` shows it): %s%s\n", untrusted(d.ProposedBy),
+				untrusted(d.ProposalID), untrusted(d.Proposed), cutShort(d.ProposalTruncated))
+		}
+	}
 }

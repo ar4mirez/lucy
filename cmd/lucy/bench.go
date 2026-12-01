@@ -106,31 +106,7 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 		if err := c.Call(ctx, api.MethodBenchReport, api.ShadowListParams{Org: *org}, &rep); err != nil {
 			return callFailed(err, c, stderr)
 		}
-		if len(rep.Gates) > 0 {
-			fmt.Fprintf(stdout, "gates[%d]{org,caught_percent,min_caught,recorded_seq}:\n", len(rep.Gates))
-			for _, g := range rep.Gates {
-				fmt.Fprintf(stdout, "  %s,%d,%d,%d\n", csv(g.Org), g.CaughtPercent, g.MinCaught, g.Seq)
-			}
-		}
-		if len(rep.Classes) == 0 {
-			fmt.Fprint(stdout, "classes[0]: none\n")
-			return 0
-		}
-		fmt.Fprintf(stdout, "classes[%d]{org,class,gate_open,matching,cases,replayed,failed,pending,blocking,caught,missed,unmeasurable,extra,same_family,gate_why,why}:\n", len(rep.Classes))
-		for _, k := range rep.Classes {
-			fmt.Fprintf(stdout, "  %s,%s,%t,%t,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%s,%s\n", csv(k.Org), csv(k.Class), k.GateOpen, k.Matching, k.Cases, k.Replayed,
-				k.Failed, k.Pending, k.Blocking, k.Caught, k.Missed, k.Unmeasurable, k.Extra, k.SameFamily, csv(k.GateWhy), csv(k.Why))
-		}
-		for _, k := range rep.Classes {
-			for _, m := range k.Misses {
-				fmt.Fprintf(stdout, "missed: %s/%s %s\n", untrusted(k.Org), untrusted(k.Class), untrusted(m))
-			}
-		}
-		for _, k := range rep.Classes {
-			for _, x := range k.Extras {
-				fmt.Fprintf(stdout, "extra: %s/%s %s\n", untrusted(k.Org), untrusted(k.Class), untrusted(x))
-			}
-		}
+		writeBenchReport(stdout, rep)
 		return 0
 	}
 	if args[0] == "run" {
@@ -183,4 +159,34 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "imported: %d\nunchanged: %d\nblocking_catches: %d\n", counts["recorded"], counts["unchanged"], blocking)
 	return 0
+}
+
+// writeBenchReport prints the benchmark's report: each org's gate, then each class, its misses and
+// its extras.
+func writeBenchReport(stdout io.Writer, rep api.BenchReport) {
+	if len(rep.Gates) > 0 {
+		fmt.Fprintf(stdout, "gates[%d]{org,caught_percent,min_caught,recorded_seq}:\n", len(rep.Gates))
+		for _, g := range rep.Gates {
+			fmt.Fprintf(stdout, "  %s,%d,%d,%d\n", csv(g.Org), g.CaughtPercent, g.MinCaught, g.Seq)
+		}
+	}
+	if len(rep.Classes) == 0 {
+		fmt.Fprint(stdout, "classes[0]: none\n")
+		return
+	}
+	fmt.Fprintf(stdout, "classes[%d]{org,class,gate_open,matching,cases,replayed,failed,pending,blocking,caught,missed,unmeasurable,extra,same_family,gate_why,why}:\n", len(rep.Classes))
+	for _, k := range rep.Classes {
+		fmt.Fprintf(stdout, "  %s,%s,%t,%t,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%s,%s\n", csv(k.Org), csv(k.Class), k.GateOpen, k.Matching, k.Cases, k.Replayed,
+			k.Failed, k.Pending, k.Blocking, k.Caught, k.Missed, k.Unmeasurable, k.Extra, k.SameFamily, csv(k.GateWhy), csv(k.Why))
+	}
+	for _, k := range rep.Classes {
+		for _, m := range k.Misses {
+			fmt.Fprintf(stdout, "missed: %s/%s %s\n", untrusted(k.Org), untrusted(k.Class), untrusted(m))
+		}
+	}
+	for _, k := range rep.Classes {
+		for _, x := range k.Extras {
+			fmt.Fprintf(stdout, "extra: %s/%s %s\n", untrusted(k.Org), untrusted(k.Class), untrusted(x))
+		}
+	}
 }

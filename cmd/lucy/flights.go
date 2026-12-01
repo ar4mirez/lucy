@@ -58,16 +58,7 @@ func runFlights(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	if len(list.Flights) == 0 {
-		fmt.Fprint(stdout, "flights[0]: no Flight is loaded\n")
-		return 0
-	}
-	fmt.Fprintf(stdout, "flights[%d]{flight,shape,ready,dispatched,state,runs,tokens,cost,goal}:\n", len(list.Flights))
-	for _, f := range list.Flights {
-		tokens := f.Tokens.Input + f.Tokens.Output + f.Tokens.CacheRead + f.Tokens.CacheWrite
-		fmt.Fprintf(stdout, "  %s/%s,%s,%s,%s,%s,%d,%d,%s,%s\n", f.Org, f.Name, f.Shape, condText(f.Ready), condText(f.Dispatched), f.State,
-			f.Runs, tokens, dollars(f.CostMicros), untrusted(f.Goal))
-	}
+	writeFlights(stdout, list)
 	return 0
 }
 
@@ -85,4 +76,18 @@ func condText(c api.ConditionInfo) string {
 // dollars shows a cost in millionths of a US dollar as dollars, to the cent's hundredth: $0.0412.
 func dollars(micros int64) string {
 	return fmt.Sprintf("$%d.%04d", micros/1_000_000, micros%1_000_000/100)
+}
+
+// writeFlights prints the loaded Flights, one row each.
+func writeFlights(stdout io.Writer, list api.FlightList) {
+	if len(list.Flights) == 0 {
+		fmt.Fprint(stdout, "flights[0]: no Flight is loaded\n")
+		return
+	}
+	fmt.Fprintf(stdout, "flights[%d]{flight,shape,ready,dispatched,state,runs,tokens,cost,goal}:\n", len(list.Flights))
+	for _, f := range list.Flights {
+		tokens := f.Tokens.Input + f.Tokens.Output + f.Tokens.CacheRead + f.Tokens.CacheWrite
+		fmt.Fprintf(stdout, "  %s/%s,%s,%s,%s,%s,%d,%d,%s,%s\n", f.Org, f.Name, f.Shape, condText(f.Ready), condText(f.Dispatched), f.State,
+			f.Runs, tokens, dollars(f.CostMicros), untrusted(f.Goal))
+	}
 }

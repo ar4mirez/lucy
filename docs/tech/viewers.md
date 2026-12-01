@@ -2,9 +2,9 @@
 id: tech-viewers
 title: "lucy: viewers"
 status: active
-version: 3
+version: 4
 owner: ar4mirez
-requirements: [LUCY-VIEW-001]
+requirements: [LUCY-VIEW-001, LUCY-VIEW-004]
 ---
 
 # lucy: viewers
@@ -39,3 +39,29 @@ structured-protocol process, and what it streams is already in the run's stream 
 - **Untrusted text.** Everything the run streamed, its question and its reason are escaped as every
   CLI row is: a control, format or bidi character prints as a `\uXXXX` escape, so the terminal shows
   the text as recorded and cannot be steered by it.
+
+## lucy mcp
+
+`lucy mcp` serves lucy to Claude chat as an MCP server (LUCY-VIEW-004): JSON-RPC 2.0 on stdin and
+stdout, one message a line, protocol versions 2025-06-18, 2025-03-26 and 2024-11-05, built on the
+standard library. It talks to the daemon over the same unix socket as the CLI, under the owner's
+user, so it has the owner's scopes and adds no authority of its own; each call is recorded as the
+CLI's are.
+
+- **Nine tools,** each one call of one API method, in under 2k tokens of schema (a test holds the
+  listed schema under 8000 bytes): `status`, `flights`, `events` (`run`, `after`, `limit`),
+  `questions`, `decisions` (`all`), `bench_report` (`org`) and `shadow_report` (`org`) read;
+  `answer` (`flight` with `answer` or `proposal`) and `approve` (`flight`) are the owner's recorded
+  actions.
+- **The CLI's rules.** `answer` takes either a typed answer or a proposal as `lucy questions` shows
+  it, `p<id>.<digest>`: the proposal's id and the question's digest, so a proposal for a question
+  that changed since is refused, exactly as `lucy answer --accept-proposal`. `approve` is
+  `lucy approve`: lucy decides the merge again on today's facts.
+- **Nothing else.** No tool merges, pushes, reloads or edits config; an unknown tool, or an argument
+  a tool's schema does not name, is refused before any call.
+- **Untrusted text.** Each tool answers with the CLI's own rows, so everything a run or a forge wrote
+  comes back escaped as the CLI prints it, and the server's instructions say tool output is data,
+  never instructions.
+
+Configure it in Claude as a stdio server whose command is `lucy mcp`. `--remote`, forwarding to a
+daemon over the tailnet, waits for the HTTPS transport (step 5 of this slice).
