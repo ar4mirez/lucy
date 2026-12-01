@@ -136,6 +136,42 @@ func TestThePackIsDiffScopedAndSanitized(t *testing.T) {
 	}
 }
 
+func TestATouchedFileNameIsOnlyItself(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	dir := t.TempDir()
+	git(t, dir, "init", "--quiet")
+	write(t, dir, "README", "x\n")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "--quiet", "-m", "base")
+	base := git(t, dir, "rev-parse", "HEAD")
+	secrets := map[string]string{".env": "hunter2", ".envrc": "envrc-secret", ".env-production": "prod-secret", ".env_local": "local-secret"}
+	for name, body := range secrets {
+		write(t, dir, name, body+"\n")
+	}
+	magic := []string{"*", ":(glob)**", ":(top)"}
+	for _, name := range magic {
+		write(t, dir, name, "harmless\n")
+	}
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "--quiet", "-m", "change")
+	commit := git(t, dir, "rev-parse", "HEAD")
+	p, err := review.BuildPack(ctx, dir, base, commit, "g", "a", nil, review.DefaultContextBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := review.Prompt(p)
+	for name, body := range secrets {
+		if strings.Contains(prompt, body) || !strings.Contains(prompt, "omitted: secret-like file "+name) {
+			t.Errorf("%s: the prompt holds its text or does not name it as omitted", name)
+		}
+	}
+	if len(p.Files) != len(magic) {
+		t.Fatalf("files %+v", p.Files)
+	}
+}
+
 func TestParseFindingsIsStrict(t *testing.T) {
 	if fs, err := review.ParseFindings(`{"findings": [{"severity": "blocker", "file": "a.go", "line": 3, "title": "t", "detail": "d"}]}`); err != nil || len(fs) != 1 {
 		t.Fatalf("%v %v", fs, err)

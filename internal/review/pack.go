@@ -34,7 +34,7 @@ type File struct {
 }
 
 // secretLike are files that are never sent, whatever they hold: only named.
-var secretLike = []string{"**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/id_*", "**/*.p12", "**/*.pfx", "**/.netrc", "**/credentials*"}
+var secretLike = []string{"**/.env*", "**/*.pem", "**/*.key", "**/id_*", "**/*.p12", "**/*.pfx", "**/.netrc", "**/credentials*"}
 
 // securitySensitive are the built-in security-sensitive paths, besides the binding's own.
 var securitySensitive = []string{"**/auth/**", "**/*auth*", "**/crypto/**", "**/*crypt*", "**/secrets/**", "**/*secret*",
@@ -121,7 +121,7 @@ func BuildPack(ctx context.Context, dir, base, commit, goal, acceptance string, 
 
 func gitText(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) // #nosec G204 -- fixed git subcommands; revisions after --end-of-options are full object ids the daemon resolved
-	cmd.Env = append(check.Scrubbed(os.Environ()), "GIT_OPTIONAL_LOCKS=0")
+	cmd.Env = append(check.Scrubbed(os.Environ()), "GIT_OPTIONAL_LOCKS=0", "GIT_LITERAL_PATHSPECS=1")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

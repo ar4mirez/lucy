@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -118,11 +119,12 @@ func (pe *processExecution) checkTurn() (next string, prompt string) {
 }
 
 // retry runs step until it succeeds, at most MaxCheckAttempts times, waiting the executor's
-// CheckBackoff between tries, on the run's context so a stop ends it.
+// CheckBackoff between tries, on the run's context so a stop ends it. A review the daemon refuses
+// is not tried again.
 func (pe *processExecution) retry(what string, step func() error) error {
 	for attempt := 1; ; attempt++ {
 		err := step()
-		if err == nil || attempt >= MaxCheckAttempts || pe.ctx.Err() != nil {
+		if err == nil || attempt >= MaxCheckAttempts || pe.ctx.Err() != nil || errors.Is(err, ErrNoReviewer) || errors.Is(err, ErrReviewRefused) {
 			return err
 		}
 		wait := pe.backoff.Backoff(attempt)

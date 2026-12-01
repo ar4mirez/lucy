@@ -33,6 +33,10 @@ type ReviewFinding struct {
 // push gate then holds the work.
 var ErrNoReviewer = errors.New("runner: the Runway has no reviewer")
 
+// ErrReviewRefused is any other review request or read the daemon refuses as invalid: asking
+// again would be refused the same way.
+var ErrReviewRefused = errors.New("runner: the daemon refused the review request")
+
 // reviewTurn asks the daemon to review the work tree's HEAD and waits for it. A review that passed
 // goes on to the push gate (done); blockers go back to the same session while fix rounds remain
 // (fix), and end the run for the owner after them (review_failed), as does a review that could not
@@ -43,10 +47,13 @@ func (pe *processExecution) reviewTurn() (next string, prompt string) {
 		return pe.reviewFailed("the work tree has no commit to review: " + err.Error())
 	}
 	var r Review
-	if err := pe.retry("asking for a review", func() (err error) {
-		r, err = pe.reviewer.RequestReview(pe.ctx, pe.runner, pe.run, pe.fence, head)
-		return err
-	}); err != nil {
+	request := func() error {
+		return pe.retry("asking for a review", func() (err error) {
+			r, err = pe.reviewer.RequestReview(pe.ctx, pe.runner, pe.run, pe.fence, head)
+			return err
+		})
+	}
+	if err := request(); err != nil {
 		if errors.Is(err, ErrNoReviewer) {
 			pe.note("lucy: the Runway has no lucy-review binding, so no review ran; the push gate holds the work")
 			return "done", ""
@@ -72,6 +79,11 @@ func (pe *processExecution) reviewTurn() (next string, prompt string) {
 			return err
 		}); err != nil {
 			return pe.reviewFailed("the review could not be read: " + err.Error())
+		}
+		if r.State == "none" {
+			if err := request(); err != nil {
+				return pe.reviewFailed("the review could not be asked for again: " + err.Error())
+			}
 		}
 	}
 	switch {

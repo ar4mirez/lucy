@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,13 +24,14 @@ type fakeReviewer struct {
 	err     error
 	asked   int
 	running bool // the first status poll says running
+	lost    int  // status polls that answer none, as after a daemon restart lost the review
 }
 
 func (f *fakeReviewer) RequestReview(context.Context, string, string, int64, string) (Review, error) {
+	f.asked++
 	if f.err != nil {
 		return Review{}, f.err
 	}
-	f.asked++
 	if f.running {
 		return Review{State: "running"}, nil
 	}
@@ -37,6 +39,10 @@ func (f *fakeReviewer) RequestReview(context.Context, string, string, int64, str
 }
 
 func (f *fakeReviewer) ReviewStatus(context.Context, string, string, int64, string) (Review, error) {
+	if f.lost > 0 {
+		f.lost--
+		return Review{State: "none"}, nil
+	}
 	return f.answer(), nil
 }
 
@@ -118,8 +124,30 @@ func TestAReviewThatCouldNotRunGoesToTheOwner(t *testing.T) {
 
 func TestNoReviewerGoesToThePushGate(t *testing.T) {
 	p := &fakePusher{}
-	res, lines := runWithReview(t, "fix-once", &fakeReviewer{err: ErrNoReviewer}, p)
+	rv := &fakeReviewer{err: ErrNoReviewer}
+	res, lines := runWithReview(t, "fix-once", rv, p)
 	if res.Outcome != OutcomeNeedsOwner || res.Need != NeedPush || len(p.asked) != 1 || !strings.Contains(strings.Join(lines, "|"), "no lucy-review binding") {
 		t.Fatalf("result %+v; events %q", res, lines)
+	}
+	if rv.asked != 1 || strings.Contains(strings.Join(lines, "|"), "try 1 of") {
+		t.Fatalf("a Runway without a reviewer was asked %d times; events %q", rv.asked, lines)
+	}
+}
+
+func TestARefusedReviewIsNotAskedAgain(t *testing.T) {
+	p := &fakePusher{cleared: true, branch: "lucy/f1-2-x"}
+	rv := &fakeReviewer{err: errors.Join(ErrReviewRefused, errors.New("the commit is not the run's worktree HEAD"))}
+	res, lines := runWithReview(t, "fix-once", rv, p)
+	if res.Outcome != OutcomeNeedsOwner || res.Need != NeedReview || rv.asked != 1 || len(p.asked) != 0 {
+		t.Fatalf("result %+v, asked %d; events %q", res, rv.asked, lines)
+	}
+}
+
+func TestAReviewTheDaemonLostIsAskedForAgain(t *testing.T) {
+	p := &fakePusher{cleared: true, branch: "lucy/f1-2-x"}
+	rv := &fakeReviewer{answers: []Review{clean}, running: true, lost: 1}
+	res, lines := runWithReview(t, "fix-once", rv, p)
+	if res.Outcome != OutcomeDone || rv.asked != 2 || len(p.asked) != 1 {
+		t.Fatalf("result %+v, asked %d, pushes %d; events %q", res, rv.asked, len(p.asked), lines)
 	}
 }
