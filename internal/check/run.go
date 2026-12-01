@@ -280,9 +280,9 @@ func hashTree(ctx context.Context, dir string) (top, tree string, gitlinks []str
 // Uncovered lists, each with its reason, what the tree hash of the work tree dir is in does not
 // cover: the hash holds a nested repository only as a gitlink to its commit, which covers it only
 // when it is a registered submodule (named in .gitmodules, its gitlink in the work tree's own
-// index) that is clean (no uncommitted or
-// untracked changes, at the commit its gitlink records). A result is reused or kept only while this
-// list is empty, and the push gate must refuse to push while it is not.
+// index) that is clean (no uncommitted or untracked changes, at the commit its gitlink records).
+// A result is reused or kept only while this list is empty, and the push gate must refuse to push
+// while it is not.
 func Uncovered(ctx context.Context, dir string) ([]string, error) {
 	top, _, gitlinks, err := hashTree(ctx, dir)
 	if err != nil {

@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 7
+version: 8
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016]
 ---
@@ -77,14 +77,14 @@ flag cannot hide a change; the work tree's own index is only read, never written
 
 A nested repository is in the tree hash only by its gitlink, the commit it records. A registered
 submodule (named in `.gitmodules`, its gitlink in the work tree's own index) that is clean is
-covered by it, so caching stays as it is. Any
-other gitlink the hash holds is not covered: a dirty submodule (uncommitted or untracked changes,
+covered by it, so caching stays as it is. Any other gitlink the hash holds is not covered: a dirty submodule (uncommitted or untracked changes,
 or checked out at another commit than its gitlink, as `git status` reports it), or a nested
 repository that is not a registered submodule, such as a dependency cloned into `./lib`, or one
 named in `.gitmodules` whose gitlink is not in the index (after `git rm --cached`). While any
 is uncovered the cache is bypassed for the whole run: nothing is looked up or kept, every stage
-runs, and `lucy check` prints why, as `cache bypassed: dirty submodule <path>` or
-`cache bypassed: nested repository <path> is not a registered submodule`. `check.Uncovered` lists
+runs, and `lucy check` prints why, as `cache bypassed: dirty submodule <path>`,
+`cache bypassed: nested repository <path> is not a registered submodule` or
+`cache bypassed: nested repository <path> is a registered submodule not in the index`. `check.Uncovered` lists
 them, so the push gate (PR 3) can refuse to push while any is uncovered. The
 same stage on the same tree is not run again: its kept pass or fail, with its output's tail, is
 reused. A timeout or a stage that could not start is never kept. Results are recorded as
