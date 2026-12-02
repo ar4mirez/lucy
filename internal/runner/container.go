@@ -102,7 +102,7 @@ func processName(run string) string {
 // host keeps lucy's own records of the run; the Pilot never sees it. A run with a checkout gets it
 // in the container from the run's git socket: the base only, and its pushes into a quarantine. Its
 // work tree on the host, work, is where lucy checks, reviews and pushes the commit the Pilot
-// pushed there, through the push gate, as for a run on the host.
+// pushed there, through the push gate, as for a run on the host; its checks never run on the host.
 func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work string, env []string, home string, log *slog.Logger) (Execution, error) {
 	c := p.Container
 	switch {
@@ -193,12 +193,12 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 	pe.proto = &protocolLines{pe: pe}
 	pe.research = l.Research()
 	if g != nil && (p.Checks != nil || p.Pusher != nil) && !pe.research {
-		// As a run on the host: lucy check, review and the push gate, in the run's work tree on
-		// the host, once the Pilot's pushed commit is taken into it after each turn.
+		// As a run on the host: review and the push gate, in the run's work tree on the host, once
+		// the Pilot's pushed commit is taken into it after each turn. Its checks do not run there.
 		pe.checks, pe.backoff, pe.org, pe.project, pe.work, pe.env = p.Checks, p.CheckBackoff, l.Org, l.Project, work, slices.Clone(env)
 		pe.pusher, pe.runner, pe.run, pe.fence = p.Pusher, l.Runner, l.Run, l.Fence
 		pe.reviewer, pe.reviewWait = p.Reviewer, p.ReviewWait
-		pe.leased = true
+		pe.leased, pe.contained = true, true
 		pe.sync = func() string { return g.take(pe) }
 	}
 	var stdout io.Writer = pe.proto
@@ -464,8 +464,8 @@ func (g *containerGit) close() {
 
 // take brings the commit the Pilot last pushed to the run's branch on its git socket into the run's
 // work tree on the host, so lucy check, review and the push gate see it: only a commit on the
-// run's base whose files are within MaxBlob and MaxTree, checked before anything of it is written
-// out. It returns why the work stops for the owner, or "" when it goes on; a Pilot that pushed
+// run's base whose files since the base are within MaxBlob and MaxTree, checked before anything of
+// it is fetched. It returns why the work stops for the owner, or "" when it goes on; a Pilot that pushed
 // nothing leaves the work tree at the base.
 func (g *containerGit) take(pe *processExecution) string {
 	pushed, err := g.repos.Pushed(pe.ctx)
@@ -478,7 +478,7 @@ func (g *containerGit) take(pe *processExecution) string {
 	case pushed == g.taken:
 		return ""
 	}
-	if err := gitsock.CheckSizes(pe.ctx, g.repos.Quarantine, pushed, g.maxBlob, g.maxTree); err != nil {
+	if err := gitsock.CheckSizes(pe.ctx, g.repos.Quarantine, g.base, pushed, g.maxBlob, g.maxTree); err != nil {
 		return "the Pilot's commit was refused: " + err.Error()
 	}
 	if _, err := runGit(pe.ctx, g.repos.Quarantine, g.env, "merge-base", "--is-ancestor", g.base, pushed); err != nil {

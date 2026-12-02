@@ -32,10 +32,11 @@ func TestValidationRunProvesItsHead(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
-	run := func(t *testing.T, checks *fakeChecks, rv *fakeReviewer, prover *fakeProver, at func(head string) string) (Result, []string, string) {
+	run := func(t *testing.T, checks *fakeChecks, rv *fakeReviewer, prover *fakeProver, at func(head string) string, c *ContainerPlacement) (Result, []string, string) {
 		t.Helper()
 		pf := newProc(t)
 		pf.ex.Command = nil // a validation run needs no program
+		pf.ex.Container = c
 		wt, err := filepath.EvalSymlinks(t.TempDir())
 		if err != nil {
 			t.Fatal(err)
@@ -69,15 +70,24 @@ func TestValidationRunProvesItsHead(t *testing.T) {
 
 	t.Run("proven", func(t *testing.T) {
 		prover := &fakeProver{cleared: true}
-		res, lines, head := run(t, &fakeChecks{counter: counter(t), passAfter: 1}, &fakeReviewer{answers: []Review{clean}}, prover, same)
+		res, lines, head := run(t, &fakeChecks{counter: counter(t), passAfter: 1}, &fakeReviewer{answers: []Review{clean}}, prover, same, nil)
 		if res != (Result{Outcome: OutcomeDone, Commit: head}) || len(prover.asked) != 1 || prover.asked[0] != head {
 			t.Fatalf("result %+v, proofs asked %v; events %q", res, prover.asked, lines)
+		}
+	})
+	t.Run("a runner placing real work in containers runs no check on the host", func(t *testing.T) {
+		prover := &fakeProver{cleared: true}
+		c := counter(t)
+		res, lines, _ := run(t, &fakeChecks{counter: c, passAfter: 1}, &fakeReviewer{answers: []Review{clean}}, prover, same, &ContainerPlacement{})
+		if res.Outcome != OutcomeNeedsOwner || res.Need != NeedChecksUnavailable || !strings.Contains(res.Reason, "run in its org's container") ||
+			runs(t, c) != 0 || len(prover.asked) != 0 {
+			t.Fatalf("result %+v, check runs %d, proofs asked %v; events %q", res, runs(t, c), prover.asked, lines)
 		}
 	})
 	t.Run("checks fail, with no fix round", func(t *testing.T) {
 		prover := &fakeProver{cleared: true}
 		c := counter(t)
-		res, _, _ := run(t, &fakeChecks{counter: c}, &fakeReviewer{answers: []Review{clean}}, prover, same)
+		res, _, _ := run(t, &fakeChecks{counter: c}, &fakeReviewer{answers: []Review{clean}}, prover, same, nil)
 		if n, _ := os.ReadFile(c); res.Outcome != OutcomeFailed || !strings.Contains(res.Reason, "lucy check did not pass") ||
 			strings.TrimSpace(string(n)) != "1" || len(prover.asked) != 0 {
 			t.Fatalf("result %+v, check runs %q, proofs asked %v", res, n, prover.asked)
@@ -86,13 +96,13 @@ func TestValidationRunProvesItsHead(t *testing.T) {
 	t.Run("a blocking finding", func(t *testing.T) {
 		prover := &fakeProver{cleared: true}
 		rv := &fakeReviewer{answers: []Review{blocked}}
-		res, _, _ := run(t, &fakeChecks{counter: counter(t), passAfter: 1}, rv, prover, same)
+		res, _, _ := run(t, &fakeChecks{counter: counter(t), passAfter: 1}, rv, prover, same, nil)
 		if res.Outcome != OutcomeFailed || !strings.Contains(res.Reason, "review did not pass") || rv.asked != 1 || len(prover.asked) != 0 {
 			t.Fatalf("result %+v, reviews %d, proofs asked %v", res, rv.asked, prover.asked)
 		}
 	})
 	t.Run("the proof is refused", func(t *testing.T) {
-		res, _, _ := run(t, &fakeChecks{counter: counter(t), passAfter: 1}, &fakeReviewer{answers: []Review{clean}}, &fakeProver{}, same)
+		res, _, _ := run(t, &fakeChecks{counter: counter(t), passAfter: 1}, &fakeReviewer{answers: []Review{clean}}, &fakeProver{}, same, nil)
 		if res.Outcome != OutcomeFailed || !strings.Contains(res.Reason, "the proof was not cleared") {
 			t.Fatalf("result %+v", res)
 		}
@@ -100,7 +110,7 @@ func TestValidationRunProvesItsHead(t *testing.T) {
 	t.Run("the slot is at another commit", func(t *testing.T) {
 		prover := &fakeProver{cleared: true}
 		res, _, _ := run(t, &fakeChecks{counter: counter(t), passAfter: 1}, &fakeReviewer{answers: []Review{clean}}, prover,
-			func(string) string { return strings.Repeat("a", 40) })
+			func(string) string { return strings.Repeat("a", 40) }, nil)
 		if res.Outcome != OutcomeFailed || !strings.Contains(res.Reason, "not at the head") || len(prover.asked) != 0 {
 			t.Fatalf("result %+v", res)
 		}

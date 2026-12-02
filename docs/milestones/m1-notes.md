@@ -220,6 +220,9 @@ status](m1-status.md).
   the placement token's verification (built); the I/O shim, `lucy pilot-io` and
   `internal/pilotio`, placement first (built); the runner's container path (built: `runner.ContainerPlacement`, one live
   run per org container); the git socket and its quarantined push (built: `internal/gitsock`, `lucy git-relay`,
-  `lucy pilot-checkout`, and the runner taking the Pilot's pushed commit into the run's work tree on the host); placement and the
-  gateway socket's peer check; the takeover gate for container runs only; the acceptance test in a
-  throwaway container; and the security docs.
+  `lucy pilot-checkout`, the runner taking the Pilot's pushed commit); placement and the
+  gateway socket's peer check; lucy check of a container run or a bot's head in the org's
+  container (a placed, supervised process, in a fresh checkout from the run's git
+  socket); the takeover gate for container runs only; the
+  acceptance test in a throwaway container (a check stage dialling the daemon socket or reading
+  the host home fails, for a Pilot's commit and a bot's head); and the security docs.

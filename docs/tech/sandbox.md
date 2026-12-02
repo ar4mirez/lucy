@@ -123,8 +123,8 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   its address space to 2 GiB (RLIMIT_AS) and execs git, so a few bytes of delta cannot make it take
   gigabytes. macOS does not enforce that bound, so there a push is refused. Serve gives every
   refusal to its `OnRefuse` callback, and returns only once its connections have ended.
-  `gitsock.CheckSizes` holds a pushed commit to 100 MiB a file and 1 GiB in all before the host
-  takes it. In the container, git reaches it through its `ext::` transport,
+  `gitsock.CheckSizes` holds every file a push brings since the run's base, in any of its commits,
+  to 100 MiB each and 1 GiB in all, from the sizes git records, before the host takes it. In the container, git reaches it through its `ext::` transport,
   `ext::lucy git-relay <socket> %S` with `protocol.ext.allow=always`. A pushed commit becomes the
   run's branch only when lucy's push gate clears it, from the host.
 
@@ -135,10 +135,15 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   -- claude ...`. It clones the base into that directory, which must not exist yet, and becomes the
   harness there. The Pilot is told to commit and `git push origin HEAD` before it ends a turn. After
   each turn, before lucy check, the runner takes the commit the Pilot last pushed into the work
-  tree on the host. It takes only a commit on the base whose files `CheckSizes` allows, fetched by
-  its id with every object checked. A commit it refuses stops the run for the owner (push held). Then
-  lucy check, review and the push gate run in that work tree as for a run on the host. The
-  repository's instructions come from it too. The git socket's refusals are the run's events. The
+  tree on the host. It takes only a commit on the base whose files since the base `CheckSizes`
+  allows, checked before anything is fetched, then fetched by its id with every object checked. A
+  commit it refuses stops the run for the owner (push held). Review and the push gate then run in
+  that work tree as for a run on the host. The repository's instructions come from it too.
+  No check stage runs on the host, where it would run the Pilot's code as the daemon's user: a
+  Runway that binds checks stops the run for the owner (checks unavailable), with nothing pushed. A
+  validation run for real work, on a runner that places real work in containers, stops the same
+  way before any stage runs, with no proof asked. Both wait for the next slice 18 PR, which runs
+  their checks in the org's container. The git socket's refusals are the run's events. The
   socket is closed, and every git it served has ended, before the run's scratch directory goes.
 
 - **The owner's confirmation.** The `sandbox_held` projection keeps, per org and operation, the

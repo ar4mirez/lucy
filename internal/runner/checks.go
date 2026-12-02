@@ -58,11 +58,16 @@ type LeaseRef struct {
 	Fence       int64
 }
 
+// errContainedChecks is why a run whose code must not run on the host does not run lucy check: its
+// stages would run that code on the host as the daemon's user.
+var errContainedChecks = errors.New("a container run's checks, and a validation run's for real work, run in its org's container, which lucy does not do yet")
+
 // checkTurn runs lucy check in the run's work tree after a Pilot's turn ended well. It returns what
 // to do next: end the session (done), send the failures back to the same session (fix), end it for
 // the owner to decide (exhausted, once MaxFixRounds fix rounds did not pass), or end it for the
 // owner because the checks could not run at all (unavailable). A Runway with no checks is done here:
-// the push gate holds a Runway without checks for the owner.
+// the push gate holds a Runway without checks for the owner. A contained run's checks never run on
+// the host: it ends for the owner (unavailable) before any stage runs.
 func (pe *processExecution) checkTurn() (next string, prompt string) {
 	cs := pe.checks
 	var cfg check.Config
@@ -80,6 +85,8 @@ func (pe *processExecution) checkTurn() (next string, prompt string) {
 	case !ok:
 		pe.note("lucy: the Runway has no lucy-check binding, so no checks ran; the push gate holds a Runway without checks")
 		return "done", ""
+	case pe.contained:
+		return pe.unavailable(errContainedChecks)
 	}
 	r := &check.Runner{Cache: cs.Cache(pe.org, pe.project, LeaseRef{Runner: pe.runner, Run: pe.run, Fence: pe.fence}), Env: check.Scrubbed(pe.env)}
 	var results []check.Result
