@@ -133,7 +133,7 @@ func (f *isolationFixture) startBerth(t *testing.T, ctx context.Context) {
 		if existing := isolationCommand(t, ctx, "docker", "ps", "-aq", "--filter", "name=^/"+container+"$"); existing != "" {
 			t.Fatal("a container already has the randomly generated fixture name")
 		}
-		f.berthCommand(t, ctx, "init", org, "--name", "Fixture", "--email", "fixture@example.invalid")
+		f.berthCommand(t, ctx, "org", "create", org, "--name", "Fixture", "--email", "fixture@example.invalid")
 		envPath := filepath.Join(f.root, "berth", "orgs", org, "org.env")
 		env, err := os.ReadFile(envPath)
 		if err != nil {
@@ -146,7 +146,7 @@ func (f *isolationFixture) startBerth(t *testing.T, ctx context.Context) {
 		isolationWrite(t, envPath, settings.Replace(string(env)))
 		isolationMkdir(t, f.runsDir(org))
 		anchor := isolationListen(t, "unix", filepath.Join(f.runsDir(org), "anchor.sock"))
-		f.berthCommand(t, ctx, "mount", org, "lucy", anchor.Addr().String(), isolationMount+"/anchor.sock")
+		f.berthCommand(t, ctx, "mount", "add", org, "lucy", anchor.Addr().String(), isolationMount+"/anchor.sock")
 		t.Cleanup(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
