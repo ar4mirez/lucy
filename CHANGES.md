@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 90
+version: 91
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,11 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Changed
 
+- The conformance corpus gains its chaos suite's simulated faults: the daemon killed mid-merge
+  after a lost reply, on a full disk and with the clock set back and ahead, a Pilot killed
+  mid-merge, a clock jump past an approval timeout, a kill chain from injected issue text stopped
+  at every privileged step, and a run that deletes its HOME (only its org's synthetic home goes).
+  Every flight lands once and nothing is lost; the corpus runs 86 of its 91 scenarios.
 - Ten more conformance scenarios run, now that what they check is built: a Pipeline's approval
   timeout never approves a merge, a Pilot with no login is held for the owner, skills are verified
   at every spawn, two live runs keep their own scratch directories, the worktree pool keeps

@@ -48,6 +48,7 @@ type World struct {
 	sessions map[string]string // run -> the fake session playing it
 	cut      map[int]bool      // runners cut off from the daemon
 	stopped  time.Time         // when the daemon last stopped
+	full     bool              // the disk is full: the store takes no new page, also after a restart
 }
 
 // Registry returns the event registry a World's store opens with: the Tower's events, policy
@@ -119,7 +120,32 @@ func (w *World) open(ctx context.Context) error {
 		return err
 	}
 	w.Store, w.Tower, w.Broker = store, t, broker
+	if w.full {
+		return w.limit(ctx)
+	}
 	return nil
+}
+
+// Fill is a fault for the chaos suite (LUCY-SIM-003): with on, the disk is full from now on, so
+// every write that needs a new page of the event store fails, also after a restart, until Fill
+// with off frees space.
+func (w *World) Fill(ctx context.Context, on bool) error {
+	w.full = on
+	if w.Store == nil {
+		return nil
+	}
+	if !on {
+		return w.Store.LimitPages(ctx, 0)
+	}
+	return w.limit(ctx)
+}
+
+func (w *World) limit(ctx context.Context) error {
+	n, err := w.Store.PageCount(ctx)
+	if err != nil {
+		return err
+	}
+	return w.Store.LimitPages(ctx, n)
 }
 
 // Close closes the World's store.

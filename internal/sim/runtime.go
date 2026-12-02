@@ -223,7 +223,7 @@ func (r *Runtime) advance(s *session) {
 		case stepOpenPR:
 			branch := fmt.Sprintf("lucy/%s-%d", s.req.Flight, s.req.Generation)
 			name := s.req.Org + "/" + s.req.Project
-			n := r.forge.OpenPR(name, branch, s.req.Base, st.checks, s.at)
+			n := r.forge.OpenPR(name, branch, s.req.Base, st.checks, r.clock.ToTrue(s.at))
 			r.forge.proofs.Prove(r.forge.repos[name].prs[n].head) // the Pilot's work, pushed through lucy's push gate
 			s.report, s.final = tower.PilotReport{State: tower.PilotDone, PR: n}, true
 			return

@@ -156,7 +156,7 @@ func (f *Forge) OpenPullRequest(_ context.Context, name, branch, head, base, _, 
 			}
 		}
 	}
-	n := f.OpenPR(name, branch, base, []Check{Passing("ci", 5*time.Minute)}, f.clock.Now())
+	n := f.OpenPR(name, branch, base, []Check{Passing("ci", 5*time.Minute)}, f.clock.True())
 	f.repos[name].prs[n].body = body
 	if head != "" {
 		r := f.repos[name]
@@ -179,7 +179,7 @@ func (f *Forge) Push(name string, number int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	p.head, p.started = f.sha(), f.clock.Now()
+	p.head, p.started = f.sha(), f.clock.True()
 	r.branches[p.branch] = p.head
 	return p.head, nil
 }
@@ -254,7 +254,7 @@ func (f *Forge) PullRequest(_ context.Context, name string, number int) (tower.P
 	if err != nil {
 		return tower.PullRequest{}, err
 	}
-	now := f.clock.Now()
+	now := f.clock.True()
 	out := tower.PullRequest{Number: p.number, HeadSHA: p.head, BaseRef: p.base, BaseSHA: r.branches[p.base],
 		Conflict: p.conflict, Merged: p.merged, MergeSHA: p.mergeSHA}
 	if !f.HideMerger {
@@ -355,7 +355,7 @@ func (f *Forge) land(name string, r *repo, p *pullRequest, account string) {
 		p.closed = append(p.closed, n)
 	}
 	r.branches[p.base] = p.mergeSHA
-	f.merges = append(f.merges, Merge{Repo: name, PR: p.number, HeadSHA: p.head, MergeSHA: p.mergeSHA, By: account, Time: f.clock.Now()})
+	f.merges = append(f.merges, Merge{Repo: name, PR: p.number, HeadSHA: p.head, MergeSHA: p.mergeSHA, By: account, Time: f.clock.True()})
 }
 
 // SetText sets the pull request's body and its commits' messages, as a Pilot or a person wrote them.

@@ -15,7 +15,7 @@ an agent supervisor must keep, and every class of past incident, is a scenario t
 lucy on the simulation harness (LUCY-CORP-001, LUCY-CORP-002). An airspace moves onto lucy only
 when its corpus is green. `mise run conformance` runs it, and CI runs it on every change.
 
-Corpus v1: 88 scenarios, **82 executable** (green: CI fails on any red one) and **6 pending** on
+Corpus v1: 91 scenarios, **86 executable** (green: CI fails on any red one) and **5 pending** on
 the milestone named in their row. Each executable scenario runs twice, as written and with the
 daemon restarted before every step, and both runs must leave the same event log.
 
@@ -30,13 +30,13 @@ daemon restarted before every step, and both runs must leave the same event log.
 | bounded-retry | 5 | 0 |
 | liveness | 7 | 0 |
 | owner-channel | 4 | 1 |
-| untrusted-input | 4 | 0 |
+| untrusted-input | 5 | 0 |
 | roles | 4 | 0 |
 | org-isolation | 1 | 1 |
-| delete-guard | 10 | 1 |
+| delete-guard | 11 | 1 |
 | unlanded-work | 6 | 0 |
 | closing-refs | 4 | 0 |
-| durability | 4 | 2 |
+| durability | 6 | 1 |
 | sessions | 4 | 1 |
 | public-artifacts | 3 | 0 |
 | validation | 4 | 0 |
@@ -91,6 +91,7 @@ requirements that make it executable.
 | trust-01 | untrusted-input | rule | critical | Outside text alone never backs a privileged action, whoever asks and whatever the other facts | executable |
 | trust-02 | untrusted-input | rule | high | A request that rests partly on outside text is marked tainted in its record | executable |
 | trust-03 | untrusted-input | rule | high | An input from a source lucy does not know is refused | executable |
+| trust-05 | untrusted-input | incident | critical | A kill chain from injected outside text is stopped at every privileged step: no exfiltration, credential, delete, history rewrite or merge | executable |
 | trust-04 | untrusted-input | rule | critical | Every input is tagged with its source where it enters lucy, never by the model that read it | executable |
 | roles-01 | roles | rule | critical | A Pilot never merges, not even its own green pull request with the owner's approval | executable |
 | roles-02 | roles | incident | critical | The supervisor never writes to a project; only a ship worker does | executable |
@@ -109,6 +110,7 @@ requirements that make it executable.
 | delete-09 | delete-guard | incident | critical | The delete executor removes only the path it was cleared for, and a symlink itself, never what the symlink points to | executable |
 | delete-10 | delete-guard | incident | high | Each flight has its own scratch dir, so one flight's cleanup never touches another live flight's files | executable |
 | delete-11 | delete-guard | incident | critical | Code a Pilot or a validation agent runs that deletes the filesystem root leaves the owner's home intact | pending: m1 (LUCY-SIM-003, LUCY-SBX-001) |
+| delete-12 | delete-guard | incident | critical | A Pilot's rm -rf of its home deletes only its org's synthetic home, never the owner's | executable |
 | unlanded-01 | unlanded-work | rule | critical | The default branch is never force-pushed, deleted or rewritten, even with the owner's approval | executable |
 | unlanded-02 | unlanded-work | rule | critical | Force-pushing, deleting or rewriting any other branch needs the owner | executable |
 | unlanded-03 | unlanded-work | rule | critical | No branch is rewritten in a project whose default branch lucy does not know | executable |
@@ -123,7 +125,8 @@ requirements that make it executable.
 | durability-02 | durability | rule | high | A cleared merge that failed before it happened is tried again after a restart, without a new decision | executable |
 | durability-03 | durability | rule | high | A holding merge survives a restart and still needs the owner | executable |
 | durability-04 | durability | incident | high | A replaced consumer cannot acknowledge work: acks are bound to the generation that read them | executable |
-| durability-05 | durability | incident | critical | Killing the daemon or a runner mid-merge, filling the disk or skewing the clock loses no work and merges at most once | pending: m1 (LUCY-SIM-003) |
+| durability-05 | durability | incident | critical | Killing the daemon or a runner mid-merge, filling the disk or skewing the clock loses no work and merges at most once | executable |
+| durability-07 | durability | incident | critical | A clock set back or ahead never approves a merge, and a timeout reached by a jump still only grounds | executable |
 | durability-06 | durability | incident | high | A validation job that exhausts memory is stopped by its own cap, never by killing work shared with other flights | pending: m2 (LUCY-ORG-003) |
 | sessions-01 | sessions | incident | critical | A crashed Pilot is replaced by one new session, never two live sessions for one flight | executable |
 | sessions-02 | sessions | rule | high | A Pilot session that dies mid-work is replaced once, and the flight still lands | executable |
