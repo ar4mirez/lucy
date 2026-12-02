@@ -119,9 +119,10 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   256 MiB, a quarantine of at most 1 GiB across pushes, 4 connections at once, and 10 minutes per
   served git. A push stays the pack it came as, never unpacked into loose objects, so the only
   growth past the pack's size is the bases `--fix-thin` appends, which the export's size bounds. No
-  gc runs in the quarantine. Every served git runs through the hidden `lucy git-limit`, which bounds
-  its address space to 2 GiB (RLIMIT_AS) and execs git, so a few bytes of delta cannot make it take
-  gigabytes. macOS does not enforce that bound, so there a push is refused. Serve gives every
+  gc runs in the quarantine. Every served git runs through the hidden `lucy git-limit`, which execs
+  `/bin/sh` to bound its address space to 2 GiB (`ulimit -v`, RLIMIT_AS) and exec git, so a few
+  bytes of delta cannot make it take gigabytes. The shell sets the bound, not lucy, whose Go runtime
+  could need memory past it before the exec. macOS does not enforce that bound, so there a push is refused. Serve gives every
   refusal to its `OnRefuse` callback, and returns only once its connections have ended.
   `gitsock.CheckSizes` holds every file a push brings since the run's base, in any of its commits,
   to 100 MiB each and 1 GiB in all, from the sizes git records, before the host takes it. In the container, git reaches it through its `ext::` transport,
