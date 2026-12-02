@@ -47,7 +47,9 @@ func runPilotIO(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, "error: BERTH_PLACEMENT_FILE is not set: berth starts a Pilot's process with a placement token\n")
 		return 126
 	}
-	b, err := os.ReadFile(tokenFile) // #nosec G304 -- the placement token's file, as berth names it
+	b, err := os.ReadFile( // #nosec G703 -- the placement token's file, as berth names it; only read
+		tokenFile, // #nosec G304 -- the placement token's file, as berth names it; only read
+	)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: the placement token: %v\n", err)
 		return 126

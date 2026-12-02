@@ -10,7 +10,8 @@
 // most MaxFrame bytes of payload. The shim sends Hello (its placement token) and waits. The host
 // verifies the token and answers Ready, or Refused with why and closes. Nothing else is sent before
 // Ready, and the shim starts no program before it. Then the host sends Stdin, StdinClosed and Stop,
-// and the shim sends Stdout, Stderr and, last, Exit (a 4-byte exit code).
+// and the shim sends Stdout, Stderr, LeaderExited once the program's leader exits (its 4-byte exit
+// code; output may follow) and, last, Exit (a 4-byte exit code).
 //
 // The host's listener serves one session: the first connection that proves its placement. A
 // connection that does not is refused, and once a session holds, the socket is closed and removed,
@@ -74,7 +75,7 @@ func writeFrame(w io.Writer, kind byte, payload []byte) error {
 	}
 	var h [5]byte
 	h[0] = kind
-	binary.BigEndian.PutUint32(h[1:], uint32(len(payload)))
+	binary.BigEndian.PutUint32(h[1:], uint32(len(payload))) // #nosec G115 -- at most MaxFrame, checked above
 	if _, err := w.Write(h[:]); err != nil {
 		return err
 	}
@@ -508,13 +509,13 @@ func (s *Session) read() {
 			_, _ = s.ew.Write(p)
 		case kindLeaderExit:
 			if !exited && len(p) == 4 {
-				s.leaderCode = int(int32(binary.BigEndian.Uint32(p)))
+				s.leaderCode = int(int32(binary.BigEndian.Uint32(p))) // #nosec G115 -- the shim's int32 exit code, sent as its bits
 				exited = true
 				close(s.leader)
 			}
 		case kindExit:
 			if len(p) == 4 {
-				s.code = int(int32(binary.BigEndian.Uint32(p)))
+				s.code = int(int32(binary.BigEndian.Uint32(p))) // #nosec G115 -- the shim's int32 exit code, sent as its bits
 			}
 			_ = s.ow.Close()
 			_ = s.ew.Close()
