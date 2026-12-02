@@ -373,3 +373,28 @@ func TestCollectorAddresses(t *testing.T) {
 		}
 	}
 }
+
+// A collector is a literal IP: every hostname is refused before any lookup, even one that resolves
+// to loopback, so no DNS answer can point the traces elsewhere; and a LAN address written as IPv6
+// is refused like its IPv4 form.
+func TestACollectorIsNeverAHostname(t *testing.T) {
+	for _, bad := range []string{
+		"localhost:4318",            // resolves to loopback through the hosts file
+		"localhost.:4318",           // the same, fully qualified
+		"127.0.0.1.nip.io:4318",     // a public name whose DNS answer is 127.0.0.1
+		"lucy-collector:4318",       // a single-label name
+		"nothing.invalid:4318",      // a name no resolver answers: refused the same way, not by a lookup
+		"[fd00::5]:4318",            // a unique local (LAN) IPv6 address
+		"[fe80::1]:4318",            // a link-local IPv6 address
+		"[::ffff:192.168.1.5]:4318", // a LAN IPv4 address mapped into IPv6
+	} {
+		err := telemetry.CheckCollector(bad)
+		if err == nil {
+			t.Errorf("%q was allowed", bad)
+			continue
+		}
+		if strings.Contains(err.Error(), "lookup") || strings.Contains(err.Error(), "no such host") {
+			t.Errorf("%q was looked up: %v", bad, err)
+		}
+	}
+}
