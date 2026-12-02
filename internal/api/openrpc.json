@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.43.0"
+    "version": "1.44.0"
   },
   "servers": [
     {
@@ -2416,6 +2416,144 @@
           "required": [
             "id",
             "already"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "admin",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
+    },
+    {
+      "name": "backup.take",
+      "summary": "Take a backup of the database now (LUCY-OPS-003): a consistent online copy into lucy's backups directory, 0600, verified (SQLite's integrity check and the audit chain on the copy) and recorded; the newest 7 are kept. The daemon takes one daily on its own. The vault is never part of it.",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "at": {
+              "description": "When it was taken, UTC.",
+              "format": "date-time",
+              "type": "string"
+            },
+            "bytes": {
+              "type": "integer"
+            },
+            "file": {
+              "description": "Its name in lucy's backups directory.",
+              "type": "string"
+            },
+            "seq": {
+              "description": "The last event it holds, at least.",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "file",
+            "at",
+            "seq",
+            "bytes"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "admin",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
+    },
+    {
+      "name": "backup.list",
+      "summary": "The database backups lucy keeps, newest first, and where.",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "backups": {
+              "description": "Newest first.",
+              "items": {
+                "properties": {
+                  "at": {
+                    "description": "When it was taken, UTC.",
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "bytes": {
+                    "type": "integer"
+                  },
+                  "file": {
+                    "description": "Its name in lucy's backups directory.",
+                    "type": "string"
+                  },
+                  "seq": {
+                    "description": "The last event it holds, at least.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "file",
+                  "at",
+                  "seq",
+                  "bytes"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "dir": {
+              "description": "lucy's backups directory.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "dir",
+            "backups"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "admin",
+      "x-lucy-mutating": false,
+      "x-lucy-group": "query"
+    },
+    {
+      "name": "backup.copy",
+      "summary": "Copy the newest backup off the machine, to a directory the owner names: an existing absolute path that only its owner can write, not inside lucy's own directories; the copy is a new 0600 file, verified and recorded.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "to",
+          "description": "An existing directory, as an absolute path, that only its owner can write and that is not inside lucy's own directories: a mounted disk or share.",
+          "required": true,
+          "schema": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "file": {
+              "description": "The backup copied.",
+              "type": "string"
+            },
+            "path": {
+              "description": "The verified copy.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "file",
+            "path"
           ],
           "type": "object"
         }

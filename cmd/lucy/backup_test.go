@@ -1,0 +1,85 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The oracle is LUCY-OPS-003 and the backup decision: the daemon backs its database up on its own,
+// into lucy's state directory, and lucy backup takes, lists and copies backups; --to copies only to
+// a directory the owner names, never inside lucy's own directories or one others can write.
+func TestBackups(t *testing.T) {
+	dir := shortTempDir(t)
+	sock := filepath.Join(dir, "run", "lucy.sock")
+	state := filepath.Join(dir, "state")
+	t.Setenv("XDG_STATE_HOME", state)
+	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "data"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	ctx, cancel := context.WithCancel(context.Background())
+	signalContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
+	t.Cleanup(func() {
+		cancel()
+		signalContext = defaultSignalContext
+	})
+	var daemonErr bytes.Buffer
+	go run([]string{"daemon", "--socket", sock, "--db", filepath.Join(dir, "data", "lucy.db")}, &bytes.Buffer{}, &daemonErr)
+	backups := filepath.Join(state, "lucy", "backups")
+	row := regexp.MustCompile(`(?m)^  (lucy-\S+\.db),`)
+	deadline := time.Now().Add(10 * time.Second)
+	var out string
+	for {
+		var code int
+		code, out, _ = lucy("backup", "ls", "--socket", sock)
+		if code == 0 && len(row.FindAllString(out, -1)) == 1 {
+			break // the daemon took its first backup at start
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no backup at start in 10s: %q %s", out, daemonErr.String())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !strings.Contains(out, "dir: "+backups+"\n") {
+		t.Fatalf("backup ls: %q", out)
+	}
+	if fi, err := os.Stat(backups); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("the backups directory %v %v", fi, err)
+	}
+	code, out, errOut := lucy("backup", "--socket", sock)
+	if code != 0 || !strings.Contains(out, "verified: yes\n") {
+		t.Fatalf("backup: %d %q %q", code, out, errOut)
+	}
+	// --to: only a directory that only its owner can write, outside lucy's own.
+	open := filepath.Join(dir, "open")
+	if err := os.Mkdir(open, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(open, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{open, backups, filepath.Join(dir, "data"), filepath.Join(dir, "missing")} {
+		if code, _, errOut := lucy("backup", "--socket", sock, "--to", bad); code == 0 || !strings.Contains(errOut, "error:") {
+			t.Errorf("--to %s: %d %q", bad, code, errOut)
+		}
+	}
+	dest := filepath.Join(dir, "offsite")
+	if err := os.Mkdir(dest, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = lucy("backup", "--socket", sock, "--to", dest)
+	if code != 0 || !strings.Contains(out, "to: "+dest+"/lucy-") {
+		t.Fatalf("--to: %d %q %q", code, out, errOut)
+	}
+	entries, err := os.ReadDir(dest)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("offsite %v %v", entries, err)
+	}
+	if fi, _ := entries[0].Info(); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("the copy's mode %v", fi.Mode())
+	}
+}

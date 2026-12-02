@@ -81,6 +81,9 @@ const (
 	MethodDevices     = "devices.list"
 	MethodDevRevoke   = "devices.revoke"
 	MethodPairOffer   = "devices.pair_offer"
+	MethodBackupTake  = "backup.take"
+	MethodBackupList  = "backup.list"
+	MethodBackupCopy  = "backup.copy"
 )
 
 var methods = []Method{
@@ -110,6 +113,9 @@ var methods = []Method{
 	{MethodAnswer, "Answer a flight's open question; the Tower relays the answer to its Pilot and records only its digest.", "command", ScopeDecide, true, typeOf[AnswerParams](), typeOf[AnswerResult]()},
 	{MethodDevices, "The devices paired with the remote transport (LUCY-VIEW-006), revoked ones too: each one's id, name and scopes. A device's credential is recorded only as its SHA-256 and never shown again.", "query", ScopeAdmin, false, typeOf[NoParams](), typeOf[DeviceList]()},
 	{MethodDevRevoke, "Revoke, as the owner, a paired device: its credential stops working at once, on every call. Recorded; revoking a revoked device changes nothing.", "command", ScopeAdmin, true, typeOf[DeviceRevokeParams](), typeOf[DeviceRevokeResult]()},
+	{MethodBackupTake, "Take a backup of the database now (LUCY-OPS-003): a consistent online copy into lucy's backups directory, 0600, verified (SQLite's integrity check and the audit chain on the copy) and recorded; the newest 7 are kept. The daemon takes one daily on its own. The vault is never part of it.", "command", ScopeAdmin, true, typeOf[NoParams](), typeOf[BackupInfo]()},
+	{MethodBackupList, "The database backups lucy keeps, newest first, and where.", "query", ScopeAdmin, false, typeOf[NoParams](), typeOf[BackupList]()},
+	{MethodBackupCopy, "Copy the newest backup off the machine, to a directory the owner names: an existing absolute path that only its owner can write, not inside lucy's own directories; the copy is a new 0600 file, verified and recorded.", "command", ScopeAdmin, true, typeOf[BackupCopyParams](), typeOf[BackupCopyResult]()},
 	{MethodPairOffer, "Offer, as the owner, a one-time code that pairs one device with the remote transport (LUCY-VIEW-006): single-use, working for 5 minutes, recorded only as its SHA-256, replacing any outstanding code; 5 wrong codes cancel it. The device pins the certificate's fingerprint returned here and pairs over HTTPS at /pair/v1 with the code. Never admin: a device holds at most read, decide, steer, attach-view and attach-input.", "command", ScopeAdmin, true, typeOf[PairOfferParams](), typeOf[PairOffer]()},
 	{MethodAttach, "A run's live session, for lucy attach (LUCY-VIEW-001): the run's state, its open question, and its streamed events after a sequence number, waiting up to wait_ms for one when none is new yet. Reading never touches the session.", "query", ScopeAttachView, false, typeOf[AttachParams](), typeOf[AttachPage]()},
 	{MethodRuns, "Runs and their leases, in the order they were queued.", "query", ScopeRead, false, typeOf[RunsParams](), typeOf[RunsPage]()},
@@ -1331,4 +1337,29 @@ type DeviceRevokeParams struct {
 type DeviceRevokeResult struct {
 	ID      string `json:"id"`
 	Already bool   `json:"already" doc:"Whether it was revoked already: nothing changed."`
+}
+
+// BackupInfo is one database backup.
+type BackupInfo struct {
+	File  string    `json:"file" doc:"Its name in lucy's backups directory."`
+	At    time.Time `json:"at" doc:"When it was taken, UTC."`
+	Seq   int64     `json:"seq" doc:"The last event it holds, at least."`
+	Bytes int64     `json:"bytes"`
+}
+
+// BackupList answers backup.list.
+type BackupList struct {
+	Dir     string       `json:"dir" doc:"lucy's backups directory."`
+	Backups []BackupInfo `json:"backups" doc:"Newest first."`
+}
+
+// BackupCopyParams names where to copy the newest backup.
+type BackupCopyParams struct {
+	To string `json:"to" lucy:"required,maxlen=4096" doc:"An existing directory, as an absolute path, that only its owner can write and that is not inside lucy's own directories: a mounted disk or share."`
+}
+
+// BackupCopyResult answers backup.copy.
+type BackupCopyResult struct {
+	File string `json:"file" doc:"The backup copied."`
+	Path string `json:"path" doc:"The verified copy."`
 }

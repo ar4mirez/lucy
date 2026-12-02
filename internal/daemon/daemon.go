@@ -25,6 +25,7 @@ import (
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/audit"
+	"github.com/ar4mirez/lucy/internal/backup"
 	"github.com/ar4mirez/lucy/internal/bench"
 	"github.com/ar4mirez/lucy/internal/capability"
 	"github.com/ar4mirez/lucy/internal/check"
@@ -100,6 +101,7 @@ func Registry() (*eventstore.Registry, error) {
 	payloads = append(append(append(payloads, capability.Payloads()...), vault.Payloads()...), worktree.Payloads()...)
 	payloads = append(append(append(append(payloads, tower.Payloads()...), supervise.Payloads()...), shadow.Payloads()...), bench.Payloads()...)
 	payloads = append(append(append(append(payloads, check.Payloads()...), review.Payloads()...), proof.Payloads()...), remote.Payloads()...)
+	payloads = append(payloads, backup.Payloads()...)
 	return eventstore.NewRegistry(payloads...)
 }
 
@@ -141,6 +143,9 @@ type Options struct {
 	// when empty.
 	RemoteListen []string
 	RemoteDir    string
+	// BackupDir keeps the daily database backups (LUCY-OPS-003); when empty, backups/ beside the
+	// pre-migration snapshots: in SnapshotDir when set, else in lucy's state directory.
+	BackupDir string
 	// CallTimeout bounds one API call; server.DefaultCallTimeout when zero.
 	CallTimeout time.Duration
 	// Dispatch lets the hosted Tower dispatch the Ready Flights it loads; off by default, so the
@@ -405,6 +410,17 @@ func Run(ctx context.Context, opts Options) error {
 	if err := recordResources(ctx, store, set, log); err != nil {
 		return err
 	}
+	backupDir := opts.BackupDir
+	switch {
+	case backupDir != "":
+	case opts.SnapshotDir != "":
+		backupDir = filepath.Join(opts.SnapshotDir, "backups") // beside the pre-migration snapshots
+	default:
+		if backupDir, err = backup.Dir(); err != nil {
+			return err
+		}
+	}
+	backupRuns := &backups{store: store, dir: backupDir, own: ownDirs(sock, store.Path(), backupDir), log: log, now: time.Now}
 	remoteLns, remoteInfo, err := openRemote(opts, log)
 	if err != nil {
 		return err
@@ -416,6 +432,7 @@ func Run(ctx context.Context, opts Options) error {
 	}()
 	srv, err := server.New(server.Options{
 		Remote:       func() *api.RemoteInfo { return remoteInfo },
+		Backups:      backupRuns,
 		Store:        store,
 		Version:      opts.Version,
 		Log:          log,
@@ -504,6 +521,11 @@ func Run(ctx context.Context, opts Options) error {
 		defer close(towering)
 		hosted.run(ctx, store, poll)
 	}()
+	backingUp := make(chan struct{})
+	go func() {
+		defer close(backingUp)
+		backupRuns.run(ctx)
+	}()
 	log.Info("lucy daemon serving", "socket", sock, "api", api.Path, "version", opts.Version)
 	if opts.OnReady != nil {
 		opts.OnReady(sock)
@@ -529,6 +551,7 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	stop(nil)
 	<-expiring
+	<-backingUp
 	<-towering
 	<-reloading
 	worktrees.Wait()

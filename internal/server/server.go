@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/api"
+	"github.com/ar4mirez/lucy/internal/backup"
 	"github.com/ar4mirez/lucy/internal/bench"
 	"github.com/ar4mirez/lucy/internal/capability"
 	"github.com/ar4mirez/lucy/internal/check"
@@ -136,6 +137,8 @@ type Options struct {
 	Worktrees Worktrees
 	// Remote reports the remote transport for status.get; nil, or a nil result, when it is off.
 	Remote func() *api.RemoteInfo
+	// Backups takes, lists and copies the database backups (LUCY-OPS-003); nil keeps none.
+	Backups Backups
 }
 
 // Worktrees places runs in the worktree pool: a *worktree.Source.
@@ -378,4 +381,12 @@ func (s *Server) write(w http.ResponseWriter, status int, resp *api.Response) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	_, _ = w.Write(append(data, '\n'))
+}
+
+// Backups takes, lists and copies the database backups: the daemon's.
+type Backups interface {
+	Take(ctx context.Context, actor string) (backup.Info, error)
+	List() ([]backup.Info, error)
+	Dir() string
+	Copy(ctx context.Context, to, actor string) (backup.Info, string, error)
 }

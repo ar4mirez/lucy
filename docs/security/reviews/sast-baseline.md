@@ -2,7 +2,7 @@
 id: sast-baseline
 title: "SAST baseline: reviewed gosec suppressions"
 status: active
-version: 25
+version: 26
 owner: ar4mirez
 requirements: [LUCY-SEC-002]
 ---
@@ -29,6 +29,9 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 | `cmd/lucy/tui.go` | G204 | Runs lucy itself (its own executable path) as `lucy attach --socket <socket> <org>/<run>`, or `lucy --remote <name> attach <org>/<run>` through the same paired remote, for a run the daemon listed: fixed arguments, view-only (no `--input`), no shell |
 | `cmd/lucy/proof.go` | G304 | Opens the bundle file the owner named to `lucy proof verify`, only to read at most 128 KiB of it; nothing is written or executed |
 | `cmd/lucy/proof.go` | G703 | The same open, for the same path: the bundle file the owner named to `lucy proof verify`, only read, at most 128 KiB; nothing is written or executed |
+| `internal/backup/backup.go` | G304 | Reads a backup to hash it: a file in lucy's own 0700 backups directory, named by lucy, or the verified copy lucy just wrote; only read |
+| `internal/backup/backup.go` | G304 | Opens a backup in lucy's own backups directory to copy it; only read |
+| `internal/backup/backup.go` | G304 | Creates the copy as a new 0600 file (O_EXCL, never replacing anything) in the directory the owner named, after checking it is an existing absolute directory only its owner can write, outside lucy's own directories |
 | `internal/check/run.go` | G204 | Runs a check stage the owner configured in a Runway's lucy-check binding: an argv array read through an allowlist, never a shell string or text from a task; a scrubbed environment (no token, no lucy socket), its own process group, and a timeout of at most 1 h |
 | `internal/check/run.go` | G204 | Runs git with fixed subcommands (`rev-parse --show-toplevel`, `ls-files -z`, `status --porcelain=v2 -z --ignore-submodules=none`, `ls-files -s -z` on the throwaway index and, read only, on the work tree's own, `config -z -f .gitmodules --get-regexp`, `add -A -- .`, `add -f --pathspec-from-file=- --pathspec-file-nul` with literal pathspecs, `write-tree`) at the top of the work tree being checked, through a fresh throwaway index file, with a scrubbed environment and no optional locks, so the work tree's own index is never written; no shell |
 | `internal/check/run.go` | G204 | Asks git for the top of a directory's work tree (`rev-parse --show-toplevel`), a fixed subcommand, with the run's environment scrubbed and no optional locks; no shell |

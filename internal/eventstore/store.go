@@ -332,7 +332,9 @@ func (s *Store) Close() error {
 		if s.reader != nil {
 			errs = append(errs, s.reader.Close())
 		}
-		errs = append(errs, s.writer.Close())
+		if s.writer != nil {
+			errs = append(errs, s.writer.Close())
+		}
 		s.closeErr = errors.Join(errs...)
 	})
 	return s.closeErr

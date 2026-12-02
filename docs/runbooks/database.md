@@ -2,7 +2,7 @@
 id: runbook-database
 title: The database, its migrations and event types
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-EVT-001, LUCY-EVT-002, LUCY-EVT-003, LUCY-EVT-004, LUCY-EVT-005, LUCY-EVT-006, LUCY-SEC-001]
 ---
@@ -100,8 +100,8 @@ Events written after the snapshot are not in it; they are in the files moved asi
 later takes a fresh snapshot of the restored database, so a second rollback loses nothing written
 since the first.
 
-Snapshots are kept: lucy deletes none of them. TODO: a retention policy (keep the newest per version,
-or by age) lands with `lucy backup`; until then remove old ones by hand.
+Snapshots are kept: lucy deletes none of them; remove old ones by hand. The daily backups, which lucy
+does prune (it keeps the newest 7), are separate: [backup](backup.md).
 
 ## When lucy refuses to open the database
 

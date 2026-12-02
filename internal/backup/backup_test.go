@@ -1,0 +1,153 @@
+package backup_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ar4mirez/lucy/internal/audit"
+	"github.com/ar4mirez/lucy/internal/backup"
+	"github.com/ar4mirez/lucy/internal/eventstore"
+)
+
+// The oracle is LUCY-OPS-003 and the backup decision: a daily online backup into lucy's state
+// directory, 0600 in a 0700 directory, verified and recorded; the last 7 kept; a copy only to a
+// directory the owner names, never inside lucy's own directories or one others can write, verified
+// there; no vault, key or passphrase in it.
+
+type note struct{ Text string }
+
+func (note) EventType() string { return "test.note" }
+func (note) EventVersion() int { return 1 }
+
+func dir700(t *testing.T) string {
+	t.Helper()
+	d := t.TempDir()
+	if err := os.Chmod(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func openStore(t *testing.T) *eventstore.Store {
+	t.Helper()
+	reg, err := eventstore.NewRegistry(append(backup.Payloads(), note{})...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := dir700(t)
+	s, err := eventstore.Open(context.Background(), filepath.Join(d, "lucy.db"),
+		eventstore.Options{Registry: reg, Projectors: []eventstore.Projector{audit.Projector{}}, SnapshotDir: d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func TestTakeVerifyAndKeepSeven(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	if _, err := s.Append(ctx, "notes", eventstore.AnyVersion, "test", note{"one"}, note{"two"}); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(dir700(t), "backups")
+	now := time.Date(2026, 12, 2, 3, 0, 0, 0, time.UTC)
+	b, err := backup.Take(ctx, s, dir, "daemon", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Seq < 2 || b.Bytes == 0 || !strings.HasPrefix(b.Name, "lucy-20261202T030000Z-seq") {
+		t.Fatalf("backup %+v", b)
+	}
+	fi, err := os.Stat(b.Path)
+	di, err2 := os.Stat(dir)
+	if err != nil || err2 != nil || fi.Mode().Perm() != 0o600 || di.Mode().Perm() != 0o700 {
+		t.Fatalf("modes: %v %v %v %v", fi, di, err, err2)
+	}
+	// It is recorded, and the copy verifies on its own: integrity, events and the audit chain.
+	evs, err := s.ReadStream(ctx, backup.Stream, 0, 10)
+	if err != nil || len(evs) != 1 || !strings.Contains(string(evs[0].Payload), b.Name) {
+		t.Fatalf("recorded %v %v", evs, err)
+	}
+	if err := backup.Verify(ctx, b.Path, b.Seq); err != nil {
+		t.Fatal(err)
+	}
+	// A copy whose recorded events were changed does not verify: the audit chain no longer holds.
+	bad := filepath.Join(dir700(t), "bad.db")
+	data, _ := os.ReadFile(b.Path)
+	changed := strings.ReplaceAll(string(data), `"Text":"one"`, `"Text":"won"`)
+	if changed == string(data) {
+		t.Fatal("the test's event text is not in the backup file")
+	}
+	if err := os.WriteFile(bad, []byte(changed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := backup.Verify(ctx, bad, b.Seq); err == nil {
+		t.Fatal("a damaged backup verified")
+	}
+	// Nine days: the newest seven are kept.
+	for i := 1; i < 9; i++ {
+		if _, err := backup.Take(ctx, s, dir, "daemon", now.Add(time.Duration(i)*24*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := backup.List(dir)
+	if err != nil || len(all) != backup.Keep || !strings.Contains(all[0].Name, "20261210T") || !strings.Contains(all[len(all)-1].Name, "20261204T") {
+		t.Fatalf("kept %d: %v %v", len(all), all, err)
+	}
+}
+
+func TestCopyToADirectoryTheOwnerNames(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	dir := filepath.Join(dir700(t), "backups")
+	b, err := backup.Take(ctx, s, dir, "daemon", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lucyData := dir700(t)
+	open := t.TempDir()
+	if err := os.Chmod(open, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	inside := filepath.Join(lucyData, "sub")
+	if err := os.Mkdir(inside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	own := []string{lucyData, dir}
+	for name, to := range map[string]string{
+		"relative":                 "backups",
+		"missing":                  filepath.Join(dir700(t), "nope"),
+		"a file":                   b.Path,
+		"world-writable":           open,
+		"lucy's own data":          lucyData,
+		"inside lucy's own":        inside,
+		"lucy's backups directory": dir,
+	} {
+		if _, err := backup.CopyTo(ctx, s, b, to, own, "owner"); !errors.Is(err, backup.ErrDestination) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	dest := dir700(t)
+	got, err := backup.CopyTo(ctx, s, b, dest, own, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(got)
+	if err != nil || fi.Mode().Perm() != 0o600 || filepath.Dir(got) != dest {
+		t.Fatalf("copy %s %v %v", got, fi, err)
+	}
+	// Copying it again does not replace it.
+	if _, err := backup.CopyTo(ctx, s, b, dest, own, "owner"); err == nil {
+		t.Fatal("a copy replaced the one already there")
+	}
+	evs, err := s.ReadStream(ctx, backup.Stream, 0, 10)
+	if err != nil || len(evs) != 2 || evs[1].Type != "backup.copied" {
+		t.Fatalf("recorded %v %v", evs, err)
+	}
+}
