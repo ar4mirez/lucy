@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,13 +9,16 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/ar4mirez/lucy/internal/gitsock"
 	"github.com/ar4mirez/lucy/internal/harness"
 	"github.com/ar4mirez/lucy/internal/pilotio"
 	"github.com/ar4mirez/lucy/internal/sandbox"
@@ -46,6 +50,11 @@ type ContainerPlacement struct {
 	// Accept bounds how long the runner waits for the shim to prove its placement; a minute when
 	// zero.
 	Accept time.Duration
+	// Lucy is the lucy executable on the host that runs each git the run's git socket serves under
+	// its memory bound; "" is this process's own.
+	Lucy string
+
+	maxBlob, maxTree int64 // a pushed commit's bounds: gitsock's MaxBlob and MaxTree when zero; tests set others
 
 	mu   sync.Mutex
 	live map[string]string // org -> the run living in its container
@@ -53,10 +62,6 @@ type ContainerPlacement struct {
 
 // ErrContainerBusy refuses a second live run in an org's container.
 var ErrContainerBusy = errors.New("runner: a run already lives in this org's container")
-
-// ErrContainerCheckout refuses a container run that names a checkout: its code comes through
-// lucy's git socket, which the runner does not serve yet.
-var ErrContainerCheckout = errors.New("runner: a run in its org's container gets its checkout through lucy's git socket, which is not served yet")
 
 func (c *ContainerPlacement) claim(org, run string) error {
 	c.mu.Lock()
@@ -94,16 +99,19 @@ func processName(run string) string {
 }
 
 // startContainer starts a harness run's Pilot in its org's container. The scratch directory on the
-// host keeps lucy's own records of the run; the Pilot never sees it.
-func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, home string, log *slog.Logger) (Execution, error) {
+// host keeps lucy's own records of the run; the Pilot never sees it. A run with a checkout gets it
+// in the container from the run's git socket: the base only, and its pushes into a quarantine. Its
+// work tree on the host, work, is where lucy checks, reviews and pushes the commit the Pilot
+// pushed there, through the push gate, as for a run on the host.
+func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work string, env []string, home string, log *slog.Logger) (Execution, error) {
 	c := p.Container
 	switch {
 	case p.Harness == nil:
 		pe.cleanup()
 		return nil, errors.New("runner: a run in its org's container is a harness's")
-	case l.Worktree != "":
+	case l.Worktree != "" && l.Branch == "":
 		pe.cleanup()
-		return nil, ErrContainerCheckout
+		return nil, errors.New("runner: a run's checkout in its org's container needs the run's branch")
 	case c.Provider == nil || c.RunsDir == "" || !path.IsAbs(c.MountDir):
 		pe.cleanup()
 		return nil, errors.New("runner: container placement needs its provider, its runs directory and where that is mounted")
@@ -113,54 +121,86 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, home str
 		return nil, err
 	}
 	name := processName(l.Run)
-	work := c.Work
-	if work == "" {
-		work = "/workspace"
+	cwd := c.Work
+	if cwd == "" {
+		cwd = "/workspace"
 	}
-	session := harness.Session{Goal: l.Goal}
-	if p.Permitter != nil {
-		session.Permit = permitInContainer(work, p.Harness.Protected(), l, p.Permitter, log)
+	pilotWork := cwd // where the Pilot works in the container
+	var g *containerGit
+	if l.Worktree != "" {
+		pilotWork = path.Join(cwd, fmt.Sprintf("%s-%d", name, l.Generation))
+		var err error
+		if g, err = c.prepareGit(pe, l, work, env, name); err != nil {
+			c.release(l.Org, l.Run)
+			pe.cleanup()
+			return nil, err
+		}
 	}
-	var err error
-	if session.Role, err = skills.Instructions(string(l.Role())); err != nil {
+	fail := func(err error) (Execution, error) {
+		if g != nil {
+			g.close()
+		}
 		c.release(l.Org, l.Run)
 		pe.cleanup()
 		return nil, err
 	}
+	session := harness.Session{Goal: l.Goal}
+	if p.Permitter != nil {
+		session.Permit = permitInContainer(pilotWork, p.Harness.Protected(), l, p.Permitter, log)
+	}
+	var err error
+	if session.Role, err = skills.Instructions(string(l.Role())); err != nil {
+		return fail(err)
+	}
+	if g != nil {
+		// The repository's instructions come from the run's work tree on the host: the base, as
+		// the Pilot's checkout starts.
+		if session.Instructions, err = harness.Instructions(work); err != nil {
+			return fail(err)
+		}
+		session.Role += fmt.Sprintf(checkoutNote, pilotWork, l.Branch)
+	}
 	argv := append(append([]string{}, orDefault(c.Command, "claude")...), p.Harness.Args(session)...)
-	env := map[string]string{"LUCY_RUN": l.Run, "LUCY_RUN_ORG": l.Org, "LUCY_RUN_PROJECT": l.Project, "LUCY_RUN_FLIGHT": l.Flight,
+	if g != nil {
+		argv = append(append(append([]string{}, orDefault(c.Shim, "lucy")...), gitsock.CheckoutCommand,
+			"--git", path.Join(c.MountDir, name+".git"), "--dir", pilotWork, "--"), argv...)
+	}
+	penv := map[string]string{"LUCY_RUN": l.Run, "LUCY_RUN_ORG": l.Org, "LUCY_RUN_PROJECT": l.Project, "LUCY_RUN_FLIGHT": l.Flight,
 		"LUCY_RUN_GENERATION": fmt.Sprint(l.Generation), "LUCY_RUN_GOAL": l.Goal, "LUCY_RUN_BASE": l.Base}
 	for _, kv := range p.Harness.Env() {
 		if k, v, ok := strings.Cut(kv, "="); ok {
-			env[k] = v
+			penv[k] = v
 		}
 	}
 	sock := filepath.Join(c.RunsDir, name+".io")
 	ln, err := pilotio.Listen(sock)
 	if err != nil {
-		c.release(l.Org, l.Run)
-		pe.cleanup()
-		return nil, err
+		return fail(err)
 	}
 	// The harness writes its first messages as soon as it opens, before the shim has proven its
 	// placement: an OS pipe holds them until the session relays them.
 	stdin, stdinW, err := os.Pipe()
 	if err != nil {
 		_ = ln.Close()
-		c.release(l.Org, l.Run)
-		pe.cleanup()
-		return nil, err
+		return fail(err)
 	}
 	if pe.conn, err = p.Harness.Open(stdinW, session); err != nil {
 		_ = stdin.Close()
 		_ = stdinW.Close()
 		_ = ln.Close()
-		c.release(l.Org, l.Run)
-		pe.cleanup()
-		return nil, err
+		return fail(err)
 	}
 	pe.proto = &protocolLines{pe: pe}
 	pe.research = l.Research()
+	if g != nil && (p.Checks != nil || p.Pusher != nil) && !pe.research {
+		// As a run on the host: lucy check, review and the push gate, in the run's work tree on
+		// the host, once the Pilot's pushed commit is taken into it after each turn.
+		pe.checks, pe.backoff, pe.org, pe.project, pe.work, pe.env = p.Checks, p.CheckBackoff, l.Org, l.Project, work, slices.Clone(env)
+		pe.pusher, pe.runner, pe.run, pe.fence = p.Pusher, l.Runner, l.Run, l.Fence
+		pe.reviewer, pe.reviewWait = p.Reviewer, p.ReviewWait
+		pe.leased = true
+		pe.sync = func() string { return g.take(pe) }
+	}
 	var stdout io.Writer = pe.proto
 	if p.RecorderDir != "" {
 		if rec, err := newRecorder(p.RecorderDir, home, l.Org, l.Run, time.Now, log); err != nil {
@@ -172,15 +212,18 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, home str
 	}
 	pe.ctx, pe.cancel = context.WithCancel(context.Background())
 	shim := append(append([]string{}, orDefault(c.Shim, "lucy")...), "pilot-io", "--socket", path.Join(c.MountDir, name+".io"), "--")
-	spec := sandbox.ProcessSpec{Argv: append(shim, argv...), Cwd: work, Env: env, Placement: true, StopGrace: p.StopGrace}
-	cp := &containerProc{c: c, org: l.Org, run: l.Run, name: name, ln: ln, ctx: pe.ctx, stdin: stdin, stdinW: stdinW, done: make(chan struct{})}
+	spec := sandbox.ProcessSpec{Argv: append(shim, argv...), Cwd: cwd, Env: penv, Placement: true, StopGrace: p.StopGrace}
+	cp := &containerProc{c: c, org: l.Org, run: l.Run, name: name, ln: ln, git: g, ctx: pe.ctx, stdin: stdin, stdinW: stdinW, done: make(chan struct{})}
+	if g != nil {
+		cp.onRefuse = func(service, why string) {
+			pe.note(fmt.Sprintf("lucy: the run's git socket refused %s: %s", cmp.Or(service, "a connection"), why))
+		}
+	}
 	pe.proc = cp
 	if _, err := c.Provider.StartProcess(pe.ctx, l.Org, name, spec); err != nil {
 		cp.closeStdin()
 		_ = ln.Close()
-		c.release(l.Org, l.Run)
-		pe.cleanup()
-		return nil, fmt.Errorf("runner: the Pilot's process could not be started in org %s's container: %w", l.Org, err)
+		return fail(fmt.Errorf("runner: the Pilot's process could not be started in org %s's container: %w", l.Org, err))
 	}
 	go cp.serve(stdout, pe)
 	go pe.wait()
@@ -223,6 +266,8 @@ type containerProc struct {
 	c              *ContainerPlacement
 	org, run, name string
 	ln             *pilotio.Listener
+	git            *containerGit // the run's git socket, when it has a checkout
+	onRefuse       func(service, why string)
 	ctx            context.Context
 	stdin, stdinW  *os.File // the harness's input: it writes to stdinW, the session relays stdin
 	mu             sync.Mutex
@@ -249,7 +294,10 @@ func (cp *containerProc) serve(stdout io.Writer, pe *processExecution) {
 		cp.err = fmt.Errorf("runner: the Pilot's process did not prove its placement in org %s's container: %w", cp.org, err)
 		return
 	}
-	cp.hold(sess)
+	if cp.hold(sess) && cp.git != nil {
+		// Only now, with the placement proven, is the run's git served.
+		cp.git.serve(cp.ctx, cp.c.Lucy, cp.onRefuse)
+	}
 	go func() {
 		_, _ = io.Copy(sess.Stdin(), cp.stdin)
 		_ = sess.Stdin().Close()
@@ -262,9 +310,9 @@ func (cp *containerProc) serve(stdout io.Writer, pe *processExecution) {
 	cp.code, cp.err = sess.Wait()
 }
 
-// hold stores the session Accept returned, so kill reaches it; a run killed before then has it
-// stopped and closed at once.
-func (cp *containerProc) hold(sess *pilotio.Session) {
+// hold stores the session Accept returned, so kill reaches it, and reports whether the run goes
+// on; a run killed before then has it stopped and closed at once.
+func (cp *containerProc) hold(sess *pilotio.Session) bool {
 	cp.mu.Lock()
 	cp.sess = sess
 	killed := cp.killed
@@ -273,6 +321,7 @@ func (cp *containerProc) hold(sess *pilotio.Session) {
 		sess.Stop()
 		_ = sess.Close()
 	}
+	return !killed
 }
 
 // verify checks the shim's placement token: signed by the provider, for this org's container as it
@@ -296,6 +345,9 @@ func (cp *containerProc) verify(token string) error {
 func (cp *containerProc) wait(log *slog.Logger, _ string) error {
 	<-cp.done
 	cp.closeStdin()
+	if cp.git != nil {
+		cp.git.close() // before the scratch directory, which holds its repositories, is removed
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if _, err := cp.c.Provider.StopProcess(ctx, cp.org, cp.name); err != nil && !errors.Is(err, sandbox.ErrNotFound) {
@@ -328,4 +380,118 @@ func (cp *containerProc) kill() error {
 	}
 	sess.Stop()
 	return sess.Close()
+}
+
+// checkoutNote is lucy's word to a Pilot whose checkout is in its org's container: where it is, and
+// that its work reaches lucy only by its push to the run's git socket.
+const checkoutNote = `
+
+This run's checkout is %s, in your org's container, cloned from lucy's git socket: its origin is
+that socket, which serves the run's base and takes a push to the run's branch, %s, and nothing
+else. Commit your work and run git push origin HEAD before you end each turn. lucy checks,
+reviews and pushes only the commit you pushed there, through its push gate.`
+
+// containerGit is a container run's git socket on the host: its repositories, made from the run's
+// work tree at the base, and the socket in the runs directory.
+type containerGit struct {
+	repos            gitsock.Repos
+	ln               net.Listener
+	sock             string
+	work, base       string // the run's work tree on the host, and the base commit it starts at
+	env              []string
+	maxBlob, maxTree int64
+	cancel           context.CancelFunc
+	done             chan struct{} // closed when Serve returned; nil when it never started
+	taken            string        // the Pilot's commit last taken into the work tree
+}
+
+// prepareGit makes the run's repositories in its scratch directory, from its work tree's HEAD (the
+// run's base, as the worktree pool prepared it on the run's branch), and listens on its socket.
+func (c *ContainerPlacement) prepareGit(pe *processExecution, l Lease, work string, env []string, name string) (*containerGit, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	base, err := runGit(ctx, work, env, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return nil, fmt.Errorf("runner: the run's work tree has no base commit: %w", err)
+	}
+	repos, err := gitsock.Prepare(ctx, filepath.Join(pe.dir, "git"), work, base, l.Branch)
+	if err != nil {
+		return nil, err
+	}
+	sock := filepath.Join(c.RunsDir, name+".git")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(sock, 0o600); err != nil {
+		_ = ln.Close()
+		return nil, err
+	}
+	g := &containerGit{repos: repos, ln: ln, sock: sock, work: work, base: base, env: slices.Clone(env),
+		maxBlob: c.maxBlob, maxTree: c.maxTree}
+	if g.maxBlob == 0 {
+		g.maxBlob = gitsock.MaxBlob
+	}
+	if g.maxTree == 0 {
+		g.maxTree = gitsock.MaxTree
+	}
+	return g, nil
+}
+
+// serve serves the run's git until close.
+func (g *containerGit) serve(ctx context.Context, lucy string, onRefuse func(service, why string)) {
+	ctx, g.cancel = context.WithCancel(ctx)
+	g.done = make(chan struct{})
+	go func() {
+		defer close(g.done)
+		_ = gitsock.Serve(ctx, g.ln, g.repos, gitsock.Options{OnRefuse: onRefuse, Lucy: lucy})
+	}()
+}
+
+// close ends the socket and waits for every git it served, then removes it.
+func (g *containerGit) close() {
+	if g.cancel != nil {
+		g.cancel()
+	}
+	_ = g.ln.Close()
+	if g.done != nil {
+		<-g.done
+	}
+	if err := os.Remove(g.sock); err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("runner could not remove a run's git socket", "socket", g.sock, "err", err)
+	}
+}
+
+// take brings the commit the Pilot last pushed to the run's branch on its git socket into the run's
+// work tree on the host, so lucy check, review and the push gate see it: only a commit on the
+// run's base whose files are within MaxBlob and MaxTree, checked before anything of it is written
+// out. It returns why the work stops for the owner, or "" when it goes on; a Pilot that pushed
+// nothing leaves the work tree at the base.
+func (g *containerGit) take(pe *processExecution) string {
+	pushed, err := g.repos.Pushed(pe.ctx)
+	switch {
+	case err != nil:
+		return "the Pilot's push could not be read from the run's git socket: " + err.Error()
+	case pushed == "":
+		pe.note("lucy: the Pilot pushed nothing to the run's git socket; the work tree stays at the run's base")
+		return ""
+	case pushed == g.taken:
+		return ""
+	}
+	if err := gitsock.CheckSizes(pe.ctx, g.repos.Quarantine, pushed, g.maxBlob, g.maxTree); err != nil {
+		return "the Pilot's commit was refused: " + err.Error()
+	}
+	if _, err := runGit(pe.ctx, g.repos.Quarantine, g.env, "merge-base", "--is-ancestor", g.base, pushed); err != nil {
+		return "the Pilot's commit " + pushed + " is not on the run's base"
+	}
+	// Fetched by its id, so a later push cannot slip in; every object checked again.
+	if _, err := runGit(pe.ctx, g.work, g.env, "-c", "fetch.fsckObjects=true", "fetch", "--quiet", "--no-tags", "--", g.repos.Quarantine, pushed); err != nil {
+		return "the Pilot's commit could not be taken into the run's work tree: " + err.Error()
+	}
+	if _, err := runGit(pe.ctx, g.work, g.env, "reset", "--quiet", "--keep", pushed); err != nil {
+		return "the Pilot's commit could not be checked out in the run's work tree: " + err.Error()
+	}
+	g.taken = pushed
+	pe.note("lucy: took the Pilot's commit " + pushed + " from the run's git socket into its work tree")
+	return ""
 }

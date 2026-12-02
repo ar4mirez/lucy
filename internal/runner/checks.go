@@ -206,7 +206,13 @@ func fixPrompt(results []check.Result, round int) string {
 func (pe *processExecution) afterTurn(exit *harness.Exit) {
 	pe.message(exit, "")
 	next, prompt := "done", ""
-	if why := pe.damaged(); why != "" {
+	var taken string
+	if pe.sync != nil {
+		taken = pe.sync()
+	}
+	if taken != "" {
+		next = pe.held(taken)
+	} else if why := pe.damaged(); why != "" {
 		next = pe.held("worktree damaged: " + why)
 	} else if pe.checks != nil {
 		next, prompt = pe.checkTurn()

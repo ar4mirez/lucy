@@ -189,7 +189,7 @@ func (p *ProcessExecutor) Start(_ context.Context, l Lease) (Execution, error) {
 		return p.startValidation(pe, l, work, env)
 	}
 	if p.Container != nil {
-		return p.startContainer(pe, l, home, log)
+		return p.startContainer(pe, l, work, env, home, log)
 	}
 	if p.GatewayDir != "" && l.Capability != "" {
 		upstream := filepath.Join(p.GatewayDir, l.Org+".sock")
@@ -350,8 +350,9 @@ type processExecution struct {
 	reviewWait   time.Duration
 	runner, run  string
 	fence        int64
-	pushedCommit string // what the run pushed, as the push gate cleared it
-	research     bool   // a research run: it reports, and is never checked, reviewed or pushed
+	pushedCommit string        // what the run pushed, as the push gate cleared it
+	research     bool          // a research run: it reports, and is never checked, reviewed or pushed
+	sync         func() string // a container run: takes the Pilot's pushed commit into work, or says why not
 	pushedBranch string
 	asked        bool // the last event buffered was the open question
 	stopped      bool

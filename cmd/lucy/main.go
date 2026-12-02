@@ -73,6 +73,7 @@ Commands:
   audit          verify the hash-chained audit log
   runner         run a runner on this machine: lease runs, run a command for each
   pilot-io       a run's Pilot process in its org's container: relays the program's streams
+  pilot-checkout a run's checkout in its org's container, from the run's git socket
   git-relay      git's ext:: transport in an org's container: the run's git socket
   decisions      list the decisions that wait on you
   flights        list the Flights the daemon loaded; --json as the spec's BacklogTask;
@@ -153,6 +154,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runReplay(args[1:], stdout, stderr)
 	case "pilot-io":
 		return runPilotIO(args[1:], stdout, stderr)
+	case gitsock.CheckoutCommand:
+		return runPilotCheckout(args[1:], stdout, stderr)
 	case "git-relay":
 		return runGitRelay(args[1:], stdout, stderr)
 	case gitsock.LimitCommand:

@@ -2,7 +2,7 @@
 id: sast-baseline
 title: "SAST baseline: reviewed gosec suppressions"
 status: active
-version: 34
+version: 35
 owner: ar4mirez
 requirements: [LUCY-SEC-002]
 ---
@@ -98,3 +98,5 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 | `internal/gitsock/gitsock.go` | G204 | Serves the one service a connection names, `git upload-pack` of the run's export repository or `git receive-pack` into its quarantine: fixed services and lucy's own paths, never text from the connection (slice 18, D16); it runs git through `lucy git-limit`, lucy's own executable, so the served git carries its memory bound. |
 | `internal/gitsock/limit_unix.go` | G204 | `lucy git-limit` bounds its own address space (RLIMIT_AS) and becomes git, found on PATH: only `git`, with the arguments gitsock gave its own helper, no shell (slice 18, D16). |
 | `internal/gitsock/gitsock.go` | G306 | Writes the quarantine's pre-receive hook 0700: a hook must be executable. It is lucy's own fixed script, in the run's directory, with only the checked branch name in it (slice 18, D16). |
+| `internal/gitsock/checkout.go` | G204 | `lucy pilot-checkout` clones the run's base with `git clone` from the run's git socket, through lucy's own `git-relay` as the `ext::` transport; lucy's and the socket's paths are absolute and refused when they hold a space or a `%` (slice 18, D16). |
+| `cmd/lucy/pilotio.go` | G204 | `lucy pilot-checkout` becomes the Pilot's program (`syscall.Exec`) in its checkout, as the runner named it to berth: the same program `lucy pilot-io` would start (slice 18, D16). |

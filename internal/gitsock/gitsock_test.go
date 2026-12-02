@@ -610,3 +610,26 @@ func TestCheckSizes(t *testing.T) {
 		t.Fatal("a commit not named by its full id was checked")
 	}
 }
+
+// Checkout makes a run's checkout only in a fresh, absolute, clean directory, through lucy and a
+// socket named by absolute paths git's ext:: transport can carry.
+func TestCheckoutRefusesBadInput(t *testing.T) {
+	ctx := context.Background()
+	existing := t.TempDir()
+	fresh := filepath.Join(t.TempDir(), "checkout")
+	for name, c := range map[string]struct{ self, socket, dir string }{
+		"an existing directory": {"/usr/bin/lucy", "/run/x.git", existing},
+		"a relative directory":  {"/usr/bin/lucy", "/run/x.git", "checkout"},
+		"an unclean directory":  {"/usr/bin/lucy", "/run/x.git", fresh + "/../checkout"},
+		"a relative lucy":       {"lucy", "/run/x.git", fresh},
+		"a space in the socket": {"/usr/bin/lucy", "/run/a b.git", fresh},
+		"a % in lucy's path":    {"/usr/bin/lu%cy", "/run/x.git", fresh},
+	} {
+		if err := Checkout(ctx, c.self, c.socket, c.dir, io.Discard); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if _, err := os.Lstat(fresh); err == nil {
+		t.Fatal("a refused checkout left its directory")
+	}
+}
