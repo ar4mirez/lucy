@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 110
+version: 111
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
