@@ -2,7 +2,7 @@
 id: tech-proof
 title: Signed proofs
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-VAL-007, LUCY-CRED-003]
 ---
@@ -15,6 +15,12 @@ from the daemon's own records, signed with the org's key, packaged as a Sigstore
 `internal/daemon/proof.go`.
 
 ## When it is made
+
+A proof has a kind, which the predicate names (`kind`): `push`, made as below for a run's commit
+lucy pushed, or `validation`, made for a holder flight's pull request head that a validation run
+checked and reviewed and lucy pushed nothing of ([merge](merge.md#holder-flights)). A proof made
+before kinds were named is a push proof. The merge gates take either; one is never shown as the
+other.
 
 The push gate ([check](check.md#push)) checks, last, that a proof can be signed (`proof-signable`):
 the org's gateway answers with its key and the key is not revoked. Once the push decision is
@@ -34,7 +40,9 @@ An in-toto Statement v1, subject the commit (`{"name": "<org>/<runway>", "digest
   under its lease;
 - the review's record: its event's seq, model and family, same-family, the security lens, the counts
   of blockers, majors and minors, and the docs check's part;
-- the push policy decision's seq, the digest of its facts, and each push gate's result;
+- its kind;
+- the policy decision's seq (the push's, or the validation's `prove`), the digest of its facts, and
+  each gate's result: every push gate, or for a validation proof the gates about the commit;
 - when it was signed.
 
 Facts only: no finding's text, no diff, no file content, no secret.

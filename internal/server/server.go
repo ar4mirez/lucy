@@ -151,8 +151,8 @@ type Options struct {
 // Worktrees places runs in the worktree pool: a *worktree.Source.
 type Worktrees interface {
 	// Acquire reserves run its slot, prepared in the background; ok is false when the project
-	// names no repository.
-	Acquire(ctx context.Context, org, project, run, base string) (l worktree.Lease, ok bool, err error)
+	// names no repository. With head set, a validation run's slot is at that pull request's head.
+	Acquire(ctx context.Context, org, project, run, base, head string, pr int) (l worktree.Lease, ok bool, err error)
 	// State is how the run's slot stands: worktree.Prep*, with why when failed; empty when none.
 	State(ctx context.Context, org, project, run string) (state, reason string, err error)
 	// Release gives the run's slot back, in the background, if its work landed, else quarantines it.

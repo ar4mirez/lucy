@@ -77,6 +77,9 @@ type ProcessExecutor struct {
 	// own branch as a fast-forward, and otherwise ends the run for the owner (NeedPush,
 	// LUCY-VAL-005). The Pilot never pushes. Nil pushes nothing.
 	Pusher Pusher
+	// Prover proves a validation run's head with no push (D15). A validation run needs it, its
+	// worktree and Checks: it runs no program, only lucy check, the review and the proof.
+	Prover Prover
 	// Reviewer, with a Pusher, asks the daemon to review the run's commit once its checks pass, and
 	// gives a review's blockers back to the same warm session within the same fix rounds, before the
 	// push gate is asked (LUCY-VAL-003). Nil asks for no review: the push gate then holds the work.
@@ -107,7 +110,7 @@ const prDirective = harness.PRDirective
 // repository instructions from (LUCY-RUN-007); its TMPDIR stays its scratch directory. A run whose
 // worktree could not be leased fails without starting.
 func (p *ProcessExecutor) Start(_ context.Context, l Lease) (Execution, error) {
-	if len(p.Command) == 0 || p.Command[0] == "" {
+	if (len(p.Command) == 0 || p.Command[0] == "") && !l.Validation() {
 		return nil, errors.New("runner: the process executor has no command")
 	}
 	if l.WorktreeError != "" {
@@ -178,6 +181,9 @@ func (p *ProcessExecutor) Start(_ context.Context, l Lease) (Execution, error) {
 		"LUCY_RUN_GENERATION=" + strconv.Itoa(l.Generation),
 		"LUCY_RUN_GOAL=" + l.Goal,
 		"LUCY_RUN_BASE=" + l.Base,
+	}
+	if l.Validation() {
+		return p.startValidation(pe, l, work, env)
 	}
 	if p.GatewayDir != "" && l.Capability != "" {
 		upstream := filepath.Join(p.GatewayDir, l.Org+".sock")
@@ -853,4 +859,72 @@ func installSkills(guard *pathguard.Guard, orgHome, dir string) ([]string, error
 		changed[i] = "skill " + c
 	}
 	return changed, nil
+}
+
+// startValidation runs a validation-only run (D15): no program and no Pilot. In the run's slot, at
+// its pull request's head, it runs lucy check and asks for the review, with no fix round since no
+// session could fix anything, then asks the daemon to prove the head. Nothing is ever pushed.
+func (p *ProcessExecutor) startValidation(pe *processExecution, l Lease, work string, env []string) (Execution, error) {
+	if l.Worktree == "" || p.Checks == nil || p.Prover == nil {
+		pe.cleanup()
+		return nil, errors.New("runner: a validation run needs its worktree, lucy check and the daemon's proof")
+	}
+	pe.checks, pe.backoff, pe.org, pe.project, pe.work, pe.env = p.Checks, p.CheckBackoff, l.Org, l.Project, work, slices.Clone(env)
+	pe.runner, pe.run, pe.fence, pe.leased = l.Runner, l.Run, l.Fence, true
+	pe.reviewer, pe.reviewWait = p.Reviewer, p.ReviewWait
+	pe.rounds = MaxFixRounds // a failing stage or a blocking finding ends it: there is no session to fix in
+	pe.ctx, pe.cancel = context.WithCancel(context.Background())
+	go func() {
+		res := pe.validation(l.Head, p.Prover)
+		pe.cleanup()
+		pe.mu.Lock()
+		if pe.stopped {
+			res = &Result{Outcome: OutcomeStopped, Reason: "stopped"}
+		}
+		pe.result = res
+		pe.mu.Unlock()
+	}()
+	return pe, nil
+}
+
+// validation is a validation run's work: the head checked, reviewed and proven, or why not.
+func (pe *processExecution) validation(head string, prover Prover) *Result {
+	fail := func(why string) *Result {
+		pe.note("lucy: the head is not proven: " + why)
+		return &Result{Outcome: OutcomeFailed, Reason: capText(why)}
+	}
+	reason := func() string {
+		pe.mu.Lock()
+		defer pe.mu.Unlock()
+		return pe.needReason
+	}
+	if got, err := runGit(pe.ctx, pe.work, pe.env, "rev-parse", "--verify", "HEAD^{commit}"); err != nil || got != head {
+		return fail("the slot is not at the head it validates")
+	}
+	if why := pe.damaged(); why != "" {
+		return fail("worktree damaged: " + why)
+	}
+	if next, _ := pe.checkTurn(); next != "done" {
+		return fail("lucy check did not pass on the head: " + reason())
+	}
+	if pe.reviewer != nil {
+		if next, _ := pe.reviewTurn(); next != "done" {
+			return fail("the review did not pass: " + reason())
+		}
+	}
+	var dec PushDecision
+	if err := pe.retry("asking for the proof", func() (err error) {
+		dec, err = prover.RequestProof(pe.ctx, pe.runner, pe.run, pe.fence, head)
+		return err
+	}); err != nil {
+		return fail("the proof could not be asked for: " + err.Error())
+	}
+	if !dec.Cleared {
+		for _, f := range dec.Failed {
+			pe.note("lucy: proof gate " + f)
+		}
+		return fail("the proof was not cleared: " + dec.Reason)
+	}
+	pe.note("lucy: proved " + head + " with no push")
+	return &Result{Outcome: OutcomeDone, Commit: head}
 }

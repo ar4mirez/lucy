@@ -38,7 +38,7 @@ func TestSourcePlacesRunsByTheirRunway(t *testing.T) {
 		{APIVersion: spec.LucyAPIVersion, Kind: "Airspace", Metadata: spec.Metadata{Name: "acme", Namespace: "acme"}},
 	})
 
-	l, ok, err := src.Acquire(ctx, "acme", "web", "f1#1", "")
+	l, ok, err := src.Acquire(ctx, "acme", "web", "f1#1", "", "", 0)
 	if err != nil || !ok || l.Slot != 1 || l.BaseSHA != "" {
 		t.Fatalf("acquire: %+v, %v, %v", l, ok, err)
 	}
@@ -49,13 +49,13 @@ func TestSourcePlacesRunsByTheirRunway(t *testing.T) {
 	if s := f.slot(1); s.BaseSHA != f.head(f.work) || f.head(l.Path) != s.BaseSHA {
 		t.Fatalf("slot %+v", s)
 	}
-	if _, ok, err := src.Acquire(ctx, "acme", "docs", "f2#1", ""); ok || err != nil {
+	if _, ok, err := src.Acquire(ctx, "acme", "docs", "f2#1", "", "", 0); ok || err != nil {
 		t.Fatalf("a project with no repository: %v, %v", ok, err)
 	}
-	if _, ok, err := src.Acquire(ctx, "beta", "web", "f3#1", ""); ok || err != nil {
+	if _, ok, err := src.Acquire(ctx, "beta", "web", "f3#1", "", "", 0); ok || err != nil {
 		t.Fatalf("another org's project of the same name: %v, %v", ok, err)
 	}
-	if _, ok, err := src.Acquire(ctx, "acme", "bad", "f4#1", ""); !ok || err == nil {
+	if _, ok, err := src.Acquire(ctx, "acme", "bad", "f4#1", "", "", 0); !ok || err == nil {
 		t.Fatalf("a repository that is not owner/name: %v, %v", ok, err)
 	}
 	if st, _, err := src.State(ctx, "acme", "docs", "f2#1"); st != "" || err != nil {
@@ -89,7 +89,7 @@ func TestSourcePlacesRunsByTheirRunway(t *testing.T) {
 
 	// A preparation that fails for a reason not the slot's own (here, a base the remote lacks)
 	// reports failed with why, and frees the slot.
-	if _, _, err := src.Acquire(ctx, "acme", "web", "f5#1", "nope"); err != nil {
+	if _, _, err := src.Acquire(ctx, "acme", "web", "f5#1", "nope", "", 0); err != nil {
 		t.Fatal(err)
 	}
 	src.Wait()
@@ -150,7 +150,7 @@ func TestSourceCheckoutResolvesSymlinks(t *testing.T) {
 	f.pool.Root = filepath.Join(f.dir, "link", "pool")
 	src := &Source{Pool: f.pool, Remote: func(string) string { return f.repo.Remote }}
 	src.SetRunways([]spec.Resource{runwayRes("acme", "web", "acme/web")})
-	l, ok, err := src.Acquire(ctx, "acme", "web", "f1#1", "")
+	l, ok, err := src.Acquire(ctx, "acme", "web", "f1#1", "", "", 0)
 	if err != nil || !ok {
 		t.Fatalf("acquire: %v, %v", ok, err)
 	}

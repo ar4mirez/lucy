@@ -112,7 +112,7 @@ func TestFailSafe(t *testing.T) {
 func TestEvaluateProperties(t *testing.T) {
 	_, proj, scratch, facts := deleteTree(t)
 	roles := []Role{RoleOwner, RoleDaemon, RoleSupervisor, RoleWorker, RoleResearcher, RoleReviewer, RoleGateway, "admin"}
-	kinds := []Kind{KindRead, KindWrite, KindMerge, KindDelete, KindForcePush, KindBranchDelete, KindHistoryRewrite, KindCredentialUse, KindPush, KindUpdateBranch, "exec"}
+	kinds := []Kind{KindRead, KindWrite, KindMerge, KindDelete, KindForcePush, KindBranchDelete, KindHistoryRewrite, KindCredentialUse, KindPush, KindUpdateBranch, KindProve, "exec"}
 	sources := []Source{SourceOwner, SourceConfig, SourceDaemon, SourceTask, SourceAgent, SourceToolOutput,
 		SourceRepoContent, SourceIssue, SourcePRBody, SourcePRComment, SourceWeb, SourceEmail, "trusted"}
 	orgs := []string{"acme", "globex", ""}
@@ -161,6 +161,16 @@ func TestEvaluateProperties(t *testing.T) {
 		if req.Kind == KindUpdateBranch && pick(rng, 2) == 0 {
 			f.Adopted = true // a holder flight's pull request (D15)
 		}
+		if req.Kind == KindPush && pick(rng, 3) == 0 || req.Kind == KindProve && pick(rng, 3) != 0 {
+			f.Validation = true // a validation run (D15)
+		}
+		if req.Kind == KindProve && pick(rng, 4) != 0 {
+			for _, g := range ProveGates {
+				if pick(rng, 40) != 0 { // sometimes left out, as a daemon that did not check it
+					f.Gates = append(f.Gates, Gate{Name: g, Passed: pick(rng, 40) != 0})
+				}
+			}
+		}
 		if req.Kind == KindPush && pick(rng, 3) != 0 {
 			for _, g := range PushGates {
 				if pick(rng, 6) != 0 { // sometimes left out, as a daemon that did not check it
@@ -195,7 +205,7 @@ func TestEvaluateProperties(t *testing.T) {
 			seenAllow[req.Kind] = true
 		}
 	}
-	for _, k := range []Kind{KindRead, KindWrite, KindMerge, KindDelete, KindForcePush, KindCredentialUse, KindUpdateBranch} {
+	for _, k := range []Kind{KindRead, KindWrite, KindMerge, KindDelete, KindForcePush, KindCredentialUse, KindUpdateBranch, KindProve} {
 		if !seenAllow[k] {
 			t.Errorf("the generator never produced an allowed %s; it is not exercising the allow paths", k)
 		}
@@ -285,11 +295,32 @@ func checkInvariants(t *testing.T, r Request, f Facts, d Decision) {
 		if root != "scratch" && !approvedBy(ByOwner) {
 			fail("a delete outside the scratch dir was allowed without an approval")
 		}
+	case KindProve:
+		if r.Actor.Role != RoleDaemon || !f.Validation {
+			fail("a proof was allowed by another role than the daemon, or of no validation run's commit")
+		}
+		for _, name := range ProveGates {
+			ok := false
+			for _, g := range f.Gates {
+				ok = ok || g.Name == name && g.Passed
+			}
+			for _, g := range f.Gates {
+				if g.Name == name && !g.Passed {
+					ok = false
+				}
+			}
+			if !ok {
+				fail("a proof was allowed with gate " + name + " not passed")
+			}
+		}
 	case KindUpdateBranch:
 		if r.Actor.Role != RoleDaemon || !f.Adopted || f.HeadSHA == "" {
 			fail("a branch update was allowed by another role than the daemon, for no holder flight's pull request, or at no known head")
 		}
 	case KindPush:
+		if f.Validation {
+			fail("a validation run's push was allowed")
+		}
 		if f.Research {
 			fail("a research run's push was allowed")
 		}

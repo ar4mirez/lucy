@@ -343,9 +343,12 @@ var rules = []Rule{
 		}
 		return pass()
 	}},
-	{"push.delivery", "A research run delivers a report, never a push: it is never cleared to push.", func(c *evalCtx) (verdict, bool) {
-		if c.kindIs(KindPush) && c.facts.Research {
+	{"push.delivery", "A research run delivers a report and a validation run a proof, never a push: neither is ever cleared to push.", func(c *evalCtx) (verdict, bool) {
+		switch {
+		case c.kindIs(KindPush) && c.facts.Research:
 			return deny("a research run delivers a report and never pushes")
+		case c.kindIs(KindPush) && c.facts.Validation:
+			return deny("a validation run proves a head and never pushes")
 		}
 		return pass()
 	}},
@@ -431,6 +434,35 @@ var rules = []Rule{
 		}
 		return allow("the daemon updates an adopted bot's pull request with its base, at the head it observed")
 	}},
+	{"prove.gates", "Only the daemon signs a proof with no push, only of a validation run's commit, and only when every gate about the commit passed on it: checks configured with a SAST and a dependency scan, the checked tree exactly the commit's, every hard stage passed as a runner recorded it, the tree fully covered, no blocked path in its diff from its merge-base, lucy's review passed, the takeover gate, and a proof signable.", func(c *evalCtx) (verdict, bool) {
+		if !c.kindIs(KindProve) {
+			return pass()
+		}
+		switch {
+		case c.req.Actor.Role != RoleDaemon:
+			return deny(actorName(c.req.Actor.Role) + " never signs a proof")
+		case !c.facts.Validation:
+			return deny("only a validation run's commit is proven with no push")
+		}
+		passed := map[string]bool{}
+		var failed []string
+		for _, g := range c.facts.Gates {
+			if g.Passed {
+				passed[g.Name] = true
+				continue
+			}
+			failed = append(failed, g.Name)
+		}
+		for _, name := range ProveGates {
+			if !passed[name] && !slices.Contains(failed, name) {
+				failed = append(failed, name+" (not checked)")
+			}
+		}
+		if len(failed) > 0 {
+			return deny("proof gates did not pass: " + strings.Join(failed, ", "))
+		}
+		return allow("every gate about the commit passed on it")
+	}},
 	{"default.deny", "Anything no rule allows is denied.", func(*evalCtx) (verdict, bool) {
 		return deny("no rule allows this action")
 	}},
@@ -468,7 +500,7 @@ func validRequest(r Request) string {
 		KindForcePush: {"project", "resource"}, KindBranchDelete: {"project", "resource"},
 		KindHistoryRewrite: {"project", "resource"}, KindCredentialUse: {"resource"},
 		KindExec: {"project", "resource"}, KindFetch: {"resource"}, KindContainer: {"resource"},
-		KindPush: {"project", "resource"}, KindReopen: {"project", "resource"}, KindUpdateBranch: {"project", "resource"},
+		KindPush: {"project", "resource"}, KindReopen: {"project", "resource"}, KindUpdateBranch: {"project", "resource"}, KindProve: {"project", "resource"},
 	}
 	for _, field := range needs[r.Kind] {
 		if field == "project" && r.Target.Project == "" || field == "resource" && r.Target.Resource == "" {

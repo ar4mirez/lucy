@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
@@ -90,7 +91,7 @@ func runProof(args []string, stdout, stderr io.Writer) int {
 		if err := c.Call(ctx, api.MethodProofShow, api.ProofShowParams{Org: o, Run: run}, &p); err != nil {
 			return callFailed(err, c, stderr)
 		}
-		fmt.Fprintf(stdout, "run: %s\ncommit: %s\nkey: %s\ndecision: %d\nverified: %t\n", untrusted(p.Run), p.Commit, p.KeyID, p.Decision, p.Verified)
+		fmt.Fprintf(stdout, "run: %s\ncommit: %s\nkind: %s\nkey: %s\ndecision: %d\nverified: %t\n", untrusted(p.Run), p.Commit, cmp.Or(p.Kind, "-"), p.KeyID, p.Decision, p.Verified)
 		if p.Why != "" {
 			fmt.Fprintf(stdout, "why: %s\n", p.Why)
 		}
@@ -114,8 +115,8 @@ func runProof(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		p := st.Predicate
-		fmt.Fprintf(stdout, "verified: true\ncommit: %s\nrepo: %s\nrun: %s\nbranch: %s\nkey: %s\ndecision: %d\nreview: %d blockers, %d majors, %d minors\nsigned: %s\n",
-			st.Commit(), untrusted(st.Subject[0].Name), untrusted(p.Run), untrusted(p.Branch), p.KeyID, p.Decision, p.Review.Blockers, p.Review.Majors, p.Review.Minors, p.Signed)
+		fmt.Fprintf(stdout, "verified: true\nkind: %s\ncommit: %s\nrepo: %s\nrun: %s\nbranch: %s\nkey: %s\ndecision: %d\nreview: %d blockers, %d majors, %d minors\nsigned: %s\n",
+			untrusted(p.ProofKind()), st.Commit(), untrusted(st.Subject[0].Name), untrusted(p.Run), untrusted(p.Branch), p.KeyID, p.Decision, p.Review.Blockers, p.Review.Majors, p.Review.Minors, p.Signed)
 	case "key ls":
 		var ks api.ProofKeys
 		if err := c.Call(ctx, api.MethodProofKeys, api.ProofKeysParams{Org: fs.Arg(0)}, &ks); err != nil {

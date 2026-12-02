@@ -26,7 +26,7 @@ var _ tower.Runtime = Runtime{}
 func (r Runtime) Start(ctx context.Context, req tower.PilotRequest) (string, error) {
 	run := RunID(req.Flight, req.Generation)
 	err := r.Broker.Submit(ctx, Task{Run: run, Org: req.Org, Project: req.Project, Flight: req.Flight,
-		Generation: req.Generation, Goal: req.Goal, Base: req.Base, Delivery: req.Delivery})
+		Generation: req.Generation, Goal: req.Goal, Base: req.Base, Delivery: req.Delivery, Head: req.Head, PullRequest: req.PR})
 	if errors.Is(err, ErrExists) {
 		ri, rerr := r.Broker.Run(ctx, run)
 		if rerr != nil {
@@ -64,6 +64,12 @@ func (r Runtime) Poll(ctx context.Context, session string) (tower.PilotReport, e
 		}
 		return tower.PilotReport{State: tower.PilotRunning, Activity: ri.Activity}, nil
 	case StateDone:
+		if ri.Validation() {
+			if ri.Proven == "" || ri.Proven != ri.Head {
+				return tower.PilotReport{State: tower.PilotFailed, Reason: "the validation run finished without lucy's proof of its head"}, nil
+			}
+			return tower.PilotReport{State: tower.PilotDone, Commit: ri.Proven}, nil
+		}
 		if ri.Research() {
 			if ri.Report == "" {
 				return tower.PilotReport{State: tower.PilotFailed, Reason: "the research run finished without a report"}, nil

@@ -49,6 +49,7 @@ type PilotRequest struct {
 	// Head, for a validation-only run: the commit, a holder flight's pull request's head, that lucy
 	// checks, reviews and, when they pass, proves, with no Pilot and no push (D15).
 	Head string
+	PR   int // for a validation-only run: the pull request whose head it is
 }
 
 // PilotReport is a Pilot session's state, as the runtime last saw it.

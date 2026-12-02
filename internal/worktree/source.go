@@ -139,8 +139,9 @@ func (s *Source) repoNamed(org, name string) (Repo, bool) {
 // when empty), without running git, and starts preparing it in the background; the returned lease
 // has no base commit yet (State says when it is ready), and its Deadline is when the preparation
 // stops at the latest. ok is false, with no error, when the
-// project's Runway names no repository: the run then has no checkout.
-func (s *Source) Acquire(ctx context.Context, org, project, run, base string) (l Lease, ok bool, err error) {
+// project's Runway names no repository: the run then has no checkout. With head set, the run is a
+// validation run of pull request pr: its slot is checked out at head (Pool.ReserveAt, D15).
+func (s *Source) Acquire(ctx context.Context, org, project, run, base, head string, pr int) (l Lease, ok bool, err error) {
 	repo, rw, ok, err := s.repo(org, project)
 	if !ok || err != nil {
 		return Lease{}, ok, err
@@ -153,7 +154,7 @@ func (s *Source) Acquire(ctx context.Context, org, project, run, base string) (l
 	if base == "" {
 		base = rw.base
 	}
-	if l, err = s.Pool.Reserve(ctx, repo, run, base); err != nil {
+	if l, err = s.Pool.ReserveAt(ctx, repo, run, base, head, pr); err != nil {
 		return Lease{}, true, err
 	}
 	l.Deadline = time.Now().Add(s.timeout())

@@ -2,7 +2,7 @@
 id: tech-merge
 title: The merge function
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-VAL-009]
 ---
@@ -50,4 +50,10 @@ base. The updated head is not lucy's, so the merge still needs lucy's proof of i
 A holder flight's head that holds only for want of lucy's proof is validated once: the Tower starts
 a validation-only run of it (delivery `validate`: lucy check and the review on that head, then lucy's
 proof when they pass; no Pilot works in it and nothing is pushed). Proven, the merge is decided
-again; otherwise it keeps holding for the owner, and that head is not validated again.
+again; otherwise it keeps holding for the owner, and that head is not validated again. The run gets
+no gateway capability. Its slot is checked out at the remote's `refs/pull/<n>/head`, which must be
+the head the Tower recorded, with the head's merge-base as its base, so the blocked-paths gate sees
+every change the pull request makes. The runner runs lucy check and asks for the review, with no
+fix round, then calls `proof.request`: the daemon checks every gate about the commit (policy kind
+`prove`, rule `prove.gates`; not the run's branch, a fast-forward or the public-text lint, since
+nothing is pushed and the messages are the bot's) and signs a validation proof.

@@ -16,6 +16,12 @@ type Pusher interface {
 	RequestPush(ctx context.Context, runner, run string, fence int64, commit string) (PushDecision, error)
 }
 
+// Prover proves a validation run's commit with no push (D15): the daemon, through the API, on the
+// gates about the commit, recorded.
+type Prover interface {
+	RequestProof(ctx context.Context, runner, run string, fence int64, commit string) (PushDecision, error)
+}
+
 // PushDecision is the push gate's answer.
 type PushDecision struct {
 	Cleared bool
