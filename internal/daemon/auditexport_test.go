@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,5 +79,40 @@ func TestAuditExportIsSignedAndVerifiesOffline(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(empty); len(entries) != 0 {
 		t.Fatalf("a failed export left %v", entries)
+	}
+}
+
+// A name that is not an org name is refused before anything is done for it: no capability is
+// issued, no gateway socket is dialled, no key is recorded and no file is written.
+func TestAuditExportRefusesANameThatIsNotAnOrg(t *testing.T) {
+	f := newPushFixture(t, false)
+	ctx := context.Background()
+	count := func() (n int) {
+		evs, err := f.c.Events(ctx, api.EventsParams{Limit: 500})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range evs.Events {
+			if e.Type == "capability.issued" || e.Type == "proof.key" || e.Type == (audit.Exported{}).EventType() {
+				n++
+			}
+		}
+		return n
+	}
+	before := count()
+	dest := t.TempDir()
+	for _, org := range []string{"../../tmp/x", "acme/../acme", ".hidden", "a#b", "ac\nme", "..", strings.Repeat("a", 201)} {
+		var res api.AuditExportResult
+		err := f.c.Call(ctx, api.MethodAuditExport, api.AuditExportParams{Org: org, To: dest}, &res)
+		var ae *api.Error
+		if !errors.As(err, &ae) || ae.Code != api.CodeInvalidParams || !strings.Contains(err.Error(), "org") {
+			t.Errorf("org %q: %v", org, err)
+		}
+	}
+	if after := count(); after != before {
+		t.Fatalf("a refused export left %d events", after-before)
+	}
+	if entries, _ := os.ReadDir(dest); len(entries) != 0 {
+		t.Fatalf("a refused export left %v", entries)
 	}
 }

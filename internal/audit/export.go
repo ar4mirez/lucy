@@ -1,9 +1,16 @@
 package audit
 
-import "github.com/ar4mirez/lucy/internal/eventstore"
+import (
+	"errors"
+
+	"github.com/ar4mirez/lucy/internal/eventstore"
+)
 
 // ExportStream is where exports are recorded.
 const ExportStream = "audit-export"
+
+// ErrExportOrg refuses an export for a name that is not an org name.
+var ErrExportOrg = errors.New("audit: not an org name")
 
 // Exported records an export of the chain off the daemon (lucy audit export): the file the
 // owner's directory now holds, what it covers, and the signed statement's key.

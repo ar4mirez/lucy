@@ -18,6 +18,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/pathguard"
 	"github.com/ar4mirez/lucy/internal/proof"
+	"github.com/ar4mirez/lucy/internal/runner"
 )
 
 // auditExports writes signed exports of the audit chain off the machine (audit.export): the chain,
@@ -34,6 +35,9 @@ type auditExports struct {
 
 // Export implements server.AuditExporter.
 func (a *auditExports) Export(ctx context.Context, org, to, actor string) (audit.Exported, error) {
+	if !runner.ValidOrg(org) {
+		return audit.Exported{}, fmt.Errorf("%w: %q", audit.ErrExportOrg, org)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.proofs == nil {

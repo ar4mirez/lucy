@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/ar4mirez/lucy/internal/api"
+	"github.com/ar4mirez/lucy/internal/audit"
 	"github.com/ar4mirez/lucy/internal/backup"
 )
 
@@ -78,6 +79,9 @@ func (s *Server) auditExport(ctx context.Context, p *api.AuditExportParams) (api
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), api.BackupTimeout)
 	defer cancel()
 	x, err := s.opts.Audit.Export(ctx, p.Org, p.To, caller.Actor())
+	if errors.Is(err, audit.ErrExportOrg) {
+		return api.AuditExportResult{}, api.FieldError(api.CodeInvalidParams, "org", "name an org as `lucy proof key ls` shows it")
+	}
 	if errors.Is(err, backup.ErrDestination) {
 		reason := strings.TrimPrefix(err.Error(), backup.ErrDestination.Error()+": ")
 		return api.AuditExportResult{}, api.FieldError(api.CodeInvalidParams, "to", reason+"; name an existing directory, as an absolute path, that only you can write and that is outside lucy's own directories")

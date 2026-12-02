@@ -206,15 +206,6 @@ func fileSum(path string) (string, int64, error) {
 // ErrDestination refuses a destination for a copy.
 var ErrDestination = errors.New("backup: refused destination")
 
-// CopyTo copies backup b to the directory to, as a new 0600 file with the same name, verifies the
-// copy (the same checks as the original, and the same SHA-256) and records it as actor. It writes a
-// temporary file first and links it into place once verified (or, on a filesystem that cannot
-// hard-link, copies it into a new file there and checks it again), so a failed copy leaves nothing
-// under the backup's name, and it never replaces a file: a backup already there is a refused
-// destination. It removes only what it wrote, through the path guard with to as its only root.
-// to must be an existing directory, given as an absolute path, that only its owner can write, and
-// not inside any of lucy's own directories (own), where a copy would not survive losing them, nor
-// /, the home directory or a directory holding it.
 // Destination checks to as a directory for a copy off the machine, by CopyTo's rules: an existing
 // directory, given as an absolute path, that only its owner can write, not inside any of lucy's own
 // directories (own), and not /, the home directory or a directory holding it. It returns to
@@ -288,6 +279,15 @@ func CreatePrivate(g *pathguard.Guard, dir, name string) (*os.File, error) {
 	return f, nil
 }
 
+// CopyTo copies backup b to the directory to, as a new 0600 file with the same name, verifies the
+// copy (the same checks as the original, and the same SHA-256) and records it as actor. It writes a
+// temporary file first and links it into place once verified (or, on a filesystem that cannot
+// hard-link, copies it into a new file there and checks it again), so a failed copy leaves nothing
+// under the backup's name, and it never replaces a file: a backup already there is a refused
+// destination. It removes only what it wrote, through the path guard with to as its only root.
+// to must be an existing directory, given as an absolute path, that only its owner can write, and
+// not inside any of lucy's own directories (own), where a copy would not survive losing them, nor
+// /, the home directory or a directory holding it.
 func CopyTo(ctx context.Context, s *eventstore.Store, b Info, to string, own []string, actor string) (string, error) {
 	real, g, err := Destination(to, own)
 	if err != nil {

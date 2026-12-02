@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/ar4mirez/lucy/internal/api"
@@ -110,15 +111,22 @@ func runAuditExport(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, "error: lucy audit export needs --org and --to\nhelp: run `lucy audit --help`\n")
 		return 2
 	}
+	dir, err := filepath.Abs(*to)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 2
+	}
 	c, code := dial(*sock, stderr)
 	if c == nil {
 		return code
 	}
 	defer c.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), api.BackupTimeout+client.DefaultTimeout)
+	wait := api.BackupTimeout + client.DefaultTimeout
+	c.Wait(wait)
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
 	var res api.AuditExportResult
-	if err := c.Call(ctx, api.MethodAuditExport, api.AuditExportParams{Org: *org, To: *to}, &res); err != nil {
+	if err := c.Call(ctx, api.MethodAuditExport, api.AuditExportParams{Org: *org, To: dir}, &res); err != nil {
 		return callFailed(err, c, stderr)
 	}
 	fmt.Fprintf(stdout, "file: %s\nbundle: %s\nsha256: %s\nentries: %d\nhead: %s\nthrough_seq: %d\nkey_id: %s\n",
