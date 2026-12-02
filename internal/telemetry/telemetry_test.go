@@ -9,8 +9,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -285,27 +287,41 @@ func TestARedirectIsNotFollowed(t *testing.T) {
 	}
 }
 
+// The environment's proxy is read once per process, so the step runs in a child started with
+// HTTP_PROXY already set, against a tailnet collector address a proxy would otherwise carry.
 func TestTheEnvironmentProxyIsNotUsed(t *testing.T) {
-	clock := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
-	s := oneFlight(t, &clock)
-	proxied, received := 0, 0
-	proxy := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { proxied++ }))
+	if os.Getenv("LUCY_TELEMETRY_PROXY_CHILD") == "1" {
+		clock := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+		s := oneFlight(t, &clock)
+		x := &telemetry.Exporter{Store: s, Dir: t.TempDir(), Collector: "100.64.0.1:4318", Now: func() time.Time { return clock }}
+		lease, _ := s.Claim(ctx, telemetry.Consumer)
+		c, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		_, _ = x.Step(c, &lease) // the unreachable collector times the step out; only the proxy matters
+		return
+	}
+	var proxied atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { proxied.Add(1) }))
 	defer proxy.Close()
-	collector := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { received++ }))
-	defer collector.Close()
-	for _, k := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"} {
-		t.Setenv(k, proxy.URL)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestTheEnvironmentProxyIsNotUsed$", "-test.count=1")
+	cmd.Env = append(os.Environ(), "LUCY_TELEMETRY_PROXY_CHILD=1", "HTTP_PROXY="+proxy.URL, "http_proxy="+proxy.URL,
+		"HTTPS_PROXY="+proxy.URL, "https_proxy="+proxy.URL, "NO_PROXY=", "no_proxy=")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, k := range []string{"NO_PROXY", "no_proxy"} {
-		t.Setenv(k, "")
+	if n := proxied.Load(); n != 0 {
+		t.Errorf("the environment's proxy was sent %d batches", n)
 	}
-	x := &telemetry.Exporter{Store: s, Dir: t.TempDir(), Collector: strings.TrimPrefix(collector.URL, "http://"), Now: func() time.Time { return clock }}
-	lease, _ := s.Claim(ctx, telemetry.Consumer)
-	if n, err := x.Step(ctx, &lease); err != nil || n != 1 {
-		t.Fatalf("%d, %v", n, err)
+}
+
+func TestOneDefaultClientForEverySend(t *testing.T) {
+	x := &telemetry.Exporter{}
+	if a, b := x.DefaultClient(), x.DefaultClient(); a == nil || a != b {
+		t.Errorf("two sends got clients %p and %p", a, b)
 	}
-	if received != 1 || proxied != 0 {
-		t.Errorf("the collector got %d batches and the proxy %d; want 1 and 0", received, proxied)
+	own := &http.Client{}
+	if c := (&telemetry.Exporter{Client: own}).DefaultClient(); c != own {
+		t.Errorf("an injected client was replaced")
 	}
 }
 

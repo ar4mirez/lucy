@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/eventstore"
@@ -40,7 +41,9 @@ type Exporter struct {
 	Version   string // lucy's version, the service.version resource attribute
 	Log       *slog.Logger
 	Now       func() time.Time
-	Client    *http.Client // nil: a client with a 5 s timeout, no proxy and no redirects
+	Client    *http.Client // nil: one client, built on first use, with a 5 s timeout, no proxy and no redirects
+
+	once sync.Once
 }
 
 // CheckCollector refuses a collector that is not a loopback or tailnet ip:port, as the remote
@@ -157,11 +160,7 @@ func (x *Exporter) send(ctx context.Context, body []byte) {
 	if x.Collector == "" {
 		return
 	}
-	c := x.Client
-	if c == nil {
-		c = &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil},
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	}
+	c := x.client()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+x.Collector+"/v1/traces", bytes.NewReader(body))
 	if err != nil {
 		x.log().Warn("telemetry: the collector was not sent the traces", "err", err)
@@ -177,6 +176,18 @@ func (x *Exporter) send(ctx context.Context, body []byte) {
 	if resp.StatusCode/100 != 2 {
 		x.log().Warn("telemetry: the collector refused the traces", "status", resp.Status)
 	}
+}
+
+// client is Client, or else the one default client this exporter keeps for every batch.
+func (x *Exporter) client() *http.Client {
+	x.once.Do(func() {
+		if x.Client == nil {
+			x.Client = &http.Client{Timeout: 5 * time.Second,
+				Transport:     &http.Transport{Proxy: nil, MaxIdleConns: 1, IdleConnTimeout: 90 * time.Second},
+				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		}
+	})
+	return x.Client
 }
 
 // prune removes trace files older than KeepDays, through the path guard with Dir as its root.
