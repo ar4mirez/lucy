@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -178,5 +179,85 @@ func TestFailedCopyLeavesNothing(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(dest); err != nil || len(entries) != 0 {
 		t.Fatalf("a failed copy left %v %v", entries, err)
+	}
+}
+
+// /, the home directory and a directory holding it are refused: a copy there could not be cleaned
+// up through the path guard.
+func TestCopyRefusesRootAndHome(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	b, err := backup.Take(ctx, s, filepath.Join(dir700(t), "backups"), "daemon", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := dir700(t)
+	t.Setenv("HOME", home)
+	for _, to := range []string{"/", home, filepath.Dir(home)} {
+		if _, err := backup.CopyTo(ctx, s, b, to, nil, "owner"); !errors.Is(err, backup.ErrDestination) || !strings.Contains(err.Error(), "your home directory") {
+			t.Errorf("%s: %v", to, err)
+		}
+	}
+}
+
+func cannotLink(string, string) error {
+	return &os.LinkError{Op: "link", Err: syscall.ENOTSUP}
+}
+
+// On a filesystem that cannot hard-link (FAT, exFAT, some shares), the verified copy is copied into
+// a new 0600 file under the backup's name, checked again and recorded.
+func TestCopyWhereLinksAreUnsupported(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	b, err := backup.Take(ctx, s, filepath.Join(dir700(t), "backups"), "daemon", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup.SetLink(t.Cleanup, cannotLink)
+	dest := dir700(t)
+	got, err := backup.CopyTo(ctx, s, b, dest, nil, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(got); err != nil || fi.Mode().Perm() != 0o600 || got != filepath.Join(dest, b.Name) {
+		t.Fatalf("copy %s %v %v", got, fi, err)
+	}
+	if err := backup.Verify(ctx, got, b.Seq); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(dest); err != nil || len(entries) != 1 {
+		t.Fatalf("left %v %v", entries, err)
+	}
+	evs, err := s.ReadStream(ctx, backup.Stream, 0, 10)
+	if err != nil || len(evs) != 2 || evs[1].Type != "backup.copied" {
+		t.Fatalf("recorded %v %v", evs, err)
+	}
+}
+
+// A copy into place that fails midway, where links are unsupported, leaves nothing: no file under
+// the backup's name and no temporary file.
+func TestFailedCopyWhereLinksAreUnsupported(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	b, err := backup.Take(ctx, s, filepath.Join(dir700(t), "backups"), "daemon", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup.SetLink(t.Cleanup, func(oldname, newname string) error {
+		if err := os.Truncate(oldname, 100); err != nil {
+			return err
+		}
+		return cannotLink(oldname, newname)
+	})
+	dest := dir700(t)
+	if _, err := backup.CopyTo(ctx, s, b, dest, nil, "owner"); err == nil || errors.Is(err, backup.ErrDestination) {
+		t.Fatalf("a copy that changed midway: %v", err)
+	}
+	if entries, err := os.ReadDir(dest); err != nil || len(entries) != 0 {
+		t.Fatalf("a failed copy left %v %v", entries, err)
+	}
+	evs, err := s.ReadStream(ctx, backup.Stream, 0, 10)
+	if err != nil || len(evs) != 1 {
+		t.Fatalf("recorded %v %v", evs, err)
 	}
 }
