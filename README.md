@@ -2,7 +2,7 @@
 id: readme
 title: lucy
 status: active
-version: 21
+version: 22
 owner: ar4mirez
 requirements: [LUCY-REPO-001, LUCY-REPO-006]
 ---
@@ -17,7 +17,7 @@ deterministic policy decides what actually happens.
 
 ## Status
 
-**m0 (foundation) done; m1 (ar4mirez end to end) in progress, released as 0.16.0.** This repository
+**m0 (foundation) done; m1 (ar4mirez end to end) in progress, released as 0.16.1.** This repository
 holds the skeleton, the signed release pipeline, the event store, the first part of the typed API
 with `lucy daemon`, the policy engine, the ai-sdlc spec model and the design docs; the binary prints
 its version and help, updates itself, validates config (`lucy config validate`), and runs a daemon
@@ -28,8 +28,8 @@ protocol, with a Pilot's file, shell and fetch prompts decided by the policy eng
 and `lucy answer` show and answer the Pilots' questions through the Tower. `lucy sandbox` shows and
 confirms org container operations that would stop live sessions, and `lucy gateway`, `lucy vault`
 and `lucy capability` run an org's credential gateway, its encrypted credential vault and the
-runs' capability tokens, the vault's org keys wrapped under the owner's vault passphrase; placing
-runners inside org containers waits on berth. See the
+runs' capability tokens, the vault's org keys wrapped under the owner's vault passphrase;
+`lucy runner --placement container` runs Pilots in an org's berth container, on Linux. See the
 [milestones](docs/milestones/README.md) for what lands next and [PRODUCT.md](PRODUCT.md) for the plan.
 
 ## Install
