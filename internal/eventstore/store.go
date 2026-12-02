@@ -209,6 +209,24 @@ func (s *Store) snapshot(ctx context.Context, db *sql.DB, version int) error {
 // dsn builds the driver's connection string. Pragmas are per connection, so they ride on the DSN
 // and apply to every connection the pool opens.
 func dsn(path string, readOnly bool) string {
+	return path + "?" + pragmas(readOnly).Encode()
+}
+
+// snapshotDSN is the DSN that opens the file at path, which may hold any character, read-only as a
+// file: URI with every path segment escaped and mode=ro, so a missing file is an error, never a new
+// database, and no character in path can end it early or name another file.
+func snapshotDSN(path string) string {
+	segs := strings.Split(filepath.ToSlash(path), "/")
+	for i, s := range segs {
+		segs[i] = url.PathEscape(s)
+	}
+	q := pragmas(true)
+	q.Set("mode", "ro")
+	return "file:" + strings.Join(segs, "/") + "?" + q.Encode()
+}
+
+// pragmas are the query parameters every connection to a store or a copy of one is opened with.
+func pragmas(readOnly bool) url.Values {
 	q := url.Values{}
 	q.Add("_pragma", "busy_timeout(10000)")
 	q.Add("_pragma", "foreign_keys(1)")
@@ -220,7 +238,7 @@ func dsn(path string, readOnly bool) string {
 	} else {
 		q.Set("_txlock", "immediate")
 	}
-	return path + "?" + q.Encode()
+	return q
 }
 
 // preparePath makes path absolute, creates its directory 0700 if needed and the file 0600, and

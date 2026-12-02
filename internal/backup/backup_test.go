@@ -329,3 +329,37 @@ func TestCopyAcceptsAnOwnerOnlyDestination(t *testing.T) {
 		t.Fatalf("left %v %v", entries, err)
 	}
 }
+
+// A destination named with ?, # or % copies and verifies there, and nothing is created anywhere
+// else: a path never ends early inside the copy's DSN.
+func TestCopyToADestinationNamedWithURICharacters(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	b, err := backup.Take(ctx, s, filepath.Join(dir700(t), "backups"), "daemon", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"lucy?old", "a#b", "50%", "x%3Fy"} {
+		parent := dir700(t)
+		dest := filepath.Join(parent, name)
+		if err := os.Mkdir(dest, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		got, err := backup.CopyTo(ctx, s, b, dest, nil, "owner")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got != filepath.Join(dest, b.Name) {
+			t.Fatalf("%s: copied to %s", name, got)
+		}
+		if err := backup.Verify(ctx, got, b.Seq); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if entries, err := os.ReadDir(parent); err != nil || len(entries) != 1 || entries[0].Name() != name {
+			t.Fatalf("%s: beside the destination %v %v", name, entries, err)
+		}
+		if entries, err := os.ReadDir(dest); err != nil || len(entries) != 1 {
+			t.Fatalf("%s: in the destination %v %v", name, entries, err)
+		}
+	}
+}

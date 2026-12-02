@@ -67,7 +67,7 @@ func OpenSnapshot(path string) (*Store, error) {
 	if err := checkOwned(abs, false); err != nil {
 		return nil, err
 	}
-	r, err := sql.Open("sqlite", dsn(abs, true))
+	r, err := sql.Open("sqlite", snapshotDSN(abs))
 	if err != nil {
 		return nil, err
 	}
