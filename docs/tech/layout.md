@@ -2,7 +2,7 @@
 id: tech-layout
 title: "lucy: repository layout"
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: []
 ---
@@ -14,7 +14,7 @@ size cap: what each directory of the repository holds.
 
 | Path | Contents |
 |---|---|
-| `cmd/lucy/` | The binary's entrypoint: version, help, self-update, `daemon`, `status`, `events`, `config`, `audit`, `runner`, `questions`, `answer`, `decisions`, `flights`, `approve`, `merge`, `sandbox`, `gateway`, `vault`, `capability`, `proof`, `worktree`, `shadow`, `bench`, `attach`, `mcp`, `tui`, `devices`, `remote`, `check` |
+| `cmd/lucy/` | The binary's entrypoint: version, help, self-update, `daemon`, `status`, `events`, `config`, `audit`, `runner`, `questions`, `answer`, `decisions`, `flights`, `approve`, `merge`, `sandbox`, `gateway`, `vault`, `capability`, `proof`, `worktree`, `shadow`, `bench`, `attach`, `mcp`, `tui`, `devices`, `remote`, `check`, `backup`, `preflight` |
 | `internal/api/` | The API's method table, wire format, errors and generated OpenRPC schema (section 4) |
 | `internal/api/client/` | The Go client of the API |
 | `internal/server/` | The API's HTTP handler, peer-credential listener and authorizer seam |
@@ -29,6 +29,7 @@ size cap: what each directory of the repository holds.
 | `internal/doccheck/` | Doc-rules checker and test |
 | `internal/eventstore/` | The SQLite event store: event log, projections, consumers, migrations (section 3) |
 | `internal/backup/` | Daily database backups: taken, verified and pruned to 7 in the state directory, and copied off the machine with `lucy backup --to` ([backup](../runbooks/backup.md), LUCY-OPS-003) |
+| `internal/preflight/` | `lucy preflight --check`: read-only checks of the inventory, lucy's invariants, the incident classes and the host baseline ([preflight](preflight.md), LUCY-OPS-002) |
 | `internal/pathguard/` | The path guard every delete passes (section 5) |
 | `internal/pipeline/` | the ship and research Pipelines as bundled ai-sdlc Pipelines, an org's replacements, read into policy (LUCY-SPEC-014) |
 | `internal/backlog/` | a Flight as the spec's BacklogTask document, checked against the vendored schema (LUCY-SPEC-017) |

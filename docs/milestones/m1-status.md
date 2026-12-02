@@ -2,7 +2,7 @@
 id: m1-status
 title: "m1: requirement status"
 status: active
-version: 14
+version: 15
 owner: ar4mirez
 requirements: []
 ---
@@ -66,7 +66,9 @@ Slices 1 to 7a. "Built" means merged with its tests; "partial" names what is sti
 | LUCY-VIEW-006 | Built: the remote transport, off until config.toml names loopback or tailnet addresses (never 0.0.0.0), over TLS 1.3 with a self-signed certificate devices pin; single-use, 5-minute pairing codes; device credentials stored hashed, scoped (never admin), revocable and recorded (`lucy devices pair|ls|revoke`); `lucy remote add` and `lucy --remote` on another machine ([remote](../tech/remote.md)) |
 | LUCY-VIEW-007 | Built: the page's CSP (no inline script, no third-party asset), text-only output, a CSRF token and same-origin check on every cookie call, and an HttpOnly, Secure, SameSite=Strict device cookie ([viewers](../tech/viewers.md#the-phone-page)) |
 | LUCY-SEC-006 | Built: rate limits per paired device and on failed authentications or pairing attempts from an address, and 5 wrong codes cancel a pairing offer ([remote](../tech/remote.md)) |
+| LUCY-OPS-002 | Partial: `lucy preflight --check` checks every inventory row, the security invariants and the incident classes, read-only ([preflight](../tech/preflight.md)). TODO(LUCY-OPS-002): `--repair` |
 | LUCY-OPS-003 | Built: a daily online backup of the database into lucy's state directory, verified on the copy (integrity check and audit chain) and recorded, the newest 7 kept; `lucy backup`, `lucy backup ls`, and `lucy backup --to <dir>` to a directory only its owner can write, outside lucy's own ([backup](../runbooks/backup.md)) |
+| LUCY-SEC-007 | Built: `lucy preflight --check` checks the host baseline (disk encryption, a firewall, snapshots of /home, automatic OS updates) on Linux and macOS, as warnings, never with sudo ([preflight](../tech/preflight.md)) |
 
 No corpus scenario became executable with slice 1: those that name runner leases also need
 session ownership (slice 5) or converge loops (slice 7b). Slice 7b made `retry-05` executable.
