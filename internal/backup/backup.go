@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -199,14 +200,19 @@ func fileSum(path string) (string, int64, error) {
 var ErrDestination = errors.New("backup: refused destination")
 
 // CopyTo copies backup b to the directory to, as a new 0600 file with the same name, verifies the
-// copy (the same checks as the original, and the same SHA-256) and records it as actor. to must be
-// an existing directory, given as an absolute path, that only its owner can write, and not inside
-// any of lucy's own directories (own), where a copy would not survive losing them.
+// copy (the same checks as the original, and the same SHA-256) and records it as actor. It writes a
+// temporary file first and links it into place once verified, so a failed copy leaves nothing under
+// the backup's name, and it never replaces a file: a backup already there is a refused destination.
+// to must be an existing directory, given as an absolute path, that only its owner can write, and
+// not inside any of lucy's own directories (own), where a copy would not survive losing them.
 func CopyTo(ctx context.Context, s *eventstore.Store, b Info, to string, own []string, actor string) (string, error) {
 	if !filepath.IsAbs(to) {
 		return "", fmt.Errorf("%w: %q is not an absolute path", ErrDestination, to)
 	}
 	real, err := filepath.EvalSymlinks(to)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("%w: %s does not exist", ErrDestination, to)
+	}
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", ErrDestination, err)
 	}
@@ -231,23 +237,36 @@ func CopyTo(ctx context.Context, s *eventstore.Store, b Info, to string, own []s
 			return "", fmt.Errorf("%w: %s is inside lucy's own %s", ErrDestination, to, d)
 		}
 	}
+	dst := filepath.Join(real, b.Name)
+	if _, err := os.Lstat(dst); err == nil {
+		return "", fmt.Errorf("%w: this backup is already at %s", ErrDestination, dst)
+	}
 	sum, _, err := fileSum(b.Path)
 	if err != nil {
 		return "", err
 	}
-	dst := filepath.Join(real, b.Name)
-	if err := copyNew(b.Path, dst); err != nil {
+	tmp, err := copyTemp(b.Path, real)
+	if err != nil {
 		return "", err
 	}
-	got, _, err := fileSum(dst)
+	defer os.Remove(tmp) //nolint:errcheck // best effort; a link to it is all that stays
+	got, _, err := fileSum(tmp)
 	if err != nil {
 		return "", err
 	}
 	if got != sum {
-		return "", fmt.Errorf("backup: the copy at %s differs from the backup", dst)
+		return "", fmt.Errorf("backup: the copy in %s differs from the backup", real)
 	}
-	if err := Verify(ctx, dst, b.Seq); err != nil {
-		return "", fmt.Errorf("backup: the copy at %s does not verify: %w", dst, err)
+	if err := Verify(ctx, tmp, b.Seq); err != nil {
+		return "", fmt.Errorf("backup: the copy in %s does not verify: %w", real, err)
+	}
+	if err := os.Link(tmp, dst); errors.Is(err, fs.ErrExist) {
+		return "", fmt.Errorf("%w: this backup is already at %s", ErrDestination, dst)
+	} else if err != nil {
+		return "", err
+	}
+	if err := syncDir(real); err != nil {
+		return "", err
 	}
 	if _, err := s.Append(ctx, Stream, eventstore.AnyVersion, actor, Copied{File: b.Name, To: dst, SHA256: sum}); err != nil {
 		return "", err
@@ -255,24 +274,48 @@ func CopyTo(ctx context.Context, s *eventstore.Store, b Info, to string, own []s
 	return dst, nil
 }
 
-// copyNew copies src to a new file dst, 0600, flushed to disk, refusing to replace anything there.
-func copyNew(src, dst string) error {
+// copyTemp copies src to a new temporary 0600 file in dir, flushed to disk, and returns its path.
+// The caller removes it.
+func copyTemp(src, dir string) (tmp string, err error) {
 	in, err := os.Open(src) // #nosec G304 -- a backup in lucy's own backups directory
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer in.Close()                                                       //nolint:errcheck // read-only
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- a new file in the directory the owner named, checked above
+	defer in.Close() //nolint:errcheck // read-only
+	out, err := os.CreateTemp(dir, ".lucy-backup-*.tmp")
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			_ = os.Remove(out.Name()) // the copy error is the one to report
+			tmp = ""
+		}
+	}()
+	if err := out.Chmod(0o600); err != nil {
+		return "", err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		return "", err
+	}
+	if err := out.Sync(); err != nil {
+		return "", err
+	}
+	return out.Name(), nil
+}
+
+// syncDir flushes dir's entries, so a linked copy survives a crash.
+func syncDir(dir string) error {
+	d, err := os.Open(dir) // #nosec G304 -- the directory the owner named, checked above
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close() // the copy error is the one to report
+	if err := d.Sync(); err != nil {
+		_ = d.Close()
 		return err
 	}
-	if err := out.Sync(); err != nil {
-		_ = out.Close() // the sync error is the one to report
-		return err
-	}
-	return out.Close()
+	return d.Close()
 }

@@ -285,6 +285,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.write(w, http.StatusOK, api.NewErrorResponse(id, derr))
 		return
 	}
+	if req.Method == api.MethodBackupTake || req.Method == api.MethodBackupCopy {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(api.BackupTimeout + WriteTimeout))
+	}
 	s.write(w, http.StatusOK, s.dispatch(ctx, req))
 }
 

@@ -62,8 +62,13 @@ func TestBackups(t *testing.T) {
 	if err := os.Chmod(open, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{open, backups, filepath.Join(dir, "data"), filepath.Join(dir, "missing")} {
-		if code, _, errOut := lucy("backup", "--socket", sock, "--to", bad); code == 0 || !strings.Contains(errOut, "error:") {
+	for bad, why := range map[string]string{
+		open:                          "others can write to " + open,
+		backups:                       "is inside lucy's own",
+		filepath.Join(dir, "data"):    "is inside lucy's own",
+		filepath.Join(dir, "missing"): "does not exist",
+	} {
+		if code, _, errOut := lucy("backup", "--socket", sock, "--to", bad); code == 0 || !strings.Contains(errOut, "error:") || !strings.Contains(errOut, why) {
 			t.Errorf("--to %s: %d %q", bad, code, errOut)
 		}
 	}
@@ -81,5 +86,10 @@ func TestBackups(t *testing.T) {
 	}
 	if fi, _ := entries[0].Info(); fi.Mode().Perm() != 0o600 {
 		t.Fatalf("the copy's mode %v", fi.Mode())
+	}
+	// The same backup again is refused clearly, and the copy there is left as it was.
+	code, _, errOut = lucy("backup", "--socket", sock, "--to", dest)
+	if code == 0 || !strings.Contains(errOut, "this backup is already at "+filepath.Join(dest, entries[0].Name())) {
+		t.Fatalf("a second --to: %d %q", code, errOut)
 	}
 }

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/backup"
@@ -25,6 +26,8 @@ func (s *Server) backupTake(ctx context.Context, _ *api.NoParams) (api.BackupInf
 		return api.BackupInfo{}, err
 	}
 	caller, _ := api.CallerFrom(ctx)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), api.BackupTimeout)
+	defer cancel()
 	info, err := b.Take(ctx, caller.Actor())
 	if err != nil {
 		return api.BackupInfo{}, err
@@ -54,9 +57,12 @@ func (s *Server) backupCopy(ctx context.Context, p *api.BackupCopyParams) (api.B
 		return api.BackupCopyResult{}, err
 	}
 	caller, _ := api.CallerFrom(ctx)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), api.BackupTimeout)
+	defer cancel()
 	info, dst, err := b.Copy(ctx, p.To, caller.Actor())
 	if errors.Is(err, backup.ErrDestination) {
-		return api.BackupCopyResult{}, api.FieldError(api.CodeInvalidParams, "to", "name an existing directory, as an absolute path, that only you can write and that is outside lucy's own directories")
+		reason := strings.TrimPrefix(err.Error(), backup.ErrDestination.Error()+": ")
+		return api.BackupCopyResult{}, api.FieldError(api.CodeInvalidParams, "to", reason+"; name an existing directory, as an absolute path, that only you can write and that is outside lucy's own directories")
 	}
 	if err != nil {
 		return api.BackupCopyResult{}, err

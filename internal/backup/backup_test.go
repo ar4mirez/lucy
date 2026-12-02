@@ -142,12 +142,41 @@ func TestCopyToADirectoryTheOwnerNames(t *testing.T) {
 	if err != nil || fi.Mode().Perm() != 0o600 || filepath.Dir(got) != dest {
 		t.Fatalf("copy %s %v %v", got, fi, err)
 	}
-	// Copying it again does not replace it.
-	if _, err := backup.CopyTo(ctx, s, b, dest, own, "owner"); err == nil {
-		t.Fatal("a copy replaced the one already there")
+	// Copying it again does not replace it: it is a refused destination, saying so.
+	if _, err := backup.CopyTo(ctx, s, b, dest, own, "owner"); !errors.Is(err, backup.ErrDestination) || !strings.Contains(err.Error(), "this backup is already at "+got) {
+		t.Fatalf("a second copy: %v", err)
+	}
+	if entries, err := os.ReadDir(dest); err != nil || len(entries) != 1 {
+		t.Fatalf("after a second copy %v %v", entries, err)
 	}
 	evs, err := s.ReadStream(ctx, backup.Stream, 0, 10)
 	if err != nil || len(evs) != 2 || evs[1].Type != "backup.copied" {
 		t.Fatalf("recorded %v %v", evs, err)
+	}
+}
+
+// A copy that does not verify leaves nothing in the destination: no file under the backup's name,
+// and no temporary file.
+func TestFailedCopyLeavesNothing(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	for i := range 20 {
+		if _, err := s.Append(ctx, "notes", eventstore.AnyVersion, "test", note{Text: strings.Repeat("x", 200+i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := backup.Take(ctx, s, filepath.Join(dir700(t), "backups"), "daemon", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(b.Path, b.Bytes/2); err != nil {
+		t.Fatal(err)
+	}
+	dest := dir700(t)
+	if _, err := backup.CopyTo(ctx, s, b, dest, nil, "owner"); err == nil || errors.Is(err, backup.ErrDestination) {
+		t.Fatalf("a copy of a damaged backup: %v", err)
+	}
+	if entries, err := os.ReadDir(dest); err != nil || len(entries) != 0 {
+		t.Fatalf("a failed copy left %v %v", entries, err)
 	}
 }

@@ -86,6 +86,10 @@ const (
 	MethodBackupCopy  = "backup.copy"
 )
 
+// BackupTimeout bounds one backup.take or backup.copy, which can outlast an ordinary call: the
+// daemon runs the work under this deadline of its own, and a client waits for it this long.
+const BackupTimeout = 15 * time.Minute
+
 var methods = []Method{
 	{MethodDiscover, "The API's OpenRPC document: every method, its params, result and errors.", "query", ScopeRead, false, typeOf[NoParams](), typeOf[json.RawMessage]()},
 	{MethodHello, "Negotiate the API version and learn the caller's identity, scopes and the methods it may call.", "hello", ScopeRead, false, typeOf[HelloParams](), typeOf[Welcome]()},

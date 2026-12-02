@@ -62,6 +62,15 @@ func New(socketPath, name, version string) *Client {
 	return &Client{socket: socketPath, hc: &http.Client{Transport: tr, Timeout: DefaultTimeout}, name: name, ver: version}
 }
 
+// Wait lets each call run up to d instead of DefaultTimeout, for work the daemon bounds itself, such
+// as a backup (api.BackupTimeout). Call it before the client's first call.
+func (c *Client) Wait(d time.Duration) {
+	c.hc.Timeout = d
+	if tr, ok := c.hc.Transport.(*http.Transport); ok {
+		tr.ResponseHeaderTimeout = d
+	}
+}
+
 // Socket is the socket path the client dials, or the remote transport's address.
 func (c *Client) Socket() string {
 	if c.base != "" {

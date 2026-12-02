@@ -59,7 +59,12 @@ func runBackup(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	defer c.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 4*client.DefaultTimeout)
+	wait := client.DefaultTimeout
+	if cmd != "ls" {
+		wait = api.BackupTimeout + client.DefaultTimeout
+		c.Wait(wait)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
 	switch cmd {
 	case "ls":
