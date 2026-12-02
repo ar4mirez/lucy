@@ -206,5 +206,7 @@ status](m1-status.md).
 - **17.** In order: a scout's delivery (built: a research Flight ends `reported` on its Pilot's
   report, `task.reported`, untrusted and capped at 16 KiB, read with `lucy flights report`; its runs
   are researchers', never checked, reviewed or pushed, and `push.delivery` refuses their push); a
-  holder flight that adopts a bot's pull request; updating that pull request's branch; a proof for
+  holder flight that adopts a bot's pull request (built: `lucy flights adopt`, the owner's word only,
+  a bot the Runway's `bots` names, onto its base; no Pilot, held on `merge.proof` until a bot's head
+  is proven); updating that pull request's branch; a proof for
   a bot's head.

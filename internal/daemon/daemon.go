@@ -479,6 +479,7 @@ func Run(ctx context.Context, opts Options) error {
 		Questions:   server.TowerQuestions{Tower: hosted.tw, Lock: &hosted.mu},
 		Approvals:   server.TowerQuestions{Tower: hosted.tw, Lock: &hosted.mu},
 		Flights:     hosted.flights,
+		Adopt:       hosted.Adopt,
 		Reload: func(ctx context.Context) (api.ReloadResult, error) {
 			return hosted.reload(context.WithoutCancel(ctx), store, opts.ResourcesDir, opts.Dispatch, gate, refresh)
 		},

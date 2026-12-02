@@ -86,6 +86,7 @@ type PullRequest struct {
 	Merged             bool              `json:"merged,omitempty"`
 	MergeSHA           string            `json:"merge_sha,omitempty"` // when merged
 	MergedBy           string            `json:"merged_by,omitempty"` // when merged: the forge account that merged it; empty when the forge cannot say
+	Author             string            `json:"author,omitempty"`    // the forge account that opened it; empty when the forge cannot say
 }
 
 // Forge errors a Merge returns.

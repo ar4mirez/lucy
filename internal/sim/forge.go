@@ -76,6 +76,7 @@ type repo struct {
 
 type pullRequest struct {
 	number    int
+	author    string // the account that opened it; "" for one lucy opened
 	branch    string
 	base      string
 	head      string
@@ -140,6 +141,29 @@ func (f *Forge) OpenPR(name, branch, base string, checks []Check, at time.Time) 
 	r.next++
 	r.prs[n] = &pullRequest{number: n, branch: branch, base: base, head: head, checks: checks, started: at}
 	return n
+}
+
+// OpenPRBy is author (a bot, say) opening a pull request of branch onto base outside lucy, whose
+// checks run from at; it returns its number.
+func (f *Forge) OpenPRBy(name, author, branch, base string, checks []Check, at time.Time) int {
+	n := f.OpenPR(name, branch, base, checks, at)
+	f.repos[name].prs[n].author = author
+	return n
+}
+
+// PRByBranch is the number of repository name's newest pull request of branch.
+func (f *Forge) PRByBranch(name, branch string) (int, bool) {
+	r, ok := f.repos[name]
+	if !ok {
+		return 0, false
+	}
+	n, found := 0, false
+	for num, p := range r.prs {
+		if p.branch == branch && num >= n {
+			n, found = num, true
+		}
+	}
+	return n, found
 }
 
 // OpenPullRequest implements tower.Forge: the pull request lucy opens from the branch it pushed,
@@ -264,7 +288,10 @@ func (f *Forge) PullRequest(_ context.Context, name string, number int) (tower.P
 	}
 	now := f.clock.True()
 	out := tower.PullRequest{Number: p.number, HeadSHA: p.head, BaseRef: p.base, BaseSHA: r.branches[p.base],
-		Conflict: p.conflict, Merged: p.merged, MergeSHA: p.mergeSHA}
+		Conflict: p.conflict, Merged: p.merged, MergeSHA: p.mergeSHA, Author: p.author}
+	if p.author == "" {
+		out.Author = f.Identity // one lucy opened from the branch it pushed
+	}
 	if !f.HideMerger {
 		out.MergedBy = p.mergedBy
 	}

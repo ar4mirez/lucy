@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -84,6 +85,10 @@ type hostedTower struct {
 	// daemon runs on, guarded by mu, for status.get.
 	supervision map[string]supervise.Config
 	async       *asyncSupervisor
+	// dispatching and gate are the daemon's dispatch switch and takeover gate, which an adoption
+	// passes like any dispatch.
+	dispatching bool
+	gate        func(org, project string) error
 }
 
 // asyncSupervisor asks the supervisor's rules in the Tower's step and its models off it: the Tower steps under mu, and a
@@ -239,7 +244,7 @@ func startTower(ctx context.Context, store *eventstore.Store, broker *runner.Bro
 		return nil, err
 	}
 	h := &hostedTower{tw: tw, log: log, pipelines: pipelines, set: set, broker: broker, supervision: supervise.Configs(set.Admitted()),
-		async: async}
+		async: async, dispatching: dispatch, gate: gate}
 	async.h = h
 	h.dispatch(ctx, set, dispatch, gate)
 	h.tighten(ctx, set)
@@ -339,6 +344,71 @@ func (h *hostedTower) dispatch(ctx context.Context, set *spec.Set, enabled bool,
 		h.log.Info("flight dispatched", "flight", r.ID())
 		mark(spec.True, ReasonDispatched, "the Tower flies it")
 	}
+}
+
+// Adopt adopts pull request pr of Runway org/runway as a holder flight, by the owner's word only
+// (D15): the Tower dispatches it, with no Pilot, under the Runway's own posture, base and ship
+// Pipeline, when its author is one of the Runway's bots (spec.bots). Like any dispatch it needs the
+// daemon started with --dispatch and passes the takeover gate. The flight's id is
+// adopt-<runway>-<pr>.
+func (h *hostedTower) Adopt(ctx context.Context, org, runway string, pr int) (tower.Status, error) {
+	if !h.dispatching {
+		return tower.Status{}, api.NewError(api.CodeUnavailable, "this daemon dispatches no flight: start it with --dispatch to adopt a pull request")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	policies := map[string]spec.Resource{}
+	var rw *spec.Resource
+	for _, r := range h.set.Admitted() {
+		switch {
+		case r.APIVersion == spec.CoreAPIVersion && r.Kind == "AutonomyPolicy":
+			policies[r.Metadata.Namespace+"/"+r.Metadata.Name] = r
+		case r.APIVersion == spec.LucyAPIVersion && r.Kind == "Runway" && r.Metadata.Namespace == org && r.Metadata.Name == runway:
+			rw = &r
+		}
+	}
+	if rw == nil {
+		return tower.Status{}, api.NewError(api.CodeInvalidParams, fmt.Sprintf("no Runway %s/%s is admitted; lucy config shows the Runways", org, runway))
+	}
+	if h.gate != nil {
+		if err := h.gate(org, runway); err != nil {
+			return tower.Status{}, api.NewError(api.CodeInvalidParams, err.Error())
+		}
+	}
+	var bots []string
+	if list, ok := rw.Spec["bots"].([]any); ok {
+		for _, b := range list {
+			if s, ok := b.(string); ok && s != "" {
+				bots = append(bots, s)
+			}
+		}
+	}
+	if len(bots) == 0 {
+		return tower.Status{}, api.NewError(api.CodeInvalidParams, fmt.Sprintf("Runway %s/%s allows no bot's pull request: name the authors under its spec's bots", org, runway))
+	}
+	posture, sets, err := autonomy.RunwayPosture(*rw, policies)
+	if err != nil {
+		return tower.Status{}, api.NewError(api.CodeInvalidParams, err.Error())
+	}
+	if !sets {
+		return tower.Status{}, api.NewError(api.CodeInvalidParams, fmt.Sprintf("Runway %s/%s states no autonomy posture, which a holder flight is flown under", org, runway))
+	}
+	p, err := h.pipelines.For(org, pipeline.Ship)
+	if err != nil {
+		return tower.Status{}, api.NewError(api.CodeInvalidParams, "the org's ship Pipeline: "+err.Error())
+	}
+	base, _ := rw.Spec["defaultBranch"].(string)
+	id := fmt.Sprintf("adopt-%s-%d", runway, pr)
+	err = h.tw.Adopt(ctx, tower.Spec{ID: id, Org: org, Project: runway, Base: base, Posture: posture, Pipeline: towerPipeline(p)}, pr, bots)
+	if errors.Is(err, tower.ErrNotAdoptable) {
+		return tower.Status{}, api.NewError(api.CodeInvalidParams, err.Error())
+	}
+	if err != nil {
+		return tower.Status{}, err
+	}
+	h.log.Info("pull request adopted", "flight", id, "org", org, "runway", runway, "pr", pr)
+	st, _ := h.tw.Flight(id)
+	return st, nil
 }
 
 func ready(res spec.Result) bool {
@@ -459,6 +529,18 @@ func (h *hostedTower) flights() []api.FlightInfo {
 			f.Runs, f.CostMicros = u.Runs, u.CostMicros
 			f.Tokens = api.Tokens{Input: u.Tokens.Input, Output: u.Tokens.Output, CacheRead: u.Tokens.CacheRead, CacheWrite: u.Tokens.CacheWrite}
 		}
+		out = append(out, f)
+	}
+	// A holder flight has no Flight resource: lucy flights adopt dispatched it (D15).
+	for _, st := range h.tw.Flights() {
+		if st.Adopted == nil {
+			continue
+		}
+		f := api.FlightInfo{Org: st.Org, Name: st.ID, Goal: "hold pull request #" + strconv.Itoa(st.Adopted.PR), Shape: "hold", Runway: st.Project,
+			Autonomy: string(st.Posture), State: string(st.State), Reason: st.Reason, StepError: st.StepError, RetryAt: st.RetryAt.UTC(),
+			Adopted:    st.Adopted.PR,
+			Ready:      api.ConditionInfo{Type: spec.ConditionReady, Status: string(spec.True), Reason: "Adopted", Message: "adopted by the owner: the pull request is its delivery"},
+			Dispatched: api.ConditionInfo{Type: ConditionDispatched, Status: string(spec.True), Reason: ReasonDispatched, Message: "the Tower flies it"}}
 		out = append(out, f)
 	}
 	slices.SortFunc(out, func(a, b api.FlightInfo) int { return cmp.Or(cmp.Compare(a.Org, b.Org), cmp.Compare(a.Name, b.Name)) })

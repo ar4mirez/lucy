@@ -34,6 +34,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/remote"
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/shadow"
+	"github.com/ar4mirez/lucy/internal/tower"
 	"github.com/ar4mirez/lucy/internal/worktree"
 )
 
@@ -95,6 +96,9 @@ type Options struct {
 	// Flights lists the Flights the daemon loaded, with the Tower's state of each, which
 	// flights.list serves. Nil means none: the list is empty.
 	Flights func() []api.FlightInfo
+	// Adopt adopts a pull request lucy did not open as a holder flight, which flights.adopt serves:
+	// the hosted Tower. Nil means none: the method answers unavailable.
+	Adopt func(ctx context.Context, org, runway string, pr int) (tower.Status, error)
 	// Reload loads the config directory again, which config.reload serves. Nil means this daemon
 	// reloads nothing: the method answers unavailable.
 	Reload func(ctx context.Context) (api.ReloadResult, error)

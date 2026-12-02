@@ -49,6 +49,13 @@
         "clientConfirms": {
           "type": "boolean",
           "description": "Merges need the client's confirmation, relayed by the owner (the client posture), on top of the owner's word. lucy's own: the spec has no such concept."
+        },
+        "bots": {
+          "type": "array",
+          "description": "The forge accounts (bots, such as dependabot[bot]) whose pull requests onto the default branch the owner may adopt as holder flights with lucy flights adopt. Matched exactly, ignoring case; lucy adopts nothing on its own. lucy's own.",
+          "items": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*(\\[bot\\])?$" },
+          "maxItems": 20,
+          "uniqueItems": true
         }
       },
       "additionalProperties": false,

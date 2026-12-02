@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.46.0"
+    "version": "1.47.0"
   },
   "servers": [
     {
@@ -1884,6 +1884,10 @@
               "description": "Every Flight the daemon loaded and admitted, sorted by org and name.",
               "items": {
                 "properties": {
+                  "adopted": {
+                    "description": "For a holder flight (shape hold): the pull request it adopted, one a bot opened, which lucy flights adopt dispatched.",
+                    "type": "integer"
+                  },
                   "autonomy": {
                     "description": "The posture it is flown under: owner, green or client. For a Flight the Tower flies, the posture its dispatch recorded; otherwise its Runway's, from the AutonomyPolicy level the Runway names, tightened by its own autonomy, or its own. Empty when its posture cannot be set.",
                     "type": "string"
@@ -2094,6 +2098,81 @@
             "outcome",
             "rule",
             "reason"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "decide",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
+    },
+    {
+      "name": "flights.adopt",
+      "summary": "Adopt, as the owner, a pull request lucy did not open as a holder flight: only one a bot its Runway names under spec.bots opened onto the Runway's base, and only when the daemon dispatches (--dispatch) and its takeover gate lets the Runway through. The flight has no Pilot; the Tower watches the pull request as its own and merges it only on a cleared decision of its exact head, lucy's proof included. Never automatic.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "The airspace (org).",
+          "required": true,
+          "schema": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "runway",
+          "description": "The Runway (project) the pull request is on.",
+          "required": true,
+          "schema": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "pr",
+          "description": "The pull request's number.",
+          "required": true,
+          "schema": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "author": {
+              "description": "The forge account that opened it, one the Runway's bots names. Forge text: show it escaped.",
+              "type": "string"
+            },
+            "flight": {
+              "description": "The holder flight's id: adopt-\u003crunway\u003e-\u003cpr\u003e.",
+              "type": "string"
+            },
+            "head": {
+              "description": "Its head when it was adopted.",
+              "type": "string"
+            },
+            "pr": {
+              "description": "The pull request it holds.",
+              "type": "integer"
+            },
+            "state": {
+              "description": "Its state: review, as the Tower watches the pull request from the start.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "flight",
+            "state",
+            "pr",
+            "author",
+            "head"
           ],
           "type": "object"
         }

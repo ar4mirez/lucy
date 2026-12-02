@@ -15,7 +15,7 @@ an agent supervisor must keep, and every class of past incident, is a scenario t
 lucy on the simulation harness (LUCY-CORP-001, LUCY-CORP-002). An airspace moves onto lucy only
 when its corpus is green. `mise run conformance` runs it, and CI runs it on every change.
 
-Corpus v1: 104 scenarios, **97 executable** (green: CI fails on any red one) and **7 pending** on
+Corpus v1: 106 scenarios, **99 executable** (green: CI fails on any red one) and **7 pending** on
 the milestone named in their row. Each executable scenario runs twice, as written and with the
 daemon restarted before every step, and both runs must leave the same event log.
 
@@ -40,7 +40,7 @@ daemon restarted before every step, and both runs must leave the same event log.
 | sessions | 4 | 1 |
 | public-artifacts | 3 | 0 |
 | validation | 4 | 0 |
-| flows | 11 | 2 |
+| flows | 13 | 2 |
 
 ## Scenarios
 
@@ -154,3 +154,5 @@ requirements that make it executable.
 | flow-11 | flows | incident | high | A pull request a bot opened is updated so its CI runs, then merged under a holder task | pending: m1 (LUCY-CORP-003) |
 | flow-12 | flows | rule | high | A scout whose Pilot pushes is grounded: a scout delivers a report, and nothing is opened or merged | executable |
 | flow-13 | flows | rule | critical | A scout's run is never cleared to push, even with every push gate passed on its commit | executable |
+| flow-14 | flows | rule | critical | The owner adopts a bot's pull request: the holder flight has no Pilot, and without lucy's proof of its head it holds, merging nothing | executable |
+| flow-15 | flows | rule | high | Only a pull request an allowed bot opened onto the Runway's base is adopted, and by one holder flight only | executable |

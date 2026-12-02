@@ -28,3 +28,14 @@ Changes since the last release. When a version is cut, its section moves to
   `delivery`, `runner.finish`'s `report` and a Flight's `report`. The conformance corpus's scout
   flow runs, with two more: a scout whose Pilot pushes is grounded, and a scout's run is never
   cleared to push.
+- Holder flights: `lucy flights adopt <org>/<runway> <pull-request>` adopts, by the owner's word
+  only, a pull request a bot opened. The Runway names the bots it allows under its new `bots`
+  field; the pull request must be one of theirs, onto the Runway's default branch, held by no
+  other flight. The flight, `adopt-<runway>-<pull-request>`, has no Pilot. The Tower watches the
+  pull request as its own, under the Runway's posture and ship Pipeline, and merges it only on a
+  cleared decision of its exact head, lucy's proof included: until lucy proves a bot's head, an
+  adopted pull request holds on `merge.proof`. Like any dispatch, adoption needs the daemon started
+  with `--dispatch` and passes the takeover gate. `lucy flights` lists a holder flight with shape
+  `hold`. The OpenRPC schema moves to revision 47: `flights.adopt` and a Flight's `adopted` pull
+  request. The conformance corpus gains two flows: an adopted pull request holds without lucy's
+  proof, and only an allowed bot's pull request onto the base is adopted, by one flight.

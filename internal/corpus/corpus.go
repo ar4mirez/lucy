@@ -114,7 +114,7 @@ func V1() []Scenario {
 		mergeScenarios(), checkScenarios(), approvalScenarios(), attributionScenarios(), retryScenarios(),
 		livenessScenarios(), channelScenarios(), trustScenarios(), roleScenarios(), isolationScenarios(),
 		deleteScenarios(), unlandedScenarios(), closingScenarios(), restartScenarios(), sessionScenarios(),
-		publicScenarios(), validationScenarios(), flowScenarios(),
+		publicScenarios(), validationScenarios(), flowScenarios(), holderFlows(),
 	} {
 		out = append(out, part...)
 	}

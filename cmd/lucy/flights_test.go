@@ -107,3 +107,24 @@ func TestFlightsReport(t *testing.T) {
 		t.Fatalf("the report printed as\n%q\nwant\n%q", b.String(), want)
 	}
 }
+
+// lucy flights adopt needs a Runway and a pull request number, and a daemon that dispatches: this
+// one does not, so it says how to start one that does (D15).
+func TestFlightsAdopt(t *testing.T) {
+	sock := startDaemon(t)
+	for _, args := range [][]string{
+		{"flights", "adopt", "--socket", sock},
+		{"flights", "adopt", "--socket", sock, "acme/web"},
+		{"flights", "adopt", "--socket", sock, "web", "5"},
+		{"flights", "adopt", "--socket", sock, "acme/web", "five"},
+		{"flights", "adopt", "--socket", sock, "acme/web", "0"},
+	} {
+		if code, _, _ := lucy(args...); code != 2 {
+			t.Errorf("%q: exit %d, want 2", args, code)
+		}
+	}
+	code, _, errOut := lucy("flights", "adopt", "--socket", sock, "acme/web", "#5")
+	if code == 0 || !strings.Contains(errOut, "--dispatch") {
+		t.Fatalf("adopt on a daemon that dispatches nothing: exit %d, %q", code, errOut)
+	}
+}
