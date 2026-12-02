@@ -19,12 +19,13 @@ LUCY-SPEC-010) feed them data, not code.
 
 - **Request.** Actor (id, role, org: set by the daemon from the authenticated caller), kind (`read`,
   `write`, `merge`, `delete`, `force_push`, `branch_delete`, `history_rewrite`, `credential_use`,
-  `exec`, `fetch`, `container`, `push`, `reopen`; no rule allows `exec` or `fetch` yet; a `container` request names
+  `exec`, `fetch`, `container`, `push`, `reopen`, `update_branch`; no rule allows `exec` or `fetch` yet; a `container` request names
   the operation on the org's container, `up`, `restart` or `down`, as its resource; a `push`, only
   the daemon's, names the run's own branch and is cleared only when every push gate the daemon
   checked passed, never onto the base or default branch: see [check](check.md#push), LUCY-VAL-005;
   a `reopen`, only the daemon's, names an issue, such as `#12`, its flight's merge closed: see
-  [closing](closing.md)),
+  [closing](closing.md); an `update_branch`, only the daemon's, names a holder flight's pull
+  request, such as `pr/7`: see [merge](merge.md#holder-flights)),
   target (org, project, resource) and inputs, each with its source (`owner`, `config`, `daemon`,
   `task` are trusted; `agent`, `tool_output`, `repo_content`, `issue`, `pr_body`, `pr_comment`,
   `web`, `email` are not). The requester never sets trust (LUCY-POL-004).
@@ -61,7 +62,7 @@ LUCY-SPEC-010) feed them data, not code.
   `git.owner`, `container.role` (only the owner and the daemon start, restart or stop an org's
   container), `container.live-sessions` (denied when the live sessions are unknown, cleared when
   there are none, else the owner's confirmation of exactly those sessions:
-  [sandbox](sandbox.md), LUCY-SBX-003), `reopen.daemon` (only the daemon reopens an issue, and only one its flight's merge closed unintended), and `default.deny`.
+  [sandbox](sandbox.md), LUCY-SBX-003), `reopen.daemon` (only the daemon reopens an issue, and only one its flight's merge closed unintended), `update_branch.adopted` (only the daemon updates a pull request's branch, only a holder flight's, at a known head), and `default.deny`.
 - **Decision** (a clearance). `cleared`, `denied` or `holding` (waiting on the owner), with the
   rule, a reason, every approval it rested on (`approvals_used`, in the order the rules used them;
   empty unless cleared), whether any input was untrusted, and the rule set's version and SHA-256 (LUCY-POL-006). The hash
