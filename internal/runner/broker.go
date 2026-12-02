@@ -15,6 +15,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/harness"
 	"github.com/ar4mirez/lucy/internal/policy"
+	"github.com/ar4mirez/lucy/internal/tower"
 )
 
 // ActorDaemon is the actor of the events the broker appends on its own: queueing, stops and
@@ -120,6 +121,7 @@ func (b *Broker) Submit(ctx context.Context, t Task) error {
 		}
 		_, err = tx.Append(ctx, Stream(t.Org, t.Run), eventstore.NoStream, ActorDaemon, Queued{
 			Org: t.Org, Project: t.Project, Flight: t.Flight, Generation: t.Generation, Goal: capText(t.Goal), Base: t.Base,
+			Delivery: t.Delivery,
 		})
 		return err
 	})
@@ -585,13 +587,22 @@ func (b *Broker) Finish(ctx context.Context, runner, run string, fence int64, re
 	if (res.Commit != "" || res.Branch != "") && res.Outcome != OutcomeDone {
 		return fmt.Errorf("%w: only a done run reports a pushed commit", ErrInvalid)
 	}
+	if res.Report != "" && res.Outcome != OutcomeDone {
+		return fmt.Errorf("%w: only a done run reports a report", ErrInvalid)
+	}
+	if len(res.Report) > tower.MaxReportBytes {
+		return fmt.Errorf("%w: a report is at most %d bytes", ErrInvalid, tower.MaxReportBytes)
+	}
 	err := b.held(ctx, runner, run, fence, func(tx *eventstore.Tx, ri RunInfo) error {
 		if (res.Commit != "" || res.Branch != "") && (ri.PushCommit == "" || res.Commit != ri.PushCommit || res.Branch != ri.PushBranch) {
 			return fmt.Errorf("%w: the run reports a push the daemon did not clear for it", ErrInvalid)
 		}
+		if res.Report != "" && !ri.Research() {
+			return fmt.Errorf("%w: only a research run reports a report; a ship run's work reaches the Tower as its push", ErrInvalid)
+		}
 		_, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, runnerActor(runner),
 			Finished{Fence: fence, Outcome: res.Outcome, Reason: capText(res.Reason), Need: res.Need, CostMicros: res.CostMicros,
-				Pushed: res.Commit != ""})
+				Pushed: res.Commit != "", Report: res.Report})
 		return err
 	})
 	if err == nil {
@@ -732,7 +743,7 @@ func (b *Broker) expire(ctx context.Context, run string) (expired bool, err erro
 
 // Permit asks the policy engine whether the Pilot of runner's run may use a prompted tool, and
 // records the decision, in one transaction with the lease check, so a fenced runner gets nothing.
-// The Pilot is the actor, as a ship worker of the run's org; its tool call is agent output and the
+// The Pilot is the actor, as a ship worker of the run's org (a researcher, for a research run); its tool call is agent output and the
 // run's task is the trusted basis. The Pilot's own text never picks the actor, org or project:
 // those come from the lease (LUCY-POL-001, LUCY-POL-004).
 func (b *Broker) Permit(ctx context.Context, runner, run string, fence int64, p PermitRequest) (Permission, error) {
@@ -742,7 +753,7 @@ func (b *Broker) Permit(ctx context.Context, runner, run string, fence int64, p 
 	var perm Permission
 	err := b.held(ctx, runner, run, fence, func(tx *eventstore.Tx, ri RunInfo) error {
 		req := policy.Request{
-			Actor:  policy.Actor{ID: "pilot/" + ri.Run, Role: policy.RoleWorker, Org: ri.Org},
+			Actor:  policy.Actor{ID: "pilot/" + ri.Run, Role: ri.Role(), Org: ri.Org},
 			Kind:   p.Kind,
 			Target: policy.Target{Org: ri.Org, Project: ri.Project, Resource: p.Resource},
 			Inputs: []policy.Input{{Source: policy.SourceTask, Ref: "run/" + ri.Run}, {Source: policy.SourceAgent, Ref: "tool/" + p.Tool}},

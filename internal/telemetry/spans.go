@@ -1,6 +1,6 @@
 // Package telemetry is lucy's OpenTelemetry traces (LUCY-OPS-004): spans built from the event log
 // and written as OTLP/JSON, with the standard library only. A span is made when what it covers
-// ends (a flight lands or grounds, a Pilot session exits, a run finishes, a check stage ran, a
+// ends (a flight lands, reports or grounds, a Pilot session exits, a run finishes, a check stage ran, a
 // review completed), from that event and the start its stream already recorded, so the traces need
 // no state of their own and a restart loses none.
 //
@@ -72,7 +72,8 @@ func FromEvent(ctx context.Context, r Reader, e eventstore.Event) ([]Span, error
 }
 
 func isFlightEnd(t string) bool {
-	return t == (tower.Takeoff{}).EventType() || t == (tower.Grounded{}).EventType() || t == (tower.MergedOutside{}).EventType()
+	return t == (tower.Takeoff{}).EventType() || t == (tower.Grounded{}).EventType() || t == (tower.MergedOutside{}).EventType() ||
+		t == (tower.Reported{}).EventType()
 }
 
 // orgFlight splits a task stream, task/<org>/<flight>.

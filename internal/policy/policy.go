@@ -189,6 +189,7 @@ type Facts struct {
 	LiveSessions    []string         `json:"live_sessions,omitempty"`    // the runs live in the org's container, sorted
 	BlockedPaths    []string         `json:"blocked_paths,omitempty"`    // the actor role's AgentRole blockedPaths globs (LUCY-SPEC-015)
 	WorkRoot        string           `json:"work_root,omitempty"`        // the checkout blocked paths are relative to
+	Research        bool             `json:"research,omitempty"`         // the run is a research flight's, which delivers a report (LUCY-SPEC-012)
 	Approvals       []Approval       `json:"approvals,omitempty"`
 	// Gates are the gates the daemon checked itself on the exact commit: a push is cleared only when
 	// every push gate passed (LUCY-VAL-005), a merge only when every merge gate did (LUCY-VAL-007).

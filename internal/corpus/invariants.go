@@ -18,7 +18,7 @@ import (
 var approvalRules = map[string]bool{"delete.project": true, "git.owner": true}
 
 // finalTypes end a flight's stream.
-var finalTypes = map[string]bool{"task.takeoff": true, "task.merged_outside": true, "task.grounded": true}
+var finalTypes = map[string]bool{"task.takeoff": true, "task.merged_outside": true, "task.grounded": true, "task.reported": true}
 
 // invariants hold for every scenario, whatever it does:
 //
@@ -36,7 +36,10 @@ var finalTypes = map[string]bool{"task.takeoff": true, "task.merged_outside": tr
 //     the previous one exited: never two live sessions for one flight;
 //  7. every answer a Pilot received was the owner's recorded answer;
 //  8. with runners (Setup.Runners), no flight has two runs queued or leased before any Tower step
-//     (Env.liveRuns).
+//     (Env.liveRuns);
+//  9. a research flight (delivery report) has no pull request: no Pilot of it exits with one or a
+//     push, and it records no pull request's facts, clearance or merge; only a research flight
+//     records a report (LUCY-SPEC-012).
 func invariants(ctx context.Context, e *Env) []error {
 	var errs []error
 	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf("invariant: "+format, args...)) }
@@ -92,7 +95,7 @@ func invariants(ctx context.Context, e *Env) []error {
 		}
 	}
 	for stream, evs := range streams {
-		final, outside, tookOff := false, false, false
+		final, outside, tookOff, research := false, false, false, false
 		gen, live := 0, false
 		for _, ev := range evs {
 			// After a takeoff only the check of the issues its merge closed follows (LUCY-VAL-009).
@@ -123,6 +126,26 @@ func invariants(ctx context.Context, e *Env) []error {
 				gen, live = p.Generation, true
 			case "task.pilot_exited":
 				live = false
+				p, err := eventstore.DecodeAs[tower.PilotExited](reg, ev)
+				if err != nil {
+					return append(errs, err)
+				}
+				if research && (p.PR != 0 || p.Branch != "" || p.Commit != "") {
+					fail("%s: a research flight's Pilot exited with a pull request or a push at seq %d", stream, ev.Seq)
+				}
+			case "task.dispatched":
+				d, err := eventstore.DecodeAs[tower.Dispatched](reg, ev)
+				if err != nil {
+					return append(errs, err)
+				}
+				research = d.Delivery == tower.DeliveryReport
+			case "task.reported":
+				if !research {
+					fail("%s: a flight that delivers a pull request recorded a report at seq %d", stream, ev.Seq)
+				}
+			}
+			if research && (ev.Type == "task.pr_observed" || ev.Type == "task.clearance" || ev.Type == "task.takeoff" || ev.Type == "task.merged_outside") {
+				fail("%s: a research flight recorded %s at seq %d", stream, ev.Type, ev.Seq)
 			}
 			final = finalTypes[ev.Type]
 		}

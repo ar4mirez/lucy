@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 76
+version: 77
 owner: ar4mirez
 requirements: []
 ---
@@ -40,8 +40,8 @@ status](m1-status.md).
   `delivery` (pull-request for a ship Flight, report for a research one), `autonomy` (owner, green
   or client; never assumed) and `acceptance`; each load gives every admitted Flight a `Ready`
   condition (`spec.FlightReadiness`), True only when it has all of them and its runway is an admitted
-  Runway of its namespace, else False naming what it lacks; a complete research Flight is False with
-  reason Unsupported, since lucy does not fly research Flights yet. The Tower refuses to dispatch a flight
+  Runway of its namespace, else False naming what it lacks; a complete research Flight was False with
+  reason Unsupported until slice 17 flew research Flights. The Tower refuses to dispatch a flight
   that is not ready (`tower.Readiness`, `ErrNotReady`) and records nothing; it no longer assumes the
   owner posture. The daemon hosts the Tower: it steps its flights on its poll interval and serves its
   Pilots' questions through `lucy questions` and `lucy answer`; only started with `--dispatch` does
@@ -203,3 +203,8 @@ status](m1-status.md).
   of the audit log, signed with lucy's proof key (built: [audit](../runbooks/audit.md); m0 verifies it only through the daemon);
   OpenTelemetry traces from lucy's own exporter (built: [traces](../tech/telemetry.md)), a flight recorder per session and `lucy replay` (built: [recorder](../tech/recorder.md));
   then corpus growth B, one scenario per ar4mirez flow (built: eight of eleven green; a scout's non-PR delivery, a perf result on its issue and a holder flight for a bot's pull request are pending).
+- **17.** In order: a scout's delivery (built: a research Flight ends `reported` on its Pilot's
+  report, `task.reported`, untrusted and capped at 16 KiB, read with `lucy flights report`; its runs
+  are researchers', never checked, reviewed or pushed, and `push.delivery` refuses their push); a
+  holder flight that adopts a bot's pull request; updating that pull request's branch; a proof for
+  a bot's head.

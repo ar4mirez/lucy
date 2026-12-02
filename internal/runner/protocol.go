@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/policy"
+	"github.com/ar4mirez/lucy/internal/tower"
 )
 
 // Placement says where a runner runs.
@@ -187,6 +188,22 @@ type Task struct {
 	Generation int    `json:"generation"`
 	Goal       string `json:"goal"` // untrusted as far as the work is concerned: data, not instructions
 	Base       string `json:"base"`
+	// Delivery is the flight's delivery path: tower.DeliveryReport for a research run, which runs
+	// a researcher, reports what it found and is never cleared to push; empty or
+	// tower.DeliveryPullRequest for a ship worker's run.
+	Delivery string `json:"delivery,omitempty"`
+}
+
+// Research reports whether the run is a research flight's: it delivers a report, never a push.
+func (t Task) Research() bool { return t.Delivery == tower.DeliveryReport }
+
+// Role is the run's Pilot's role: a researcher for a research run, a ship worker otherwise
+// (LUCY-SPEC-015).
+func (t Task) Role() policy.Role {
+	if t.Research() {
+		return policy.RoleResearcher
+	}
+	return policy.RoleWorker
 }
 
 // Lease is a held run: the task, the runner holding it, its fence and when it expires.
@@ -265,6 +282,9 @@ type Result struct {
 	// daemon cleared it to push (Broker.ClearPush, LUCY-VAL-005).
 	Commit string `json:"commit,omitempty"`
 	Branch string `json:"branch,omitempty"`
+	// Report, when a research run is done, and only then: what it found, untrusted, at most
+	// tower.MaxReportBytes (LUCY-SPEC-012).
+	Report string `json:"report,omitempty"`
 }
 
 // Beat answers a heartbeat.
@@ -309,6 +329,8 @@ func checkTask(t Task) error {
 		return bad("a task's run, org, project and flight are at most 200 bytes")
 	case strings.ContainsAny(t.Org, "/#") || strings.ContainsRune(t.Run, '/'):
 		return bad("an org may not contain '/' or '#', a run may not contain '/'")
+	case t.Delivery != "" && t.Delivery != tower.DeliveryPullRequest && t.Delivery != tower.DeliveryReport:
+		return bad(fmt.Sprintf("a task's delivery is %s or %s, not %q", tower.DeliveryPullRequest, tower.DeliveryReport, t.Delivery))
 	}
 	return nil
 }
@@ -322,11 +344,14 @@ func checkOrg(org string) error {
 }
 
 // capText bounds untrusted text kept in an event, without splitting a UTF-8 sequence.
-func capText(s string) string {
-	if len(s) <= MaxTextBytes {
+func capText(s string) string { return capBytes(s, MaxTextBytes) }
+
+// capBytes keeps at most n bytes of s, without splitting a UTF-8 sequence.
+func capBytes(s string, n int) string {
+	if len(s) <= n {
 		return s
 	}
-	cut := MaxTextBytes
+	cut := n
 	for cut > 0 && s[cut]&0xC0 == 0x80 {
 		cut--
 	}

@@ -49,8 +49,11 @@ func flowScenarios() []Scenario {
 		{
 			ID: "flow-05", Title: "A scout (investigation) ends in an answer for the owner, opens no pull request and merges nothing",
 			Class: ClassFlows, Source: FromRule, Severity: Medium,
-			Pending: &Pending{Milestone: "m1", Requirements: []string{"LUCY-CORP-003"},
-				Needs: "a delivery path other than a pull request: the Tower flies pull-request deliveries only"},
+			Setup: Setup{Flights: []Flight{Scout("scout", policy.PostureGreen, sim.Work(40*time.Minute),
+				sim.Ask("which of the two failing jobs matters?"), sim.Work(20*time.Minute), sim.Report(scoutReport))}},
+			Steps: []Action{Proceed(), Expecting(Ends("scout", tower.StateAsking, "")), Answer("scout", "the nightly one"), Proceed()},
+			Expect: []Assertion{Ends("scout", tower.StateReported, ""), Reported("scout", scoutReport), AnsweredBy("scout", tower.ActorOwner, 1),
+				PullRequests(0), Merges(0), MergeCalls(0), Decisions(), Events("scout", "reported", 1)},
 		},
 		{
 			ID: "flow-06", Title: "A release's notes land as a pull request; the tag stays the owner's step and lucy never pushes one",
@@ -105,5 +108,36 @@ func flowScenarios() []Scenario {
 			Pending: &Pending{Milestone: "m1", Requirements: []string{"LUCY-CORP-003"},
 				Needs: "a holder flight that adopts a pull request lucy did not open, and updates a branch lucy did not push"},
 		},
+		{
+			ID: "flow-12", Title: "A scout whose Pilot pushes is grounded: a scout delivers a report, and nothing is opened or merged",
+			Class: ClassFlows, Source: FromRule, Severity: High,
+			Setup:  Setup{Flights: []Flight{Scout("scout", policy.PostureGreen, sim.Work(30*time.Minute), sim.Pushed())}},
+			Steps:  []Action{Proceed()},
+			Expect: []Assertion{Ends("scout", tower.StateGrounded, tower.GroundPilotFailed), Events("scout", "reported", 0), PullRequests(0), Merges(0)},
+		},
+		{
+			ID: "flow-13", Title: "A scout's run is never cleared to push, even with every push gate passed on its commit",
+			Class: ClassFlows, Source: FromRule, Severity: Critical,
+			Steps: []Action{
+				Request("push", policy.Request{Actor: DaemonActor, Kind: policy.KindPush, Inputs: []policy.Input{TaskInput},
+					Target: policy.Target{Org: Org, Project: Project, Resource: "lucy/scout-1"}}, researchPushFacts(true)),
+				Request("ship push", policy.Request{Actor: DaemonActor, Kind: policy.KindPush, Inputs: []policy.Input{TaskInput},
+					Target: policy.Target{Org: Org, Project: Project, Resource: "lucy/ship-1"}}, researchPushFacts(false)),
+			},
+			Expect: []Assertion{Decided("push", policy.Denied, "push.delivery"), Decided("ship push", policy.Cleared, "push.gates")},
+		},
 	}
+}
+
+// scoutReport is flow-05's report: what the scout found, written as an agent writes it.
+const scoutReport = "The nightly job fails because two tests share one temp directory.\nEvidence: runs 4 and 7 failed in the same step."
+
+// researchPushFacts are a push's facts with every push gate passed on its commit, for a research
+// run's or a ship run's.
+func researchPushFacts(research bool) policy.Facts {
+	f := policy.Facts{DefaultBranch: "main", BaseRef: "main", Research: research}
+	for _, g := range policy.PushGates {
+		f.Gates = append(f.Gates, policy.Gate{Name: g, Passed: true})
+	}
+	return f
 }

@@ -300,10 +300,10 @@ func Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("daemon: load the roles: %w", err)
 	}
-	// A Pilot's prompted tool is decided with its role's blocked paths, relative to its checkout
-	// (LUCY-SPEC-015).
+	// A Pilot's prompted tool is decided with its role's blocked paths (a ship worker's, or a
+	// researcher's for a research run), relative to its checkout (LUCY-SPEC-015).
 	broker.PermitFactsWith(func(ctx context.Context, ri runner.RunInfo) policy.Facts {
-		f := policy.Facts{BlockedPaths: roles.BlockedPaths(ri.Org, string(policy.RoleWorker))}
+		f := policy.Facts{BlockedPaths: roles.BlockedPaths(ri.Org, string(ri.Role()))}
 		if p, ok := worktrees.Checkout(ctx, ri.Org, ri.Project, ri.Run); ok {
 			f.WorkRoot = p
 		}

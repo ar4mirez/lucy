@@ -33,11 +33,18 @@ func (s *Server) pushRequest(ctx context.Context, p *api.PushParams) (api.PushDe
 	var facts policy.Facts
 	var d policy.Decision
 	branch := ""
-	if s.opts.PushFacts == nil {
+	switch {
+	case ri.Research():
+		// A research run delivers a report: its push is decided on that alone (push.delivery), and
+		// no push gate runs for it (LUCY-SPEC-012).
+		facts.Research = true
+	case s.opts.PushFacts == nil:
 		d = policy.Refuse(req, "this daemon gathers no push facts")
-	} else if branch, facts, err = s.opts.PushFacts(ctx, ri, p.Commit); err != nil {
-		s.opts.Log.Warn("push facts unavailable; denying", "run", ri.Run, "err", err)
-		facts, d = policy.Facts{}, policy.Refuse(req, "the daemon could not gather the push facts")
+	default:
+		if branch, facts, err = s.opts.PushFacts(ctx, ri, p.Commit); err != nil {
+			s.opts.Log.Warn("push facts unavailable; denying", "run", ri.Run, "err", err)
+			facts, d = policy.Facts{}, policy.Refuse(req, "the daemon could not gather the push facts")
+		}
 	}
 	req.Target.Resource = branch
 	if branch == "" {

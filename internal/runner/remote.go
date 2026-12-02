@@ -59,7 +59,7 @@ func (r Remote) Lease(ctx context.Context, runner string, placement Placement, o
 	l := res.Run
 	return Lease{
 		Task: Task{Run: l.Run, Org: l.Org, Project: l.Project, Flight: l.Flight, Generation: l.Generation,
-			Goal: l.Goal, Base: l.Base},
+			Goal: l.Goal, Base: l.Base, Delivery: l.Delivery},
 		Runner: runner, Fence: l.Fence, Expires: l.ExpiresAt, Capability: l.Capability,
 		Worktree: l.Worktree, Branch: l.Branch, WorktreeState: l.WorktreeState, WorktreeError: l.WorktreeError,
 		WorktreeDeadline: l.WorktreeDeadline,
@@ -94,7 +94,7 @@ func (r Remote) Slot(ctx context.Context, runner, run string, fence int64) (stat
 func (r Remote) Finish(ctx context.Context, runner, run string, fence int64, res Result) error {
 	_, err := r.Client.RunnerFinish(ctx, api.FinishParams{Runner: runner, Run: run, Fence: fence,
 		Outcome: string(res.Outcome), PR: res.PR, Reason: capText(res.Reason), Need: res.Need, CostMicros: res.CostMicros,
-		Commit: res.Commit, Branch: res.Branch})
+		Commit: res.Commit, Branch: res.Branch, Report: res.Report})
 	return remoteError(err)
 }
 

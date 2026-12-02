@@ -652,7 +652,7 @@ func (c *conn) result(m message) ([]harness.Event, *harness.Exit) {
 	cost := costMicros(m.TotalCostUSD)
 	if m.Subtype == "success" && !m.IsError {
 		// The turn is over; the session stays open for the caller to Close or Continue.
-		return evs, &harness.Exit{OK: true, PR: prFrom(m.Result), CostMicros: cost}
+		return evs, &harness.Exit{OK: true, PR: prFrom(m.Result), CostMicros: cost, Report: m.Result}
 	}
 	_ = c.Close() // a failed session is over: closing its input lets the harness exit
 	reason := capped(m.Subtype, 64)

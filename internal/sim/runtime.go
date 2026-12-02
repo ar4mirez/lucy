@@ -24,6 +24,7 @@ const (
 	stepReviewFailed
 	stepChecksUnavailable
 	stepOpenPR
+	stepReport
 )
 
 // Step is one thing a scripted Pilot does. A script runs its steps in order.
@@ -57,6 +58,10 @@ func NeedsLogin() Step { return Step{kind: stepNeedsLogin} }
 // Pushed is a Pilot whose work passed its checks and lucy's push gate: lucy pushed its commit to the
 // run's branch, and the Tower opens the pull request (LUCY-VAL-005).
 func Pushed() Step { return Step{kind: stepPushed} }
+
+// Report is a research Pilot finishing with its report: what it found, for the owner to read
+// (LUCY-SPEC-012).
+func Report(text string) Step { return Step{kind: stepReport, text: text} }
 
 // ReviewFailed is a Pilot whose work lucy's review still blocks after its fix rounds, or that could
 // not be reviewed: nothing was pushed (LUCY-VAL-003).
@@ -194,6 +199,9 @@ func (r *Runtime) advance(s *session) {
 			s.answered = false
 		case stepFail:
 			s.report, s.final = tower.PilotReport{State: tower.PilotFailed, Reason: st.text}, true
+			return
+		case stepReport:
+			s.report, s.final = tower.PilotReport{State: tower.PilotDone, Report: st.text}, true
 			return
 		case stepNeedsLogin:
 			s.report, s.final = tower.PilotReport{State: tower.PilotNeedsOwner, Need: "harness_login", Runner: "sim-runner"}, true

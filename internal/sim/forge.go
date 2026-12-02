@@ -227,6 +227,14 @@ func (f *Forge) FailMerge(name string, number, times int, mergeErr error) error 
 // MergeCalls returns how many times Merge was called.
 func (f *Forge) MergeCalls() int { return f.calls }
 
+// PullRequests is how many pull requests repository name has had, open, merged or closed.
+func (f *Forge) PullRequests(name string) int {
+	if r, ok := f.repos[name]; ok {
+		return len(r.prs)
+	}
+	return 0
+}
+
 // Merges returns every merge the forge performed, in order.
 func (f *Forge) Merges() []Merge { return append([]Merge(nil), f.merges...) }
 

@@ -72,7 +72,8 @@ Commands:
   audit          verify the hash-chained audit log
   runner         run a runner on this machine: lease runs, run a command for each
   decisions      list the decisions that wait on you
-  flights        list the Flights the daemon loaded; --json as the spec's BacklogTask
+  flights        list the Flights the daemon loaded; --json as the spec's BacklogTask;
+                 report prints a research Flight's report
   approve        approve, as the owner, the merge a flight holds for
   merge          ask for a flight's merge to be decided now, through lucy's one merge function
   sandbox        list and confirm org container operations that wait on you

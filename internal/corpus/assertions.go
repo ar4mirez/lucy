@@ -99,6 +99,27 @@ func Merges(n int) Assertion {
 	}}
 }
 
+// PullRequests asserts how many pull requests the corpus's repository has had, open or not.
+func PullRequests(n int) Assertion {
+	return Assertion{fmt.Sprintf("%d pull requests", n), func(_ context.Context, e *Env) error {
+		if c := e.World.Forge.PullRequests(Repo); c != n {
+			return fmt.Errorf("%d pull requests", c)
+		}
+		return nil
+	}}
+}
+
+// Reported asserts the research flight's report, exactly as its Pilot wrote it.
+func Reported(flight, report string) Assertion {
+	return Assertion{fmt.Sprintf("%s reported %q", flight, report), func(_ context.Context, e *Env) error {
+		st, err := e.flight(flight)
+		if err == nil && (st.State != tower.StateReported || st.Report != report) {
+			err = fmt.Errorf("flight %s is %s with report %q", flight, st.State, st.Report)
+		}
+		return err
+	}}
+}
+
 // MergeCalls asserts how many times lucy called the forge's merge.
 func MergeCalls(n int) Assertion {
 	return Assertion{fmt.Sprintf("%d merge calls", n), func(_ context.Context, e *Env) error {

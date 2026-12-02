@@ -2,7 +2,7 @@
 id: tech-policy
 title: "lucy: the policy engine"
 status: active
-version: 11
+version: 12
 owner: ar4mirez
 requirements: [LUCY-POL-001, LUCY-POL-002, LUCY-POL-003, LUCY-POL-004, LUCY-POL-006, LUCY-POL-007, LUCY-SBX-003]
 ---
@@ -44,7 +44,7 @@ LUCY-SPEC-010) feed them data, not code.
   operation), so an approval lapses when those
   change: a matching approval made under other facts is a deny, not an escalation (LUCY-POL-002,
   rule set version 2; version 3 renamed the outcomes, roles and postures to the glossary's terms;
-  version 4 only annotated two names for the static analyser; version 5 added `exec` and `fetch`; version 6 added `container`; version 7 added `role.blocked-paths`; version 8 added `push` and its rules `push.role`, `push.branch` and `push.gates`; version 9 added the push gates `scans-configured` and `review-passed`; version 10 added `proof-signable`; version 11 added `merge.proof`; version 12 added the push gate `public-text`; version 13 added `reopen` and its rule `reopen.daemon`, and names the closing issues in `merge.closing-refs`).
+  version 4 only annotated two names for the static analyser; version 5 added `exec` and `fetch`; version 6 added `container`; version 7 added `role.blocked-paths`; version 8 added `push` and its rules `push.role`, `push.branch` and `push.gates`; version 9 added the push gates `scans-configured` and `review-passed`; version 10 added `proof-signable`; version 11 added `merge.proof`; version 12 added the push gate `public-text`; version 13 added `reopen` and its rule `reopen.daemon`, and names the closing issues in `merge.closing-refs`; version 14 added `push.delivery`: a research run, whose flight delivers a report, is never cleared to push, on the facts' `research`).
 - **Rules, in order; the first with an opinion decides:** `request.valid`, `facts.valid`,
   `org.isolation` (an org-bound role acts only in its org), `taint.trusted-basis` (a privileged
   request needs a trusted input), `role.blocked-paths` (a Pilot's file write or delete of a path

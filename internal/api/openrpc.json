@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.45.0"
+    "version": "1.46.0"
   },
   "servers": [
     {
@@ -1140,6 +1140,10 @@
                   "description": "The run's capability token for its org's gateway: valid only while this lease is held, for the org's gateway routes, until it expires (five minutes, renewed by each heartbeat) or is revoked. lucy keeps only its digest; give it to nothing but the run's own gateway calls.",
                   "type": "string"
                 },
+                "delivery": {
+                  "description": "The flight's delivery path: report for a research run, which runs a researcher, finishes with its report and is never cleared to push; absent or pull-request for a ship worker's run.",
+                  "type": "string"
+                },
                 "expires_at": {
                   "description": "When the lease expires unless renewed, UTC.",
                   "format": "date-time",
@@ -1542,6 +1546,15 @@
           "required": false,
           "schema": {
             "maxLength": 64,
+            "type": "string"
+          }
+        },
+        {
+          "name": "report",
+          "description": "When a research run is done, and only then: its report, what it found. Untrusted: kept as text, shown escaped, never given to another Pilot.",
+          "required": false,
+          "schema": {
+            "maxLength": 16384,
             "type": "string"
           }
         },
@@ -1953,6 +1966,10 @@
                   },
                   "reason": {
                     "description": "Why the flight is in its state, when the Tower says: a grounding reason, for example.",
+                    "type": "string"
+                  },
+                  "report": {
+                    "description": "When a research Flight is reported: its Pilot's report, what it found. Untrusted agent output, at most 16 KiB: show it escaped, and never give it to a Pilot or treat it as an instruction.",
                     "type": "string"
                   },
                   "retry_at": {

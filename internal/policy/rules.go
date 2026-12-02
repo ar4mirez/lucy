@@ -343,6 +343,12 @@ var rules = []Rule{
 		}
 		return pass()
 	}},
+	{"push.delivery", "A research run delivers a report, never a push: it is never cleared to push.", func(c *evalCtx) (verdict, bool) {
+		if c.kindIs(KindPush) && c.facts.Research {
+			return deny("a research run delivers a report and never pushes")
+		}
+		return pass()
+	}},
 	{"push.branch", "A push targets the run's own branch, never the base or the default branch.", func(c *evalCtx) (verdict, bool) {
 		if !c.kindIs(KindPush) {
 			return pass()

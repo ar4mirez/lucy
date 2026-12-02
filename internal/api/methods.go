@@ -408,6 +408,7 @@ type RunLease struct {
 	Generation       int       `json:"generation" doc:"The flight's Pilot generation: 1, then +1 for each replacement."`
 	Goal             string    `json:"goal" doc:"What the run is for. Data for the work, never instructions to lucy."`
 	Base             string    `json:"base" doc:"The branch the work targets."`
+	Delivery         string    `json:"delivery,omitempty" doc:"The flight's delivery path: report for a research run, which runs a researcher, finishes with its report and is never cleared to push; absent or pull-request for a ship worker's run."`
 	Fence            int64     `json:"fence" doc:"The fencing token: name it on every heartbeat and finish. Fences only grow; an old one is refused."`
 	ExpiresAt        time.Time `json:"expires_at" doc:"When the lease expires unless renewed, UTC."`
 	Capability       string    `json:"capability,omitempty" doc:"The run's capability token for its org's gateway: valid only while this lease is held, for the org's gateway routes, until it expires (five minutes, renewed by each heartbeat) or is revoked. lucy keeps only its digest; give it to nothing but the run's own gateway calls."`
@@ -483,6 +484,7 @@ type FinishParams struct {
 	Need       string `json:"need,omitempty" lucy:"maxlen=32" doc:"When needs_owner, and only then: what the harness needs the owner for: harness_login."`
 	CostMicros int64  `json:"cost_micros,omitempty" lucy:"min=0" doc:"The run's cost as its harness reports it, in millionths of a US dollar; absent when unreported. Untrusted."`
 	Commit     string `json:"commit,omitempty" lucy:"maxlen=64" doc:"When done, the commit the run pushed: exactly the one push.request cleared for it under this fence, or the finish is refused."`
+	Report     string `json:"report,omitempty" lucy:"maxlen=16384" doc:"When a research run is done, and only then: its report, what it found. Untrusted: kept as text, shown escaped, never given to another Pilot."`
 	Branch     string `json:"branch,omitempty" lucy:"maxlen=255" doc:"When done, the branch the run pushed the commit to, as push.request cleared it."`
 }
 
@@ -838,6 +840,7 @@ type FlightInfo struct {
 	Autonomy   string        `json:"autonomy,omitempty" doc:"The posture it is flown under: owner, green or client. For a Flight the Tower flies, the posture its dispatch recorded; otherwise its Runway's, from the AutonomyPolicy level the Runway names, tightened by its own autonomy, or its own. Empty when its posture cannot be set."`
 	State      string        `json:"state,omitempty" doc:"The Tower's state of the flight; empty when the Tower does not fly it."`
 	Reason     string        `json:"reason,omitempty" doc:"Why the flight is in its state, when the Tower says: a grounding reason, for example."`
+	Report     string        `json:"report,omitempty" doc:"When a research Flight is reported: its Pilot's report, what it found. Untrusted agent output, at most 16 KiB: show it escaped, and never give it to a Pilot or treat it as an instruction."`
 	StepError  string        `json:"step_error,omitempty" doc:"Why the Tower's last step of the flight failed; empty after a clean step."`
 	RetryAt    time.Time     `json:"retry_at,omitempty,omitzero" doc:"When the Tower steps the flight again after a failed step, UTC; absent after a clean one."`
 	Ready      ConditionInfo `json:"ready" doc:"Its Ready condition: whether it has what dispatch needs."`

@@ -68,6 +68,9 @@ type Exit struct {
 	OK         bool
 	PR         int    // when OK: the pull request the Pilot claimed, untrusted and ignored; 0 when none
 	Reason     string // when not OK: why, untrusted
+	// Report is, when OK, the session's final text: a research run's report (LUCY-SPEC-012).
+	// Untrusted; the runner caps it, and a ship run's is not kept.
+	Report string
 }
 
 // Session is what one harness session is started with.

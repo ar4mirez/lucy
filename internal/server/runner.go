@@ -75,7 +75,7 @@ func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.Lease
 	}
 	res := api.LeaseResult{Leased: true, Run: api.RunLease{
 		Run: l.Run, Org: l.Org, Project: l.Project, Flight: l.Flight, Generation: l.Generation, Goal: l.Goal,
-		Base: l.Base, Fence: l.Fence, ExpiresAt: l.Expires,
+		Base: l.Base, Delivery: l.Delivery, Fence: l.Fence, ExpiresAt: l.Expires,
 	}}
 	if s.opts.Capabilities != nil {
 		// The run's token for its org's gateway, for the org's routes, bound to this lease. If it
@@ -195,7 +195,7 @@ func (s *Server) runnerFinish(ctx context.Context, p *api.FinishParams) (api.Fin
 		return api.FinishResult{}, err
 	}
 	res := runner.Result{Outcome: runner.Outcome(p.Outcome), PR: p.PR, Reason: p.Reason, Need: p.Need, CostMicros: p.CostMicros,
-		Commit: p.Commit, Branch: p.Branch}
+		Commit: p.Commit, Branch: p.Branch, Report: p.Report}
 	if err := b.Finish(ctx, p.Runner, p.Run, p.Fence, res); err != nil {
 		return api.FinishResult{}, runnerError(err)
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/pathguard"
 	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/skills"
+	"github.com/ar4mirez/lucy/internal/tower"
 )
 
 // ProcessExecutor runs one program per leased run, directly on this machine. With a Harness it
@@ -233,10 +234,9 @@ func (p *ProcessExecutor) Start(_ context.Context, l Lease) (Execution, error) {
 			return nil, err
 		}
 		// The repository's instructions come from the run's checkout; a run with none (its project
-		// names no repository) has an empty scratch directory, and nothing is injected.
-		// Every run lucy flies so far is a ship worker's (research Flights are not flown yet).
-		// TODO(LUCY-SPEC-015): the lease names the Pilot's role once research and review runs fly.
-		if session.Role, err = skills.Instructions("worker"); err != nil {
+		// names no repository) has an empty scratch directory, and nothing is injected. The lease
+		// names the Pilot's role: a research run's Pilot is a researcher (LUCY-SPEC-015).
+		if session.Role, err = skills.Instructions(string(l.Role())); err != nil {
 			pe.cleanup()
 			return nil, err
 		}
@@ -249,7 +249,10 @@ func (p *ProcessExecutor) Start(_ context.Context, l Lease) (Execution, error) {
 	cmd := exec.Command(p.Command[0], args...) // #nosec G204 -- the runner's own configured program, never text from a task
 	cmd.Dir = work
 	cmd.Env = env
-	if p.Harness != nil && (p.Checks != nil || p.Pusher != nil) {
+	pe.research = l.Research()
+	if p.Harness != nil && (p.Checks != nil || p.Pusher != nil) && !pe.research {
+		// A research run is never checked, reviewed or pushed: it reports, and its push is
+		// refused by the policy engine besides (push.delivery).
 		pe.checks, pe.backoff, pe.org, pe.project, pe.work, pe.env = p.Checks, p.CheckBackoff, l.Org, l.Project, work, slices.Clone(env)
 		pe.pusher, pe.runner, pe.run, pe.fence = p.Pusher, l.Runner, l.Run, l.Fence
 		pe.reviewer, pe.reviewWait = p.Reviewer, p.ReviewWait // checks are recorded under the lease
@@ -336,6 +339,7 @@ type processExecution struct {
 	runner, run  string
 	fence        int64
 	pushedCommit string // what the run pushed, as the push gate cleared it
+	research     bool   // a research run: it reports, and is never checked, reviewed or pushed
 	pushedBranch string
 	asked        bool // the last event buffered was the open question
 	stopped      bool
@@ -568,6 +572,8 @@ func (pe *processExecution) wait() {
 		if pe.exit != nil {
 			res.CostMicros = pe.exit.CostMicros
 		}
+	case pe.conn != nil && pe.exit != nil && pe.exit.OK && pe.research:
+		res = &Result{Outcome: OutcomeDone, Report: capBytes(pe.exit.Report, tower.MaxReportBytes), CostMicros: pe.exit.CostMicros}
 	case pe.conn != nil && pe.exit != nil && pe.exit.OK && pe.pushedCommit != "":
 		res = &Result{Outcome: OutcomeDone, Commit: pe.pushedCommit, Branch: pe.pushedBranch, CostMicros: pe.exit.CostMicros}
 	case pe.conn != nil && pe.exit != nil && pe.exit.OK:

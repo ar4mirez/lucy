@@ -53,8 +53,8 @@ func TestFlightReadiness(t *testing.T) {
 	if c := ready["ready"]; c.Status != True || c.Reason != ReasonReady {
 		t.Errorf("a ready Flight: %+v", c)
 	}
-	// A research Flight with everything it needs is not claimed Ready: lucy does not fly it yet.
-	if c := ready["report"]; c.Status != False || c.Reason != ReasonUnsupported {
+	// A research Flight with everything it needs is Ready: lucy flies it to a report (LUCY-SPEC-012).
+	if c := ready["report"]; c.Status != True || c.Reason != ReasonReady {
 		t.Errorf("a complete research Flight: %+v", c)
 	}
 	for name, want := range map[string][]string{
