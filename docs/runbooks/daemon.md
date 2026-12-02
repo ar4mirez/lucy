@@ -2,7 +2,7 @@
 id: runbook-daemon
 title: The daemon and its API
 status: active
-version: 40
+version: 41
 owner: ar4mirez
 requirements: [LUCY-RUN-001, LUCY-RUN-005, LUCY-OPS-005, LUCY-API-001, LUCY-API-003, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-002, LUCY-POL-003, LUCY-SPEC-003, LUCY-SPEC-007, LUCY-SPEC-009]
 ---
@@ -72,6 +72,7 @@ lucy audit verify                       # the daemon's chain, checked against it
 `audit: broken` names the first event whose entry fails and why: the event or its entry was changed
 outside lucy, or one of them is missing. Stop the daemon, keep the database file and its
 pre-migration snapshots for inspection, and compare against a backup; lucy never repairs a chain.
+To keep the chain as signed evidence off the machine, see [audit.md](audit.md).
 
 ## Policy decisions
 

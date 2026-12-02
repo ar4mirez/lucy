@@ -14,6 +14,15 @@ Changes since the last release. When a version is cut, its section moves to
 
 ## Unreleased
 
+### Added
+
+- `lucy audit export --org <org> --to <dir>` exports lucy's audit chain off the machine: every
+  entry, verified against the events as it is written, in a new 0600 file in a directory you name
+  (by `lucy backup --to`'s rules), and beside it a Sigstore bundle of an in-toto statement about
+  that file (its SHA-256, entries and head) signed by the org's gateway with its proof key.
+  `lucy audit verify --file <export> --bundle <bundle> --key <public-key>` checks both with no
+  daemon; the key comes from `lucy proof key ls` (OpenRPC revision 45: `audit.export`).
+
 ### Changed
 
 - The chaos suite runs real processes too: the daemon killed with SIGKILL while a runner streams

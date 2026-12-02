@@ -92,8 +92,8 @@ const Version = 1
 // Revision 41 added attach.read. Revision 42 added the remote transport: devices.list,
 // devices.revoke and status.get's remote. Revision 43 added pairing: devices.pair_offer and
 // devices.list's paired_at and last_used. Revision 44 added backups: backup.take, backup.list and
-// backup.copy.
-const SchemaRevision = 44
+// backup.copy. Revision 45 added audit.export.
+const SchemaRevision = 45
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

@@ -84,6 +84,7 @@ const (
 	MethodBackupTake  = "backup.take"
 	MethodBackupList  = "backup.list"
 	MethodBackupCopy  = "backup.copy"
+	MethodAuditExport = "audit.export"
 )
 
 // BackupTimeout bounds one backup.take or backup.copy, which can outlast an ordinary call: the
@@ -120,6 +121,7 @@ var methods = []Method{
 	{MethodBackupTake, "Take a backup of the database now (LUCY-OPS-003): a consistent online copy into lucy's backups directory, 0600, verified (SQLite's integrity check and the audit chain on the copy) and recorded; the newest 7 are kept. The daemon takes one daily on its own. The vault is never part of it.", "command", ScopeAdmin, true, typeOf[NoParams](), typeOf[BackupInfo]()},
 	{MethodBackupList, "The database backups lucy keeps, newest first, and where.", "query", ScopeAdmin, false, typeOf[NoParams](), typeOf[BackupList]()},
 	{MethodBackupCopy, "Copy the newest backup off the machine, to a directory the owner names: an existing absolute path that only its owner can write, not inside lucy's own directories; the copy is a new 0600 file, verified and recorded.", "command", ScopeAdmin, true, typeOf[BackupCopyParams](), typeOf[BackupCopyResult]()},
+	{MethodAuditExport, "Export lucy's audit chain off the machine (LUCY-OPS-004), to a directory the owner names, by backup.copy's rules: a new 0600 file of every entry, one per line, verified against the events as written, and beside it a Sigstore bundle of an in-toto statement about that file (its SHA-256, entries and head) signed by the org's gateway with the org's proof key. lucy audit verify --file checks both with no daemon. Recorded.", "command", ScopeAdmin, true, typeOf[AuditExportParams](), typeOf[AuditExportResult]()},
 	{MethodPairOffer, "Offer, as the owner, a one-time code that pairs one device with the remote transport (LUCY-VIEW-006): single-use, working for 5 minutes, recorded only as its SHA-256, replacing any outstanding code; 5 wrong codes cancel it. The device pins the certificate's fingerprint returned here and pairs over HTTPS at /pair/v1 with the code. Never admin: a device holds at most read, decide, steer, attach-view and attach-input.", "command", ScopeAdmin, true, typeOf[PairOfferParams](), typeOf[PairOffer]()},
 	{MethodAttach, "A run's live session, for lucy attach (LUCY-VIEW-001): the run's state, its open question, and its streamed events after a sequence number, waiting up to wait_ms for one when none is new yet. Reading never touches the session.", "query", ScopeAttachView, false, typeOf[AttachParams](), typeOf[AttachPage]()},
 	{MethodRuns, "Runs and their leases, in the order they were queued.", "query", ScopeRead, false, typeOf[RunsParams](), typeOf[RunsPage]()},
@@ -1360,6 +1362,23 @@ type BackupList struct {
 // BackupCopyParams names where to copy the newest backup.
 type BackupCopyParams struct {
 	To string `json:"to" lucy:"required,maxlen=4096" doc:"An existing directory, as an absolute path, that only its owner can write and that is not inside lucy's own directories: a mounted disk or share."`
+}
+
+// AuditExportParams names where to export the audit chain and whose key signs it.
+type AuditExportParams struct {
+	Org string `json:"org" lucy:"required,maxlen=200" doc:"The org whose gateway signs the export with its proof key; the gateway must be running."`
+	To  string `json:"to" lucy:"required,maxlen=4096" doc:"An existing directory, as an absolute path, that only its owner can write and that is not inside lucy's own directories."`
+}
+
+// AuditExportResult answers audit.export.
+type AuditExportResult struct {
+	File       string `json:"file" doc:"The export: the chain, one entry per line."`
+	Bundle     string `json:"bundle" doc:"The signed statement about the file."`
+	SHA256     string `json:"sha256" doc:"The file's SHA-256."`
+	Entries    int    `json:"entries" doc:"How many entries it holds."`
+	Head       string `json:"head" doc:"The hash of its last entry: record it to compare later exports with."`
+	ThroughSeq int64  `json:"through_seq" doc:"The last event it covers."`
+	KeyID      string `json:"key_id" doc:"The proof key that signed it; lucy proof key ls shows its public key."`
 }
 
 // BackupCopyResult answers backup.copy.

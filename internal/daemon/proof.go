@@ -125,45 +125,54 @@ func (p *proofs) Sign(ctx context.Context, ri runner.RunInfo, commit, branch str
 }
 
 func (p *proofs) sign(ctx context.Context, ri runner.RunInfo, commit, branch string, decision int64, facts policy.Facts, factsDigest string) error {
-	k, _, err := p.gatewayKey(ctx, ri.Org, nil)
-	if err != nil {
-		return err
-	}
-	pred, err := p.predicate(ctx, ri, commit, branch, decision, facts, factsDigest)
-	if err != nil {
-		return err
-	}
-	pred.KeyID = k.KeyID
-	payload, err := proof.Payload(proof.NewStatement(ri.Org+"/"+ri.Project, commit, pred))
-	if err != nil {
-		return err
-	}
-	msg := proof.PAE(proof.PayloadType, payload)
-	signed, pub, err := p.gatewayKey(ctx, ri.Org, msg)
-	if err != nil {
-		return err
-	}
-	if signed.KeyID != k.KeyID {
-		return errors.New("the org's gateway signed with another key than it named")
-	}
-	sig, err := base64.StdEncoding.DecodeString(signed.Signature)
-	if err != nil || !ed25519.Verify(pub, msg, sig) {
-		return errors.New("the org's gateway's signature does not verify")
-	}
-	revoked, err := p.record(ctx, ri.Org, signed)
-	if err != nil {
-		return err
-	}
-	if revoked {
-		return fmt.Errorf("the org's proof key %s is revoked", signed.KeyID[:16])
-	}
-	raw, err := json.Marshal(proof.NewBundle(payload, signed.KeyID, sig))
+	raw, keyID, err := p.signStatement(ctx, ri.Org, func(keyID string) ([]byte, error) {
+		pred, err := p.predicate(ctx, ri, commit, branch, decision, facts, factsDigest)
+		if err != nil {
+			return nil, err
+		}
+		pred.KeyID = keyID
+		return proof.Payload(proof.NewStatement(ri.Org+"/"+ri.Project, commit, pred))
+	})
 	if err != nil {
 		return err
 	}
 	_, err = p.store.Append(ctx, proof.Stream(ri.Org), eventstore.AnyVersion, "daemon",
-		proof.Signed{Run: ri.Run, Commit: commit, KeyID: signed.KeyID, Decision: decision, Bundle: string(raw)})
+		proof.Signed{Run: ri.Run, Commit: commit, KeyID: keyID, Decision: decision, Bundle: string(raw)})
 	return err
+}
+
+// signStatement has org's gateway sign the in-toto statement payload builds for the key the gateway
+// names, checks the signature and that the key is not revoked, and returns the Sigstore bundle.
+func (p *proofs) signStatement(ctx context.Context, org string, payload func(keyID string) ([]byte, error)) ([]byte, string, error) {
+	k, _, err := p.gatewayKey(ctx, org, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	body, err := payload(k.KeyID)
+	if err != nil {
+		return nil, "", err
+	}
+	msg := proof.PAE(proof.PayloadType, body)
+	signed, pub, err := p.gatewayKey(ctx, org, msg)
+	if err != nil {
+		return nil, "", err
+	}
+	if signed.KeyID != k.KeyID {
+		return nil, "", errors.New("the org's gateway signed with another key than it named")
+	}
+	sig, err := base64.StdEncoding.DecodeString(signed.Signature)
+	if err != nil || !ed25519.Verify(pub, msg, sig) {
+		return nil, "", errors.New("the org's gateway's signature does not verify")
+	}
+	revoked, err := p.record(ctx, org, signed)
+	if err != nil {
+		return nil, "", err
+	}
+	if revoked {
+		return nil, "", fmt.Errorf("the org's proof key %s is revoked", signed.KeyID[:16])
+	}
+	raw, err := json.Marshal(proof.NewBundle(body, signed.KeyID, sig))
+	return raw, signed.KeyID, err
 }
 
 // predicate gathers what the proof attests from the daemon's own records.
