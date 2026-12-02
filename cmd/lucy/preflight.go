@@ -36,8 +36,9 @@ with each program linked into lucy's bin directory there. It never changes your 
 shell files or your PATH, never runs sudo, and never installs mise, git or a container runtime
 (lucy preflight --check checks those).
 
-It shows its plan first: each tool, its pinned version, and whether lucy's space has it. It installs
-only after you say yes on a terminal, or with --yes; without either it changes nothing. Each install
+It shows its plan first: each tool, its pinned version, and whether lucy's space has it (install)
+and links it in lucy's bin directory (link). It installs and links only after you say yes on a
+terminal, or with --yes; without either it changes nothing. Each install
 is recorded in preflight.log in lucy's state directory.
 
   --with <tool,...>   also install these optional tools (node, gh-axi, chrome-devtools-axi,
@@ -145,7 +146,7 @@ func runPreflightInstall(with string, yes bool, stdout, stderr io.Writer) int {
 	}
 	misePath, _ := exec.LookPath("mise")
 	space := preflight.SpaceIn(data)
-	m := preflight.Mise{Space: space, Run: miseRunner(misePath), Path: os.Getenv("PATH"), Home: os.Getenv("HOME")}
+	m := preflight.Mise{Space: space, Run: miseRunner(misePath, 15*time.Minute), Path: os.Getenv("PATH"), Home: os.Getenv("HOME")}
 	plan, err := preflight.Plan(ctx, m, tools)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\nhelp: run `lucy preflight --check`\n", err)
@@ -153,15 +154,18 @@ func runPreflightInstall(with string, yes bool, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "space: %s\nbin: %s\n", untrusted(space.Home), untrusted(space.Bin))
 	fmt.Fprintf(stdout, "plan[%d]{tool,version,action}:\n", len(plan))
-	todo := 0
+	installs, links := 0, 0
 	for _, s := range plan {
 		fmt.Fprintf(stdout, "  %s,%s,%s\n", s.Tool.Name, s.Tool.Version, s.Action)
-		if s.Action == "install" {
-			todo++
+		switch s.Action {
+		case "install":
+			installs++
+		case "link":
+			links++
 		}
 	}
-	if todo == 0 {
-		fmt.Fprint(stdout, "nothing to install: lucy's space has every pinned tool\nhelp: run `lucy preflight --check`\n")
+	if installs+links == 0 {
+		fmt.Fprint(stdout, "nothing to install: lucy's space has every pinned tool, linked in its bin directory\nhelp: run `lucy preflight --check`\n")
 		return 0
 	}
 	if !yes {
@@ -169,8 +173,19 @@ func runPreflightInstall(with string, yes bool, stdout, stderr io.Writer) int {
 			fmt.Fprint(stdout, "nothing installed\nhelp: run `lucy preflight --yes` to install the tools above; it never changes your mise config, shell files or PATH\n")
 			return 0
 		}
-		fmt.Fprintf(stdout, "install %d tools in lucy's space? [y/N] ", todo)
-		line, _ := bufio.NewReader(stdin).ReadString('\n')
+		fmt.Fprintf(stdout, "install %d tools and relink %d in lucy's space? [y/N] ", installs, links)
+		answer, in := make(chan string, 1), bufio.NewReader(stdin)
+		go func() {
+			line, _ := in.ReadString('\n')
+			answer <- line
+		}()
+		var line string
+		select {
+		case line = <-answer:
+		case <-ctx.Done():
+			fmt.Fprint(stdout, "\nnothing installed: interrupted\n")
+			return 130
+		}
 		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
 			fmt.Fprint(stdout, "nothing installed\nhelp: run `lucy preflight --yes` to install without asking\n")
 			return 0
@@ -181,15 +196,15 @@ func runPreflightInstall(with string, yes bool, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: %v\nhelp: nothing outside %s and %s changed; each install is recorded in %s\n", err, space.Home, space.Bin, logPath)
 		return 1
 	}
-	fmt.Fprintf(stdout, "installed %d tools\nhelp: lucy's programs are in %s, which lucy never adds to your PATH; run `lucy preflight --check`\n", todo, untrusted(space.Bin))
+	fmt.Fprintf(stdout, "installed %d tools, relinked %d\nhelp: lucy runs its programs from %s and never adds it to your PATH; run `lucy preflight --check`\n", installs, links, untrusted(space.Bin))
 	return 0
 }
 
 // miseRunner runs mise in lucy's space: no shell, the space's environment only, a timeout. It
 // returns standard output, and on failure the end of standard error, where mise says why.
-func miseRunner(mise string) func(ctx context.Context, env []string, dir string, args ...string) (string, error) {
+func miseRunner(mise string, timeout time.Duration) func(ctx context.Context, env []string, dir string, args ...string) (string, error) {
 	return func(ctx context.Context, env []string, dir string, args ...string) (string, error) {
-		ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, mise, args...) // #nosec G204 -- mise from PATH, with lucy's own subcommands and pinned tool@version arguments
 		cmd.Env, cmd.Dir = env, dir
@@ -235,19 +250,22 @@ func realPreflightEnv(sock string) (preflight.Env, func()) {
 	if data != "" {
 		space = preflight.SpaceIn(data)
 		if misePath, err := exec.LookPath("mise"); err == nil {
-			m := preflight.Mise{Space: space, Run: miseRunner(misePath), Path: os.Getenv("PATH"), Home: os.Getenv("HOME")}
+			m := preflight.Mise{Space: space, Run: miseRunner(misePath, 10*time.Second), Path: os.Getenv("PATH"), Home: os.Getenv("HOME")}
 			env.Tools = m.Installed
 		}
 	}
-	env.Run = probeRunner(space.Bin)
-	env.LookPath = func(name string) (string, error) { // lucy's own bin directory first
-		if space.Bin != "" {
-			p := filepath.Join(space.Bin, name)
-			if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
-				return p, nil
-			}
+	env.LookPath = func(name string) (string, error) { // lucy's own link first, as lucy launches it
+		if p, ok := space.Program(name); ok {
+			return p, nil
 		}
 		return exec.LookPath(name)
+	}
+	probe := probeRunner(space.Bin)
+	env.Run = func(ctx context.Context, name string, args ...string) (string, error) {
+		if p, err := env.LookPath(name); err == nil {
+			name = p
+		}
+		return probe(ctx, name, args...)
 	}
 	state, _ := eventstore.StateDir()
 	if sock == "" {

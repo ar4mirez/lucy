@@ -108,7 +108,10 @@ func (f *fakeMise) run(_ context.Context, env []string, dir string, args ...stri
 		f.installed[k] = append(f.installed[k], v)
 		return "", nil
 	case "which":
-		return filepath.Join(dir, "data", "installs", args[1]) + "\n", nil
+		if len(args) != 4 || args[1] != "--tool" || !strings.Contains(args[2], "@") {
+			f.t.Errorf("mise which without the pinned tool: %v", args)
+		}
+		return filepath.Join(dir, "data", "installs", args[3]) + "\n", nil
 	}
 	return "", errors.New("unexpected")
 }
@@ -171,21 +174,64 @@ func TestPlanAndApply(t *testing.T) {
 			t.Errorf("second plan: %+v", s)
 		}
 	}
-	// A link of lucy's own is replaced; anything else in bin is refused, never removed.
-	if err := preflight.Apply(context.Background(), m, plan, log, time.Now); err != nil {
-		t.Fatalf("relinking: %v", err)
+	// A deleted link, or one to another program, plans "link", and Apply relinks only that tool.
+	node := filepath.Join(m.Space.Bin, "node")
+	for _, breakLink := range []func() error{
+		func() error { return os.Remove(node) },
+		func() error { _ = os.Remove(node); return os.Symlink("/elsewhere/node", node) },
+	} {
+		if err := breakLink(); err != nil {
+			t.Fatal(err)
+		}
+		relink(t, m, tools, f, log)
 	}
-	if err := os.Remove(filepath.Join(m.Space.Bin, "node")); err != nil {
+	// A regular file in bin plans "link" and is refused, never removed; moved away, it is relinked.
+	if err := os.Remove(node); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(m.Space.Bin, "node"), []byte("mine"), 0o700); err != nil {
+	if err := os.WriteFile(node, []byte("mine"), 0o700); err != nil {
 		t.Fatal(err)
+	}
+	plan, err = preflight.Plan(context.Background(), m, tools)
+	if err != nil || plan[2].Action != "link" {
+		t.Fatalf("plan with a file in bin: %+v %v", plan, err)
 	}
 	if err := preflight.Apply(context.Background(), m, plan, log, time.Now); err == nil || !strings.Contains(err.Error(), "not a link lucy made") {
 		t.Fatalf("a file in bin: %v", err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(m.Space.Bin, "node")); string(b) != "mine" {
+	if b, _ := os.ReadFile(node); string(b) != "mine" {
 		t.Fatal("the file in bin was changed")
+	}
+	if err := os.Rename(node, filepath.Join(data, "node.mine")); err != nil {
+		t.Fatal(err)
+	}
+	relink(t, m, tools, f, log)
+}
+
+// relink plans with bin/node broken, expects only node to need linking, and applies the plan.
+func relink(t *testing.T, m preflight.Mise, tools []preflight.Tool, f *fakeMise, log string) {
+	t.Helper()
+	plan, err := preflight.Plan(context.Background(), m, tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range plan {
+		if want := map[bool]string{true: "link", false: "present"}[s.Tool.Name == "node"]; s.Action != want {
+			t.Fatalf("plan: %s %s, want %s", s.Tool.Name, s.Action, want)
+		}
+	}
+	f.calls = nil
+	if err := preflight.Apply(context.Background(), m, plan, log, time.Now); err != nil {
+		t.Fatalf("relinking: %v", err)
+	}
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "install ") || (strings.HasPrefix(c, "which ") && !strings.Contains(c, "node@")) {
+			t.Errorf("relinking node ran %q", c)
+		}
+	}
+	node := filepath.Join(m.Space.Bin, "node")
+	if target, err := os.Readlink(node); err != nil || target != filepath.Join(m.Space.Home, "data", "installs", "node") {
+		t.Fatalf("bin/node -> %q %v", target, err)
 	}
 }
 
@@ -211,6 +257,10 @@ func TestApplyStopsAtTheFirstFailure(t *testing.T) {
 }
 
 func TestBerthCheck(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.Symlink("/lucy/data/mise/installs/berth", filepath.Join(bin, "berth")); err != nil {
+		t.Fatal(err)
+	}
 	space := func(m map[string][]string, err error) func(context.Context) (map[string][]string, error) {
 		return func(context.Context) (map[string][]string, error) { return m, err }
 	}
@@ -220,7 +270,7 @@ func TestBerthCheck(t *testing.T) {
 		tools func(context.Context) (map[string][]string, error)
 		want  preflight.Status
 	}{
-		{"pinned in the space", nil, space(map[string][]string{"github:ar4mirez/berth": {"0.12.5", "0.13.0"}}, nil), preflight.Pass},
+		{"pinned in the space and linked", nil, space(map[string][]string{"github:ar4mirez/berth": {"0.12.5", "0.13.0"}}, nil), preflight.Pass},
 		{"another version in the space, none on PATH", nil, space(map[string][]string{"github:ar4mirez/berth": {"0.12.5"}}, nil), preflight.Fail},
 		{"on PATH only", map[string]string{"berth": ""}, space(map[string][]string{}, nil), preflight.Warn},
 		{"no mise to ask, on PATH", map[string]string{"berth": ""}, nil, preflight.Warn},
@@ -229,13 +279,21 @@ func TestBerthCheck(t *testing.T) {
 	} {
 		env := fakeEnv(t, "linux", c.path, nil)
 		env.Tools = c.tools
+		env.Dirs.Bin = bin
 		r := byID(preflight.Check(context.Background(), env))["inventory/berth"]
 		if r.Status != c.want || (r.Status != preflight.Pass && !strings.Contains(r.Fix, "lucy preflight")) {
 			t.Errorf("%s: %+v", c.name, r)
 		}
 	}
+	// Pinned in the space but not linked in lucy's bin directory: a warning, fixed by lucy preflight.
+	env := fakeEnv(t, "linux", nil, nil)
+	env.Tools = space(map[string][]string{"github:ar4mirez/berth": {"0.13.0"}}, nil)
+	env.Dirs.Bin = t.TempDir()
+	if r := byID(preflight.Check(context.Background(), env))["inventory/berth"]; r.Status != preflight.Warn || !strings.Contains(r.Fix, "run lucy preflight") {
+		t.Errorf("pinned, not linked: %+v", r)
+	}
 	// berth is never run: its version comes from mise, not from berth.
-	env := fakeEnv(t, "linux", map[string]string{"berth": ""}, nil)
+	env = fakeEnv(t, "linux", map[string]string{"berth": ""}, nil)
 	ran := false
 	run := env.Run
 	env.Run = func(ctx context.Context, name string, args ...string) (string, error) {

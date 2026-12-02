@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/ar4mirez/lucy/internal/harness/claudecode"
@@ -22,7 +23,7 @@ case "$1" in
 --version) echo "2026.11.12 linux-x64 (2026-11-21)" ;;
 ls) printf '{'; [ -f "$MISE_DATA_DIR/installed" ] && paste -sd, "$MISE_DATA_DIR/installed" | tr -d '\n'; printf '}\n' ;;
 install) mkdir -p "$MISE_DATA_DIR/installs"; printf '"%s":[{"version":"%s"}]\n' "${2%@*}" "${2##*@}" >> "$MISE_DATA_DIR/installed" ;;
-which) p="$MISE_DATA_DIR/installs/$2"; printf '#!/bin/sh\necho "PINNED (Claude Code)"\n' > "$p"; chmod 700 "$p"; echo "$p" ;;
+which) [ "$2" = --tool ] || exit 4; p="$MISE_DATA_DIR/installs/$4"; printf '#!/bin/sh\necho "PINNED (Claude Code)"\n' > "$p"; chmod 700 "$p"; echo "$p" ;;
 *) exit 3 ;;
 esac
 `
@@ -75,6 +76,15 @@ func TestPreflightInstall(t *testing.T) {
 	if _, err := os.Stat(space.Home); !os.IsNotExist(err) {
 		t.Fatal("declining created lucy's space")
 	}
+	// Ctrl-C at the prompt aborts at once, installing nothing.
+	stdin, stdinIsTerminal = interruptingReader{}, func() bool { return true }
+	var out2 bytes.Buffer
+	if code := runPreflight(nil, &out2, io.Discard); code != 130 || !strings.Contains(out2.String(), "nothing installed: interrupted") {
+		t.Fatalf("interrupted: %d %s", code, out2.String())
+	}
+	if _, err := os.Stat(space.Home); !os.IsNotExist(err) {
+		t.Fatal("an interrupted prompt created lucy's space")
+	}
 	// Yes on a terminal installs the required tools.
 	if code, out = run("y\n", true); code != 0 || !strings.Contains(out, "installed 2 tools") {
 		t.Fatalf("yes: %d %s", code, out)
@@ -91,6 +101,42 @@ func TestPreflightInstall(t *testing.T) {
 		if _, err := os.Readlink(filepath.Join(space.Bin, bin)); err != nil {
 			t.Errorf("bin/%s: %v", bin, err)
 		}
+	}
+	// A deleted link plans "link", asks as an install does, and is relinked.
+	claudeLink := filepath.Join(space.Bin, "claude")
+	if err := os.Remove(claudeLink); err != nil {
+		t.Fatal(err)
+	}
+	if code, out = run("", false); code != 0 || !strings.Contains(out, "claude-code,"+claudecode.Pinned+",link") || !strings.Contains(out, "nothing installed") {
+		t.Fatalf("link without --yes: %d %s", code, out)
+	}
+	if code, out = run("y\n", true); code != 0 || !strings.Contains(out, "berth,0.13.0,present") || !strings.Contains(out, "installed 0 tools, relinked 1") {
+		t.Fatalf("relink: %d %s", code, out)
+	}
+	if _, err := os.Readlink(claudeLink); err != nil {
+		t.Fatalf("bin/claude: %v", err)
+	}
+	// A regular file there is refused, never removed; moved away, the next run links it.
+	if err := os.Remove(claudeLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(claudeLink, []byte("mine"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code, out = run("", false, "--yes"); code != 1 || !strings.Contains(out, "not a link lucy made") {
+		t.Fatalf("a file in bin: %d %s", code, out)
+	}
+	if b, _ := os.ReadFile(claudeLink); string(b) != "mine" {
+		t.Fatal("the file in bin was changed")
+	}
+	if err := os.Rename(claudeLink, filepath.Join(dir, "claude.mine")); err != nil {
+		t.Fatal(err)
+	}
+	if code, out = run("", false, "--yes"); code != 0 || !strings.Contains(out, "claude-code,"+claudecode.Pinned+",link") || !strings.Contains(out, "relinked 1") {
+		t.Fatalf("after moving the file away: %d %s", code, out)
+	}
+	if code, out = run("", false); code != 0 || !strings.Contains(out, "nothing to install") {
+		t.Fatalf("linked: %d %s", code, out)
 	}
 	// Every mise call ran in lucy's space, with lucy's own config.
 	calls, err := os.ReadFile(filepath.Join(dir, "mise-calls.log"))
@@ -139,4 +185,12 @@ func TestPreflightInstallNeedsMise(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "data", "lucy", "mise")); !os.IsNotExist(err) {
 		t.Fatal("lucy's space was created without mise")
 	}
+}
+
+// interruptingReader is a terminal where the owner presses Ctrl-C at the prompt and never answers.
+type interruptingReader struct{}
+
+func (interruptingReader) Read([]byte) (int, error) {
+	_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
+	select {}
 }

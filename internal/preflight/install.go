@@ -148,14 +148,17 @@ func (m Mise) Installed(ctx context.Context) (map[string][]string, error) {
 	return out, nil
 }
 
-// Step is one tool in the plan: "present" when lucy's space has its pinned version, else "install".
+// Step is one tool in the plan: "install" when lucy's space lacks its pinned version, "link" when
+// the space has it but one of its programs in bin is missing or is not lucy's link to that version's
+// program, else "present".
 type Step struct {
 	Tool   Tool     `json:"tool"`
 	Action string   `json:"action"`
 	Have   []string `json:"have,omitempty"` // the versions the space has
 }
 
-// Plan says, for each tool, whether lucy's space has its pinned version. It changes nothing.
+// Plan says, for each tool, whether lucy's space has its pinned version and bin links it. It
+// changes nothing.
 func Plan(ctx context.Context, m Mise, tools []Tool) ([]Step, error) {
 	installed, err := m.Installed(ctx)
 	if err != nil {
@@ -166,10 +169,42 @@ func Plan(ctx context.Context, m Mise, tools []Tool) ([]Step, error) {
 		s := Step{Tool: t, Action: "install", Have: installed[t.Mise]}
 		if slices.Contains(s.Have, t.Version) {
 			s.Action = "present"
+			for _, bin := range t.Bins {
+				target, err := m.which(ctx, t, bin)
+				if have, lerr := os.Readlink(filepath.Join(m.Space.Bin, bin)); err != nil || lerr != nil || have != target {
+					s.Action = "link"
+					break
+				}
+			}
 		}
 		out = append(out, s)
 	}
 	return out, nil
+}
+
+// which is the path of bin in the pinned version of t in lucy's space.
+func (m Mise) which(ctx context.Context, t Tool, bin string) (string, error) {
+	out, err := m.run(ctx, "which", "--tool", t.Mise+"@"+t.Version, bin)
+	target := strings.TrimSpace(out)
+	if err != nil || !filepath.IsAbs(target) {
+		return "", fmt.Errorf("finding %s in lucy's space: %v: %s", bin, err, lastLine(out))
+	}
+	return target, nil
+}
+
+// Program is lucy's link to name in its bin directory, when there is one to a program that runs.
+func (s Space) Program(name string) (string, bool) {
+	if s.Bin == "" || name == "" || name != filepath.Base(name) {
+		return "", false
+	}
+	p := filepath.Join(s.Bin, name)
+	if fi, err := os.Lstat(p); err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+		return "", false
+	}
+	if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0 {
+		return "", false
+	}
+	return p, true
 }
 
 // Installation records one install in lucy's preflight log.
@@ -182,8 +217,8 @@ type Installation struct {
 }
 
 // Apply carries out a plan: it writes lucy's mise config with the plan's pins, installs each tool
-// the plan marks, in order, appending each outcome to log, and links every planned program into
-// the space's bin directory. It stops at the first failure.
+// the plan marks, in order, appending each outcome to log, and links the programs of each tool it
+// installed or the plan marks "link" into the space's bin directory. It stops at the first failure.
 func Apply(ctx context.Context, m Mise, plan []Step, log string, now func() time.Time) error {
 	for _, d := range []string{m.Space.Home, filepath.Join(m.Space.Home, "config"), m.Space.Bin} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -218,11 +253,13 @@ func Apply(ctx context.Context, m Mise, plan []Step, log string, now func() time
 		}
 	}
 	for _, s := range plan {
+		if s.Action == "present" {
+			continue
+		}
 		for _, bin := range s.Tool.Bins {
-			out, err := m.run(ctx, "which", bin)
-			target := strings.TrimSpace(out)
-			if err != nil || !filepath.IsAbs(target) {
-				return fmt.Errorf("finding %s in lucy's space: %v: %s", bin, err, lastLine(out))
+			target, err := m.which(ctx, s.Tool, bin)
+			if err != nil {
+				return err
 			}
 			if err := link(m.Space.Bin, bin, target); err != nil {
 				return err

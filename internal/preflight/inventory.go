@@ -3,6 +3,8 @@ package preflight
 import (
 	"context"
 	"fmt"
+	"io/fs"
+	"path/filepath"
 	"slices"
 
 	"github.com/ar4mirez/lucy/internal/harness/claudecode"
@@ -81,7 +83,11 @@ func berth(ctx context.Context, env Env) Result {
 		}
 	}
 	if slices.Contains(have, pin.Version) {
-		r.Status, r.Detail, r.Fix = Pass, "berth "+pin.Version+" in lucy's space", ""
+		if linked(env, "berth") {
+			r.Status, r.Detail, r.Fix = Pass, "berth "+pin.Version+" in lucy's space", ""
+		} else {
+			r.Status, r.Detail = Warn, "berth "+pin.Version+" is in lucy's space but not linked in lucy's bin directory"
+		}
 		return r
 	}
 	p, err := env.LookPath("berth")
@@ -120,4 +126,13 @@ func claude(ctx context.Context, env Env) Result {
 	}
 	r.Status, r.Detail = Pass, "claude-code "+v
 	return r
+}
+
+// linked reports whether lucy's bin directory has lucy's link for name.
+func linked(env Env, name string) bool {
+	if env.Dirs.Bin == "" || env.Lstat == nil {
+		return false
+	}
+	fi, err := env.Lstat(filepath.Join(env.Dirs.Bin, name))
+	return err == nil && fi.Mode()&fs.ModeSymlink != 0
 }

@@ -2,7 +2,7 @@
 id: tech-preflight
 title: "lucy: preflight"
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-OPS-001, LUCY-OPS-002, LUCY-SEC-007]
 ---
@@ -33,10 +33,14 @@ inside the space, and `MISE_CEILING_PATHS` set to the space, so it reads no conf
 looks for none above the space. It writes lucy's own `mise/config/config.toml` with the pins, and
 links each tool's programs into `bin/` in lucy's data directory (both 0700). It never changes your
 mise config, your shell files or your `PATH`, and it never runs sudo. A link in `bin/` is replaced
-only when it is lucy's own link; anything else there is refused.
+only when it is lucy's own link; anything else there is refused, never removed. lucy's own launches
+use that link: `lucy runner --harness claude-code` with no command runs `bin/claude` when lucy's
+link is there, else `claude` on `PATH`, and checks that same program's version.
 
-It plans first: each tool, its pin, and `install` or `present` (lucy's space has that version). It
-installs only after a yes on a terminal, or with `--yes`; otherwise it changes nothing. Tools are
+It plans first: each tool, its pin, and `install`, `link` (lucy's space has that version but a
+program of it in `bin/` is missing or is not lucy's link to that version's program) or `present`.
+It installs and relinks only after a yes on a terminal, or with `--yes`; otherwise it changes
+nothing, and with every tool present it says there is nothing to install. Tools are
 installed one at a time, in manifest order, and each outcome is appended to `preflight.log` (0600)
 in lucy's state directory; the first failure stops the run, with mise's reason.
 
@@ -44,8 +48,9 @@ in lucy's state directory; the first failure stops the run, with mise's reason.
 
 It only reads. It never runs sudo, never installs or changes anything, and never starts, stops or
 inspects berth or any container: a container runtime is found by its binary on `PATH`, and berth's
-pin is read from what mise lists in lucy's space (a berth only on `PATH` is a warning, its version
-unchecked); neither is run. Programs are looked for in lucy's `bin/` first, then on `PATH`. Each check is **pass**, **warn**, **fail** or **unknown**, with what to do;
+pin is read from what mise lists in lucy's space, with a 10-second timeout (pinned there and linked
+in `bin/` passes; pinned but not linked, or a berth only on `PATH`, is a warning); neither is run.
+Programs are looked for as lucy launches them: lucy's link in `bin/` first, then on `PATH`. Each check is **pass**, **warn**, **fail** or **unknown**, with what to do;
 **unknown** means it could not be checked without root or a running daemon, and its fix names the
 command to run by hand. `lucy preflight --check` exits 1 when any check fails; `--json` prints the
 results as JSON.

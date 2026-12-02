@@ -22,6 +22,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/harness"
 	"github.com/ar4mirez/lucy/internal/harness/claudecode"
+	"github.com/ar4mirez/lucy/internal/preflight"
 	"github.com/ar4mirez/lucy/internal/runner"
 )
 
@@ -198,7 +199,7 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 	case claudecode.Name:
 		adapter = claudecode.Adapter{}
 		if len(command) == 0 {
-			command = []string{"claude"}
+			command = []string{harnessProgram("claude")}
 		}
 	default:
 		fmt.Fprintf(stderr, "error: --harness %q is not a harness lucy supports\nhelp: run `lucy runner --help`; the supported harness is %s\n", *harnessName, claudecode.Name)
@@ -428,3 +429,14 @@ var (
 	drainSignal = func(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) }
 	drainPoll   = 500 * time.Millisecond
 )
+
+// harnessProgram is the program lucy launches for a default harness command: lucy's own link in its
+// bin directory (lucy preflight), else name, found on PATH as before.
+func harnessProgram(name string) string {
+	if data, err := eventstore.DataDir(); err == nil && data != "" {
+		if p, ok := preflight.SpaceIn(data).Program(name); ok {
+			return p
+		}
+	}
+	return name
+}
