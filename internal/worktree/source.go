@@ -122,6 +122,12 @@ func (s *Source) RemoteOf(org, project string) (remote string, ok bool, err erro
 	return repo.Remote, ok, err
 }
 
+// RepositoryOf returns the configured forge repository (owner/name) of org's Runway.
+func (s *Source) RepositoryOf(org, project string) (string, bool) {
+	rw, ok := s.runwayMap()[org+"/"+project]
+	return rw.repo, ok
+}
+
 // repoNamed is org's pool repository name, from the org's Runways, and whether one names it.
 func (s *Source) repoNamed(org, name string) (Repo, bool) {
 	for key, rw := range s.runwayMap() {

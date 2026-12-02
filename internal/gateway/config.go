@@ -92,12 +92,12 @@ func routeFrom(item any) (Route, error) {
 	if !ok {
 		return Route{}, fmt.Errorf("not a mapping")
 	}
-	if err := onlyKeys(m, "name", "upstream", "credential", "scope", "header", "prefix", "allow"); err != nil {
+	if err := onlyKeys(m, "name", "upstream", "credential", "scope", "header", "prefix", "for", "allow"); err != nil {
 		return Route{}, err
 	}
 	var r Route
 	for key, dst := range map[string]*string{"name": &r.Name, "upstream": &r.Upstream, "credential": &r.Credential,
-		"scope": &r.Scope, "header": &r.Header, "prefix": &r.Prefix} {
+		"scope": &r.Scope, "header": &r.Header, "prefix": &r.Prefix, "for": &r.For} {
 		v, present := m[key]
 		if !present {
 			continue

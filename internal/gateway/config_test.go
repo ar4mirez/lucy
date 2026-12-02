@@ -50,6 +50,11 @@ func TestBindingFrom(t *testing.T) {
 	if _, _, ok, err := gateway.BindingFrom(admit(t, strings.Replace(binding, "SecretStore", "Sandbox", 1))); ok || err != nil {
 		t.Errorf("a Sandbox binding was read: %v %v", ok, err)
 	}
+	daemonRoute := strings.Replace(binding, "credential: github", "credential: github\n        for: daemon", 1)
+	_, routes, _, err = gateway.BindingFrom(admit(t, daemonRoute))
+	if err != nil || len(routes) != 1 || routes[0].For != gateway.DaemonOnly {
+		t.Fatalf("daemon route: %+v, %v", routes, err)
+	}
 	bad := map[string][2]string{
 		"another major version": {"version: 1.0.0", "version: 2.0.0"},
 		"a misspelt key":        {"credential: github", "credentail: github"},
@@ -59,6 +64,7 @@ func TestBindingFrom(t *testing.T) {
 		"no rules":              {"        allow:\n          - { methods: [GET, POST], path: /repos/acme/web }\n", "        allow: []\n"},
 		"a relative path":       {"path: /repos/acme/web", "path: repos"},
 		"a number for a string": {"scope: repo:acme/web", "scope: 7"},
+		"an unknown principal":  {"scope: repo:acme/web", "for: runner"},
 		"a git push path":       {"path: /repos/acme/web", "path: /acme/web.git/git-receive-pack"},
 	}
 	for name, c := range bad {

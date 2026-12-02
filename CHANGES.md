@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 119
+version: 120
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -15,6 +15,11 @@ Changes since the last release. When a version is cut, its section moves to
 ## Unreleased
 
 ### Changed
+
+- Gateway bindings support daemon-only forge routes. The daemon issues short-lived forge
+  capabilities and checks recorded clearances for pull-request creation, merges, branch updates
+  and issue reopening. Run tokens cannot use these routes. The feature is exercised against a
+  fake forge.
 
 - [D18](docs/decisions/D18-forge-client.md) records the design of m1 slice 11c, the real GitHub
   client: a capability the daemon mints for itself, writes that each rest on a cleared decision,

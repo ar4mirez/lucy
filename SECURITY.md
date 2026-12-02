@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 28
+version: 29
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -114,6 +114,21 @@ Pilot's behalf, so the runner never puts a token in a Pilot's process, environme
 its Pilot is placed there. Any process of the run can still act with its token, through that
 socket, for the run's life and within its org, routes and lease. The gateway refuses git push
 (`git-receive-pack`).
+
+### Forge access
+
+A route marked `for: daemon` is omitted from run capabilities. The daemon's gateway checks
+require an org-scoped `forge/<org>` capability on that route, even if an existing run token
+lists it. The daemon mints the token in-process for two minutes. A forge write requires a
+recorded clearance with the same org, Runway repository, operation and target. The decision
+check also binds merge and branch updates to the expected head. The gateway only allows
+this decision-bound REST merge, and GraphQL accepts queries only.
+
+The forge route uses a static vault secret until rotation in m2. A compromised daemon can mint a
+forge capability. Its writes are constrained by the recorded clearances while the policy stream
+remains trusted. At merge, the forge enforces its ruleset again for an identity without bypass
+permission. Pull-request creation checks the daemon's observed head and sends a branch ref to
+the upstream, so the branch can move after the observation.
 
 ## Pilot isolation
 

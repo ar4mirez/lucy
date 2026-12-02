@@ -658,6 +658,7 @@ type GatewayRoute struct {
 	Scope      string        `json:"scope,omitempty" doc:"What the credential grants, as policy records it."`
 	Header     string        `json:"header,omitempty" doc:"The header the credential goes in; Authorization when empty."`
 	Prefix     string        `json:"prefix,omitempty" doc:"Put before the credential in the header."`
+	For        string        `json:"for,omitempty" doc:"Daemon marks a route restricted to the org's forge capability."`
 	Allow      []GatewayRule `json:"allow" doc:"What a worker may ask for."`
 }
 
@@ -669,17 +670,21 @@ type GatewayRule struct {
 
 // GatewayUseParams is a credential use an org's gateway asks to have decided.
 type GatewayUseParams struct {
-	Org        string `json:"org" lucy:"required,maxlen=63" doc:"The org."`
-	Route      string `json:"route" lucy:"required,maxlen=32" doc:"The route, which must be in the daemon's config for the org."`
-	Method     string `json:"method" lucy:"required,maxlen=16" doc:"The worker's HTTP method."`
-	Path       string `json:"path" lucy:"required,maxlen=600" doc:"The path the worker sent, in the form the gateway records it: redacted, capped, with the SHA-256 of the whole path."`
-	Upstream   string `json:"upstream" lucy:"required,maxlen=300" doc:"The host the gateway will call, which must be the route's."`
-	Capability string `json:"capability" lucy:"maxlen=128" doc:"The capability token the worker presented. The daemon verifies it first and records only its id; a request without a valid one is refused."`
+	Org           string `json:"org" lucy:"required,maxlen=63" doc:"The org."`
+	Route         string `json:"route" lucy:"required,maxlen=32" doc:"The route, which must be in the daemon's config for the org."`
+	Method        string `json:"method" lucy:"required,maxlen=16" doc:"The worker's HTTP method."`
+	Path          string `json:"path" lucy:"required,maxlen=600" doc:"The path the worker sent, in the form the gateway records it: redacted, capped, with the SHA-256 of the whole path."`
+	Upstream      string `json:"upstream" lucy:"required,maxlen=300" doc:"The host the gateway will call, which must be the route's."`
+	Capability    string `json:"capability" lucy:"maxlen=128" doc:"The capability token the worker presented. The daemon verifies it first and records only its id; a request without a valid one is refused."`
+	ForgePath     string `json:"forge_path,omitempty" lucy:"maxlen=512" doc:"The checked upstream path on a daemon-only route, without query parameters. Checked by gateway.use and never logged raw."`
+	ForgeDecision int64  `json:"forge_decision,omitempty" lucy:"min=0" doc:"The policy decision named by X-Lucy-Decision on a forge write."`
+	ForgeHeadSHA  string `json:"forge_head_sha,omitempty" lucy:"maxlen=64" doc:"The checked forge write's head commit, when it names one."`
+	ForgeBranch   string `json:"forge_branch,omitempty" lucy:"maxlen=255" doc:"The checked head branch for a pull request creation."`
 }
 
 // GatewayVerified answers gateway.verify.
 type GatewayVerified struct {
-	Verified bool `json:"verified" doc:"Whether the capability is valid for the org, the route and a run still leased under it. False is recorded as gateway.denied; forward nothing."`
+	Verified bool `json:"verified" doc:"Whether the capability is valid for the org and route, including the route's principal restriction and any run lease. False is recorded as gateway.denied; forward nothing."`
 }
 
 // GatewayDecision answers gateway.use.

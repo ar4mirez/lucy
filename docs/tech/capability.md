@@ -2,7 +2,7 @@
 id: tech-capability
 title: Capability tokens
 status: active
-version: 9
+version: 10
 owner: ar4mirez
 requirements: [LUCY-CRED-003, LUCY-RUN-010]
 ---
@@ -16,7 +16,8 @@ is `internal/capability`; the gateway checks tokens through the daemon
 - **Issue.** When a runner leases a run (`runner.lease`), the daemon issues a token for it and
   returns it in the lease, to that runner only: `lcap_` and 32 random bytes, base64url. It is
   scoped to (org, run, actions, expiry): the run's org, the run and the lease's fencing token, the
-  org's gateway routes, and an expiry five minutes after issue. A research run's token (its
+  org's gateway routes that are available to runs, and an expiry five minutes after issue. Routes
+  marked `for: daemon` are excluded. A research run's token (its
   delivery is `report`) is read-only: recorded so on `capability.issued` (`read_only`), it may use
   the org's routes only with GET or HEAD, so a fetch's POST to `git-upload-pack` or a read sent
   as POST (`POST /graphql`) is refused; it reads the code from its worktree slot and needs no
@@ -44,12 +45,20 @@ is `internal/capability`; the gateway checks tokens through the daemon
   before the daemon records the expiry. A refused token is recorded as `gateway.denied` with its
   id and run and the reason (unknown, revoked, expired, out of scope, run ended, read-only); a cleared request
   records the run and capability id with its decision, and the run is an input of the decision.
-- **Supervisor capabilities** (LUCY-RUN-010). The one kind bound to no run: for each model call
+- **Supervisor capabilities** (LUCY-RUN-010). For each model call
   of an org's supervisor, the daemon issues a token whose principal is `supervisor/<org>` (where a
   run's token records its run, with fence 0), for the org's one model route, expiring two minutes
   on and never more than ten. It is recorded, listed and revoked like any; the gateway verifies it
   the same way, with no lease to check, and the run sweep leaves it to expire. A run token can never
   take that principal. The daemon uses the token in the call and keeps only its digest.
+- **Forge capabilities.** The daemon mints `forge/<org>` in-process with `IssueForge`. It has
+  fence 0 and is scoped to one org and one `for: daemon` route. It lives for two minutes. The
+  daemon keeps the token in memory and reuses it for that org and route until 30 seconds remain.
+  The run-expiry sweep leaves it to expire. Revocation immediately invalidates that token, and
+  the issuer refuses to return it during its reuse window. Listing and audit disclose only its
+  id and metadata. The token stays in the daemon and its gateway requests. It is never issued
+  through the API or handed to a runner. The gateway checks the principal and route on every
+  request, including when the token predates a route's restriction.
 - **Revoke.** The owner revokes one by its id (`capability.revoke`, `lucy capability revoke`),
   recorded as `capability.revoked`; the gateway refuses it from then on. `capabilities.list` and
   `lucy capability ls` show ids, org, run, routes and times, never a token.

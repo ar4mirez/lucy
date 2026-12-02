@@ -463,3 +463,65 @@ func TestProofCapability(t *testing.T) {
 		t.Fatalf("a supervisor's capability on the proof route: %v", err)
 	}
 }
+
+func TestForgeCapability(t *testing.T) {
+	f := open(t)
+	issue := func(org, route string) (string, capability.Capability) {
+		t.Helper()
+		token, c, err := f.iss.IssueForge(ctx, org, route)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token, c
+	}
+	first, c := issue("org", "forge")
+	if !c.IsForge() || c.Run != "forge/org" || c.Fence != 0 || c.Expires.Sub(c.Issued) != 2*time.Minute {
+		t.Fatalf("forge capability: %+v", c)
+	}
+	if _, _, err := f.iss.Issue(ctx, "org", c.Run, 1, c.Routes, false, 0); err == nil {
+		t.Fatal("a run token took the forge principal")
+	}
+	other, _ := issue("other", "forge")
+	if other == first {
+		t.Fatal("the orgs shared a token")
+	}
+	for org, route := range map[string]string{"org": "reads", "other": "forge"} {
+		if _, err := f.iss.Verify(ctx, first, org, route); !errors.Is(err, capability.ErrScope) {
+			t.Errorf("%s/%s: %v, want ErrScope", org, route, err)
+		}
+	}
+	if n, err := f.iss.RevokeEnded(ctx); n != 0 || err != nil {
+		t.Fatalf("run sweep: %d, %v", n, err)
+	}
+	f.clock.add(89 * time.Second)
+	if reused, got := issue("org", "forge"); reused != first || got.ID != c.ID {
+		t.Fatal("a token with more than 30 seconds left was replaced")
+	}
+	f.clock.add(time.Second)
+	next, newCap := issue("org", "forge")
+	if next == first || newCap.ID == c.ID {
+		t.Fatal("a token with 30 seconds left was reused")
+	}
+	f.clock.add(30 * time.Second)
+	if _, err := f.iss.Verify(ctx, first, "org", "forge"); !errors.Is(err, capability.ErrExpired) {
+		t.Fatalf("expired token: %v", err)
+	}
+	if _, err := f.iss.Revoke(ctx, newCap.ID, "test", "test revocation"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.iss.Verify(ctx, next, "org", "forge"); !errors.Is(err, capability.ErrRevoked) {
+		t.Fatalf("revoked token: %v", err)
+	}
+	if token, _, err := f.iss.IssueForge(ctx, "org", "forge"); token != "" || !errors.Is(err, capability.ErrRevoked) {
+		t.Fatalf("revoked cached token was supplied: %v", err)
+	}
+	events, err := f.store.ReadStream(ctx, capability.Stream("org"), 0, 10)
+	if err != nil || len(events) != 3 {
+		t.Fatalf("want two issues and one revocation, got %d events, %v", len(events), err)
+	}
+	for _, e := range events {
+		if bytes.Contains(e.Payload, []byte(first)) || bytes.Contains(e.Payload, []byte(next)) {
+			t.Fatalf("event %s holds the token", e.Type)
+		}
+	}
+}
