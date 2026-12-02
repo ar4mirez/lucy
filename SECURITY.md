@@ -159,7 +159,9 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
 - **Fresh directories for each check.** Each check process in the container gets a home, a
   temporary directory and caches of its own, new and empty, in its own directory beside its
   checkout: `HOME`, `TMPDIR`, the XDG base directories and the Go build and module, npm and pip
-  caches point there, never at the container's. One already there is refused and nothing runs. So
+  caches point there, never at the container's. The check's directory must be a real directory, not
+  a symlink, holding only its checkout, and one of them already there is refused: otherwise nothing
+  runs. So
   a Pilot that ran earlier in the container cannot change a check's result through files it left
   in its home, its temporary directory or those caches. They are removed with the checkout, by the
   same guarded removal.

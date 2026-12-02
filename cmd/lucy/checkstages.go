@@ -16,7 +16,8 @@ const checkStagesUsage = `Usage:
 
 Runs inside an org's berth container, as the program lucy pilot-checkout starts in a fresh
 checkout of the commit to check (D16): the runner names it, never by hand. The checkout is named
-src, in the check's own directory. There it makes the check's own home, temporary and cache
+src, in the check's own directory, which must be a real directory, not a symlink, holding only the
+checkout; otherwise nothing runs. There it makes the check's own home, temporary and cache
 directories, each new and empty, beside the checkout. It reads a run's check stages as JSON on
 stdin, runs each in the checkout with only PATH, USER, LOGNAME, the locale, TERM and TZ from its
 environment, and HOME, TMPDIR, the XDG base directories and the Go, npm and pip caches pointing

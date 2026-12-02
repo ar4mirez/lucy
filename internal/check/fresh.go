@@ -30,7 +30,8 @@ const (
 
 // CheckDir is the check's own directory that holds dir, the checkout `lucy check-stages` works in:
 // dir must be an absolute path named CheckoutDir, in a directory named as the runner names a
-// check's. It reads nothing on disk.
+// check's. It reads nothing on disk: ServeCheck also requires the check's directory to hold only
+// its checkout (onlyCheckout) before it makes anything there.
 func CheckDir(dir string) (string, error) {
 	if !filepath.IsAbs(dir) {
 		return "", fmt.Errorf("check: the checkout %q is not an absolute path", dir)
@@ -47,7 +48,8 @@ func CheckDir(dir string) (string, error) {
 }
 
 // FreshEnv makes the check's own home, temporary and cache directories in own, the check's own
-// directory, each new and empty: one that is already there, a directory, a file or a symlink, is an
+// directory, each new and empty. ServeCheck calls it only once the check's directory holds nothing
+// but its checkout (onlyCheckout); still, one that is already there, a directory, a file or a symlink, is an
 // error, so nothing planted there before the check started is used. It returns env with HOME,
 // TMPDIR, the XDG base directories and the Go, npm and pip caches pointing into them, in place of
 // any value env had for them. So a check reads no file another process of its container left in
@@ -89,7 +91,9 @@ func FreshEnv(own string, env []string) ([]string, error) {
 }
 
 // ServeCheck is `lucy check-stages`, run in dir, a check's checkout in its own directory under
-// root (CheckDir). It makes the check's fresh directories (FreshEnv over env), reads the stages
+// root (CheckDir). It runs nothing unless the check's directory is a real directory, not a
+// symlink, that holds only its checkout, itself a real directory (onlyCheckout), so nothing planted
+// beside the checkout before the check started is used. It makes the check's fresh directories (FreshEnv over env), reads the stages
 // from in, runs them in dir and writes their results to out (ServeStages), then removes the check's
 // directory (RemoveCheckout), whether or not the stages ran. err says why the stages did not run;
 // kept says why the check's directory stays, which leaves the stages' results as they are. A dir
@@ -99,8 +103,42 @@ func ServeCheck(ctx context.Context, root, dir string, env []string, in io.Reade
 	if err != nil {
 		return err, err
 	}
-	if env, err = FreshEnv(own, env); err == nil {
-		err = ServeStages(ctx, dir, env, in, out)
+	if err = onlyCheckout(own); err == nil {
+		if env, err = FreshEnv(own, env); err == nil {
+			err = ServeStages(ctx, dir, env, in, out)
+		}
 	}
 	return err, RemoveCheckout(root, own)
+}
+
+// onlyCheckout says why own, a check's own directory, is not a real directory, not a symlink, whose
+// only entry is its checkout CheckoutDir, itself a real directory. A Pilot that ran earlier in the
+// container could have made the directory in advance, with files beside the checkout that tools
+// look for upward, such as go.work or node_modules, or as a symlink to a directory elsewhere.
+func onlyCheckout(own string) error {
+	fi, err := os.Lstat(own)
+	if err != nil {
+		return fmt.Errorf("check: the check's directory: %w", err)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("check: the check's directory %s is not a directory (it is %v)", own, fi.Mode())
+	}
+	entries, err := os.ReadDir(own)
+	if err != nil {
+		return fmt.Errorf("check: the check's directory: %w", err)
+	}
+	var found []string
+	for _, e := range entries {
+		if e.Name() != CheckoutDir || !e.IsDir() {
+			found = append(found, fmt.Sprintf("%s (%v)", e.Name(), e.Type()))
+		}
+	}
+	if len(entries) == 0 {
+		found = append(found, "nothing")
+	}
+	if len(found) > 0 {
+		return fmt.Errorf("check: the check's directory %s must hold only its checkout %s, a directory; it holds %s",
+			own, CheckoutDir, strings.Join(found, ", "))
+	}
+	return nil
 }

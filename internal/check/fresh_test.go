@@ -208,3 +208,54 @@ func TestServeCheckRunsNothingWithoutFreshDirectories(t *testing.T) {
 		t.Fatalf("a stage ran: %v", err)
 	}
 }
+
+// A check's directory made in advance, holding anything beside its checkout, such as a go.work that
+// go would find upward from the checkout, runs no stage; one that is a symlink to a directory
+// outside the root runs no stage, and its target is left as it was.
+func TestServeCheckRunsNothingInAPlantedCheckDirectory(t *testing.T) {
+	counter := filepath.Join(t.TempDir(), "ran")
+	in, err := json.Marshal([]check.Stage{sh("ran", `touch "`+counter+`"`, check.Hard)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, plant := range []func(own string) error{
+		func(own string) error { return os.WriteFile(filepath.Join(own, "go.work"), []byte("go 1.22\n"), 0o600) },
+		func(own string) error { return os.Mkdir(filepath.Join(own, "node_modules"), 0o700) },
+		func(own string) error { return os.Symlink(t.TempDir(), filepath.Join(own, "extra")) },
+	} {
+		root := resolvedTemp(t)
+		own, dir := checkDir(t, root, "lucy-0123456789ab-c1")
+		if err := plant(own); err != nil {
+			t.Fatal(err)
+		}
+		if err, kept := check.ServeCheck(ctx, root, dir, nil, bytes.NewReader(in), &bytes.Buffer{}); err == nil || kept != nil {
+			t.Fatalf("a planted entry beside the checkout: %v, kept: %v", err, kept)
+		}
+		if _, err := os.Lstat(own); !os.IsNotExist(err) {
+			t.Fatalf("the planted check's directory is still there: %v", err)
+		}
+	}
+
+	root := resolvedTemp(t)
+	outside := t.TempDir()
+	if err := os.Mkdir(filepath.Join(outside, check.CheckoutDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	own := filepath.Join(root, "lucy-0123456789ab-c2")
+	if err := os.Symlink(outside, own); err != nil {
+		t.Fatal(err)
+	}
+	if err, kept := check.ServeCheck(ctx, root, filepath.Join(own, check.CheckoutDir), nil, bytes.NewReader(in), &bytes.Buffer{}); err == nil || kept == nil {
+		t.Fatalf("a symlinked check's directory: %v, kept: %v", err, kept)
+	}
+	if fi, err := os.Lstat(own); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the symlink was not kept: %v, %v", fi, err)
+	}
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 1 || entries[0].Name() != check.CheckoutDir {
+		t.Fatalf("the symlink's target was changed: %v, %v", entries, err)
+	}
+
+	if _, err := os.Lstat(counter); !os.IsNotExist(err) {
+		t.Fatalf("a stage ran: %v", err)
+	}
+}
