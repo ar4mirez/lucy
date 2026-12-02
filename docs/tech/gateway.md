@@ -110,7 +110,7 @@ reused to recover or retry a write.
 
 On regular routes, the gateway continues to refuse REST pull-request, auto-merge and branch
 merges, and POSTs to GraphQL that name a merge mutation. It also refuses writes to a pull request's
-`update-branch` endpoint. The forge capability's merge exception covers only the REST merge in
+`update-branch` endpoint and POSTs to GraphQL that name `updatePullRequestBranch`. The forge capability's merge exception covers only the REST merge in
 the table. See [merge](merge.md) for the clearance rules.
 
 ## The Pilot's environment

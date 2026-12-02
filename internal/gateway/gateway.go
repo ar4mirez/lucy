@@ -317,7 +317,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		deny(http.StatusForbidden, name, mergeReason)
 		return
 	}
-	if rt.For != DaemonOnly && !readMethod(r.Method) && pullUpdateBranch.MatchString(upstreamPath) {
+	if rt.For != DaemonOnly && updatesBranch(r, upstreamPath) {
 		deny(http.StatusForbidden, name, "updating a pull request branch needs a daemon forge capability")
 		return
 	}
@@ -508,29 +508,43 @@ var (
 	branchMerge = regexp.MustCompile(`(?i)/repos/[^/]+/[^/]+/merges/?$`)
 	// graphMerge names the GraphQL mutations that merge or queue a merge.
 	graphMerge = regexp.MustCompile(`(?i)\b(mergePullRequest|enablePullRequestAutoMerge|mergeBranch|enqueuePullRequest)\b`)
+	// graphUpdateBranch names the GraphQL mutation that updates a pull request's branch.
+	graphUpdateBranch = regexp.MustCompile(`(?i)\bupdatePullRequestBranch\b`)
 )
 
 // merges reports whether r, bound for the upstream path p, asks the forge to merge: anything but a
-// read of a pull request's merge or auto-merge, a branch merge, or a GraphQL request with a decoded
-// string naming a merge mutation. A GraphQL body that cannot be read whole or
-// decoded as JSON is taken as one, so nothing slips past unread.
+// read of a pull request's merge or auto-merge, a branch merge, or a GraphQL request naming a merge
+// mutation.
 func merges(r *http.Request, p string) bool {
 	if pullMerge.MatchString(p) && r.Method != http.MethodGet && r.Method != http.MethodHead ||
 		r.Method == http.MethodPost && branchMerge.MatchString(p) {
 		return true
 	}
+	return graphNames(r, p, graphMerge)
+}
+
+// updatesBranch reports whether r, bound for the upstream path p, asks the forge to update a pull
+// request's branch: a write to its update-branch endpoint, or a GraphQL request naming the mutation.
+func updatesBranch(r *http.Request, p string) bool {
+	return !readMethod(r.Method) && pullUpdateBranch.MatchString(p) || graphNames(r, p, graphUpdateBranch)
+}
+
+// graphNames reports whether r is a POST to GraphQL whose body has a decoded string matching re. A
+// GraphQL body that cannot be read whole or decoded as JSON is taken as one, so nothing slips past
+// unread. The body is restored for the next reader.
+func graphNames(r *http.Request, p string, re *regexp.Regexp) bool {
 	if r.Method != http.MethodPost || !strings.HasSuffix(strings.ToLower(strings.TrimSuffix(p, "/")), "/graphql") || r.Body == nil {
 		return false
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxInspectedBody+1))
 	_ = r.Body.Close()
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	return err != nil || len(body) > maxInspectedBody || graphMerges(body)
+	return err != nil || len(body) > maxInspectedBody || graphMatches(body, re)
 }
 
-// graphMerges reports whether a GraphQL body is not one JSON value or holds a string, as the forge
-// decodes it, that names a merge mutation: a query or operation name, one request or a batch.
-func graphMerges(body []byte) bool {
+// graphMatches reports whether a GraphQL body is not one JSON value or holds a string, as the forge
+// decodes it, that matches re: a query or operation name, one request or a batch.
+func graphMatches(body []byte, re *regexp.Regexp) bool {
 	if !json.Valid(body) {
 		return true
 	}
@@ -540,7 +554,7 @@ func graphMerges(body []byte) bool {
 		if err != nil {
 			return err != io.EOF
 		}
-		if s, ok := tok.(string); ok && graphMerge.MatchString(s) {
+		if s, ok := tok.(string); ok && re.MatchString(s) {
 			return true
 		}
 	}
