@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 115
+version: 116
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -15,6 +15,11 @@ Changes since the last release. When a version is cut, its section moves to
 ## Unreleased
 
 ### Changed
+
+- m1's plan gains slice 11c, the real GitHub client behind the daemon's forge, before any
+  takeover, and step 13's pull requests, with three that harden Pilot runs
+  ([D17](docs/decisions/D17-takeover-by-task-class.md)). m1 is restated at 168-246 PRs. No
+  behaviour changes: the takeover gate stays closed to real repositories.
 
 - The security docs say what Pilot isolation holds and what is left
   ([SECURITY.md](SECURITY.md#pilot-isolation), [#36](https://github.com/ar4mirez/lucy/issues/36)):

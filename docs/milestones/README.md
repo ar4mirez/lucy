@@ -2,7 +2,7 @@
 id: milestones
 title: Milestones
 status: active
-version: 5
+version: 6
 owner: ar4mirez
 requirements: []
 ---
@@ -17,7 +17,7 @@ of 25-55M per PR on comparable agent work.
 | Order | Plan | Goal | PRs | Tokens, processed |
 |---|---|---|---|---|
 | m0 | [m0.md](m0.md) | Foundation: API, event store, policy engine, spec model, simulation, corpus harness, signed releases through mise, security baseline | 37-57 | 0.9-3.1B |
-| m1 | [m1.md](m1.md) | ar4mirez end to end: shadow mode, then takeover with rollback | 162-238 | 4.1-13.1B |
+| m1 | [m1.md](m1.md) | ar4mirez end to end: shadow mode, then takeover with rollback | 168-246 | 4.2-13.5B |
 | m2 | [m2.md](m2.md) | Full replacement, part 1: every org on lucy | 51-83 | 1.3-4.6B |
 | m3 | [m3.md](m3.md) | Full replacement, part 2: owner surface; the old supervisor retired | 29-46 | 0.7-2.5B |
 | m4 | [m4.md](m4.md) | Breadth, priced per item | 5-15 per item | 0.1-0.8B per item |
