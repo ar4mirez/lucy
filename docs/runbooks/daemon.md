@@ -2,7 +2,7 @@
 id: runbook-daemon
 title: The daemon and its API
 status: active
-version: 41
+version: 42
 owner: ar4mirez
 requirements: [LUCY-RUN-001, LUCY-RUN-005, LUCY-OPS-005, LUCY-API-001, LUCY-API-003, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-002, LUCY-POL-003, LUCY-SPEC-003, LUCY-SPEC-007, LUCY-SPEC-009]
 ---
@@ -22,7 +22,7 @@ API method. **Needs:** lucy installed; for changes, the repository and `mise ins
 | Lock | `lucy.lock` beside the socket; held while a daemon runs |
 | Modes | Runtime dir 0700, owned by the user, not a symlink; socket 0600 |
 | Database | As in the [database runbook](database.md) |
-| Network | None by default. The remote HTTPS transport listens only on the loopback or tailnet addresses `config.toml` names under `[remote] listen` ([remote](../tech/remote.md)); `lucy status` shows `remote: off` or its addresses and certificate fingerprint |
+| Network | None by default. The remote HTTPS transport listens only on the loopback or tailnet addresses `config.toml` names under `[remote] listen` ([remote](../tech/remote.md)); `lucy status` shows `remote: off` or its addresses and certificate fingerprint. With traces on, it POSTs them only to the loopback or tailnet collector `[telemetry] collector` names ([traces](../tech/telemetry.md)) |
 
 ## Run, check, stop
 
