@@ -2,7 +2,7 @@
 id: tech-capability
 title: Capability tokens
 status: active
-version: 8
+version: 9
 owner: ar4mirez
 requirements: [LUCY-CRED-003, LUCY-RUN-010]
 ---
@@ -54,29 +54,31 @@ is `internal/capability`; the gateway checks tokens through the daemon
   recorded as `capability.revoked`; the gateway refuses it from then on. `capabilities.list` and
   `lucy capability ls` show ids, org, run, routes and times, never a token.
 - **Where it goes.** The runner keeps the newest token in memory (`runner.Lease.Capability`,
-  replaced by each heartbeat's, never serialized or logged). A run reaches its org's gateway
+  replaced by each heartbeat's, never serialized or logged). A host run reaches its org's gateway
   through its own gateway socket, `.lucy-gateway.sock` in its 0700 scratch directory (0600), named
-  in `LUCY_RUN_GATEWAY`: the runner forwards each request on it to the org's gateway socket
-  (`lucy runner --gateway-dir`, the runtime directory's `gateway/` by default), drops any
-  capability or forwarding header the run sent, and adds the run's current token, renewed after
-  each heartbeat. So the runner never puts the token in the Pilot's process: its environment and
-  the files in its directory hold none, which runner tests check, and a call that reaches the org's gateway any
-  other way carries no token and is refused. The socket closes when the run ends. Why a socket and
-not a credential helper, a token file or an environment variable, and the risk left, is
-[D13](../decisions/D13-run-gateway-socket.md). Isolation between orgs holds across containers or
-uids: a process of the same uid can open any run socket of that uid, so the daemon serves one host
-org and refuses host leases for any other (`host_org`). A run placed in a container gets its token
-only from `runner.placed`, once its Pilot proved its placement in the org's container and the daemon
-recorded it (D16): no token of an unplaced container run exists. Every runner names its org, so no
-runner root spans orgs. Open gap ([#36](https://github.com/ar4mirez/lucy/issues/36)): a Pilot on the host
-shares the daemon's uid, so it can still reach the daemon API with full authority for its own org,
-`runner.lease` and its token included, until runs get an OS boundary of their own (#36,
-LUCY-RUN-006, berth#216).
+  in `LUCY_RUN_GATEWAY`: the runner forwards each request on it to the org's gateway socket (`lucy
+  runner --gateway-dir`, the runtime directory's `gateway/` by default), drops any capability or
+  forwarding header the run sent, and adds the run's current token, renewed after each heartbeat. So
+  the runner never puts the token in the Pilot's process: its environment and the files in its
+  directory hold none, which runner tests check, and a call that reaches the org's gateway any other
+  way carries no token and is refused. The socket closes when the run ends. Why a socket and not a
+  credential helper, a token file or an environment variable, and the risk left, is
+  [D13](../decisions/D13-run-gateway-socket.md). Isolation between orgs holds across containers or
+  uids: a process of the same uid can open any run socket of that uid, so the daemon serves one host
+  org and refuses host leases for any other (`host_org`). Every runner names its org, so no runner
+  root spans orgs.
+- **In a container** ([D16](../decisions/D16-pilots-in-berth-containers.md)). A run placed in its
+  org's container gets its token only from `runner.placed`, once its Pilot proved its placement
+  there and the daemon recorded it: no token of an unplaced container run exists. The token stays
+  with the runner on the host. The run's gateway socket is `<process>.gw` in the runs directory
+  mounted into the container, served only to peers in the Pilot's mount namespace, and it adds the
+  token as a host run's does. A host Pilot, which lucy runs on fixtures only, shares the daemon's
+  uid and can reach the whole daemon API, `runner.lease` and its token included. What the container
+  holds against and what is left are in [SECURITY.md](../../SECURITY.md#pilot-isolation).
 
 ## Not built yet
 
 - TODO(LUCY-CRED-003): pointing the worker's tools (git, the forge CLI, the harness) at the run's
-  gateway socket, once the run's directory is the repository's worktree (slice 6) and the gateway
-  can serve from inside the container (berth#216).
+  gateway socket, which a Pilot is given in `LUCY_RUN_GATEWAY`.
 - TODO(LUCY-CRED-003): actions narrower than the org's routes, per task, once tasks declare what
   they need (slice 7a).

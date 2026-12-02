@@ -2,7 +2,7 @@
 id: tech-worktree
 title: The worktree pool
 status: active
-version: 6
+version: 7
 owner: ar4mirez
 requirements: [LUCY-RUN-007, LUCY-SPEC-017]
 ---
@@ -154,10 +154,12 @@ supported yet: the pool's root stays under lucy's guarded data directory. An org
 the schema or lucy refuses, or that declares two, has its Flights held with the `Dispatched`
 reason `WorktreePoolInvalid`; lucy's defaults never stand in for a pool it cannot accept.
 
+A container-placed run gets a slot too. The slot stays on the host and is never mounted: its base
+reaches the org's container through the run's git socket ([sandbox](sandbox.md),
+[D16](../decisions/D16-pilots-in-berth-containers.md)).
+
 ## Not built yet
 
 - TODO(LUCY-RUN-007): the Tower giving a slot back at takeoff with its merge as the proof (the hosted
   Tower's forge merges nothing yet: [merge](merge.md)), and fetching a private repository (its credentials through the
   org's gateway).
-- TODO(LUCY-SBX-001): mounting the slot into the org's container for a container-placed run
-  (berth#216).

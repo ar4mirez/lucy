@@ -2,7 +2,7 @@
 id: D13
 title: "D13: a run reaches its org's gateway through a socket its runner fronts"
 status: accepted
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-CRED-003, LUCY-CRED-005]
 decided: 2026-11-27
@@ -69,6 +69,9 @@ runs are therefore the only runs on the host at any time.
   authority the token grants anyway; the socket only keeps the token itself out of reach. A
   compromised Pilot can make requests the policy engine allows for its org, and every one is
   decided and recorded; the socket gives it no token to carry out of the run (but see #36).
+- **Since [D16](D16-pilots-in-berth-containers.md) (m1 slice 18):** #36 is closed. A Pilot runs
+  real work only in its org's container, where it gets this socket once its placement is proven.
+  What holds and what is left are in [SECURITY.md](../../SECURITY.md#pilot-isolation).
 - A Unix socket path is at most 107 bytes on Linux and 103 on macOS, so the runner refuses to start
   under a root too long for a run's socket.
 - Still to build: pointing the worker's tools (git, the forge CLI, the harness) at the socket

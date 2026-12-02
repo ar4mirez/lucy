@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 114
+version: 115
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -15,6 +15,10 @@ Changes since the last release. When a version is cut, its section moves to
 ## Unreleased
 
 ### Changed
+
+- The security docs say what Pilot isolation holds and what is left
+  ([SECURITY.md](SECURITY.md#pilot-isolation), [#36](https://github.com/ar4mirez/lucy/issues/36)):
+  m1 slice 18 is done. The takeover gate stays closed to real repositories.
 
 - `lucy runner --placement container` runs each run's Pilot in its org's berth container, on
   Linux: through berth's API on `--berth-socket`, with its sockets in `--runs-dir`, which the

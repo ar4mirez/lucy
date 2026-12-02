@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 92
+version: 93
 owner: ar4mirez
 requirements: []
 ---
@@ -17,23 +17,23 @@ status](m1-status.md).
   the vault and capability tokens, and session ownership: see [notes for slices 1 to 5](m1-notes-1.md).
 - **6, worktrees and the run's environment.** Each run's scratch directory (its working directory
   and TMPDIR, deleted through the path guard) and the org's synthetic HOME, `home/` under the
-  runner's root, 0700, kept and shared by the org's runs and never the user's home, so a Pilot
-  reads nothing of it. The root is bound to its org on first use (`runner.ClaimRoot`, `.org` in it,
-  made exclusively) and refused, with `runner.ErrRootOrg`, to a runner of any other org, both by
-  `lucy runner` before it dials and by the executor before it makes a HOME or a run directory, so
-  the HOME is per org by construction; the scratch delete removes only a direct `run-*`
-  child of the root, never the home. A harness's model login has to be set up in the org home
-  (D3c). The worktree pool ([worktree](../tech/worktree.md), `internal/worktree`) has its core:
-  slots of a bare clone per org and repository, leased in the store, reset on acquire and freed
-  only once the work landed, including a squash merge the forge reports or a pushed branch. A host
-  run of a project whose Runway names a repository has its slot reserved with its lease
-  (`runner.lease`'s `worktree` and `worktree_state`, OpenRPC revision 14) and prepared in the
-  background, outside the call's deadline; the runner starts it once a heartbeat reports the slot
-  ready, and the harness reads the checkout's instructions. A finished run's unlanded slot is
-  quarantined, not counted against the pool's size; `lucy worktree ls` shows it and the owner's
-  `lucy worktree discard` removes it, recorded first, through the path guard. A container run gets
-  no slot until it can be mounted (berth#216). Left: the Tower giving a slot back at takeoff (slice
-  7a) and private repositories (credentials through the gateway). The path guard's delete executor
+  runner's root, 0700, kept and shared by the org's runs and never the user's home, so a Pilot reads
+  nothing of it. The root is bound to its org on first use (`runner.ClaimRoot`, `.org` in it, made
+  exclusively) and refused, with `runner.ErrRootOrg`, to a runner of any other org, both by `lucy
+  runner` before it dials and by the executor before it makes a HOME or a run directory, so the HOME
+  is per org by construction; the scratch delete removes only a direct `run-*` child of the root,
+  never the home. A harness's model login has to be set up in the org home (D3c). The worktree pool
+  ([worktree](../tech/worktree.md), `internal/worktree`) has its core: slots of a bare clone per org
+  and repository, leased in the store, reset on acquire and freed only once the work landed,
+  including a squash merge the forge reports or a pushed branch. A host run of a project whose
+  Runway names a repository has its slot reserved with its lease (`runner.lease`'s `worktree` and
+  `worktree_state`, OpenRPC revision 14) and prepared in the background, outside the call's
+  deadline; the runner starts it once a heartbeat reports the slot ready, and the harness reads the
+  checkout's instructions. A finished run's unlanded slot is quarantined, not counted against the
+  pool's size; `lucy worktree ls` shows it and the owner's `lucy worktree discard` removes it,
+  recorded first, through the path guard. A container run's slot is served to it through its git
+  socket (slice 18). Left: the Tower giving a slot back at takeoff (slice 7a) and private
+  repositories (credentials through the gateway). The path guard's delete executor
   (`Guard.RemoveAll`, through an `os.Root`) takes both recursive deletes; the inventory of deletes
   is in SECURITY.md. Slice 6 is done but for those two.
 - **7a, task lifecycle.** Readiness (LUCY-SPEC-012): a `Flight` resource states `goal`, `runway`,
@@ -181,12 +181,13 @@ status](m1-status.md).
   public-text lint as a push gate, with fix rounds for commit messages (built: [public
   text](../tech/public-text.md)); closing references (built: [closing](../tech/closing.md)); one merge function (built:
   [merge](../tech/merge.md)).
-- **12, the validation benchmark (LUCY-VAL-008).** In order: the offline import of past pull requests
-  and no-mistakes' catches (built: [bench](../tech/bench.md)); replay through lucy's own pipeline (built);
-  matching and the per-class report (built); the takeover gate (built); check catches recorded and counted as missed (built); lucy-check stages in a bench run, after #36 (step 12b).
-- **13.** Hard prerequisite: [#36](https://github.com/ar4mirez/lucy/issues/36), runs with an OS boundary of their own. No Pilot runs real
-  work on the host before it lands, since a host Pilot shares the daemon's uid and API authority.
-  Shadow mode (slice 10) runs no Pilot and is unaffected.
+- **12, the validation benchmark (LUCY-VAL-008).** In order: the offline import of past pull
+  requests and no-mistakes' catches (built: [bench](../tech/bench.md)); replay through lucy's own
+  pipeline (built); matching and the per-class report (built); the takeover gate (built); check
+  catches recorded and counted as missed (built); lucy-check stages in a bench run (step 12b).
+- **13.** Its prerequisite, [#36](https://github.com/ar4mirez/lucy/issues/36), is met by slice 18.
+  The takeover gate stays closed to every real repository until step 13 records a takeover of a
+  class the owner approved.
 - **14.** In order: `lucy attach` (built: [viewers](../tech/viewers.md)); the MCP server for Claude
   chat (built); the TUI (built); herdr panes (built); the HTTPS transport and pairing (built: [remote](../tech/remote.md)); the phone-first web page (built: [viewers](../tech/viewers.md#the-phone-page)). m0 ships
   only the unix socket, so this adds the HTTPS transport for the one API: the same `/rpc/v1`
@@ -216,14 +217,15 @@ status](m1-status.md).
   fix round, `proof.request`, a validation proof with no push and no gateway capability).
 - **18.** In order ([D16](../decisions/D16-pilots-in-berth-containers.md), #36): D16 and berth's
   contract for supervised processes, socket mounts, tool pins and placement keys, from the berth
-  v0.14.0 release, which lucy preflight pins (built); the Sandbox binding's processes, mounts, tools and placement keys, and
-  the placement token's verification (built); the I/O shim, `lucy pilot-io` and
-  `internal/pilotio`, placement first (built); the runner's container path (built: `runner.ContainerPlacement`, one live
-  run per org container); the git socket and its quarantined push (built: `internal/gitsock`, `lucy git-relay`,
-  `lucy pilot-checkout`, the runner taking the Pilot's pushed commit); placement by the daemon and the
-  gateway socket's peer check (built); lucy check of a container run or a bot's head in the org's
-  container (built: `lucy check-stages`); host leases of fixtures only, and a container push
-  needing proven placement, the takeover gate still closed (built); the
-  acceptance test in a throwaway container (built: `TestPilotIsolation`, CI's `pilot-isolation`
-  job on berth v0.14.0; a check stage dialling the daemon socket or reading the host home fails,
-  for a Pilot's commit and a bot's head); and the security docs.
+  v0.14.0 release, which lucy preflight pins (built); the Sandbox binding's processes, mounts, tools
+  and placement keys, and the placement token's verification (built); the I/O shim, `lucy pilot-io`
+  and `internal/pilotio`, placement first (built); the runner's container path (built:
+  `runner.ContainerPlacement`, one live run per org container); the git socket and its quarantined
+  push (built: `internal/gitsock`, `lucy git-relay`, `lucy pilot-checkout`, the runner taking the
+  Pilot's pushed commit); placement by the daemon and the gateway socket's peer check (built); lucy
+  check of a container run or a bot's head in the org's container (built: `lucy check-stages`); host
+  leases of fixtures only, and a container push needing proven placement, the takeover gate still
+  closed (built); the acceptance test in a throwaway container (built: `TestPilotIsolation`, CI's
+  `pilot-isolation` job on berth v0.14.0; a check stage dialling the daemon socket or reading the
+  host home fails, for a Pilot's commit and a bot's head); and the security docs (built). Slice 18
+  is done.

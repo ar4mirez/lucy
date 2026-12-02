@@ -2,9 +2,9 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 25
+version: 26
 owner: ar4mirez
-requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005]
+requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
 
 # lucy: security policy and model
@@ -46,7 +46,8 @@ The controls that answer most of those threats:
   whole answers and refusing an encoded one) and fails closed. It runs as its own process and
   records every request through the daemon, which decides each credential use from its own routes
   ([gateway](docs/tech/gateway.md)).
-- **A container per org**, default-deny egress, delete guards, a synthetic HOME per org.
+- **A container per org** for real work ([Pilot isolation](#pilot-isolation)), delete guards, a
+  synthetic HOME per org on the host.
 - **Tamper-evident audit:** a hash chain (RFC 8785 + SHA-256) of every privileged action, naming the
   rule, actor and decision.
 - **Nothing public by default:** loopback and tailnet only, TLS, paired devices with hashed, scoped,
@@ -107,46 +108,91 @@ run, or its lease running out, revokes its tokens. The daemon stores only the to
 compares it in constant time; a token is refused once revoked, past its expiry, for another org or
 route, for a write when it is read-only, or once its run's lease has ended or been replaced. The daemon checks it before the gateway
 reads any credential or resolves any upstream, and again when deciding. The gateway never
-forwards it. A Pilot reaches the gateway through a socket the runner opens in its scratch
-directory, which adds the token on the Pilot's behalf, so the runner never puts a token in a
-Pilot's process, environment or files ([D13](docs/decisions/D13-run-gateway-socket.md)). That is
-not a boundary against the Pilot itself: a Pilot on the host runs as the daemon's uid, which the
-daemon grants every scope, so it can reach the daemon API with full authority for its own org,
-`runner.lease` and the token it returns included, until runs get an OS boundary of their own
-([#36](https://github.com/ar4mirez/lucy/issues/36), LUCY-RUN-006, berth#216). No Pilot runs real work on the host before then. What
-the code enforces until step 13's takeover record, written once the Pilot isolation acceptance
-test passes and the owner approves a class of work: the daemon dispatches only with
-`--dispatch`, and even then no Flight whose Runway names a repository that is not a local
-fixture under lucy's data directory or the system temp directory (`daemon.ErrTakeoverGate`),
-whatever Sandbox the org binds; no run gets a checkout of such a repository, whenever and
-wherever it is leased, and the push gate's `takeover-gate` fails for it. Host runners lease
-fixture work only, validation runs included, and a container run also needs its Pilot's proven
-placement to push. The gateway refuses git push (`git-receive-pack`). The host restriction does not stop a
-host Pilot from using the daemon user's own git or SSH credentials: that is #36. Any process of the run can
-still act with its token, through that socket, for the run's life and within its org, routes and
-lease. Isolation between orgs holds across containers or uids, not within one: the socket's modes
-keep out other users, but every process of the same uid can reach every other's socket. So the
-daemon serves one host org: the first run leased to a runner on the host sets it, recorded as
-`runner.host_org_set`, and a host lease for any other org is refused (`host_org`). Only the owner
-changes it (`lucy runner host-org <org>`, recorded), and not while any host run is live. A
-runner placed in a container proves nothing at its lease. Each of its run's processes in the org's
-container proves its placement with `runner.placed`, which the daemon verifies against the org's
-Sandbox binding and records (`placement_proof` when it does not verify), and the run's gateway
-token is issued only once its Pilot is placed (D16). That run's gateway and git sockets are
-served only to peers in the mount namespace of the run's shim, the org's container, on Linux
-alone (`internal/peerns`). This keeps out other host processes that connect to those sockets, by
-accident or naively. It does not stop a process of the daemon's own uid that acts deliberately:
-one that enters the container's namespaces, as a rootless container's user namespace allows, or
-ptraces a process in the container, or, on a kernel older than 6.5 (no `SO_PEERPIDFD`), wins a
-race to have its pid reused by a process in the container before the runner reads its namespace.
-Such a process can already open the daemon's socket, so it is inside the trust boundary already.
-Nor does the check guard against the Pilot: every process in the container shares the namespace.
-With rootless containers the container's user maps to the daemon's uid on the host, so a
-container escape is a full compromise. The boundary is the container runtime, and that is why
-only mounts cross it: no daemon socket, lucy state or host home is ever mounted into the
-container. Every runner names its org (`--org`, required for every placement; a runner without
-one refuses to start), and its root defaults to that org's own, so no runner root spans orgs. One
-org's runs are therefore the only runs on the host at any time.
+forwards it. A Pilot reaches the gateway through a socket its runner fronts, which adds the token on the
+Pilot's behalf, so the runner never puts a token in a Pilot's process, environment or files
+([D13](docs/decisions/D13-run-gateway-socket.md)). A run placed in a container has no token until
+its Pilot is placed there. Any process of the run can still act with its token, through that
+socket, for the run's life and within its org, routes and lease. The gateway refuses git push
+(`git-receive-pack`).
+
+## Pilot isolation
+
+A Pilot on the host runs as the daemon's uid, which the daemon's socket grants every scope. It can
+call the whole API, `runner.lease` and the token it returns included, and read lucy's database and
+that user's git and SSH credentials. So a Pilot runs real work only in its org's berth container,
+with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers.md),
+[#36](https://github.com/ar4mirez/lucy/issues/36), LUCY-SBX-001; how, in
+[sandbox](docs/tech/sandbox.md)).
+
+### What holds
+
+- **Host runs are fixtures.** A runner on the host leases only runs, validation runs included,
+  whose Runway names no repository or a local fixture under lucy's data directory or the system
+  temp directory. The takeover gate still keeps every real repository closed, in a container too:
+  no dispatch (`daemon.ErrTakeoverGate`), no checkout, no push (`takeover-gate`). A container
+  run's push also needs its Pilot's proven placement. Opening the gate for a class of work is m1
+  step 13, with the owner's approval.
+- **Only the run's sockets cross.** The owner mounts one directory per org into its container
+  (`lucy runner --runs-dir`, `--mount-dir`). lucy makes the run's I/O, gateway and git sockets
+  there, and an I/O and a git socket for each check process. It mounts no daemon socket, state
+  directory, database or host home, and a process it starts there gets no host path in its
+  arguments or environment. The run's work tree stays on the host: its base reaches the container
+  as a clone from the git socket, which serves that base alone and takes a push of the run's
+  branch into a quarantine. The host takes the pushed commit only within size bounds, and only
+  lucy's push gate delivers it. A check process's git socket serves fetch only.
+- **Placement first.** The Pilot and every check process send berth's signed placement token over
+  their I/O socket. The daemon verifies it (`runner.placed`) against the org's Sandbox binding:
+  berth's published keys, the token's issuer and lifetime, the org, the process's name and the
+  container's start time now. It records `run.placed`. Until then the runner relays none of the
+  process's I/O and serves it no git or gateway socket, and the run has no gateway capability. A
+  lease proves nothing.
+- **The peer check.** The gateway and git sockets are then served only to peers in the mount
+  namespace of the process that proved its placement, which only Linux reports
+  (`internal/peerns`). macOS refuses container placement.
+- **One org on the host.** The first run leased to a runner on the host sets the host org,
+  recorded as `runner.host_org_set`; a host lease for any other org is refused (`host_org`). Only
+  the owner changes it (`lucy runner host-org <org>`, recorded), and not while any host run is
+  live. Every runner names its org (`--org`), and its root defaults to that org's own.
+
+### What is left
+
+- **The daemon's uid is inside the trust boundary.** The peer check keeps out other host processes
+  that connect to a run's sockets by accident or naively. It does not stop a process of the
+  daemon's own uid that acts deliberately: one that enters the container's namespaces, as a
+  rootless container's user namespace allows, ptraces a process in the container, or, on a kernel
+  without `SO_PEERPIDFD` (older than 6.5), wins a race to have its pid reused by a process in the
+  container. Such a process can already open the daemon's socket.
+- **The runtime is the boundary.** With rootless containers the container's user maps to the
+  daemon's uid on the host, so a container escape is a full compromise. That is why only the run's
+  sockets cross.
+- **The container is the org's setup.** lucy does not check what else is mounted into it or what
+  its network reaches.
+- **Inside the container nothing separates processes of a run.** Every one shares the mount
+  namespace, so the peer check does not guard against the Pilot. Checks run in the same container,
+  as its user: their results are not proof against a Pilot that tampers with its container. A
+  Pilot's checkout stays there after its run
+  ([#129](https://github.com/ar4mirez/lucy/issues/129)), for a later run of the org to read.
+- **One run per container is the runner's rule.** A runner refuses a second live run in its org's
+  container; the daemon does not enforce this across runner processes, so run one container runner
+  per org.
+- **Host placement is no boundary.** Socket modes keep out other users only. The fixture rule and
+  the one host org are what limit it.
+
+### Proof
+
+CI's `pilot-isolation` job (`TestPilotIsolation`, Linux) starts probes through the runner's
+production path in throwaway berth 0.14.0 containers, with fixture data and credentials only. A
+control run as the daemon's user gets `runner.lease` answered. From the container, `runner.lease`,
+`decisions.list`, `flights.approve` and `config.reload` fail over the daemon's socket path, an
+unauthenticated remote call and the run's gateway. The probe cannot read the database, the state
+directory, the host home or the planted git and SSH credentials, or reach the daemon's, berth's,
+another run's or unrelated Unix sockets. Another org's route, an unlisted route and a revoked
+capability are refused, as are gateway requests from the host's namespace. Its environment and
+files hold no capability or host path. The git socket refuses another ref, a commit by id and a
+push to the default branch; the push lands in quarantine, the push gate holds it for failing
+checks and the remote's refs do not move. A check stage that dials the daemon's socket or reads
+the host home fails, for a Pilot's commit and for a bot's head. The job does not try a container
+escape, a deliberate process of the daemon's uid, or an expired capability.
 
 ## Deletes
 
