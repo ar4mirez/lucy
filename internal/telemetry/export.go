@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -39,7 +40,7 @@ type Exporter struct {
 	Version   string // lucy's version, the service.version resource attribute
 	Log       *slog.Logger
 	Now       func() time.Time
-	Client    *http.Client // nil: a client with a 5 s timeout
+	Client    *http.Client // nil: a client with a 5 s timeout, no proxy and no redirects
 }
 
 // CheckCollector refuses a collector that is not a loopback or tailnet ip:port, as the remote
@@ -76,8 +77,16 @@ func (x *Exporter) Run(ctx context.Context, interval time.Duration) error {
 }
 
 // Step exports what the log holds past lease's cursor, in batches, and returns how many spans it
-// wrote.
+// wrote. Each step then prunes old trace files, whether or not there was anything to export.
 func (x *Exporter) Step(ctx context.Context, lease *eventstore.Lease) (int, error) {
+	n, err := x.export(ctx, lease)
+	if err := x.prune(); err != nil {
+		x.log().Warn("telemetry: old trace files kept", "err", err)
+	}
+	return n, err
+}
+
+func (x *Exporter) export(ctx context.Context, lease *eventstore.Lease) (int, error) {
 	written := 0
 	for {
 		evs, err := x.Store.ReadAfter(ctx, lease.Cursor, 500)
@@ -108,9 +117,6 @@ func (x *Exporter) Step(ctx context.Context, lease *eventstore.Lease) (int, erro
 			return written, err
 		}
 		lease.Cursor = last
-		if err := x.prune(); err != nil {
-			x.log().Warn("telemetry: old trace files kept", "err", err)
-		}
 	}
 }
 
@@ -145,14 +151,16 @@ func (x *Exporter) write(body []byte) error {
 	return f.Close()
 }
 
-// send POSTs body to the collector, when there is one; a failure is logged only.
+// send POSTs body to the collector, when there is one, and to no one else: no proxy from the
+// environment, no redirect followed. A failure is logged only.
 func (x *Exporter) send(ctx context.Context, body []byte) {
 	if x.Collector == "" {
 		return
 	}
 	c := x.Client
 	if c == nil {
-		c = &http.Client{Timeout: 5 * time.Second}
+		c = &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+x.Collector+"/v1/traces", bytes.NewReader(body))
 	if err != nil {
@@ -174,6 +182,9 @@ func (x *Exporter) send(ctx context.Context, body []byte) {
 // prune removes trace files older than KeepDays, through the path guard with Dir as its root.
 func (x *Exporter) prune() error {
 	entries, err := os.ReadDir(x.Dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}

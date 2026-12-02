@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -239,6 +240,108 @@ func TestOldTraceFilesArePruned(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, n)); (err == nil) != want {
 			t.Errorf("%s kept %v, want %v", n, err == nil, want)
 		}
+	}
+}
+
+// oneFlight is a store holding one flight that took off, so a step has one span to export.
+func oneFlight(t *testing.T, clock *time.Time) *eventstore.Store {
+	t.Helper()
+	s := store(t, clock)
+	appendAt(t, s, clock, *clock, "task/acme/f1", tower.Dispatched{Org: "acme", Project: "web"})
+	appendAt(t, s, clock, clock.Add(time.Minute), "task/acme/f1", tower.Takeoff{PR: 1})
+	return s
+}
+
+func traceLines(t *testing.T, file string) int {
+	t.Helper()
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(raw), "\n")
+}
+
+func TestARedirectIsNotFollowed(t *testing.T) {
+	clock := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+	s := oneFlight(t, &clock)
+	elsewhere := 0
+	outside := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { elsewhere++ }))
+	defer outside.Close()
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, outside.URL+"/v1/traces", http.StatusTemporaryRedirect)
+	}))
+	defer collector.Close()
+	dir := t.TempDir()
+	x := &telemetry.Exporter{Store: s, Dir: dir, Collector: strings.TrimPrefix(collector.URL, "http://"), Now: func() time.Time { return clock }}
+	lease, _ := s.Claim(ctx, telemetry.Consumer)
+	if n, err := x.Step(ctx, &lease); err != nil || n != 1 {
+		t.Fatalf("%d, %v", n, err)
+	}
+	if elsewhere != 0 {
+		t.Errorf("the redirect target was sent the traces %d times", elsewhere)
+	}
+	if n := traceLines(t, filepath.Join(dir, "traces-2026-12-02.jsonl")); n != 1 {
+		t.Errorf("%d lines in the file", n)
+	}
+}
+
+func TestTheEnvironmentProxyIsNotUsed(t *testing.T) {
+	clock := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+	s := oneFlight(t, &clock)
+	proxied, received := 0, 0
+	proxy := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { proxied++ }))
+	defer proxy.Close()
+	collector := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { received++ }))
+	defer collector.Close()
+	for _, k := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"} {
+		t.Setenv(k, proxy.URL)
+	}
+	for _, k := range []string{"NO_PROXY", "no_proxy"} {
+		t.Setenv(k, "")
+	}
+	x := &telemetry.Exporter{Store: s, Dir: t.TempDir(), Collector: strings.TrimPrefix(collector.URL, "http://"), Now: func() time.Time { return clock }}
+	lease, _ := s.Claim(ctx, telemetry.Consumer)
+	if n, err := x.Step(ctx, &lease); err != nil || n != 1 {
+		t.Fatalf("%d, %v", n, err)
+	}
+	if received != 1 || proxied != 0 {
+		t.Errorf("the collector got %d batches and the proxy %d; want 1 and 0", received, proxied)
+	}
+}
+
+func TestAnIdleStepStillPrunes(t *testing.T) {
+	now := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	clock := now
+	s := store(t, &clock)
+	dir := t.TempDir()
+	old := filepath.Join(dir, "traces-2026-12-01.jsonl")
+	if err := os.WriteFile(old, []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	x := &telemetry.Exporter{Store: s, Dir: dir, Home: t.TempDir(), Now: func() time.Time { return now }}
+	lease, _ := s.Claim(ctx, telemetry.Consumer)
+	if n, err := x.Step(ctx, &lease); err != nil || n != 0 {
+		t.Fatalf("%d, %v", n, err)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Errorf("an old file was kept by a step with no events: %v", err)
+	}
+}
+
+func TestAStepBeforeTheDirectoryExistsWarnsNothing(t *testing.T) {
+	clock := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+	s := store(t, &clock)
+	appendAt(t, s, &clock, clock, "task/acme/f1", tower.Dispatched{Org: "acme", Project: "web"}) // a flight still flying: no span
+	var logs strings.Builder
+	dir := filepath.Join(t.TempDir(), "traces")
+	x := &telemetry.Exporter{Store: s, Dir: dir, Home: t.TempDir(), Now: func() time.Time { return clock },
+		Log: slog.New(slog.NewTextHandler(&logs, nil))}
+	lease, _ := s.Claim(ctx, telemetry.Consumer)
+	if n, err := x.Step(ctx, &lease); err != nil || n != 0 {
+		t.Fatalf("%d, %v", n, err)
+	}
+	if logs.Len() != 0 {
+		t.Errorf("a step before traces/ exists logged: %s", logs.String())
 	}
 }
 

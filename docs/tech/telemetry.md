@@ -43,12 +43,13 @@ not name a run.
 
 The daemon reads the log as the `telemetry` consumer every 10 seconds. It writes each batch as
 one OTLP/JSON `ExportTraceServiceRequest` line to `traces/traces-<UTC day>.jsonl` in lucy's state
-directory (0600 files in a 0700 directory), keeps seven days, and removes older files through the
-path guard. It acknowledges a batch once its spans are in the file; a daemon stopped between the
+directory (0600 files in a 0700 directory), keeps seven days, and on every step, with or without
+new events, removes older files through the path guard. It acknowledges a batch once its spans are in the file; a daemon stopped between the
 two writes that batch again.
 
 With `collector` set, it also POSTs each batch to `http://<collector>/v1/traces`, OTLP/HTTP with
 JSON. The collector must be a loopback or tailnet `ip:port`, as the remote transport's addresses
-are; any other refuses the daemon's start. A collector that does not answer is logged, and the
+are; any other refuses the daemon's start. The POST goes to that address only: no proxy from the
+environment, and a redirect is not followed. A collector that does not answer is logged, and the
 file still holds the spans. Nothing leaves the machine unless a collector is named. Turning traces
 on, or changing the collector, takes a daemon restart.
