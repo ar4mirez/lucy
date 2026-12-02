@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 86
+version: 87
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,16 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- `lucy preflight` installs the tools lucy runs from its embedded, pinned manifest: berth 0.13.0 and
+  Claude Code at the version lucy runs, and with `--with` Node and the axi tools (gh-axi,
+  chrome-devtools-axi, lavish-axi). It installs through mise in lucy's own space, links the programs
+  into lucy's bin directory, and never changes your mise config, shell files or PATH. It shows its
+  plan first and installs only after a yes on a terminal, or with `--yes`, recording each install in
+  preflight.log. A tool whose program link in lucy's bin directory is missing or wrong is planned as
+  `link` and relinked, after the same yes. `lucy runner --harness claude-code` runs lucy's own
+  claude link when there is one. `lucy preflight --check` now finds berth's pin in lucy's space
+  (pinned but not linked, or a berth only on PATH, is a warning) and looks for programs in lucy's
+  bin directory first.
 - `lucy preflight --check` checks what lucy needs and how the machine is set up, reading only and
   never with sudo: the inventory (git, mise, a container runtime, berth, Claude Code at the version
   lucy runs, the optional tools), lucy's own directories and files, the remote transport's

@@ -94,7 +94,8 @@ func TestInventory(t *testing.T) {
 	}
 	env = fakeEnv(t, "linux", map[string]string{"git --version": "git version 2.56.0", "claude --version": "warning\n" + claudecode.Pinned + " (Claude Code)", "berth": ""}, nil)
 	m = byID(preflight.Check(context.Background(), env))
-	if m["inventory/git"].Status != preflight.Pass || m["inventory/berth"].Status != preflight.Pass || m["inventory/mise"].Status != preflight.Fail ||
+	// berth on PATH but not in lucy's space: its version is unknown without running it, a warning.
+	if m["inventory/git"].Status != preflight.Pass || m["inventory/berth"].Status != preflight.Warn || m["inventory/mise"].Status != preflight.Fail ||
 		m["inventory/container-runtime"].Status != preflight.Fail {
 		t.Fatalf("second machine: %+v", m)
 	}

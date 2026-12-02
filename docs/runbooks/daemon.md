@@ -2,7 +2,7 @@
 id: runbook-daemon
 title: The daemon and its API
 status: active
-version: 39
+version: 40
 owner: ar4mirez
 requirements: [LUCY-RUN-001, LUCY-RUN-005, LUCY-OPS-005, LUCY-API-001, LUCY-API-003, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-002, LUCY-POL-003, LUCY-SPEC-003, LUCY-SPEC-007, LUCY-SPEC-009]
 ---
@@ -96,7 +96,7 @@ flies flights.
 lucy runner --org acme -- ./do-the-work.sh   # acme's runner, its id unique to the process; Ctrl-C stops it and its runs
 lucy runner drain --org acme                 # each acme runner finishes its runs, leases nothing more and exits
 lucy runner --org acme --id spare --ttl 30 --root /path/to/scratch -- ./do-the-work.sh
-lucy runner --org acme --harness claude-code # drive Claude Code (`claude` on PATH) over its stream-json protocol
+lucy runner --org acme --harness claude-code # drive Claude Code (lucy's `bin/claude` link, else `claude` on PATH) over its stream-json protocol
 lucy runner host-org beta                    # the owner: the host serves beta from now on (refused while a host run is live)
 lucy events --after 0             # run.queued, run.leased, run.event, run.renewed, run.resumed, run.answered, run.finished, run.expired, run.replaced
 ```

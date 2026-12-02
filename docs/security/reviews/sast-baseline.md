@@ -2,7 +2,7 @@
 id: sast-baseline
 title: "SAST baseline: reviewed gosec suppressions"
 status: active
-version: 27
+version: 28
 owner: ar4mirez
 requirements: [LUCY-SEC-002]
 ---
@@ -28,6 +28,8 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 | `cmd/lucy/bench.go` | G703 | Opens the benchmark file the owner named to `lucy bench import`, only to read and parse it through the format's allowlist; nothing is written or executed |
 | `cmd/lucy/tui.go` | G204 | Runs lucy itself (its own executable path) as `lucy attach --socket <socket> <org>/<run>`, or `lucy --remote <name> attach <org>/<run>` through the same paired remote, for a run the daemon listed: fixed arguments, view-only (no `--input`), no shell |
 | `cmd/lucy/preflight.go` | G204 | Runs one of `lucy preflight --check`'s probes: a fixed program and arguments from the checks' own table (git, mise, claude `--version`; lsblk, systemctl is-active or is-enabled, findmnt; fdesetup, socketfilterfw, tmutil, softwareupdate on macOS), no shell, a scrubbed environment and a 10-second timeout; none needs or gets root |
+| `cmd/lucy/preflight.go` | G204 | Runs mise for `lucy preflight`: the mise found on PATH, with lucy's own subcommands (`ls --installed --json`, `install <tool>@<pin>` from the embedded manifest, `which <program>`), no shell, the space's environment only and a timeout |
+| `cmd/lucy/preflight.go` | G703 | Stats each candidate path while looking a program up in the PATH lucy builds for its probes (lucy's bin directory first); it only stats, opens nothing and follows no name from outside that lookup |
 | `cmd/lucy/preflight.go` | G304 | Reads a fixed system file from the checks' own table (`/etc/apt/apt.conf.d/20auto-upgrades`), only to look for a setting |
 | `cmd/lucy/proof.go` | G304 | Opens the bundle file the owner named to `lucy proof verify`, only to read at most 128 KiB of it; nothing is written or executed |
 | `cmd/lucy/proof.go` | G703 | The same open, for the same path: the bundle file the owner named to `lucy proof verify`, only read, at most 128 KiB; nothing is written or executed |
@@ -72,6 +74,8 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 | `internal/remote/cert.go` | G304 | Creates the certificate or key file in that directory with O_EXCL, 0600, so it never follows or replaces an existing file |
 | `internal/server/remote_test.go` | G402 | A test client turns off name verification only to pin the daemon's certificate by its SHA-256 fingerprint instead, as a paired device does; a test checks that another fingerprint is refused |
 | `internal/vault/vault.go` | G115 | Writes the PBKDF2 iteration count, a small positive constant (600,000; lowered only in tests), as a uint32 in the vault's key-encryption parameters |
+| `internal/preflight/install.go` | G302 | Sets lucy's own space, config and bin directories to 0700: owner-only, and a directory needs the execute bit to be used, so 0600 would break them |
+| `internal/preflight/install.go` | G304 | Opens `preflight.log` in lucy's own state directory to append one install record |
 | `internal/preflight/invariants.go` | G115 | Widens the daemon lock file's device number (`Stat_t.Dev`, uint64 on Linux, int32 on macOS) to uint64 only to split it into major and minor and match it against `/proc/locks`; a mismatch makes the lock check unknown, never a fail |
 | `internal/preflight/preflight_test.go` | G115 | The same widening in a test, to write a fake `/proc/locks` entry for a fixture lock file |
 | `cmd/lucy/shadow.go` | G703 | `lucy shadow import` opens the export file the owner named on its command line, only to read it; the parser caps its size and checks every line against the format's allowlist, and nothing in it is written or executed |

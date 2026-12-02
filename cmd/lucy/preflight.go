@@ -1,13 +1,16 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -24,9 +27,25 @@ import (
 )
 
 const preflightUsage = `Usage:
+  lucy preflight [--with <tool,...>] [--yes]
   lucy preflight --check [--json] [--socket <path>]
 
-Checks what lucy needs and how this machine is set up (LUCY-OPS-002, LUCY-SEC-007), reading only:
+lucy preflight installs the tools lucy runs (LUCY-OPS-001) from its embedded, pinned manifest,
+through mise, in lucy's own space: mise's data, config, cache and state under lucy's data directory,
+with each program linked into lucy's bin directory there. It never changes your mise config, your
+shell files or your PATH, never runs sudo, and never installs mise, git or a container runtime
+(lucy preflight --check checks those).
+
+It shows its plan first: each tool, its pinned version, and whether lucy's space has it (install)
+and links it in lucy's bin directory (link). It installs and links only after you say yes on a
+terminal, or with --yes; without either it changes nothing. Each install
+is recorded in preflight.log in lucy's state directory.
+
+  --with <tool,...>   also install these optional tools (node, gh-axi, chrome-devtools-axi,
+                      lavish-axi); an axi tool brings node with it
+  --yes               install without asking
+
+lucy preflight --check checks what lucy needs and how this machine is set up (LUCY-OPS-002, LUCY-SEC-007), reading only:
 it never runs sudo, installs or changes anything, and never starts, stops or inspects berth or any
 container (tools are checked by their binaries).
 
@@ -49,11 +68,20 @@ func runPreflight(args []string, stdout, stderr io.Writer) int {
 	check := fs.Bool("check", false, "")
 	asJSON := fs.Bool("json", false, "")
 	sock := fs.String("socket", "", "")
+	with := fs.String("with", "", "")
+	yes := fs.Bool("yes", false, "")
 	if code, ok := parseFlags(fs, args, preflightUsage, "lucy preflight --help", stdout, stderr); !ok {
 		return code
 	}
 	if !*check {
-		fmt.Fprint(stderr, "error: lucy preflight needs --check for now; installing and repairing come next\nhelp: run `lucy preflight --help`\n")
+		if *asJSON || *sock != "" {
+			fmt.Fprint(stderr, "error: --json and --socket go with --check\nhelp: run `lucy preflight --help`\n")
+			return 2
+		}
+		return runPreflightInstall(*with, *yes, stdout, stderr)
+	}
+	if *with != "" || *yes {
+		fmt.Fprint(stderr, "error: --check only reads; --with and --yes go with lucy preflight alone\nhelp: run `lucy preflight --help`\n")
 		return 2
 	}
 	env, closeEnv := realPreflightEnv(*sock)
@@ -89,6 +117,119 @@ func runPreflight(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// runPreflightInstall plans, asks, and installs lucy's pinned tools in lucy's own mise space.
+func runPreflightInstall(with string, yes bool, stdout, stderr io.Writer) int {
+	tools, err := preflight.Select(strings.Split(with, ","))
+	if err != nil {
+		fmt.Fprintf(stderr, "error: --with %v\nhelp: run `lucy preflight --help`\n", err)
+		return 2
+	}
+	data, err := eventstore.DataDir()
+	if err == nil && data == "" {
+		err = errors.New("no data directory")
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "error: lucy's data directory: %v\nhelp: set HOME or XDG_DATA_HOME\n", err)
+		return 1
+	}
+	state, err := eventstore.StateDir()
+	if err != nil {
+		fmt.Fprintf(stderr, "error: lucy's state directory: %v\nhelp: set HOME or XDG_STATE_HOME\n", err)
+		return 1
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	probe := preflight.Env{LookPath: exec.LookPath, Run: probeRunner("")}
+	if r := preflight.CheckMise(ctx, probe); r.Status != preflight.Pass {
+		fmt.Fprintf(stderr, "error: %s\nhelp: %s; lucy preflight installs through mise and never installs mise itself\n", r.Detail, r.Fix)
+		return 1
+	}
+	misePath, _ := exec.LookPath("mise")
+	space := preflight.SpaceIn(data)
+	m := preflight.Mise{Space: space, Run: miseRunner(misePath, 15*time.Minute), Path: os.Getenv("PATH"), Home: os.Getenv("HOME")}
+	plan, err := preflight.Plan(ctx, m, tools)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\nhelp: run `lucy preflight --check`\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "space: %s\nbin: %s\n", untrusted(space.Home), untrusted(space.Bin))
+	fmt.Fprintf(stdout, "plan[%d]{tool,version,action}:\n", len(plan))
+	installs, links := 0, 0
+	for _, s := range plan {
+		fmt.Fprintf(stdout, "  %s,%s,%s\n", s.Tool.Name, s.Tool.Version, s.Action)
+		switch s.Action {
+		case "install":
+			installs++
+		case "link":
+			links++
+		}
+	}
+	if installs+links == 0 {
+		fmt.Fprint(stdout, "nothing to install: lucy's space has every pinned tool, linked in its bin directory\nhelp: run `lucy preflight --check`\n")
+		return 0
+	}
+	if !yes {
+		if !stdinIsTerminal() {
+			fmt.Fprint(stdout, "nothing installed\nhelp: run `lucy preflight --yes` to install the tools above; it never changes your mise config, shell files or PATH\n")
+			return 0
+		}
+		fmt.Fprintf(stdout, "install %d tools and relink %d in lucy's space? [y/N] ", installs, links)
+		answer, in := make(chan string, 1), bufio.NewReader(stdin)
+		go func() {
+			line, _ := in.ReadString('\n')
+			answer <- line
+		}()
+		var line string
+		select {
+		case line = <-answer:
+		case <-ctx.Done():
+			fmt.Fprint(stdout, "\nnothing installed: interrupted\n")
+			return 130
+		}
+		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+			fmt.Fprint(stdout, "nothing installed\nhelp: run `lucy preflight --yes` to install without asking\n")
+			return 0
+		}
+	}
+	logPath := filepath.Join(state, "preflight.log")
+	if err := preflight.Apply(ctx, m, plan, logPath, time.Now); err != nil {
+		fmt.Fprintf(stderr, "error: %v\nhelp: nothing outside %s and %s changed; each install is recorded in %s\n", err, space.Home, space.Bin, logPath)
+		return 1
+	}
+	fmt.Fprintf(stdout, "installed %d tools, relinked %d\nhelp: lucy runs its programs from %s and never adds it to your PATH; run `lucy preflight --check`\n", installs, links, untrusted(space.Bin))
+	return 0
+}
+
+// miseRunner runs mise in lucy's space: no shell, the space's environment only, a timeout. It
+// returns standard output, and on failure the end of standard error, where mise says why.
+func miseRunner(mise string, timeout time.Duration) func(ctx context.Context, env []string, dir string, args ...string) (string, error) {
+	return func(ctx context.Context, env []string, dir string, args ...string) (string, error) {
+		ctx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, mise, args...) // #nosec G204 -- mise from PATH, with lucy's own subcommands and pinned tool@version arguments
+		cmd.Env, cmd.Dir = env, dir
+		var out, errOut tailBuffer
+		cmd.Stdout, cmd.Stderr = &out, &errOut
+		if err := cmd.Run(); err != nil {
+			return out.String() + errOut.String(), err
+		}
+		return out.String(), nil
+	}
+}
+
+// tailBuffer keeps the last 64 KiB written to it.
+type tailBuffer struct{ b []byte }
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.b = append(t.b, p...)
+	if over := len(t.b) - 64<<10; over > 0 {
+		t.b = t.b[over:]
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string { return string(t.b) }
+
 // realPreflightEnv is this machine, read-only, and the daemon when one answers on the socket.
 func realPreflightEnv(sock string) (preflight.Env, func()) {
 	env := preflight.Env{
@@ -103,9 +244,29 @@ func realPreflightEnv(sock string) (preflight.Env, func()) {
 			return int(st.Uid), true
 		},
 		Now: time.Now,
-		Run: runProbe,
 	}
 	data, _ := eventstore.DataDir() // an unset home leaves these empty, and their checks pass as unused
+	var space preflight.Space
+	if data != "" {
+		space = preflight.SpaceIn(data)
+		if misePath, err := exec.LookPath("mise"); err == nil {
+			m := preflight.Mise{Space: space, Run: miseRunner(misePath, 10*time.Second), Path: os.Getenv("PATH"), Home: os.Getenv("HOME")}
+			env.Tools, env.Linked = m.Installed, m.Linked
+		}
+	}
+	env.LookPath = func(name string) (string, error) { // lucy's own link first, as lucy launches it
+		if p, ok := space.Program(name); ok {
+			return p, nil
+		}
+		return exec.LookPath(name)
+	}
+	probe := probeRunner(space.Bin)
+	env.Run = func(ctx context.Context, name string, args ...string) (string, error) {
+		if p, err := env.LookPath(name); err == nil {
+			name = p
+		}
+		return probe(ctx, name, args...)
+	}
 	state, _ := eventstore.StateDir()
 	if sock == "" {
 		sock, _ = daemon.DefaultSocketPath()
@@ -130,7 +291,7 @@ func realPreflightEnv(sock string) (preflight.Env, func()) {
 	}
 	remotes, _ := config.RemotesDir()
 	env.Dirs = preflight.Dirs{Data: data, State: state, Config: cfgDir, Runtime: runtimeDir, Socket: sock, DB: db, Vault: vaultDir, Backups: backups,
-		Remotes: remotes, Lock: lockPath}
+		Remotes: remotes, Lock: lockPath, Space: space.Home, Bin: space.Bin}
 	cfg, err := config.LoadDefault()
 	env.RemoteErr = err
 	env.RemoteListen = cfg.Remote.Listen
@@ -148,12 +309,26 @@ func realPreflightEnv(sock string) (preflight.Env, func()) {
 	return env, closeFn
 }
 
-// runProbe runs one of the checks' fixed programs: no shell, a scrubbed environment, a timeout.
-func runProbe(ctx context.Context, name string, args ...string) (string, error) {
+// probeRunner runs one of the checks' fixed programs: no shell, a scrubbed environment with lucy's
+// bin directory first on PATH, a timeout.
+func probeRunner(bin string) func(ctx context.Context, name string, args ...string) (string, error) {
+	path := os.Getenv("PATH")
+	if bin != "" {
+		path = bin + string(os.PathListSeparator) + path
+	}
+	return func(ctx context.Context, name string, args ...string) (string, error) {
+		return runProbe(ctx, path, name, args...)
+	}
+}
+
+func runProbe(ctx context.Context, path, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	if p, err := lookPathIn(path, name); err == nil {
+		name = p
+	}
 	cmd := exec.CommandContext(ctx, name, args...) // #nosec G204 -- a fixed program and arguments from the preflight checks' own table
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "LANG=C", "LC_ALL=C"}
+	cmd.Env = []string{"PATH=" + path, "HOME=" + os.Getenv("HOME"), "LANG=C", "LC_ALL=C"}
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output() // stdout only: shims and wrappers warn on stderr
@@ -164,6 +339,20 @@ func runProbe(ctx context.Context, name string, args ...string) (string, error) 
 		out = out[:64<<10]
 	}
 	return string(out), err
+}
+
+// lookPathIn finds name in a PATH-style list of directories.
+func lookPathIn(path, name string) (string, error) {
+	if strings.ContainsRune(name, filepath.Separator) {
+		return name, nil
+	}
+	for _, dir := range filepath.SplitList(path) {
+		p := filepath.Join(dir, name)
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 { // #nosec G703 -- a program lookup in the PATH lucy builds; only stat, nothing opened
+			return p, nil
+		}
+	}
+	return "", exec.ErrNotFound
 }
 
 // daemonView reads the daemon for preflight, with queries only.

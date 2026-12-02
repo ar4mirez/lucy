@@ -3,6 +3,7 @@ package preflight
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/ar4mirez/lucy/internal/harness/claudecode"
 )
@@ -30,12 +31,7 @@ func inventory(ctx context.Context, env Env) []Result {
 		}
 	}
 	out = append(out, rt)
-	if p, err := env.LookPath("berth"); err == nil {
-		out = append(out, Result{Area: "inventory", ID: "berth", Status: Pass, Detail: "berth at " + p + " (its pinned version is checked by lucy preflight's manifest)"})
-	} else {
-		out = append(out, Result{Area: "inventory", ID: "berth", Status: Fail, Detail: "berth is not on PATH", Fix: "install berth; lucy preflight will install its pinned version"})
-	}
-	out = append(out, claude(ctx, env))
+	out = append(out, berth(ctx, env), claude(ctx, env))
 	for _, name := range optional {
 		r := Result{Area: "inventory", ID: name, Status: Pass, Detail: "optional; not installed"}
 		if p, err := env.LookPath(name); err == nil {
@@ -44,6 +40,11 @@ func inventory(ctx context.Context, env Env) []Result {
 		out = append(out, r)
 	}
 	return out
+}
+
+// CheckMise checks that mise is on PATH and new enough for lucy's space.
+func CheckMise(ctx context.Context, env Env) Result {
+	return versioned(ctx, env, "mise", minMise, "install or update mise: https://mise.jdx.dev")
 }
 
 // versioned checks that a program is on PATH and at least min.
@@ -66,11 +67,44 @@ func versioned(ctx context.Context, env Env, name string, min [3]int, fix string
 	return r
 }
 
+// berth checks for the pinned berth in lucy's space, asking mise what the space holds, never
+// running berth itself.
+func berth(ctx context.Context, env Env) Result {
+	pin := Manifest[0]
+	r := Result{Area: "inventory", ID: "berth", Fix: "run lucy preflight: it installs berth " + pin.Version + " in lucy's own space"}
+	var have []string
+	var askErr error
+	if env.Tools != nil {
+		var tools map[string][]string
+		if tools, askErr = env.Tools(ctx); askErr == nil {
+			have = tools[pin.Mise]
+		}
+	}
+	if slices.Contains(have, pin.Version) {
+		if env.Linked != nil && env.Linked(ctx, pin) {
+			r.Status, r.Detail, r.Fix = Pass, "berth "+pin.Version+" in lucy's space", ""
+		} else {
+			r.Status, r.Detail = Warn, "berth "+pin.Version+" is in lucy's space but bin/berth is not lucy's link to it"
+		}
+		return r
+	}
+	p, err := env.LookPath("berth")
+	switch {
+	case err == nil:
+		r.Status, r.Detail = Warn, "berth at "+p+" is not lucy's pinned "+pin.Version+" (its version is not checked by running it)"
+	case askErr != nil:
+		r.Status, r.Detail = Unknown, "berth is not on PATH, and lucy's space did not answer: "+askErr.Error()
+	default:
+		r.Status, r.Detail = Fail, "berth is not installed in lucy's space or on PATH"
+	}
+	return r
+}
+
 // claude checks Claude Code, the one harness, against the version lucy is pinned to.
 func claude(ctx context.Context, env Env) Result {
 	r := Result{Area: "inventory", ID: "claude-code"}
 	if _, err := env.LookPath("claude"); err != nil {
-		r.Status, r.Detail, r.Fix = Fail, "Claude Code (claude) is not on PATH", "lucy preflight will install claude-code "+claudecode.Pinned
+		r.Status, r.Detail, r.Fix = Fail, "Claude Code (claude) is not on PATH", "run lucy preflight: it installs claude-code "+claudecode.Pinned+" in lucy's own space"
 		return r
 	}
 	out, err := env.Run(ctx, "claude", claudecode.Adapter{}.VersionArgs()...)
@@ -85,7 +119,7 @@ func claude(ctx context.Context, env Env) Result {
 	}
 	if err != nil {
 		r.Status, r.Detail, r.Fix = Fail, fmt.Sprintf("claude-code %s is installed; lucy runs only %s", v, claudecode.Pinned),
-			"lucy preflight will install claude-code "+claudecode.Pinned
+			"run lucy preflight: it installs claude-code "+claudecode.Pinned+" in lucy's own space"
 		return r
 	}
 	r.Status, r.Detail = Pass, "claude-code "+v
