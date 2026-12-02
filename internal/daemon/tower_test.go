@@ -158,8 +158,7 @@ func dispatched(t *testing.T, c *client.Client, ns, name string) api.ConditionIn
 }
 
 // queued returns the runs the daemon holds after a few Tower steps, waiting up to 10s for want of
-// them: the daemon's backup at start shares the writer with the Tower, so a slow host can queue
-// the first run late. A count other than want is returned once the wait ends.
+// them: a slow host can queue the first run late. A count other than want is returned once the wait ends.
 func queued(t *testing.T, c *client.Client, want int) int {
 	t.Helper()
 	time.Sleep(100 * time.Millisecond)

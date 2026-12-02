@@ -146,6 +146,9 @@ type Options struct {
 	// BackupDir keeps the daily database backups (LUCY-OPS-003); when empty, backups/ beside the
 	// pre-migration snapshots: in SnapshotDir when set, else in lucy's state directory.
 	BackupDir string
+	// BackupDelay is how long after start the daemon first checks whether a backup is due;
+	// DefaultBackupDelay when zero, and at once when negative. Later checks are hourly.
+	BackupDelay time.Duration
 	// CallTimeout bounds one API call; server.DefaultCallTimeout when zero.
 	CallTimeout time.Duration
 	// Dispatch lets the hosted Tower dispatch the Ready Flights it loads; off by default, so the
@@ -524,7 +527,7 @@ func Run(ctx context.Context, opts Options) error {
 	backingUp := make(chan struct{})
 	go func() {
 		defer close(backingUp)
-		backupRuns.run(ctx)
+		backupRuns.run(ctx, backupDelay(opts.BackupDelay))
 	}()
 	log.Info("lucy daemon serving", "socket", sock, "api", api.Path, "version", opts.Version)
 	if opts.OnReady != nil {

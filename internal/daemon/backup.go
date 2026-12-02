@@ -16,6 +16,10 @@ import (
 // backupCheck is how often the daemon checks whether a backup is due.
 const backupCheck = time.Hour
 
+// DefaultBackupDelay is how long after start the daemon first checks whether a backup is due, so
+// the startup backup never races with startup, a quick shutdown or the first API calls.
+const DefaultBackupDelay = time.Minute
+
 // backups takes the daemon's daily backups and serves backup.take, backup.list and backup.copy
 // (LUCY-OPS-003). One backup or copy runs at a time.
 type backups struct {
@@ -57,17 +61,28 @@ func (b *backups) Copy(ctx context.Context, to, actor string) (backup.Info, stri
 
 var errNoBackup = errors.New("daemon: no backup to copy yet: take one with lucy backup")
 
-// run takes a backup when the newest is older than backup.Every (or there is none), at start and
-// then every backupCheck, until ctx ends.
-func (b *backups) run(ctx context.Context) {
-	for {
-		b.due(ctx)
+// run takes a backup when the newest is older than backup.Every (or there is none): first delay
+// after start, then every backupCheck, until ctx ends. A daemon stopped before delay takes none.
+func (b *backups) run(ctx context.Context, delay time.Duration) {
+	for wait := delay; ; wait = backupCheck {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(backupCheck):
+		case <-time.After(wait):
 		}
+		b.due(ctx)
 	}
+}
+
+// backupDelay is Options.BackupDelay with its default applied.
+func backupDelay(d time.Duration) time.Duration {
+	switch {
+	case d == 0:
+		return DefaultBackupDelay
+	case d < 0:
+		return 0
+	}
+	return d
 }
 
 func (b *backups) due(ctx context.Context) {

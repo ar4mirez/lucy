@@ -16,8 +16,9 @@ survives losing this disk, and the vault's encrypted copy kept apart from its pa
 
 ## What lucy does on its own
 
-The daemon backs its database up once a day (LUCY-OPS-003): when it starts, if its newest backup is
-more than a day old, and then whenever one falls due.
+The daemon backs its database up once a day (LUCY-OPS-003): shortly after it starts (a minute
+later), if its newest backup is a day old or more, and then whenever one falls due (it checks
+hourly). A daemon stopped within that first minute takes none; `lucy backup` takes one at any time.
 
 - **Where.** `backups/` in lucy's state directory (`~/.local/state/lucy/backups` on Linux), a 0700
   directory of 0600 files named `lucy-<UTC time>-seq<n>.db`, `n` being the last event it holds.
