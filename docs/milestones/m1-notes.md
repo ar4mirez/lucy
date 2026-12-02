@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 93
+version: 94
 owner: ar4mirez
 requirements: []
 ---
@@ -181,13 +181,8 @@ status](m1-status.md).
   public-text lint as a push gate, with fix rounds for commit messages (built: [public
   text](../tech/public-text.md)); closing references (built: [closing](../tech/closing.md)); one merge function (built:
   [merge](../tech/merge.md)).
-- **12, the validation benchmark (LUCY-VAL-008).** In order: the offline import of past pull
-  requests and no-mistakes' catches (built: [bench](../tech/bench.md)); replay through lucy's own
-  pipeline (built); matching and the per-class report (built); the takeover gate (built); check
-  catches recorded and counted as missed (built); lucy-check stages in a bench run (step 12b).
-- **13.** Its prerequisite, [#36](https://github.com/ar4mirez/lucy/issues/36), is met by slice 18.
-  The takeover gate stays closed to every real repository until step 13 records a takeover of a
-  class the owner approved.
+- **11c to 13.** The forge client, the validation benchmark and takeover: see [notes for slices
+  11c to 13](m1-notes-2.md).
 - **14.** In order: `lucy attach` (built: [viewers](../tech/viewers.md)); the MCP server for Claude
   chat (built); the TUI (built); herdr panes (built); the HTTPS transport and pairing (built: [remote](../tech/remote.md)); the phone-first web page (built: [viewers](../tech/viewers.md#the-phone-page)). m0 ships
   only the unix socket, so this adds the HTTPS transport for the one API: the same `/rpc/v1`

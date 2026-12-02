@@ -2,7 +2,7 @@
 id: decisions
 title: Decisions
 status: active
-version: 9
+version: 10
 owner: ar4mirez
 requirements: []
 ---
@@ -33,6 +33,7 @@ new ADR whose front matter says `supersedes`.
 | [D14](D14-vault-passphrase-kek.md) | The vault's org keys are wrapped under a passphrase-derived key | accepted |
 | [D15](D15-scout-and-holder-flights.md) | m1 adds scout deliveries and holder flights; measured acceptance moves to m2 | accepted |
 | [D16](D16-pilots-in-berth-containers.md) | Pilots for real work run only inside their org's berth container | accepted |
+| [D17](D17-takeover-by-task-class.md) | lucy takes over one task class at a time, on checked evidence, and hands it back in one command | accepted |
 | [R1](R1-adversarial-review.md) | Adversarial architecture review, adopted in full | accepted |
 
 ## Format
@@ -42,4 +43,4 @@ Front matter: `id`, `title`, `status` (`accepted`, `superseded` or `draft`), `ve
 `superseded_by` when they apply. Body: **Context**, **Decision**, **Consequences**, and
 **Revisions** when the decision changed. D1 to D9 and R1 were made by the owner on 2026-11-26; D10 was
 delegated to m0 slice 4, D11 to m0 slice 6 and D12 to m0 slice 9, each under stated rules its
-Context records. D13 and D14 were made by the owner on 2026-11-27, and D15 and D16 on 2026-12-02.
+Context records. D13 and D14 were made by the owner on 2026-11-27, and D15, D16 and D17 on 2026-12-02.
