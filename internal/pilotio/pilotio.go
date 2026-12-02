@@ -55,9 +55,9 @@ const HelloTimeout = 30 * time.Second
 // HelloTimeout. Each connection's handshake runs on its own, so a silent one delays no other.
 const helloWait = 5 * time.Second
 
-// exitWait bounds how long the shim waits for the program's output once it has exited: a
-// background child still holding stdout or stderr does not hold back its Exit.
-const exitWait = 2 * time.Second
+// stopGrace is how long a stop waits, after SIGTERM, for the program to exit and its output to
+// reach the host before the shim kills the group and hangs up.
+const stopGrace = 5 * time.Second
 
 // ErrRefused is the host refusing the shim's placement.
 var ErrRefused = errors.New("pilotio: the runner refused this process's placement")
@@ -149,44 +149,110 @@ func RunShim(ctx context.Context, c net.Conn, token string, argv []string, env [
 	}
 	cmd := exec.Command(argv[0], argv[1:]...) // #nosec G204 -- the Pilot's program, as the runner named it to berth
 	cmd.Env = env
-	cmd.Stdout, cmd.Stderr = streamWriter{cn, kindStdout}, streamWriter{cn, kindStderr}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.WaitDelay = exitWait
-	stdin, err := cmd.StdinPipe()
+	or, ow, err := os.Pipe()
 	if err != nil {
 		return 0, err
 	}
-	if err := cmd.Start(); err != nil {
+	defer or.Close()
+	er, ew, err := os.Pipe()
+	if err != nil {
+		_ = ow.Close()
 		return 0, err
 	}
-	kill := func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	stop := context.AfterFunc(ctx, kill)
-	defer stop()
-	go func() { // the host's frames: stdin, its end, a stop; the host gone kills the program
+	defer er.Close()
+	cmd.Stdout, cmd.Stderr = ow, ew
+	stdin, err := cmd.StdinPipe()
+	if err == nil {
+		err = cmd.Start()
+	}
+	_, _ = ow.Close(), ew.Close()
+	if err != nil {
+		return 0, err
+	}
+	done := make(chan struct{})
+	defer close(done)
+	var groupMu sync.Mutex
+	reaped := false
+	signal := func(sig syscall.Signal) {
+		groupMu.Lock()
+		defer groupMu.Unlock()
+		if !reaped {
+			_ = syscall.Kill(-cmd.Process.Pid, sig)
+		}
+	}
+	var abortOnce sync.Once
+	abort := func() { // the host is gone or will not take the output: end everything
+		abortOnce.Do(func() {
+			signal(syscall.SIGKILL)
+			_, _, _ = c.Close(), or.Close(), er.Close()
+		})
+	}
+	defer context.AfterFunc(ctx, abort)()
+	in := &inbox{}
+	in.cond = sync.NewCond(&in.mu)
+	defer in.discard()
+	go func() { // the host's stdin, off the frame reader so a program not reading it holds up nothing
+		defer stdin.Close()
+		for {
+			p, ok := in.pop()
+			if !ok {
+				return
+			}
+			if _, err := stdin.Write(p); err != nil {
+				in.discard()
+				return
+			}
+		}
+	}()
+	var stopOnce sync.Once
+	go func() { // the host's frames: stdin, its end, a stop; the host gone ends the program
 		for {
 			kind, p, err := readFrame(cn.r)
 			if err != nil {
-				kill()
+				abort()
 				return
 			}
 			switch kind {
 			case kindStdin:
-				if _, err := stdin.Write(p); err != nil {
-					_ = stdin.Close()
-				}
+				in.push(p)
 			case kindStdinClosed:
-				_ = stdin.Close()
+				in.close()
 			case kindStop:
-				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+				signal(syscall.SIGTERM)
+				stopOnce.Do(func() {
+					go func() {
+						select {
+						case <-time.After(stopGrace):
+							abort()
+						case <-done:
+						}
+					}()
+				})
 			}
 		}
 	}()
-	code := 0
+	var relay sync.WaitGroup
+	for _, s := range []struct {
+		f    *os.File
+		kind byte
+	}{{or, kindStdout}, {er, kindStderr}} {
+		relay.Go(func() {
+			if _, err := io.Copy(streamWriter{cn, s.kind}, s.f); err != nil {
+				abort()
+			}
+		})
+	}
 	err = cmd.Wait()
-	kill() // what the program left behind in its group
+	signal(syscall.SIGKILL) // what the program left behind in its group
+	groupMu.Lock()
+	reaped = true
+	groupMu.Unlock()
+	relay.Wait()
+	code := 0
 	var ee *exec.ExitError
 	switch {
-	case err == nil, errors.Is(err, exec.ErrWaitDelay):
+	case err == nil:
 	case errors.As(err, &ee):
 		code = ee.ExitCode()
 		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
@@ -198,6 +264,53 @@ func RunShim(ctx context.Context, c net.Conn, token string, argv []string, env [
 	var b [4]byte
 	binary.BigEndian.PutUint32(b[:], uint32(int32(code)))
 	return code, cn.send(kindExit, b[:])
+}
+
+// inbox queues the host's stdin for the program, so the frame reader never waits on the program.
+type inbox struct {
+	mu   sync.Mutex
+	cond *sync.Cond
+	q    [][]byte
+	end  bool
+}
+
+func (b *inbox) push(p []byte) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.end {
+		b.q = append(b.q, p)
+		b.cond.Signal()
+	}
+}
+
+// close ends the program's stdin once what is queued is written.
+func (b *inbox) close() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.end = true
+	b.cond.Signal()
+}
+
+// discard drops what is queued and ends the program's stdin.
+func (b *inbox) discard() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.q, b.end = nil, true
+	b.cond.Signal()
+}
+
+func (b *inbox) pop() ([]byte, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for len(b.q) == 0 && !b.end {
+		b.cond.Wait()
+	}
+	if len(b.q) == 0 {
+		return nil, false
+	}
+	p := b.q[0]
+	b.q[0], b.q = nil, b.q[1:]
+	return p, true
 }
 
 // Listener is the host's side of one run's I/O socket.
@@ -384,8 +497,10 @@ type stdinWriter struct{ c *conn }
 func (w stdinWriter) Write(p []byte) (int, error) { return streamWriter{w.c, kindStdin}.Write(p) }
 func (w stdinWriter) Close() error                { return w.c.send(kindStdinClosed, nil) }
 
-// Stop asks the shim to stop the program (SIGTERM to its process group).
-func (s *Session) Stop() error { return s.c.send(kindStop, nil) }
+// Stop asks the shim to stop the program: SIGTERM to its process group, and if it has not exited
+// and its output reached the host within stopGrace, the shim kills the group and hangs up. Stop
+// does not wait for the request to be sent, so it never waits behind a Stdin write.
+func (s *Session) Stop() { go func() { _ = s.c.send(kindStop, nil) }() }
 
 // Wait waits for the program's exit and returns its code, or why the shim went away first.
 func (s *Session) Wait() (int, error) {

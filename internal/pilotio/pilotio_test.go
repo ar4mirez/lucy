@@ -5,11 +5,14 @@ package pilotio
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -138,9 +141,7 @@ func TestStopAndHangUpEndTheProgram(t *testing.T) {
 		t.Fatal("no session")
 	}
 	start := time.Now()
-	if err := s.Stop(); err != nil {
-		t.Fatal(err)
-	}
+	s.Stop()
 	code, err := s.Wait()
 	if err != nil || code != 128+15 || time.Since(start) > 10*time.Second {
 		t.Fatalf("stopped: %d %v after %v", code, err, time.Since(start))
@@ -251,9 +252,9 @@ func TestCloseEndsASessionWithUndrainedOutput(t *testing.T) {
 	}
 }
 
-// A background child still holding stdout does not hold back the program's exit.
+// A background child still holding stdout does not hold back the program's exit, and is killed.
 func TestABackgroundChildDoesNotHoldBackTheExit(t *testing.T) {
-	s, _, shimCode, _ := session(t, okToken, "good-token", "sh", "-c", "sleep 30 & echo started; exit 4")
+	s, _, shimCode, _ := session(t, okToken, "good-token", "sh", "-c", "sleep 30 & echo $!; exit 4")
 	if s == nil {
 		t.Fatal("no session")
 	}
@@ -261,11 +262,94 @@ func TestABackgroundChildDoesNotHoldBackTheExit(t *testing.T) {
 	go func() { _, _ = io.Copy(io.Discard, s.Stderr()) }()
 	out, _ := io.ReadAll(s.Stdout())
 	code, err := s.Wait()
-	if string(out) != "started\n" || code != 4 || err != nil {
+	if code != 4 || err != nil {
 		t.Fatalf("stdout %q, code %d, %v", out, code, err)
 	}
-	if d := time.Since(start); d > 10*time.Second {
+	if d := time.Since(start); d > 5*time.Second {
 		t.Fatalf("the exit took %v behind a background child", d)
 	}
 	<-shimCode
+	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		t.Fatalf("the child's pid: %q", out)
+	}
+	for deadline := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the background child outlived the program")
+		}
+	}
+}
+
+// A large output written just before the exit reaches a slow host whole, and then the exit.
+func TestALargeFinalOutputArrivesWhole(t *testing.T) {
+	const n = 5 << 20
+	s, _, shimCode, _ := session(t, okToken, "good-token", "sh", "-c", fmt.Sprintf("head -c %d /dev/zero; exit 5", n))
+	if s == nil {
+		t.Fatal("no session")
+	}
+	go func() { _, _ = io.Copy(io.Discard, s.Stderr()) }()
+	time.Sleep(3 * time.Second) // the host is behind while the program exits
+	out, _ := io.ReadAll(s.Stdout())
+	code, err := s.Wait()
+	if len(out) != n || code != 5 || err != nil {
+		t.Fatalf("%d bytes of %d, code %d, %v", len(out), n, code, err)
+	}
+	if c := <-shimCode; c != 5 {
+		t.Fatalf("the shim: %d", c)
+	}
+}
+
+// A host that stops reading still ends the shim by hanging up, or by a stop.
+func TestAHostThatStopsReadingStillEndsTheShim(t *testing.T) {
+	for _, hangUp := range []bool{true, false} {
+		s, _, shimCode, _ := session(t, okToken, "good-token", "yes")
+		if s == nil {
+			t.Fatal("no session")
+		}
+		time.Sleep(300 * time.Millisecond) // the output backs up: nobody reads it
+		start := time.Now()
+		if hangUp {
+			_ = s.Close()
+		} else {
+			s.Stop()
+		}
+		select {
+		case <-shimCode:
+		case <-time.After(stopGrace + 5*time.Second):
+			t.Fatalf("hang-up %v: the shim outlived a host that stopped reading", hangUp)
+		}
+		t.Logf("hang-up %v: the shim ended after %v", hangUp, time.Since(start))
+		_ = s.Close()
+	}
+}
+
+// A program that never reads its stdin, with more than a pipe's worth sent to it, still stops on
+// a stop and on a hang-up.
+func TestUnreadStdinHoldsUpNeitherStopNorHangUp(t *testing.T) {
+	for _, hangUp := range []bool{false, true} {
+		s, _, shimCode, _ := session(t, okToken, "good-token", "sleep", "30")
+		if s == nil {
+			t.Fatal("no session")
+		}
+		go func() { _, _ = s.Stdin().Write(make([]byte, 1<<20)) }()
+		time.Sleep(300 * time.Millisecond) // the program's stdin pipe is full
+		start := time.Now()
+		if hangUp {
+			_ = s.Close()
+		} else {
+			s.Stop()
+			if code, err := s.Wait(); code != 128+15 || err != nil {
+				t.Fatalf("stopped: %d %v", code, err)
+			}
+		}
+		select {
+		case <-shimCode:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("hang-up %v: the program outlived it behind unread stdin", hangUp)
+		}
+		if d := time.Since(start); d > 5*time.Second {
+			t.Fatalf("hang-up %v: took %v", hangUp, d)
+		}
+		_ = s.Close()
+	}
 }

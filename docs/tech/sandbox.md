@@ -87,8 +87,10 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   Each connection's handshake runs on its own and gets 5s for its Hello, so a silent connection
   holds back no shim, which waits 30s for its answer. The socket is removed once that session
   holds, and every other connection is closed, so no other connection reaches the run. A program
-  killed by a signal exits 128 plus that signal, and a background child still holding its output
-  is killed with its process group soon after it exits. The
+  killed by a signal exits 128 plus that signal. When the harness exits, the shim kills what is
+  left in its process group and relays its output to the end before the exit code. A stop sends
+  SIGTERM, and 5s later the shim kills the group and hangs up if the run has not ended. Stdin is
+  queued, so a harness that does not read it holds up neither a stop nor a hang-up. The
   harness's environment does not carry `BERTH_PLACEMENT_FILE`.
 
 - **The owner's confirmation.** The `sandbox_held` projection keeps, per org and operation, the
