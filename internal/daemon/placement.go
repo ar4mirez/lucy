@@ -26,8 +26,11 @@ type placementSet struct {
 
 // set opens the Sandbox bindings among rs.
 func (p *placementSet) set(rs []spec.Resource) {
-	by := map[string]server.PlacementSource{}
-	several := map[string]bool{}
+	type binding struct {
+		id string
+		b  sandbox.Binding
+	}
+	bindings := map[string][]binding{}
 	for _, r := range rs {
 		if r.Kind != "AdapterBinding" || r.Spec["interface"] != sandbox.Interface {
 			continue
@@ -37,23 +40,26 @@ func (p *placementSet) set(rs []spec.Resource) {
 			p.log.Warn("Sandbox binding not used: its org's container runs cannot be placed", "binding", r.ID(), "err", err)
 			continue
 		}
-		if _, ok := by[b.Namespace]; ok || several[b.Namespace] {
-			several[b.Namespace] = true
-			delete(by, b.Namespace)
-			p.log.Warn("several Sandbox bindings for one org: none is used, and its container runs cannot be placed", "org", b.Namespace)
+		bindings[b.Namespace] = append(bindings[b.Namespace], binding{r.ID(), b})
+	}
+	by := map[string]server.PlacementSource{}
+	for org, bs := range bindings {
+		if len(bs) > 1 {
+			p.log.Warn("several Sandbox bindings for one org: none is used, and its container runs cannot be placed", "org", org)
 			continue
 		}
+		id, b := bs[0].id, bs[0].b
 		prov, err := sandboxProviders.Open(b)
 		if err != nil {
-			p.log.Warn("Sandbox binding not used: its org's container runs cannot be placed", "binding", r.ID(), "err", err)
+			p.log.Warn("Sandbox binding not used: its org's container runs cannot be placed", "binding", id, "err", err)
 			continue
 		}
 		src, ok := prov.(server.PlacementSource)
 		if !ok {
-			p.log.Warn("Sandbox provider proves no placement: its org's container runs cannot be placed", "binding", r.ID(), "type", b.Type)
+			p.log.Warn("Sandbox provider proves no placement: its org's container runs cannot be placed", "binding", id, "type", b.Type)
 			continue
 		}
-		by[b.Namespace] = src
+		by[org] = src
 	}
 	p.mu.Lock()
 	p.by = by
