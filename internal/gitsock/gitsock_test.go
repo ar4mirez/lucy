@@ -219,6 +219,55 @@ func TestTheGitSocketServesTheBaseAndQuarantinesPushes(t *testing.T) {
 	}
 }
 
+// packedOnly fails the test if the quarantine holds any loose object, as git counts them.
+func packedOnly(t *testing.T, r Repos) {
+	t.Helper()
+	out := must(t, r.Quarantine, "count-objects", "-v")
+	if !strings.Contains("\n"+out+"\n", "\ncount: 0\n") {
+		t.Fatalf("the quarantine holds loose objects: %s", out)
+	}
+}
+
+// The quarantine keeps every push a pack: a thin push of a delta against a large blob it borrows
+// from the export is not unpacked into a full loose copy. And no gc runs in it, as git reads its
+// config.
+func TestTheQuarantineKeepsPushesPacked(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	src := filepath.Join(dir, "src")
+	must(t, dir, "init", "--quiet", "--initial-branch=main", src)
+	baseCommit := commitRandom(t, src, "big.bin", 256<<10)
+	r, err := Prepare(context.Background(), filepath.Join(dir, "run"), src, baseCommit, "lucy/f1-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{"gc.auto": "0", "receive.autogc": "false", "receive.unpackLimit": "1", "transfer.unpackLimit": "1"} {
+		if got := must(t, r.Quarantine, "config", "--get", key); got != want {
+			t.Errorf("the quarantine's %s is %q, want %q", key, got, want)
+		}
+	}
+	s := serve(t, r, limits{})
+	work := filepath.Join(dir, "work")
+	must(t, dir, append(ext, "clone", "--quiet", s.url, work)...)
+	f, err := os.OpenFile(filepath.Join(work, "big.bin"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("a small change\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	must(t, work, "commit", "--quiet", "-am", "a delta")
+	pushed := must(t, work, "rev-parse", "HEAD")
+	must(t, work, append(ext, "push", "--quiet", "origin", "HEAD:refs/heads/lucy/f1-1")...)
+	if got, err := r.Pushed(context.Background()); err != nil || got != pushed {
+		t.Fatalf("the quarantine holds %q (%v), want %s", got, err, pushed)
+	}
+	packedOnly(t, r)
+}
+
 // A push is not capped by how the service is named: 2 MiB of new objects land in the quarantine.
 func TestALargePushLands(t *testing.T) {
 	base, _, _, r := newRun(t)
@@ -230,6 +279,7 @@ func TestALargePushLands(t *testing.T) {
 	if got, err := r.Pushed(context.Background()); err != nil || got != pushed {
 		t.Fatalf("the quarantine holds %q (%v), want %s", got, err, pushed)
 	}
+	packedOnly(t, r)
 }
 
 // A push larger than its bound, or than the quarantine's room left, is refused and the run's

@@ -51,6 +51,9 @@ var branchName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`)
 // commit as refs/heads/<branch> and nothing else; Quarantine is empty, borrows Export's objects, and
 // accepts a push only to refs/heads/<branch>, checking every object it receives and refusing a
 // delete.
+// Every push stays the pack it was received as, never unpacked into loose objects, so its size on
+// disk is the pack's, which receive.maxInputSize bounds, plus the bases --fix-thin appends from
+// Export, which Export's size bounds. No gc runs there, so no git outlives the push it served.
 func Prepare(ctx context.Context, dir, src, base, branch string) (Repos, error) {
 	if !branchName.MatchString(branch) || strings.Contains(branch, "..") {
 		return Repos{}, fmt.Errorf("gitsock: %q is not a branch name", branch)
@@ -97,7 +100,8 @@ func Prepare(ctx context.Context, dir, src, base, branch string) (Repos, error) 
 		return Repos{}, err
 	}
 	for _, kv := range [][2]string{{"core.hooksPath", hooks}, {"receive.fsckObjects", "true"}, {"receive.denyDeletes", "true"},
-		{"receive.denyDeleteCurrent", "true"}} {
+		{"receive.denyDeleteCurrent", "true"}, {"receive.unpackLimit", "1"}, {"transfer.unpackLimit", "1"},
+		{"gc.auto", "0"}, {"receive.autogc", "false"}} {
 		if _, err := git(ctx, r.Quarantine, "config", kv[0], kv[1]); err != nil {
 			return Repos{}, err
 		}
