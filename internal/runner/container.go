@@ -94,7 +94,7 @@ func processName(run string) string {
 }
 
 // startContainer starts a harness run's Pilot in its org's container. The scratch directory on the
-// host keeps the run's gateway socket and lucy's own records; the Pilot never sees it.
+// host keeps lucy's own records of the run; the Pilot never sees it.
 func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, home string, log *slog.Logger) (Execution, error) {
 	c := p.Container
 	switch {
