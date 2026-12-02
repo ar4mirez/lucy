@@ -97,7 +97,9 @@ const Version = 1
 // Flight's adopted pull request. Revision 48 added validation runs: a run lease's head and pull
 // request, proof.request and a proof's kind. Revision 49 added runner.placed: a run placed in a
 // container proves each process's placement there, and gets its capability once its Pilot is.
-const SchemaRevision = 49
+// Revision 50 added the container_busy error: runner.lease refuses a runner with container
+// placement while a run of its org leased to any such runner is live.
+const SchemaRevision = 50
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

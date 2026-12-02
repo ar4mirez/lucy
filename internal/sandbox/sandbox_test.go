@@ -198,12 +198,16 @@ func TestLiveSessionsHoldUntilTheOwnerConfirms(t *testing.T) {
 
 func TestAConfirmationLapsesWhenSessionsChange(t *testing.T) {
 	f := open(t)
-	f.live("acme", "f1", runner.PlacementContainer)
+	l := f.live("acme", "f1", runner.PlacementContainer)
 	f.request("acme", sandbox.OpDown)
 	f.confirm("acme", sandbox.OpDown)
-	f.live("acme", "f2", runner.PlacementContainer) // a second session started after the owner looked
+	// The session ends and another starts after the owner looked: the container holds one live run.
+	if err := f.b.Finish(context.Background(), "r1", l.Run, l.Fence, runner.Result{Outcome: runner.OutcomeDone}); err != nil {
+		t.Fatal(err)
+	}
+	f.live("acme", "f2", runner.PlacementContainer)
 	res := f.request("acme", sandbox.OpDown)
-	if res.Outcome != policy.Denied || res.Acted || !res.NeedsOwner || !slices.Equal(res.LiveSessions, []string{"f1#1", "f2#1"}) {
+	if res.Outcome != policy.Denied || res.Acted || !res.NeedsOwner || !slices.Equal(res.LiveSessions, []string{"f2#1"}) {
 		t.Fatalf("down after a new session started: %+v", res)
 	}
 	if f.changes() != 0 {
@@ -212,7 +216,7 @@ func TestAConfirmationLapsesWhenSessionsChange(t *testing.T) {
 	// The owner confirms what is live now.
 	f.confirm("acme", sandbox.OpDown)
 	if res := f.request("acme", sandbox.OpDown); res.Outcome != policy.Cleared || !res.Acted {
-		t.Fatalf("down after the owner confirmed both sessions: %+v", res)
+		t.Fatalf("down after the owner confirmed the new session: %+v", res)
 	}
 }
 
@@ -383,8 +387,9 @@ func TestNoSessionIsPlacedWhileTheContainerStops(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := open(t)
+			var l runner.Lease
 			if tc.confirmed {
-				f.live("acme", "f1", runner.PlacementContainer)
+				l = f.live("acme", "f1", runner.PlacementContainer)
 				f.request("acme", tc.op)
 				f.confirm("acme", tc.op)
 			}
@@ -401,6 +406,12 @@ func TestNoSessionIsPlacedWhileTheContainerStops(t *testing.T) {
 				t.Fatalf("live after %s: %v, %v", tc.op, live, err)
 			}
 			f.during = nil
+			if tc.confirmed {
+				// The stopped session's runner ends its run, which frees the container.
+				if err := f.b.Finish(context.Background(), "r1", l.Run, l.Fence, runner.Result{Outcome: runner.OutcomeFailed, Reason: "stopped"}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err := f.leaseIn(context.Background(), "acme", "f9"); err != nil {
 				t.Fatalf("a lease once %s ended: %v", tc.op, err)
 			}
@@ -461,10 +472,11 @@ func TestAHoldNeedsTheSessionsDecidedOn(t *testing.T) {
 	if held, err := f.b.HoldContainer(ctx, "acme", nil, sandbox.HoldTTL); err != nil || held {
 		t.Fatalf("hold with a session the decision missed: %v, %v", held, err)
 	}
-	if err := f.leaseIn(ctx, "acme", "f9"); err != nil {
-		t.Fatalf("a refused hold held the container: %v", err)
+	// Not held: a lease is refused only because f1 lives in the container.
+	if err := f.leaseIn(ctx, "acme", "f9"); !errors.Is(err, runner.ErrContainerBusy) {
+		t.Fatalf("a lease after a refused hold: %v, want ErrContainerBusy", err)
 	}
-	if held, err := f.b.HoldContainer(ctx, "acme", []string{"f1#1", "f9#1"}, sandbox.HoldTTL); err != nil || !held {
+	if held, err := f.b.HoldContainer(ctx, "acme", []string{"f1#1"}, sandbox.HoldTTL); err != nil || !held {
 		t.Fatalf("hold on the live sessions: %v, %v", held, err)
 	}
 }

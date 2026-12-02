@@ -70,7 +70,9 @@ func (c *ContainerPlacement) valid() bool {
 	return c.Provider != nil && c.RunsDir != "" && path.IsAbs(c.MountDir)
 }
 
-// ErrContainerBusy refuses a second live run in an org's container.
+// ErrContainerBusy refuses a second live run in an org's container: the daemon refuses the lease
+// to every runner placed in a container while a run of the org leased to any of them is live
+// (Broker.Lease), and a runner refuses to start a second one itself.
 var ErrContainerBusy = errors.New("runner: a run already lives in this org's container")
 
 func (c *ContainerPlacement) claim(org, run string) error {

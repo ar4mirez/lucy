@@ -27,6 +27,7 @@ const (
 	CodeHostOrg            Code = -32009 // host placement serves another org, or a host run is live
 	CodePlacementProof     Code = -32010 // a container run's process whose placement token the daemon does not accept (runner.placed)
 	CodeRateLimited        Code = -32011 // a device, or an address failing to authenticate, called too often; wait and retry
+	CodeContainerBusy      Code = -32012 // a run of the org leased to a runner placed in a container is live; lease again once it ends
 )
 
 // codeInfo is the fixed message and kind of each code. Messages never carry request-specific or
@@ -48,6 +49,7 @@ var codeInfo = map[Code]struct{ kind, message string }{
 	CodeHostOrg:            {"host_org", "host placement serves another org"},
 	CodePlacementProof:     {"placement_proof", "container placement not proven"},
 	CodeRateLimited:        {"rate_limited", "too many requests"},
+	CodeContainerBusy:      {"container_busy", "org container has a live run"},
 }
 
 // Codes lists every error code, in a stable order.
@@ -55,7 +57,7 @@ var Codes = []Code{
 	CodeParseError, CodeInvalidRequest, CodeMethodNotFound, CodeInvalidParams, CodeInternal,
 	CodeForbidden, CodeUnsupportedVersion, CodeTooLarge, CodeUnavailable, CodeTimeout, CodeFenced,
 	CodeSandboxBusy, CodeRunnerOrg, CodeHostOrg,
-	CodePlacementProof, CodeRateLimited,
+	CodePlacementProof, CodeRateLimited, CodeContainerBusy,
 }
 
 // Kind is the code's stable machine-readable name, for example "invalid_params".

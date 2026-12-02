@@ -293,3 +293,48 @@ func TestRunnerKeepsTheNewestCapability(t *testing.T) {
 		t.Fatalf("held %+v after %d renewals", held, p.n)
 	}
 }
+
+// Two runner processes placed in acme's container, each with room for two runs, share it: one
+// leases a run, and while that run lives neither leases another of acme's, and neither step
+// records anything. Once the run ends (its runner draining, so it takes no more), the other runner
+// leases the next.
+func TestTwoContainerRunnersOfOneOrgShareItsContainer(t *testing.T) {
+	ctx := context.Background()
+	f := open(t)
+	ex := &fakeExecutor{execs: map[string]*scripted{}}
+	runners := make([]*Runner, 2)
+	for i, id := range []string{"box1", "box2"} {
+		r, err := New(Config{ID: id, Org: "acme", Placement: PlacementContainer, MaxRuns: 2, Protocol: f.b, Executor: ex,
+			Now: f.clock.Now, TTL: 30 * time.Second, Log: slog.New(slog.DiscardHandler)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		runners[i] = r
+	}
+	f.submit("a#1", "a#2")
+	step(t, runners[0])
+	head, err := f.store.Head(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		step(t, runners[1])
+		step(t, runners[0])
+	}
+	if len(runners[0].Held()) != 1 || len(runners[1].Held()) != 0 {
+		t.Fatalf("held %d and %d runs; want one run in acme's container", len(runners[0].Held()), len(runners[1].Held()))
+	}
+	if now, _ := f.store.Head(ctx); now != head {
+		t.Fatalf("waiting runners appended %d events", now-head)
+	}
+	runners[0].Drain()
+	ex.execs["a#1"].queue = []Update{{Result: &Result{Outcome: OutcomeDone}}}
+	step(t, runners[0])
+	if !runners[0].Drained() {
+		t.Fatal("box1 still holds a run once a#1 ended")
+	}
+	step(t, runners[1])
+	if h := runners[1].Held(); len(h) != 1 || h[0].Run != "a#2" {
+		t.Fatalf("box2 holds %+v once a#1 ended; want a#2", h)
+	}
+}

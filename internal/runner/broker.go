@@ -239,8 +239,8 @@ func (b *Broker) OrgActivity(ctx context.Context, org string) (busy bool, last t
 // Queued returns how many runs wait for a runner placed at placement (PlacementHost when empty),
 // of org only when org is not empty. It is a read: a runner polls it, and leases only when there
 // is something to lease, so an idle runner adds nothing to the log. A host runner counts only
-// runs eligible for host placement. A runner placed in a container
-// is not counted the runs of an org whose container is held, as Lease would not give it them.
+// runs eligible for host placement. A runner placed in a container is not counted the runs of an
+// org whose container is held or holds a live run, as Lease would not give it them.
 func (b *Broker) Queued(ctx context.Context, placement Placement, org string) (int, error) {
 	if placement == "" {
 		placement = PlacementHost
@@ -265,8 +265,11 @@ func (b *Broker) Queued(ctx context.Context, placement Placement, org string) (i
 
 // leasable is the condition on a queued run that a runner may be leased it: the runner's org
 // (empty for any) twice, its placement, then PlacementContainer, then the time in Unix nanoseconds
-// are its arguments.
-const leasable = `(? = '' OR org = ?) AND (? != ? OR org NOT IN (SELECT org FROM runner_holds WHERE expires_ns > ?))`
+// are its arguments. A runner placed in a container is not leased a run of an org whose container
+// is held, or holds a live run leased to any runner placed in a container: one live run per org
+// container, across every runner process (D16).
+const leasable = `(? = '' OR org = ?) AND (? != ? OR (org NOT IN (SELECT org FROM runner_holds WHERE expires_ns > ?)
+	AND org NOT IN (SELECT org FROM runner_runs WHERE state = '` + string(StateLeased) + `' AND placement = '` + string(PlacementContainer) + `')))`
 
 // hostQueue counts eligible entries. When firstOnly is set it stops at the first eligible run.
 func (b *Broker) hostQueue(ctx context.Context, q interface {
@@ -315,7 +318,11 @@ func (b *Broker) oldestQueued(ctx context.Context, tx *eventstore.Tx, org string
 // run leased to the host sets it, recorded, and a host lease for any other org is refused
 // (ErrHostOrg). A runner that places its runs in their org's container (D16) stays on the host and
 // declares nothing it must prove at its lease: each run's process proves its placement when it
-// starts, through Placed. Such a runner is refused (ErrSandboxBusy) while org's container is held.
+// starts, through Placed. Such a runner is refused (ErrSandboxBusy) while org's container is held,
+// and otherwise (ErrContainerBusy) while a run of org leased to any runner placed in a container is live:
+// an org's container holds one live run, whichever runner process leased it, and the check and the
+// lease are one transaction. Runs leased, expired or ended are in the log, so a restarted daemon
+// keeps the rule.
 func (b *Broker) Lease(ctx context.Context, runner string, placement Placement, org string, ttl time.Duration) (l Lease, ok bool, err error) {
 	if err := CheckRunnerID(runner); err != nil {
 		return Lease{}, false, err
@@ -353,10 +360,27 @@ func (b *Broker) Lease(ctx context.Context, runner string, placement Placement, 
 				string(StateQueued), org).Scan(&queued); err != nil {
 				return err
 			}
-			if queued > 0 {
+			if queued == 0 {
+				return nil
+			}
+			// A hold comes first: the operation on the container ends whatever lives in it.
+			var held int
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM runner_holds WHERE org = ? AND expires_ns > ?`,
+				org, now.UnixNano()).Scan(&held); err != nil {
+				return err
+			}
+			if held > 0 {
 				return ErrSandboxBusy
 			}
-			return nil
+			live, holder, err := liveContainerRun(ctx, tx, org)
+			if err != nil {
+				return err
+			}
+			if live == "" {
+				return ErrSandboxBusy
+			}
+			return fmt.Errorf("%w: run %q of org %q, leased to runner %q, is live there; lease again once it ends",
+				ErrContainerBusy, live, org, holder)
 		}
 		if err != nil {
 			return err
@@ -379,6 +403,18 @@ func (b *Broker) Lease(ctx context.Context, runner string, placement Placement, 
 		return Lease{}, false, err
 	}
 	return l, ok, nil
+}
+
+// liveContainerRun returns a run of org leased to a runner placed in a container, and that
+// runner, or "" when there is none. As in LiveInContainer, a lease that has run out but is not yet
+// recorded as expired still counts: the run's processes may still be in the container.
+func liveContainerRun(ctx context.Context, q rowQuerier, org string) (run, runner string, err error) {
+	err = q.QueryRowContext(ctx, `SELECT run, runner FROM runner_runs WHERE org = ? AND state = ? AND placement = ?
+		ORDER BY run LIMIT 1`, org, string(StateLeased), string(PlacementContainer)).Scan(&run, &runner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", nil
+	}
+	return run, runner, err
 }
 
 // HostOrg returns the org whose runs runners placed on the host lease, empty until the first host

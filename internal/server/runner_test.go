@@ -300,6 +300,40 @@ func TestContainerRunnerWaitsOutAHeldContainer(t *testing.T) {
 	}
 }
 
+// A second runner placed in acme's container, on the far side of the socket, is refused a lease
+// with container_busy while a run of acme leased to another runner lives there; once that run ends
+// it leases the next.
+func TestASecondContainerRunnerIsRefusedWhileARunLives(t *testing.T) {
+	f := start(t, os.Geteuid(), 0, withProvenPlacement)
+	b := f.srv.opts.Runs
+	for _, run := range []string{"f1#1", "f2#1"} {
+		if err := b.Submit(ctx, runner.Task{Run: run, Org: "acme", Project: "web", Flight: strings.TrimSuffix(run, "#1"), Generation: 1, Goal: "g"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remote := runner.Remote{Client: f.client}
+	l, ok, err := remote.Lease(ctx, "box1", runner.PlacementContainer, "acme", time.Minute)
+	if err != nil || !ok || l.Run != "f1#1" {
+		t.Fatalf("box1's lease: %+v, %v, %v", l, ok, err)
+	}
+	var ae *api.Error
+	if _, err := f.client.RunnerLease(ctx, api.LeaseParams{Runner: "box2", Placement: "container", Org: "acme"}); !errors.As(err, &ae) || ae.Code != api.CodeContainerBusy {
+		t.Fatalf("box2's lease while f1#1 lives: %v, want container_busy", err)
+	}
+	if _, _, err := remote.Lease(ctx, "box2", runner.PlacementContainer, "acme", time.Minute); !errors.Is(err, runner.ErrContainerBusy) {
+		t.Fatalf("box2's lease through the runner's protocol: %v, want ErrContainerBusy", err)
+	}
+	if q, err := f.client.RunnerQueued(ctx, api.QueuedParams{Placement: "container", Org: "acme"}); err != nil || q.Queued != 0 {
+		t.Fatalf("runner.queued for a container runner while f1#1 lives: %+v, %v; want 0", q, err)
+	}
+	if err := remote.Finish(ctx, "box1", "f1#1", l.Fence, runner.Result{Outcome: runner.OutcomeFailed, Reason: "done with it"}); err != nil {
+		t.Fatal(err)
+	}
+	if l, ok, err := remote.Lease(ctx, "box2", runner.PlacementContainer, "acme", time.Minute); err != nil || !ok || l.Run != "f2#1" {
+		t.Fatalf("box2's lease once f1#1 ended: %+v, %v, %v", l, ok, err)
+	}
+}
+
 // While an org's container is held, runner.queued counts none of its runs for a runner placed in a
 // container, so that runner's polling never leases and adds nothing to the log: no api.command,
 // no audit record. A host runner, and an omitted placement, are still counted them.

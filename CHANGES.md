@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 116
+version: 117
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -15,6 +15,15 @@ Changes since the last release. When a version is cut, its section moves to
 ## Unreleased
 
 ### Changed
+
+- The daemon enforces one live run per org container at lease time, across every runner process
+  and daemon restarts ([D17](docs/decisions/D17-takeover-by-task-class.md)). While a run of an org
+  leased to a runner with container placement is live, `runner.lease` refuses every such runner a
+  run of that org with the new `container_busy` error (API revision 50), whose message is fixed;
+  the daemon's own error (`runner.ErrContainerBusy`) names the live run and its runner. Each lease
+  call is already recorded as `api.command`. `runner.queued` counts that org's runs for none of
+  them. A run that ends in any way frees the container. Validation runs count. The runner's own
+  check stays.
 
 - m1's plan gains slice 11c, the real GitHub client behind the daemon's forge, before any
   takeover, and step 13's pull requests, with three that harden Pilot runs

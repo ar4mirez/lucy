@@ -2,7 +2,7 @@
 id: tech-sandbox
 title: The org sandbox and the runtime seam
 status: active
-version: 14
+version: 15
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002, LUCY-SBX-003, LUCY-SPEC-016]
 ---
@@ -103,9 +103,23 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   with the provider's keys and places it against the org's container as it runs now. Then it drives
   the harness over the run's I/O socket as it does a host child: the protocol, the flight recorder,
   questions and results. A prompted file tool's path is checked lexically under the Pilot's working
-  directory in the container. A runner refuses a second live run in its org's container; the daemon
-  does not enforce that across runner processes. A run with a checkout gets it through the run's git
-  socket (below). The process is removed when the run ends.
+  directory in the container. An org's container holds one live run (below). A run with a
+  checkout gets it through the run's git socket (below). The process is removed when the run ends.
+
+- **One live run per org container** (D17). The daemon enforces it at lease, across every runner
+  process: while a run of an org leased to a runner placed in a container is live, `runner.lease`
+  refuses every runner placed in a container a run of that org (`runner.ErrContainerBusy`, the
+  API's `container_busy` error, -32012). The check and the lease are one store transaction. The
+  daemon's error names the live run and its runner; the API answers `container_busy` with its
+  fixed message. The refusal adds nothing to the log beyond the lease call's own `api.command`
+  record, and the runner takes it as lease again later. As for a hold,
+  `runner.queued` counts such a runner none of that org's runs while one is live, so a waiting
+  runner never leases and adds nothing to the log; the refusal is the backstop for a run leased
+  between its poll and its lease. A lease that has run out but is not yet recorded as expired still
+  counts. A run frees its org's container when it ends in any way: finished, expired or replaced
+  by a newer generation. The live runs are the broker's projection of the log, so a restarted
+  daemon keeps the rule. Validation runs count, and host runs do not. The runner's own refusal of a
+  second live run in its org's container (`ContainerPlacement`) stays as a second check.
 
 - **The git socket** (slice 18). A container run's checkout is made in the container from the run's
   git socket, never from the real repository. On the host, `gitsock.Prepare` makes the run's two
