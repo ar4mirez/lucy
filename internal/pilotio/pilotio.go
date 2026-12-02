@@ -137,17 +137,26 @@ func RunShim(ctx context.Context, c net.Conn, token string, argv []string, env [
 	}
 	cn := &conn{c: c, r: bufio.NewReader(c)}
 	defer c.Close()
+	stopHello := context.AfterFunc(ctx, func() { _ = c.Close() })
 	if err := cn.send(kindHello, []byte(token)); err != nil {
-		return 0, err
+		stopHello()
+		return 0, cmp.Or(ctx.Err(), err)
 	}
 	_ = c.SetReadDeadline(time.Now().Add(HelloTimeout))
 	kind, p, err := readFrame(cn.r)
+	stopHello()
 	if err != nil {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
 		return 0, fmt.Errorf("pilotio: no answer to the placement: %w", err)
 	}
 	_ = c.SetReadDeadline(time.Time{})
 	switch kind {
 	case kindReady:
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
 	case kindRefused:
 		return 0, fmt.Errorf("%w: %s", ErrRefused, p)
 	default:

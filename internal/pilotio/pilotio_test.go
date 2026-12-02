@@ -434,13 +434,23 @@ func TestAnEscapedChildDoesNotHoldTheSession(t *testing.T) {
 	}
 }
 
-// The idle bound counts only time spent waiting on the shim: a slow reader of a large final output
-// is not ended early.
+// The idle bound counts only time spent waiting on the shim: a reader that is slow after the
+// leader exited, with output still to come, is not ended early.
 func TestASlowReaderIsNotEndedForIdleness(t *testing.T) {
-	const n = 5 << 20
+	const n = 100 << 10
 	l, path := listen(t)
-	l.ExitIdle = time.Second
-	shimCode := shimOn(path, []string{"sh", "-c", fmt.Sprintf("head -c %d /dev/zero; exit 5", n)}, nil)
+	l.ExitIdle = 500 * time.Millisecond
+	shimCode := make(chan int, 1)
+	go func() {
+		c, err := net.Dial("unix", path)
+		if err != nil {
+			shimCode <- -1
+			return
+		}
+		_ = c.(*net.UnixConn).SetWriteBuffer(8 << 10) // output backs up in the shim, behind its leader's exit
+		code, _ := RunShim(context.Background(), c, "good-token", []string{"sh", "-c", fmt.Sprintf("head -c %d /dev/zero; exit 5", n)}, nil)
+		shimCode <- code
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	s, err := l.Accept(ctx, okToken)
@@ -448,13 +458,44 @@ func TestASlowReaderIsNotEndedForIdleness(t *testing.T) {
 		t.Fatal(err)
 	}
 	go func() { _, _ = io.Copy(io.Discard, s.Stderr()) }()
-	time.Sleep(3 * time.Second) // well past the idle bound, with output still to deliver
-	out, _ := io.ReadAll(s.Stdout())
+	time.Sleep(500 * time.Millisecond) // the program writes it all and exits
+	got, buf := 0, make([]byte, 32<<10)
+	for {
+		k, err := s.Stdout().Read(buf)
+		got += k
+		if err != nil {
+			break
+		}
+		time.Sleep(700 * time.Millisecond) // longer than the idle bound
+	}
 	code, err := s.Wait()
-	if len(out) != n || code != 5 || err != nil {
-		t.Fatalf("%d bytes of %d, code %d, %v", len(out), n, code, err)
+	if got != n || code != 5 || err != nil {
+		t.Fatalf("%d bytes of %d, code %d, %v", got, n, code, err)
 	}
 	if c := <-shimCode; c != 5 {
 		t.Fatalf("the shim: %d", c)
+	}
+	if _, ok := s.LeaderCode(); !ok {
+		t.Fatal("no word of the leader's exit")
+	}
+}
+
+// A shim whose ctx ends before the host answers its placement starts nothing.
+func TestAShimEndedBeforeReadyStartsNothing(t *testing.T) {
+	_, path := listen(t) // a host that never answers
+	marker := filepath.Join(t.TempDir(), "ran")
+	c, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(200*time.Millisecond, cancel)
+	start := time.Now()
+	_, err = RunShim(ctx, c, "good-token", []string{"touch", marker}, nil)
+	if !errors.Is(err, context.Canceled) || time.Since(start) > 5*time.Second {
+		t.Fatalf("the shim: %v after %v", err, time.Since(start))
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the program ran after the shim was told to stop: %v", err)
 	}
 }
