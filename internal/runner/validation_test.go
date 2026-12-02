@@ -75,15 +75,6 @@ func TestValidationRunProvesItsHead(t *testing.T) {
 			t.Fatalf("result %+v, proofs asked %v; events %q", res, prover.asked, lines)
 		}
 	})
-	t.Run("a runner placing real work in containers runs no check on the host", func(t *testing.T) {
-		prover := &fakeProver{cleared: true}
-		c := counter(t)
-		res, lines, _ := run(t, &fakeChecks{counter: c, passAfter: 1}, &fakeReviewer{answers: []Review{clean}}, prover, same, &ContainerPlacement{})
-		if res.Outcome != OutcomeNeedsOwner || res.Need != NeedChecksUnavailable || !strings.Contains(res.Reason, "run in its org's container") ||
-			runs(t, c) != 0 || len(prover.asked) != 0 {
-			t.Fatalf("result %+v, check runs %d, proofs asked %v; events %q", res, runs(t, c), prover.asked, lines)
-		}
-	})
 	t.Run("checks fail, with no fix round", func(t *testing.T) {
 		prover := &fakeProver{cleared: true}
 		c := counter(t)
@@ -174,5 +165,26 @@ func TestValidationRunsAreDoneOnlyProven(t *testing.T) {
 	}
 	if rep, err := rt.Poll(ctx, w.Run); err != nil || rep.State != tower.PilotFailed {
 		t.Fatalf("the failed run: %+v, %v", rep, err)
+	}
+}
+
+// A runner that places real work in containers runs a validation run's checks only there: one
+// whose placement cannot start anything in a container is refused, and no stage runs on the host.
+func TestAValidationRunWithAnIncompletePlacementIsRefused(t *testing.T) {
+	pf := newProc(t)
+	pf.ex.Command = nil
+	pf.ex.Container = &ContainerPlacement{}
+	counter := filepath.Join(t.TempDir(), "runs")
+	pf.ex.Checks, pf.ex.Prover = &fakeChecks{counter: counter, passAfter: 1}, &fakeProver{cleared: true}
+	l := procLease("validate")
+	l.Delivery, l.Head, l.PullRequest, l.Worktree = tower.DeliveryValidate, strings.Repeat("a", 40), 7, t.TempDir()
+	if _, err := pf.ex.Start(context.Background(), l); !errors.Is(err, errNoContainerChecks) {
+		t.Fatalf("a validation run with an incomplete placement: %v", err)
+	}
+	if runs(t, counter) != 0 {
+		t.Fatal("a check stage ran on the host")
+	}
+	if left := scratchLeft(t, pf.root); len(left) != 0 {
+		t.Fatalf("scratch left: %v", left)
 	}
 }

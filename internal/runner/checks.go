@@ -60,7 +60,7 @@ type LeaseRef struct {
 
 // errContainedChecks is why a run whose code must not run on the host does not run lucy check: its
 // stages would run that code on the host as the daemon's user.
-var errContainedChecks = errors.New("a container run's checks, and a validation run's for real work, run in its org's container, which lucy does not do yet")
+var errContainedChecks = errors.New("a container run's checks, and a validation run's for real work, run only in its org's container, and this run has none to run them in")
 
 // checkTurn runs lucy check in the run's work tree after a Pilot's turn ended well. It returns what
 // to do next: end the session (done), send the failures back to the same session (fix), end it for
@@ -85,10 +85,11 @@ func (pe *processExecution) checkTurn() (next string, prompt string) {
 	case !ok:
 		pe.note("lucy: the Runway has no lucy-check binding, so no checks ran; the push gate holds a Runway without checks")
 		return "done", ""
-	case pe.contained:
+	case pe.contained && pe.stages == nil:
 		return pe.unavailable(errContainedChecks)
 	}
-	r := &check.Runner{Cache: cs.Cache(pe.org, pe.project, LeaseRef{Runner: pe.runner, Run: pe.run, Fence: pe.fence}), Env: check.Scrubbed(pe.env)}
+	r := &check.Runner{Cache: cs.Cache(pe.org, pe.project, LeaseRef{Runner: pe.runner, Run: pe.run, Fence: pe.fence}), Env: check.Scrubbed(pe.env),
+		Stages: pe.stages}
 	var results []check.Result
 	if err := pe.retry("running lucy check", func() (err error) {
 		if results, err = r.Run(pe.ctx, pe.work, cfg); err != nil && results != nil {

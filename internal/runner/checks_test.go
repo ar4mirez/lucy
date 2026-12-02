@@ -29,6 +29,7 @@ type fakeChecks struct {
 	passAfter   int
 	none        bool
 	script      string
+	scratch     string // given to the stage as $2 when set
 	configFails int
 	lookupFails bool
 }
@@ -50,7 +51,11 @@ func (f *fakeChecks) Config(context.Context, string, string) (check.Config, bool
 			script += `exit 2`
 		}
 	}
-	return check.Config{Org: "acme", Runway: "web", Stages: []check.Stage{{Name: "test", Run: []string{"sh", "-c", script, "sh", f.counter},
+	run := []string{"sh", "-c", script, "sh", f.counter}
+	if f.scratch != "" {
+		run = append(run, f.scratch)
+	}
+	return check.Config{Org: "acme", Runway: "web", Stages: []check.Stage{{Name: "test", Run: run,
 		Timeout: 10 * time.Second, Enforcement: check.Hard}}}, true, nil
 }
 

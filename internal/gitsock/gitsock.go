@@ -7,7 +7,8 @@
 // git-upload-pack serves the run's export repository, which holds the base commit and nothing
 // else; git-receive-pack writes into the run's quarantine repository, and only to the run's own
 // branch, never deleting. Every other service is refused. In the container, git reaches the socket
-// through `lucy git-relay`, the ext:: transport's command.
+// through `lucy git-relay`, the ext:: transport's command. A socket whose Repos has no quarantine
+// (PrepareExport, for a contained run's check) serves fetch only and refuses every push.
 package gitsock
 
 import (
@@ -39,10 +40,10 @@ const (
 // requestTimeout bounds how long a connection may take to name its service.
 const requestTimeout = 10 * time.Second
 
-// Repos are a run's two repositories on the host.
+// Repos are a run's repositories on the host: two from Prepare, the export alone from PrepareExport.
 type Repos struct {
 	Export     string // bare: refs/heads/<Branch> at the base commit, and only its history
-	Quarantine string // bare: receives the Pilot's pushes; its objects borrow Export's
+	Quarantine string // bare: receives the Pilot's pushes; its objects borrow Export's; "" serves fetch only
 	Branch     string // the run's branch: the one ref a push may write
 }
 
@@ -65,24 +66,13 @@ func Prepare(ctx context.Context, dir, src, base, branch string) (Repos, error) 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return Repos{}, err
 	}
-	r := Repos{Export: filepath.Join(dir, "export.git"), Quarantine: filepath.Join(dir, "quarantine.git"), Branch: branch}
-	for _, repo := range []string{r.Export, r.Quarantine} {
-		if _, err := git(ctx, dir, "init", "--quiet", "--bare", repo); err != nil {
-			return Repos{}, err
-		}
-	}
-	// Only the base and its history: fetched by its id into the one ref, nothing else.
-	if _, err := git(ctx, r.Export, "fetch", "--quiet", "--no-tags", "--", src, base+":refs/heads/"+branch); err != nil {
+	r, err := PrepareExport(ctx, dir, src, base, branch)
+	if err != nil {
 		return Repos{}, err
 	}
-	if _, err := git(ctx, r.Export, "symbolic-ref", "HEAD", "refs/heads/"+branch); err != nil {
+	r.Quarantine = filepath.Join(dir, "quarantine.git")
+	if _, err := git(ctx, dir, "init", "--quiet", "--bare", r.Quarantine); err != nil {
 		return Repos{}, err
-	}
-	for _, kv := range [][2]string{{"uploadpack.allowAnySHA1InWant", "false"}, {"uploadpack.allowReachableSHA1InWant", "false"},
-		{"uploadpack.allowTipSHA1InWant", "false"}, {"uploadpack.allowFilter", "false"}} {
-		if _, err := git(ctx, r.Export, "config", kv[0], kv[1]); err != nil {
-			return Repos{}, err
-		}
 	}
 	alt := filepath.Join(r.Quarantine, "objects", "info", "alternates")
 	if err := os.WriteFile(alt, []byte(filepath.Join(r.Export, "objects")+"\n"), 0o600); err != nil {
@@ -104,6 +94,39 @@ func Prepare(ctx context.Context, dir, src, base, branch string) (Repos, error) 
 		{"receive.denyDeleteCurrent", "true"}, {"receive.unpackLimit", "1"}, {"transfer.unpackLimit", "1"},
 		{"gc.auto", "0"}, {"receive.autogc", "false"}} {
 		if _, err := git(ctx, r.Quarantine, "config", kv[0], kv[1]); err != nil {
+			return Repos{}, err
+		}
+	}
+	return r, nil
+}
+
+// PrepareExport makes only the export repository under dir, a directory of its own: commit as
+// refs/heads/<branch> and nothing else, with HEAD on it. Its Repos has no Quarantine, so a socket
+// serving it serves fetch only: a push is refused.
+func PrepareExport(ctx context.Context, dir, src, commit, branch string) (Repos, error) {
+	if !branchName.MatchString(branch) || strings.Contains(branch, "..") {
+		return Repos{}, fmt.Errorf("gitsock: %q is not a branch name", branch)
+	}
+	if !fullCommit(commit) {
+		return Repos{}, fmt.Errorf("gitsock: %q is not a full commit id", commit)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return Repos{}, err
+	}
+	r := Repos{Export: filepath.Join(dir, "export.git"), Branch: branch}
+	if _, err := git(ctx, dir, "init", "--quiet", "--bare", r.Export); err != nil {
+		return Repos{}, err
+	}
+	// Only the commit and its history: fetched by its id into the one ref, nothing else.
+	if _, err := git(ctx, r.Export, "fetch", "--quiet", "--no-tags", "--", src, commit+":refs/heads/"+branch); err != nil {
+		return Repos{}, err
+	}
+	if _, err := git(ctx, r.Export, "symbolic-ref", "HEAD", "refs/heads/"+branch); err != nil {
+		return Repos{}, err
+	}
+	for _, kv := range [][2]string{{"uploadpack.allowAnySHA1InWant", "false"}, {"uploadpack.allowReachableSHA1InWant", "false"},
+		{"uploadpack.allowTipSHA1InWant", "false"}, {"uploadpack.allowFilter", "false"}} {
+		if _, err := git(ctx, r.Export, "config", kv[0], kv[1]); err != nil {
 			return Repos{}, err
 		}
 	}
@@ -258,6 +281,10 @@ func (s *server) serveConn(ctx context.Context, c net.Conn) {
 	case UploadPack:
 		args = []string{"upload-pack", "--strict", "--timeout=300", s.r.Export}
 	case ReceivePack:
+		if s.r.Quarantine == "" {
+			s.refuse(c, service, "this socket serves fetch only")
+			return
+		}
 		if !memoryBounded(s.lim.goos) {
 			s.refuse(c, service, "the memory bound cannot be enforced on this host")
 			return

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/gitsock"
 	"github.com/ar4mirez/lucy/internal/selfupdate"
 )
@@ -75,6 +76,7 @@ Commands:
   pilot-io       a run's Pilot process in its org's container: relays the program's streams
   pilot-checkout a run's checkout in its org's container, from the run's git socket
   git-relay      git's ext:: transport in an org's container: the run's git socket
+  check-stages   a run's check stages in its org's container, in a checkout of the commit
   decisions      list the decisions that wait on you
   flights        list the Flights the daemon loaded; --json as the spec's BacklogTask;
                  report prints a research Flight's report; adopt holds a bot's pull request
@@ -154,6 +156,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runReplay(args[1:], stdout, stderr)
 	case "pilot-io":
 		return runPilotIO(args[1:], stdout, stderr)
+	case check.StagesCommand:
+		return runCheckStages(args[1:], stdout, stderr)
 	case gitsock.CheckoutCommand:
 		return runPilotCheckout(args[1:], stdout, stderr)
 	case "git-relay":

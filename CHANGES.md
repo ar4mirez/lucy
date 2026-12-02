@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 109
+version: 110
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -54,7 +54,10 @@ Changes since the last release. When a version is cut, its section moves to
   anything else stops the run for the owner. Review and the push gate then run there, as for a run
   on the host. The git socket's refusals are the run's events.
 - No code a container run's Pilot or a bot wrote runs on the host as the daemon's user. A container
-  run whose Runway binds checks stops for the owner (checks unavailable) once its commit is taken,
-  with no check stage run and nothing pushed. On a runner that places real work in containers, a
-  validation run of a bot's head stops the same way, with no proof asked. Their checks wait for
-  the next m1 slice 18 change, which runs them in the org's container.
+  run's checks run in its org's container, as a placed process of their own (`lucy check-stages`)
+  in a fresh checkout of the commit taken, served by a git socket that serves fetch only. lucy on
+  the host keys and keeps their results from its own hash of the work tree, and a failure goes
+  back to the Pilot as a fix round, as on the host. On a runner that places real work in containers, a
+  validation run of a bot's head runs its checks there too, holding the org's container while it
+  does. Each check's checkout in the container (`lucy check-stages --root <dir>`) and its export
+  on the host are removed once its results are back.

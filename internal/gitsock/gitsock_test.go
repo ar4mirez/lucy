@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -648,5 +649,69 @@ func TestCheckoutRefusesBadInput(t *testing.T) {
 	}
 	if _, err := os.Lstat(fresh); err == nil {
 		t.Fatal("a refused checkout left its directory")
+	}
+}
+
+// An export-only socket (PrepareExport, a run's check in its org's container) serves the commit it
+// holds and refuses every push.
+func TestAnExportOnlySocketRefusesPushes(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	ctx := context.Background()
+	base := t.TempDir()
+	src := filepath.Join(base, "src")
+	must(t, base, "init", "--quiet", "--initial-branch=main", src)
+	head := commit(t, src, "a.txt", "the head")
+	r, err := PrepareExport(ctx, filepath.Join(base, "run"), src, head, "lucy/check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Quarantine != "" {
+		t.Fatalf("an export-only socket has a quarantine: %+v", r)
+	}
+	sockDir, err := os.MkdirTemp("", "gs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) }) // a temp dir this test made
+	sock := filepath.Join(sockDir, "check.git")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refused []string
+	var mu sync.Mutex
+	sctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = Serve(sctx, l, r, Options{OnRefuse: func(service, why string) {
+			mu.Lock()
+			refused = append(refused, service+": "+why)
+			mu.Unlock()
+		}})
+	}()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := "ext::" + exe + " relay " + sock + " %S"
+	ext := []string{"-c", "protocol.ext.allow=always"}
+	work := filepath.Join(base, "work")
+	must(t, base, append(ext, "clone", "--quiet", url, work)...)
+	if got := must(t, work, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("the clone is at %s, want %s", got, head)
+	}
+	commit(t, work, "b.txt", "more")
+	if out, err := run(t, work, append(ext, "push", "origin", "HEAD:refs/heads/lucy/check")...); err == nil {
+		t.Fatalf("a push was accepted: %s", out)
+	}
+	cancel()
+	<-done
+	mu.Lock()
+	defer mu.Unlock()
+	if len(refused) != 1 || refused[0] != ReceivePack+": this socket serves fetch only" {
+		t.Fatalf("refusals %q", refused)
 	}
 }

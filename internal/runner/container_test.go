@@ -6,11 +6,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -20,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/gitsock"
 	"github.com/ar4mirez/lucy/internal/harness/claudecode"
 	"github.com/ar4mirez/lucy/internal/pilotio"
@@ -66,6 +69,9 @@ func (f *fakeContainer) StartProcess(_ context.Context, org, name string, spec s
 	sock := argv[3]
 	env := []string{"PATH=" + os.Getenv("PATH")}
 	for k, v := range f.env {
+		if k == "LUCY_TEST_PILOT_WORK" && checkProcess.MatchString(name) {
+			continue // a check process does no Pilot's work
+		}
 		env = append(env, k+"="+v)
 	}
 	for k, v := range spec.Env {
@@ -355,9 +361,12 @@ func TestAContainerRunKilledBeforeItsSessionIsHeld(t *testing.T) {
 	}
 }
 
+// checkProcess is a check process's name in the container, as containerChecks names it.
+var checkProcess = regexp.MustCompile(`-c[0-9]+$`)
+
 // containerHelper is the test binary as lucy in the container and on the host: pilot-checkout
 // (with the Pilot's work done in the checkout first when LUCY_TEST_PILOT_WORK says so),
-// git-relay, and git-limit. It reports whether os.Args named one of them.
+// check-stages, git-relay, and git-limit. It reports whether os.Args named one of them.
 func containerHelper() bool {
 	if len(os.Args) < 2 {
 		return false
@@ -369,6 +378,22 @@ func containerHelper() bool {
 	case "git-relay":
 		if len(os.Args) != 4 || gitsock.Relay(os.Args[2], os.Args[3], os.Stdin, os.Stdout) != nil {
 			os.Exit(1)
+		}
+		os.Exit(0)
+	case check.StagesCommand:
+		if len(os.Args) != 4 || os.Args[2] != "--root" {
+			os.Exit(2)
+		}
+		dir, err := os.Getwd()
+		if err != nil {
+			os.Exit(1)
+		}
+		if err := check.ServeStages(context.Background(), dir, check.Scrubbed(os.Environ()), os.Stdin, os.Stdout); err != nil {
+			os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
+		if err := check.RemoveCheckout(os.Args[3], dir); err != nil {
+			os.Stderr.WriteString(err.Error() + "\n")
 		}
 		os.Exit(0)
 	case gitsock.CheckoutCommand:
@@ -492,6 +517,7 @@ func containerCheckoutRun(t *testing.T, work string, maxBlob int64, checks *fake
 		gitIn(t, dir, "remote", "add", "origin", r.remote)
 		return nil
 	}
+	checks.scratch = pf.root
 	pf.ex.Checks = checks
 	r.pusher = &fakePusher{cleared: true, branch: "lucy/f1-2"}
 	pf.ex.Pusher = r.pusher
@@ -565,23 +591,155 @@ func TestAContainerRunsCheckoutComesThroughItsGitSocket(t *testing.T) {
 	}
 }
 
-// A container run's checks never run on the host, where they would run the Pilot's code as the
-// daemon's user: with a Runway that binds checks, the run stops for the owner once the Pilot's
-// commit is taken, no stage runs and nothing is pushed.
-func TestAContainerRunsChecksDoNotRunOnTheHost(t *testing.T) {
-	checks := &fakeChecks{counter: filepath.Join(t.TempDir(), "runs"), passAfter: 1}
+// whereScript writes, on a line of its own each time, where the stage runs, the commit there, and
+// the check exports in the runs' scratch directories under $2.
+const whereScript = `printf '%s %s' "$(pwd -P)" "$(git rev-parse HEAD)" >> "$1"; ` +
+	`for d in "$2"/run-*/*-c[0-9]*; do [ -e "$d" ] && printf ' %s' "$(basename "$d")" >> "$1"; done; echo >> "$1"`
+
+// wherever is a Runway's checks whose one stage writes where it runs (whereScript), failing the
+// first time and passing after.
+func wherever(t *testing.T) *fakeChecks {
+	return &fakeChecks{counter: filepath.Join(t.TempDir(), "where"), script: whereScript + `; [ "$(wc -l < "$1")" -ge 2 ]`}
+}
+
+// stageRun is one run of whereScript: where, at which commit, and the check exports on the host.
+type stageRun struct {
+	dir, commit string
+	exports     []string
+}
+
+// ranIn returns the runs of whereScript, in order.
+func ranIn(t *testing.T, checks *fakeChecks) []stageRun {
+	t.Helper()
+	b, err := os.ReadFile(checks.counter)
+	if err != nil {
+		return nil
+	}
+	var runs []stageRun
+	for line := range strings.Lines(string(b)) {
+		f := strings.Fields(line)
+		if len(f) < 2 {
+			t.Fatalf("a stage wrote %q", line)
+		}
+		runs = append(runs, stageRun{dir: f[0], commit: f[1], exports: f[2:]})
+	}
+	return runs
+}
+
+// gone fails t if any of dirs is still there.
+func gone(t *testing.T, dirs ...string) {
+	t.Helper()
+	for _, dir := range dirs {
+		if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the check's checkout %s is still there (%v)", dir, err)
+		}
+	}
+}
+
+// A container run's checks run in its org's container, never on the host, where they would run the
+// Pilot's code as the daemon's user (D16): each time, a placed process of their own works in a
+// fresh checkout of the commit taken, served by a git socket that serves fetch only. A failure goes
+// back to the Pilot as a fix round, as on the host; once the checks pass, the commit is pushed.
+func TestAContainerRunsChecksRunInItsContainer(t *testing.T) {
+	checks := wherever(t)
 	r := containerCheckoutRun(t, "push", 0, checks)
-	if r.res.Outcome != OutcomeNeedsOwner || r.res.Need != NeedChecksUnavailable || !strings.Contains(r.res.Reason, "run in its org's container") {
-		t.Fatalf("result %+v; events %q", r.res, r.lines)
+	if r.res.Outcome != OutcomeDone || r.res.Commit == "" || len(r.pusher.asked) != 1 {
+		t.Fatalf("result %+v, push gate asked %v; events %q", r.res, r.pusher.asked, r.lines)
 	}
-	if n := runs(t, checks.counter); n != 0 {
-		t.Fatalf("a check stage ran %d times on the host", n)
+	workdir, err := filepath.EvalSymlinks(r.workdir)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(r.pusher.asked) != 0 {
-		t.Fatalf("the push gate was asked %v", r.pusher.asked)
+	name := processName("f1#2")
+	want := []string{filepath.Join(workdir, name+"-c1"), filepath.Join(workdir, name+"-c2")}
+	runs := ranIn(t, checks)
+	if len(runs) != len(want) {
+		t.Fatalf("the check stage ran %d times: %+v", len(runs), runs)
 	}
-	if refs := gitIn(t, r.remote, "for-each-ref"); refs != "" {
-		t.Fatalf("the remote got %q", refs)
+	for i, run := range runs {
+		if run.dir != want[i] {
+			t.Fatalf("the check stage ran in %q, want %q (never the host's work tree %s)", run.dir, want[i], r.slot)
+		}
+		if run.commit != r.res.Commit {
+			t.Fatalf("the check's checkout %s is at %s, want the Pilot's commit %s", run.dir, run.commit, r.res.Commit)
+		}
+		// Only this check's export is on the host while it runs: an earlier one's is gone.
+		if exp := filepath.Base(want[i]); !slices.Equal(run.exports, []string{exp}) {
+			t.Fatalf("the check exports on the host while %s ran: %q, want %q", exp, run.exports, exp)
+		}
+	}
+	gone(t, want...)
+	joined := strings.Join(r.lines, "|")
+	for _, want := range []string{"lucy check failed (test: exit 1); fix round 1", "lucy check passed (1 stages)"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("no %q in the events %q", want, r.lines)
+		}
+	}
+	var placed []string
+	for _, spec := range r.fc.started {
+		if spec.Placement && slices.Contains(spec.Argv, check.StagesCommand) {
+			placed = append(placed, spec.Argv[3])
+		}
+	}
+	if len(placed) != 2 || len(r.fc.stopped) != 3 {
+		t.Fatalf("check processes %q, stopped %v", placed, r.fc.stopped)
+	}
+	if left, _ := os.ReadDir(r.fc.runsDir); len(left) != 0 {
+		t.Fatalf("the runs directory holds %v after the run", left)
+	}
+}
+
+// A validation run on a runner that places real work in containers runs the bot's head's checks in
+// the org's container, which holds that run alone meanwhile, and never on the host.
+func TestAContainerValidationRunsChecksInItsContainer(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	pf, fc := containerFixture(t, nil)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	workdir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := pf.ex.Container
+	c.Shim, c.Work, c.Lucy = []string{exe}, workdir, exe
+	fc.env = map[string]string{"GIT_CONFIG_NOSYSTEM": "1"}
+	wt := t.TempDir()
+	gitIn(t, wt, "init", "--quiet")
+	if err := os.WriteFile(filepath.Join(wt, "go.sum"), []byte("bumped\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, wt, "add", "-A")
+	gitIn(t, wt, "commit", "--quiet", "-m", "bump a dependency")
+	head := gitIn(t, wt, "rev-parse", "HEAD")
+	checks := &fakeChecks{counter: filepath.Join(t.TempDir(), "where"), script: whereScript, scratch: pf.root}
+	prover := &fakeProver{cleared: true}
+	pf.ex.Checks, pf.ex.Prover = checks, prover
+	l := procLease("validate")
+	l.Delivery, l.Head, l.PullRequest, l.Worktree = tower.DeliveryValidate, head, 7, wt
+	x, err := pf.ex.Start(context.Background(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := procLease("harness - " + transcript(t, "done"))
+	other.Run = "f9#1"
+	if _, err := pf.ex.Start(context.Background(), other); !errors.Is(err, ErrContainerBusy) {
+		t.Fatalf("another run while the validation run holds the container: %v", err)
+	}
+	lines, res := drain(t, x)
+	if res != (Result{Outcome: OutcomeDone, Commit: head}) || len(prover.asked) != 1 {
+		t.Fatalf("result %+v, proofs asked %v; events %q", res, prover.asked, lines)
+	}
+	want := filepath.Join(workdir, processName("f1#2")+"-c1")
+	if runs := ranIn(t, checks); len(runs) != 1 || runs[0].dir != want || runs[0].commit != head {
+		t.Fatalf("the check stage ran %+v, want once in %q at %s", runs, want, head)
+	}
+	gone(t, want)
+	if err := c.claim("acme", "f9#1"); err != nil {
+		t.Fatalf("the container was not released: %v", err)
 	}
 }
 

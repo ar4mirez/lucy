@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 87
+version: 88
 owner: ar4mirez
 requirements: []
 ---
@@ -222,7 +222,6 @@ status](m1-status.md).
   run per org container); the git socket and its quarantined push (built: `internal/gitsock`, `lucy git-relay`,
   `lucy pilot-checkout`, the runner taking the Pilot's pushed commit); placement and the
   gateway socket's peer check; lucy check of a container run or a bot's head in the org's
-  container (a placed, supervised process, in a fresh checkout from the run's git
-  socket); the takeover gate for container runs only; the
+  container (built: `lucy check-stages`, placed, in a fresh fetch-only checkout); the takeover gate for container runs only; the
   acceptance test in a throwaway container (a check stage dialling the daemon socket or reading
   the host home fails, for a Pilot's commit and a bot's head); and the security docs.
