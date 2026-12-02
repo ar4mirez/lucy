@@ -19,6 +19,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/sandbox"
 	"github.com/ar4mirez/lucy/internal/sandbox/berth"
 	"github.com/ar4mirez/lucy/internal/sandbox/berth/berthtest"
+	"github.com/ar4mirez/lucy/internal/tower"
 )
 
 // fakeContainer is berth for the container path's tests: the org's state and placement keys come
@@ -27,17 +28,20 @@ import (
 // as the container would through its mount. Nothing touches a container.
 type fakeContainer struct {
 	*berth.Client
-	runsDir  string
-	mountDir string
-	tweak    func(map[string]any) // forges the token the process sends
-	mu       sync.Mutex
-	started  []sandbox.ProcessSpec
-	stopped  []string
+	runsDir   string
+	mountDir  string
+	mu        sync.Mutex
+	tweak     func(map[string]any) // forges the token the process sends
+	hold      chan struct{}        // when set, the next placement check waits for it to close
+	verifying chan struct{}        // told when a placement check waits on hold
+	started   []sandbox.ProcessSpec
+	stopped   []string
 }
 
 func (f *fakeContainer) StartProcess(_ context.Context, org, name string, spec sandbox.ProcessSpec) (sandbox.Process, error) {
 	f.mu.Lock()
 	f.started = append(f.started, spec)
+	tweak := f.tweak
 	f.mu.Unlock()
 	i := slices.Index(spec.Argv, "--")
 	if i < 0 || len(spec.Argv) < i+2 || spec.Argv[1] != "pilot-io" || spec.Argv[2] != "--socket" {
@@ -49,7 +53,7 @@ func (f *fakeContainer) StartProcess(_ context.Context, org, name string, spec s
 		env = append(env, k+"="+v)
 	}
 	argv := spec.Argv[i+1:]
-	token := berthtest.PlacementToken(org, name, time.Now(), f.tweak)
+	token := berthtest.PlacementToken(org, name, time.Now(), tweak)
 	go func() {
 		c, err := net.Dial("unix", sock)
 		if err != nil {
@@ -58,6 +62,18 @@ func (f *fakeContainer) StartProcess(_ context.Context, org, name string, spec s
 		_, _ = pilotio.RunShim(context.Background(), c, token, argv, env)
 	}()
 	return sandbox.Process{Org: org, Name: name, State: "running", PID: 1}, nil
+}
+
+func (f *fakeContainer) PlacementKeys(ctx context.Context) ([]sandbox.PlacementKey, error) {
+	f.mu.Lock()
+	hold := f.hold
+	f.hold = nil
+	f.mu.Unlock()
+	if hold != nil {
+		f.verifying <- struct{}{}
+		<-hold
+	}
+	return f.Client.PlacementKeys(context.WithoutCancel(ctx))
 }
 
 func (f *fakeContainer) StopProcess(_ context.Context, org, name string) (sandbox.Process, error) {
@@ -137,7 +153,7 @@ func TestAContainerRunDrivesItsHarnessOverTheSocket(t *testing.T) {
 // A placement token for another org, or forged, starts nothing: the run fails without its harness
 // ever running.
 func TestAContainerRunNeedsItsPlacement(t *testing.T) {
-	pf, _ := containerFixture(t, func(m map[string]any) { m["org"] = "globex" })
+	pf, fc := containerFixture(t, func(m map[string]any) { m["org"] = "globex" })
 	x, err := pf.ex.Start(context.Background(), procLease("harness - "+transcript(t, "done")))
 	if err != nil {
 		t.Fatal(err)
@@ -145,6 +161,72 @@ func TestAContainerRunNeedsItsPlacement(t *testing.T) {
 	lines, res := drain(t, x)
 	if res.Outcome != OutcomeFailed || !strings.Contains(res.Reason, "did not prove its placement") || slices.Contains(lines, "I will fix the failing test.") {
 		t.Fatalf("result %+v; events %q", res, lines)
+	}
+	if left, _ := os.ReadDir(fc.runsDir); len(left) != 0 {
+		t.Errorf("the run's socket is left: %v", left)
+	}
+	// The failed run left nothing holding the org's container: the next run of the org starts and
+	// finishes.
+	fc.mu.Lock()
+	fc.tweak = nil
+	fc.mu.Unlock()
+	next := procLease("harness - " + transcript(t, "done"))
+	next.Run = "f2#1"
+	if x, err = pf.ex.Start(context.Background(), next); err != nil {
+		t.Fatalf("a run after a failed placement: %v", err)
+	}
+	if lines, res = drain(t, x); res.Outcome != OutcomeDone {
+		t.Fatalf("a run after a failed placement: %+v; events %q", res, lines)
+	}
+}
+
+// A run stopped while the shim's placement is being verified ends stopped, whatever the check
+// answers after, and the org's container is free again: the next run of the org starts and
+// finishes.
+func TestAContainerRunStoppedWhileItsPlacementIsVerified(t *testing.T) {
+	pf, fc := containerFixture(t, nil)
+	hold := make(chan struct{})
+	fc.hold, fc.verifying = hold, make(chan struct{}, 1)
+	x, err := pf.ex.Start(context.Background(), procLease("harness - "+transcript(t, "done")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-fc.verifying:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the placement was never checked")
+	}
+	x.Stop()
+	close(hold)
+	if lines, res := drain(t, x); res.Outcome != OutcomeStopped || slices.Contains(lines, "I will fix the failing test.") {
+		t.Fatalf("result %+v; events %q", res, lines)
+	}
+	if left, _ := os.ReadDir(fc.runsDir); len(left) != 0 {
+		t.Errorf("the run's socket is left: %v", left)
+	}
+	next := procLease("harness - " + transcript(t, "done"))
+	next.Run = "f2#1"
+	x, err = pf.ex.Start(context.Background(), next)
+	if err != nil {
+		t.Fatalf("a run after a stopped one: %v", err)
+	}
+	if lines, res := drain(t, x); res.Outcome != OutcomeDone {
+		t.Fatalf("a run after a stopped one: %+v; events %q", res, lines)
+	}
+}
+
+// A research run's Pilot in its org's container reports: its final text is the run's report.
+func TestAContainerResearchRunReports(t *testing.T) {
+	pf, _ := containerFixture(t, nil)
+	l := procLease("harness - " + transcript(t, "done"))
+	l.Delivery = tower.DeliveryReport
+	x, err := pf.ex.Start(context.Background(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, res := drain(t, x)
+	if want := (Result{Outcome: OutcomeDone, Report: "Opened the pull request.\nlucy:pr=42", CostMicros: 41200}); res != want {
+		t.Fatalf("result %+v, want %+v; events %q", res, want, lines)
 	}
 }
 

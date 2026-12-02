@@ -46,7 +46,6 @@ type ContainerPlacement struct {
 	// Accept bounds how long the runner waits for the shim to prove its placement; a minute when
 	// zero.
 	Accept time.Duration
-	Now    func() time.Time
 
 	mu   sync.Mutex
 	live map[string]string // org -> the run living in its container
@@ -80,13 +79,6 @@ func (c *ContainerPlacement) release(org, run string) {
 	}
 }
 
-func (c *ContainerPlacement) now() time.Time {
-	if c.Now != nil {
-		return c.Now()
-	}
-	return time.Now()
-}
-
 func orDefault(v []string, d ...string) []string {
 	if len(v) > 0 && v[0] != "" {
 		return v
@@ -103,7 +95,7 @@ func processName(run string) string {
 
 // startContainer starts a harness run's Pilot in its org's container. The scratch directory on the
 // host keeps the run's gateway socket and lucy's own records; the Pilot never sees it.
-func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, log *slog.Logger) (Execution, error) {
+func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, home string, log *slog.Logger) (Execution, error) {
 	c := p.Container
 	switch {
 	case p.Harness == nil:
@@ -168,9 +160,10 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, log *slo
 		return nil, err
 	}
 	pe.proto = &protocolLines{pe: pe}
+	pe.research = l.Research()
 	var stdout io.Writer = pe.proto
 	if p.RecorderDir != "" {
-		if rec, err := newRecorder(p.RecorderDir, p.Home, l.Org, l.Run, time.Now, log); err != nil {
+		if rec, err := newRecorder(p.RecorderDir, home, l.Org, l.Run, time.Now, log); err != nil {
 			log.Warn("runner: the run's flight recorder is off", "run", l.Run, "err", err)
 		} else {
 			pe.rec, pe.recStream, pe.recOut = rec, "err", rec.writer("out")
@@ -180,15 +173,16 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, log *slo
 	pe.ctx, pe.cancel = context.WithCancel(context.Background())
 	shim := append(append([]string{}, orDefault(c.Shim, "lucy")...), "pilot-io", "--socket", path.Join(c.MountDir, name+".io"), "--")
 	spec := sandbox.ProcessSpec{Argv: append(shim, argv...), Cwd: work, Env: env, Placement: true, StopGrace: p.StopGrace}
-	cp := &containerProc{c: c, org: l.Org, run: l.Run, name: name, ln: ln, ctx: pe.ctx, done: make(chan struct{})}
+	cp := &containerProc{c: c, org: l.Org, run: l.Run, name: name, ln: ln, ctx: pe.ctx, stdin: stdin, stdinW: stdinW, done: make(chan struct{})}
 	pe.proc = cp
 	if _, err := c.Provider.StartProcess(pe.ctx, l.Org, name, spec); err != nil {
+		cp.closeStdin()
 		_ = ln.Close()
 		c.release(l.Org, l.Run)
 		pe.cleanup()
 		return nil, fmt.Errorf("runner: the Pilot's process could not be started in org %s's container: %w", l.Org, err)
 	}
-	go cp.serve(stdin, stdout, pe)
+	go cp.serve(stdout, pe)
 	go pe.wait()
 	return pe, nil
 }
@@ -230,8 +224,10 @@ type containerProc struct {
 	org, run, name string
 	ln             *pilotio.Listener
 	ctx            context.Context
+	stdin, stdinW  *os.File // the harness's input: it writes to stdinW, the session relays stdin
 	mu             sync.Mutex
 	sess           *pilotio.Session
+	killed         bool
 	done           chan struct{} // closed when the session ended, or never held
 	err            error         // why, when it did not end with a code
 	code           int
@@ -239,7 +235,7 @@ type containerProc struct {
 
 // serve waits for the shim to prove its placement, then relays the harness's streams until the
 // program exits.
-func (cp *containerProc) serve(stdin *os.File, stdout io.Writer, pe *processExecution) {
+func (cp *containerProc) serve(stdout io.Writer, pe *processExecution) {
 	defer close(cp.done)
 	wait := cp.c.Accept
 	if wait <= 0 {
@@ -250,17 +246,20 @@ func (cp *containerProc) serve(stdin *os.File, stdout io.Writer, pe *processExec
 	cancel()
 	if err != nil {
 		_ = cp.ln.Close()
-		_ = stdin.Close() // nothing will read what the harness wrote
 		cp.err = fmt.Errorf("runner: the Pilot's process did not prove its placement in org %s's container: %w", cp.org, err)
 		return
 	}
 	cp.mu.Lock()
 	cp.sess = sess
+	killed := cp.killed
 	cp.mu.Unlock()
+	if killed {
+		sess.Stop()
+		_ = sess.Close()
+	}
 	go func() {
-		_, _ = io.Copy(sess.Stdin(), stdin)
+		_, _ = io.Copy(sess.Stdin(), cp.stdin)
 		_ = sess.Stdin().Close()
-		_ = stdin.Close()
 	}()
 	var copies sync.WaitGroup
 	copies.Add(2)
@@ -277,7 +276,7 @@ func (cp *containerProc) verify(token string) error {
 	if err != nil {
 		return fmt.Errorf("the placement keys could not be read: %w", err)
 	}
-	claims, err := sandbox.VerifyPlacement(token, keys, cp.c.now())
+	claims, err := sandbox.VerifyPlacement(token, keys, time.Now())
 	if err != nil {
 		return err
 	}
@@ -290,6 +289,7 @@ func (cp *containerProc) verify(token string) error {
 
 func (cp *containerProc) wait(log *slog.Logger, _ string) error {
 	<-cp.done
+	cp.closeStdin()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if _, err := cp.c.Provider.StopProcess(ctx, cp.org, cp.name); err != nil && !errors.Is(err, sandbox.ErrNotFound) {
@@ -305,8 +305,15 @@ func (cp *containerProc) wait(log *slog.Logger, _ string) error {
 	return nil
 }
 
+// closeStdin closes both ends of the harness's input, ending its relay.
+func (cp *containerProc) closeStdin() {
+	_ = cp.stdin.Close()
+	_ = cp.stdinW.Close()
+}
+
 func (cp *containerProc) kill() error {
 	cp.mu.Lock()
+	cp.killed = true
 	sess := cp.sess
 	cp.mu.Unlock()
 	if sess == nil {

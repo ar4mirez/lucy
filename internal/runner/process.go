@@ -189,7 +189,7 @@ func (p *ProcessExecutor) Start(_ context.Context, l Lease) (Execution, error) {
 		return p.startValidation(pe, l, work, env)
 	}
 	if p.Container != nil {
-		return p.startContainer(pe, l, log)
+		return p.startContainer(pe, l, home, log)
 	}
 	if p.GatewayDir != "" && l.Capability != "" {
 		upstream := filepath.Join(p.GatewayDir, l.Org+".sock")
