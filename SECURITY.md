@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 23
+version: 24
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005]
 ---
@@ -130,7 +130,12 @@ changes it (`lucy runner host-org <org>`, recorded), and not while any host run 
 runner placed in a container proves nothing at its lease. Each of its run's processes in the org's
 container proves its placement with `runner.placed`, which the daemon verifies against the org's
 Sandbox binding and records (`placement_proof` when it does not verify), and the run's gateway
-token is issued only once its Pilot is placed (D16). Every runner names its org (`--org`, required for every placement; a runner without
+token is issued only once its Pilot is placed (D16). That run's gateway and git sockets are
+served only to peers in the mount namespace of the run's shim, the org's container, on Linux
+alone (`internal/peerns`). This guards against other processes on the host, the daemon's own
+user's included, not against the Pilot: every process in the container shares the namespace, and
+the Pilot is contained by what is mounted into its container, never a daemon socket, lucy's state
+or the host home. Every runner names its org (`--org`, required for every placement; a runner without
 one refuses to start), and its root defaults to that org's own, so no runner root spans orgs. One
 org's runs are therefore the only runs on the host at any time.
 

@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,6 +27,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/gitsock"
 	"github.com/ar4mirez/lucy/internal/harness/claudecode"
+	"github.com/ar4mirez/lucy/internal/peerns"
 	"github.com/ar4mirez/lucy/internal/pilotio"
 	"github.com/ar4mirez/lucy/internal/sandbox"
 	"github.com/ar4mirez/lucy/internal/sandbox/berth"
@@ -75,6 +78,9 @@ func (f *fakeContainer) StartProcess(_ context.Context, org, name string, spec s
 		env = append(env, k+"="+v)
 	}
 	for k, v := range spec.Env {
+		if rest, ok := strings.CutPrefix(v, f.mountDir+"/"); ok {
+			v = filepath.Join(f.runsDir, rest) // a socket under the mount, as the container sees it
+		}
 		env = append(env, k+"="+v)
 	}
 	argv = argv[i+1:]
@@ -110,6 +116,9 @@ func (f *fakeContainer) StopProcess(_ context.Context, org, name string) (sandbo
 
 func containerFixture(t *testing.T, tweak func(map[string]any)) (procFixture, *fakeContainer) {
 	t.Helper()
+	if !peerns.Supported {
+		t.Skip("container placement needs Linux, where a socket peer's mount namespace can be read")
+	}
 	pf := newProc(t)
 	pf.ex.Harness = claudecode.Adapter{}
 	b := berthtest.Start(t, "acme")
@@ -828,5 +837,77 @@ func TestAContainerRunIsPlacedThroughTheDaemon(t *testing.T) {
 	lines2, res2 := drain(t, x2)
 	if res2.Outcome != OutcomeFailed || !strings.Contains(res2.Reason, "did not prove its placement") || slices.Contains(lines2, "I will fix the failing test.") {
 		t.Fatalf("result %+v; events %q", res2, lines2)
+	}
+}
+
+// A container run's gateway (LUCY-CRED-003, D16): its socket is in the runs directory, named to the
+// Pilot by its path in the container, and served only once the Pilot's placement is proven, only
+// to the Pilot's own mount namespace. It forwards to the org's gateway with the capability the
+// Pilot's placement gave the run, and drops any the Pilot sent.
+func TestAContainerRunsGatewayCarriesItsPlacementsCapability(t *testing.T) {
+	pf, fc := containerFixture(t, nil)
+	gwDir, err := os.MkdirTemp("", "gw") // short: a Unix socket's path is limited
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(gwDir) }) // a temp dir this test made
+	upstream, err := net.Listen("unix", filepath.Join(gwDir, "acme.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var seen []string
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.URL.Path+" "+r.Header.Get("X-Lucy-Capability"))
+		mu.Unlock()
+		_, _ = io.WriteString(w, "from the org's gateway")
+	}), ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = srv.Serve(upstream) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	pf.ex.GatewayDir = gwDir
+	pf.ex.Container.Placer = &fakePlacer{c: pf.ex.Container}
+	out := filepath.Join(t.TempDir(), "gateway")
+	fc.env = map[string]string{"LUCY_TEST_GW_OUT": out}
+	x, err := pf.ex.Start(context.Background(), procLease("harness-gw - "+transcript(t, "done")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, res := drain(t, x)
+	if res.Outcome != OutcomeDone {
+		t.Fatalf("result %+v; events %q", res, lines)
+	}
+	name := ProcessName("f1#2")
+	if got := fc.started[0].Env["LUCY_RUN_GATEWAY"]; got != "/run/berth-mounts/lucy/"+name+".gw" {
+		t.Fatalf("the Pilot's gateway is named %q", got)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil || string(b) != "200 from the org's gateway" {
+		t.Fatalf("the Pilot's gateway call: %q, %v", b, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 1 || seen[0] != "/github/repos/acme/web lcap_test" {
+		t.Fatalf("the org's gateway saw %q", seen)
+	}
+	if left, _ := os.ReadDir(fc.runsDir); len(left) != 0 {
+		t.Fatalf("the runs directory holds %v after the run", left)
+	}
+}
+
+// Where a socket peer's mount namespace cannot be read (anywhere but Linux), container placement
+// is refused before anything starts.
+func TestContainerPlacementNeedsLinux(t *testing.T) {
+	if peerns.Supported {
+		t.Skip("this host reads a socket peer's mount namespace")
+	}
+	pf := newProc(t)
+	pf.ex.Harness = claudecode.Adapter{}
+	pf.ex.Container = &ContainerPlacement{RunsDir: t.TempDir(), MountDir: "/run/berth-mounts/lucy"}
+	if _, err := pf.ex.Start(context.Background(), procLease("harness - "+transcript(t, "done"))); !errors.Is(err, ErrContainerUnsupported) {
+		t.Fatalf("a container run here: %v, want ErrContainerUnsupported", err)
+	}
+	if left := scratchLeft(t, pf.root); len(left) != 0 {
+		t.Fatalf("scratch left: %v", left)
 	}
 }

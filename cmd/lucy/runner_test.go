@@ -15,6 +15,7 @@ import (
 
 	"github.com/ar4mirez/lucy/internal/harness"
 	"github.com/ar4mirez/lucy/internal/harness/claudecode"
+	"github.com/ar4mirez/lucy/internal/peerns"
 	"github.com/ar4mirez/lucy/internal/preflight"
 	"github.com/ar4mirez/lucy/internal/runner"
 )
@@ -58,13 +59,29 @@ func TestRunnerRefusesARootTooLongOnceResolved(t *testing.T) {
 	}
 }
 
-// A runner that declares container placement is refused before it dials the daemon, naming the
-// proof it lacks.
-func TestRunnerRefusesSelfDeclaredContainerPlacement(t *testing.T) {
+// A runner placed in a container is refused before it dials the daemon when it cannot run one: off
+// Linux, without a harness, or without berth's socket and the runs directory.
+func TestRunnerContainerPlacementNeedsItsSetup(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "none.sock")
-	code, _, errOut := lucy("runner", "--org", "acme", "--placement", "container", "--socket", sock, "--", "true")
-	if code != 2 || !strings.Contains(errOut, "container placement needs berth#216 placement proof") || strings.Contains(errOut, "not running") {
-		t.Fatalf("code %d stderr %q", code, errOut)
+	runs := t.TempDir()
+	for name, c := range map[string]struct {
+		args []string
+		want string
+	}{
+		"no harness":       {[]string{"--berth-socket", "/run/berth.sock", "--runs-dir", runs, "--", "true"}, "needs --harness"},
+		"no berth socket":  {[]string{"--harness", "claude-code", "--runs-dir", runs}, "--berth-socket and --runs-dir"},
+		"no runs dir":      {[]string{"--harness", "claude-code", "--berth-socket", "/run/berth.sock"}, "--berth-socket and --runs-dir"},
+		"a relative mount": {[]string{"--harness", "claude-code", "--berth-socket", "/run/berth.sock", "--runs-dir", runs, "--mount-dir", "mounts"}, "absolute paths"},
+	} {
+		want := c.want
+		if !peerns.Supported {
+			want = "container placement needs Linux"
+		}
+		args := append([]string{"runner", "--org", "acme", "--placement", "container", "--socket", sock}, c.args...)
+		code, _, errOut := lucy(args...)
+		if code != 2 || !strings.Contains(errOut, want) || strings.Contains(errOut, "not running") {
+			t.Errorf("%s: code %d stderr %q", name, code, errOut)
+		}
 	}
 }
 

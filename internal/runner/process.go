@@ -21,6 +21,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/converge"
 	"github.com/ar4mirez/lucy/internal/harness"
 	"github.com/ar4mirez/lucy/internal/pathguard"
+	"github.com/ar4mirez/lucy/internal/peerns"
 	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/skills"
 	"github.com/ar4mirez/lucy/internal/tower"
@@ -887,6 +888,10 @@ func (p *ProcessExecutor) startValidation(pe *processExecution, l Lease, work st
 	if c := p.Container; c != nil {
 		// A runner that places real work in containers: the head is a bot's, and its check stages
 		// run in the org's container, which holds this run alone while it does.
+		if !peerns.Supported {
+			pe.cleanup()
+			return nil, ErrContainerUnsupported
+		}
 		if !c.valid() {
 			pe.cleanup()
 			return nil, errNoContainerChecks
