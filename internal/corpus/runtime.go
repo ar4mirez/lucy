@@ -271,7 +271,11 @@ func LeasedSlotsHeld() Action {
 		if err != nil {
 			return err
 		}
-		defer func() { _ = p.store.Close() }() // the scenario's errors are what matter
+		defer func() { // the scenario's errors are what matter
+			if p.store != nil {
+				_ = p.store.Close()
+			}
+		}()
 		l, err := p.pool.Acquire(ctx, p.repo, "f1#1", "main")
 		if err != nil {
 			return err
@@ -290,10 +294,13 @@ func LeasedSlotsHeld() Action {
 		if err != nil {
 			return err
 		}
-		if p.store, err = eventstore.Open(ctx, filepath.Join(p.dir, "lucy.db"), eventstore.Options{Registry: reg,
-			Projectors: []eventstore.Projector{worktree.Projector{}}, SnapshotDir: filepath.Join(p.dir, "state")}); err != nil {
+		reopened, err := eventstore.Open(ctx, filepath.Join(p.dir, "lucy.db"), eventstore.Options{Registry: reg,
+			Projectors: []eventstore.Projector{worktree.Projector{}}, SnapshotDir: filepath.Join(p.dir, "state")})
+		if err != nil {
+			p.store = nil // closed above; the deferred close skips it
 			return err
 		}
+		p.store = reopened
 		p.pool = &worktree.Pool{Store: p.store, Root: filepath.Join(p.dir, "slots"), Max: 1}
 		if _, err := p.pool.Acquire(ctx, p.repo, "f2#1", "main"); !errors.Is(err, worktree.ErrBusy) {
 			return fmt.Errorf("a second flight after a restart: %v", err)

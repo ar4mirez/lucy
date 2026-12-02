@@ -2,7 +2,7 @@
 id: m1-status
 title: "m1: requirement status"
 status: active
-version: 18
+version: 19
 owner: ar4mirez
 requirements: []
 ---
@@ -87,6 +87,9 @@ for the owner), liveness-07 (skills re-verified at every spawn, a symlinked skil
 refused), delete-10 (two live runs on the runner's process executor, one cleaned up), unlanded-05
 and unlanded-06 (the worktree pool over a real git remote), and validation-01 to validation-04
 (review and check failures held for the owner, the reviewer's family recorded, a push gate that
-did not clear and a head moved outside lucy's gate). The corpus invariant that every recorded
+did not clear and a head moved outside lucy's gate). In the sim, validation-01, validation-02 and
+validation-04 drive the Tower's hold for the owner; that fix rounds are bounded, and that a moved
+head is validated again, rest on the runner's fix rounds and the push gate, each with its own unit
+tests. The corpus invariant that every recorded
 answer reaches a Pilot now leaves out answers to the Tower's own questions, which start the next
 generation instead. sessions-05 still waits on a steer command.
