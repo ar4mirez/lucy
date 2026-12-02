@@ -2,7 +2,7 @@
 id: m1-status
 title: "m1: requirement status"
 status: active
-version: 21
+version: 22
 owner: ar4mirez
 requirements: []
 ---

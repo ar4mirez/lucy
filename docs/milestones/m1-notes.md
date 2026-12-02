@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 72
+version: 73
 owner: ar4mirez
 requirements: []
 ---
