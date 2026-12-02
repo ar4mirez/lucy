@@ -48,8 +48,16 @@ const (
 // MaxFrame bounds one frame's payload.
 const MaxFrame = 1 << 20
 
-// HelloTimeout is how long either side waits for the handshake.
+// HelloTimeout is how long the shim waits for the host's answer to its placement.
 const HelloTimeout = 30 * time.Second
+
+// helloWait is how long the host waits for a connection's Hello, well within the shim's
+// HelloTimeout. Each connection's handshake runs on its own, so a silent one delays no other.
+const helloWait = 5 * time.Second
+
+// exitWait bounds how long the shim waits for the program's output once it has exited: a
+// background child still holding stdout or stderr does not hold back its Exit.
+const exitWait = 2 * time.Second
 
 // ErrRefused is the host refusing the shim's placement.
 var ErrRefused = errors.New("pilotio: the runner refused this process's placement")
@@ -143,6 +151,7 @@ func RunShim(ctx context.Context, c net.Conn, token string, argv []string, env [
 	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = streamWriter{cn, kindStdout}, streamWriter{cn, kindStderr}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = exitWait
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return 0, err
@@ -173,15 +182,18 @@ func RunShim(ctx context.Context, c net.Conn, token string, argv []string, env [
 		}
 	}()
 	code := 0
-	if err := cmd.Wait(); err != nil {
-		var ee *exec.ExitError
-		if !errors.As(err, &ee) {
-			return 0, err
-		}
+	err = cmd.Wait()
+	kill() // what the program left behind in its group
+	var ee *exec.ExitError
+	switch {
+	case err == nil, errors.Is(err, exec.ErrWaitDelay):
+	case errors.As(err, &ee):
 		code = ee.ExitCode()
-		if code < 0 {
-			code = 128 + int(syscall.SIGKILL)
+		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			code = 128 + int(ws.Signal())
 		}
+	default:
+		return 0, err
 	}
 	var b [4]byte
 	binary.BigEndian.PutUint32(b[:], uint32(int32(code)))
@@ -218,42 +230,98 @@ func (l *Listener) Close() error {
 }
 
 // Accept waits, until ctx ends, for the first connection whose placement token verify accepts,
-// answers it Ready and returns its session. A connection that sends no Hello in time, or whose
-// token does not verify, is refused with why and closed, and Accept waits on. Once it returns a
-// session, the socket is closed and removed: nothing else can connect.
+// answers it Ready and returns its session. Each connection's handshake runs on its own: one that
+// sends no Hello within helloWait, or whose token does not verify, is refused with why and closed,
+// and Accept waits on. Once it returns a session, the socket is closed and removed, and every other
+// connection is refused or closed: nothing else reaches the run. verify may run for several
+// connections at once.
 func (l *Listener) Accept(ctx context.Context, verify func(token string) error) (*Session, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = l.l.Close() })
 	defer stop()
-	for {
-		c, err := l.l.Accept()
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
+	h := &handshakes{won: make(chan *conn, 1)}
+	failed := make(chan error, 1)
+	go func() {
+		for {
+			c, err := l.l.Accept()
+			if err != nil {
+				failed <- err
+				return
 			}
-			return nil, err
+			go h.run(ctx, c, verify)
 		}
-		cn := &conn{c: c, r: bufio.NewReader(c)}
-		_ = c.SetReadDeadline(time.Now().Add(HelloTimeout))
-		kind, p, err := readFrame(cn.r)
-		_ = c.SetReadDeadline(time.Time{})
-		if err == nil && kind != kindHello {
-			err = errors.New("the first frame is not a hello")
-		}
-		if err == nil {
-			err = verify(string(p))
-		}
-		if err != nil {
-			_ = cn.send(kindRefused, []byte(err.Error()))
-			_ = c.Close()
-			continue
-		}
-		if err := cn.send(kindReady, nil); err != nil {
-			_ = c.Close()
-			continue
-		}
+	}()
+	select {
+	case cn := <-h.won:
+		cancel()
 		_ = l.Close() // one session: nothing else connects to this run
 		return newSession(cn), nil
+	case err := <-failed:
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		h.end()
+		return nil, err
+	case <-ctx.Done():
+		h.end()
+		return nil, ctx.Err()
 	}
+}
+
+// handshakes lets the first connection that verifies hold the session, and no other.
+type handshakes struct {
+	mu   sync.Mutex
+	held bool
+	won  chan *conn
+}
+
+// end holds the session for no one, closing a connection that won while Accept gave up.
+func (h *handshakes) end() {
+	h.mu.Lock()
+	h.held = true
+	h.mu.Unlock()
+	select {
+	case cn := <-h.won:
+		_ = cn.c.Close()
+	default:
+	}
+}
+
+func (h *handshakes) run(ctx context.Context, c net.Conn, verify func(token string) error) {
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	cn := &conn{c: c, r: bufio.NewReader(c)}
+	_ = c.SetReadDeadline(time.Now().Add(helloWait))
+	kind, p, err := readFrame(cn.r)
+	_ = c.SetReadDeadline(time.Time{})
+	if err == nil && kind != kindHello {
+		err = errors.New("the first frame is not a hello")
+	}
+	if err == nil {
+		err = verify(string(p))
+	}
+	if err == nil {
+		if h.claim(cn, stop) {
+			return
+		}
+		err = errors.New("the run already has its session")
+	}
+	_ = cn.send(kindRefused, []byte(err.Error()))
+	stop()
+	_ = c.Close()
+}
+
+// claim answers cn Ready and hands it to Accept, unless another connection holds the session or
+// Accept has given up.
+func (h *handshakes) claim(cn *conn, stop func() bool) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.held || !stop() || cn.send(kindReady, nil) != nil {
+		return false
+	}
+	h.held = true
+	h.won <- cn
+	return true
 }
 
 // Session is the host's end of a running Pilot's streams.
@@ -301,10 +369,11 @@ func (s *Session) read() {
 	}
 }
 
-// Stdout is the program's standard output; it ends at its exit.
+// Stdout is the program's standard output; it ends at its exit. Stdout and Stderr share one
+// connection, so drain both at the same time: an undrained one holds back the other and Wait.
 func (s *Session) Stdout() io.Reader { return s.stdout }
 
-// Stderr is the program's standard error; it ends at its exit.
+// Stderr is the program's standard error; it ends at its exit. Drain it with Stdout.
 func (s *Session) Stderr() io.Reader { return s.stderr }
 
 // Stdin is the program's standard input; closing it closes the program's.
@@ -324,5 +393,14 @@ func (s *Session) Wait() (int, error) {
 	return s.code, s.err
 }
 
-// Close drops the connection: the shim then kills the program.
-func (s *Session) Close() error { return s.c.c.Close() }
+// errClosed is what Stdout and Stderr return once the session is closed.
+var errClosed = errors.New("pilotio: the session is closed")
+
+// Close drops the connection, so the shim kills the program, and ends Stdout and Stderr, so Wait
+// returns even when they were not drained.
+func (s *Session) Close() error {
+	err := s.c.c.Close()
+	_ = s.stdout.CloseWithError(errClosed)
+	_ = s.stderr.CloseWithError(errClosed)
+	return err
+}

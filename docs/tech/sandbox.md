@@ -84,7 +84,11 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   then relays the harness's stdin, stdout and stderr, a stop and its exit code as frames
   (`internal/pilotio`: a kind byte, a 4-byte length, at most 1 MiB). A refused placement starts
   nothing. The runner's side serves one session: the first connection that proves its placement.
-  The socket is removed once that session holds, so no other connection reaches the run. The
+  Each connection's handshake runs on its own and gets 5s for its Hello, so a silent connection
+  holds back no shim, which waits 30s for its answer. The socket is removed once that session
+  holds, and every other connection is closed, so no other connection reaches the run. A program
+  killed by a signal exits 128 plus that signal, and a background child still holding its output
+  is killed with its process group soon after it exits. The
   harness's environment does not carry `BERTH_PLACEMENT_FILE`.
 
 - **The owner's confirmation.** The `sandbox_held` projection keeps, per org and operation, the

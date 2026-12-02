@@ -28,9 +28,6 @@ stderr, its exit code and a stop, over that socket. A refused placement starts n
 126. The program gets the shim's environment without BERTH_PLACEMENT_FILE.
 `
 
-// pilotIODial is how the shim reaches the socket; a variable for tests.
-var pilotIODial = func(path string) (net.Conn, error) { return net.DialTimeout("unix", path, 10*time.Second) }
-
 func runPilotIO(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("pilot-io", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -53,7 +50,7 @@ func runPilotIO(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: the placement token: %v\n", err)
 		return 126
 	}
-	c, err := pilotIODial(*sock)
+	c, err := net.DialTimeout("unix", *sock, 10*time.Second)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: the run's I/O socket: %v\n", err)
 		return 126

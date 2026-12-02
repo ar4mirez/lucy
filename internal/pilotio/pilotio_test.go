@@ -142,7 +142,7 @@ func TestStopAndHangUpEndTheProgram(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, err := s.Wait()
-	if err != nil || code == 0 || time.Since(start) > 10*time.Second {
+	if err != nil || code != 128+15 || time.Since(start) > 10*time.Second {
 		t.Fatalf("stopped: %d %v after %v", code, err, time.Since(start))
 	}
 	<-shimCode
@@ -178,4 +178,94 @@ func TestFramesAreBounded(t *testing.T) {
 	if _, _, err := readFrame(b); err == nil {
 		t.Fatal("an oversized frame was read")
 	}
+}
+
+// listen makes a run's I/O socket in a short temp dir this test owns.
+func listen(t *testing.T) (*Listener, string) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "pio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) }) // a temp dir this test made
+	path := filepath.Join(dir, "run.io")
+	l, err := Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	return l, path
+}
+
+// A connection that sends nothing does not hold back the shim behind it, and is closed once the
+// shim's session holds.
+func TestASilentConnectionDoesNotDelayTheShim(t *testing.T) {
+	l, path := listen(t)
+	silent, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	go func() {
+		c, err := net.Dial("unix", path)
+		if err != nil {
+			return
+		}
+		_, _ = RunShim(context.Background(), c, "good-token", []string{"true"}, nil)
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	s, err := l.Accept(ctx, okToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > helloWait/2 {
+		t.Fatalf("the shim waited %v behind a silent connection", d)
+	}
+	if code, err := s.Wait(); code != 0 || err != nil {
+		t.Fatalf("the program: %d %v", code, err)
+	}
+	_ = silent.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := silent.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("the silent connection is still open once the session holds: %v", err)
+	}
+}
+
+// Closing a session whose stderr nobody reads ends Wait.
+func TestCloseEndsASessionWithUndrainedOutput(t *testing.T) {
+	s, _, _, _ := session(t, okToken, "good-token", "sh", "-c", "echo to-err >&2; echo to-out; exec sleep 30")
+	if s == nil {
+		t.Fatal("no session")
+	}
+	out := make([]byte, 1)
+	go func() { _, _ = s.Stdout().Read(out) }()
+	time.Sleep(300 * time.Millisecond) // the stderr frame reaches the host, where nobody reads it
+	_ = s.Close()
+	done := make(chan struct{})
+	go func() { _, _ = s.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Wait hung after Close with stderr undrained")
+	}
+}
+
+// A background child still holding stdout does not hold back the program's exit.
+func TestABackgroundChildDoesNotHoldBackTheExit(t *testing.T) {
+	s, _, shimCode, _ := session(t, okToken, "good-token", "sh", "-c", "sleep 30 & echo started; exit 4")
+	if s == nil {
+		t.Fatal("no session")
+	}
+	start := time.Now()
+	go func() { _, _ = io.Copy(io.Discard, s.Stderr()) }()
+	out, _ := io.ReadAll(s.Stdout())
+	code, err := s.Wait()
+	if string(out) != "started\n" || code != 4 || err != nil {
+		t.Fatalf("stdout %q, code %d, %v", out, code, err)
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Fatalf("the exit took %v behind a background child", d)
+	}
+	<-shimCode
 }
