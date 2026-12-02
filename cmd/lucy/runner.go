@@ -53,8 +53,9 @@ org's berth container: lucy pilot-io there as a supervised process, started thro
 --berth-socket, with a placement token the daemon verifies (runner.placed) before anything else.
 The run's I/O, git and gateway sockets are made in --runs-dir, a host directory the owner mounted
 into the org's container at --mount-dir (/run/berth-mounts/lucy by default), and served only to
-peers in the Pilot's own mount namespace, the org's container: never to another process on the
-host. The Pilot works in a checkout under --container-work (/workspace by default) in the
+peers in the Pilot's own mount namespace, the org's container. That keeps out other host
+processes that connect by accident or naively; a deliberate process of the daemon's own uid is not
+stopped by it, and is inside the trust boundary already. The Pilot works in a checkout under --container-work (/workspace by default) in the
 container. lucy is pinned in the container as an org tool, and the harness program there is claude
 unless one follows --. It needs --harness and Linux, where a socket peer's mount namespace can be
 read; elsewhere it refuses to start. --id defaults to one
