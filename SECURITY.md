@@ -151,10 +151,11 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
   (`internal/peerns`). macOS refuses container placement.
 - **One live run per org container.** The daemon leases a run of an org to a runner placed in a
   container only while no run of that org leased to any such runner is live, in the transaction
-  that leases it; a refusal is recorded (`container.lease_refused`) and answered `container_busy`.
-  It holds across runner processes and daemon restarts, since the live runs are rebuilt from the
-  log, and a run that ends in any way frees the container. Validation runs count. Each runner also
-  refuses a second live run itself. So a Pilot finds no other run's socket in its namespace.
+  that leases it; a refusal is answered `container_busy`, and the lease call is recorded as
+  `api.command` like any other. It holds across runner processes and daemon restarts, since the
+  live runs are rebuilt from the log, and a run that ends in any way frees the container.
+  Validation runs count. Each runner also refuses a second live run itself. So a Pilot finds no
+  other run's socket in its namespace.
 - **One org on the host.** The first run leased to a runner on the host sets the host org,
   recorded as `runner.host_org_set`; a host lease for any other org is refused (`host_org`). Only
   the owner changes it (`lucy runner host-org <org>`, recorded), and not while any host run is

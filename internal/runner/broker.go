@@ -321,8 +321,7 @@ func (b *Broker) oldestQueued(ctx context.Context, tx *eventstore.Tx, org string
 // starts, through Placed. Such a runner is refused (ErrSandboxBusy) while org's container is held,
 // and otherwise (ErrContainerBusy) while a run of org leased to any runner placed in a container is live:
 // an org's container holds one live run, whichever runner process leased it, and the check and the
-// lease are one transaction. That refusal is recorded on the org's container stream
-// (ContainerLeaseRefused). Runs leased, expired or ended are in the log, so a restarted daemon
+// lease are one transaction. Runs leased, expired or ended are in the log, so a restarted daemon
 // keeps the rule.
 func (b *Broker) Lease(ctx context.Context, runner string, placement Placement, org string, ttl time.Duration) (l Lease, ok bool, err error) {
 	if err := CheckRunnerID(runner); err != nil {
@@ -338,9 +337,7 @@ func (b *Broker) Lease(ctx context.Context, runner string, placement Placement, 
 		return Lease{}, false, err
 	}
 	ttl = clampTTL(ttl)
-	var refusal *ContainerLeaseRefused
 	err = b.store.Update(ctx, func(tx *eventstore.Tx) error {
-		refusal = nil
 		now := b.now()
 		var host string
 		if placement == PlacementHost {
@@ -382,10 +379,8 @@ func (b *Broker) Lease(ctx context.Context, runner string, placement Placement, 
 			if live == "" {
 				return ErrSandboxBusy
 			}
-			// The refusal is recorded, so the transaction commits; Lease returns it after.
-			refusal = &ContainerLeaseRefused{Org: org, Runner: runner, Run: live, Holder: holder}
-			_, err = tx.Append(ctx, ContainerStream(org), eventstore.AnyVersion, ActorDaemon, *refusal)
-			return err
+			return fmt.Errorf("%w: run %q of org %q, leased to runner %q, is live there; lease again once it ends",
+				ErrContainerBusy, live, org, holder)
 		}
 		if err != nil {
 			return err
@@ -406,10 +401,6 @@ func (b *Broker) Lease(ctx context.Context, runner string, placement Placement, 
 	})
 	if err != nil {
 		return Lease{}, false, err
-	}
-	if refusal != nil {
-		return Lease{}, false, fmt.Errorf("%w: run %q of org %q, leased to runner %q, is live there; lease again once it ends",
-			ErrContainerBusy, refusal.Run, refusal.Org, refusal.Holder)
 	}
 	return l, ok, nil
 }

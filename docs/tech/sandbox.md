@@ -110,8 +110,8 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   process: while a run of an org leased to a runner placed in a container is live, `runner.lease`
   refuses every runner placed in a container a run of that org (`runner.ErrContainerBusy`, the
   API's `container_busy` error, -32012). The check and the lease are one store transaction. The
-  refusal is recorded as `container.lease_refused` on `container/<org>` (the runner refused, the
-  live run and its runner), and the runner takes it as lease again later. As for a hold,
+  refusal names the live run and its runner, and adds nothing to the log beyond the lease call's
+  own `api.command` record; the runner takes it as lease again later. As for a hold,
   `runner.queued` counts such a runner none of that org's runs while one is live, so a waiting
   runner never leases and adds nothing to the log; the refusal is the backstop for a run leased
   between its poll and its lease. A lease that has run out but is not yet recorded as expired still

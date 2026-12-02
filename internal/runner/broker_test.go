@@ -2,12 +2,10 @@ package runner
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/ar4mirez/lucy/internal/harness"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -671,30 +669,9 @@ func TestAContainerRunsPlacementIsRecordedPerProcess(t *testing.T) {
 	}
 }
 
-// refusals returns the container lease refusals recorded for org, oldest first.
-func (f *fixture) refusals(org string) []ContainerLeaseRefused {
-	f.t.Helper()
-	evs, err := f.store.ReadStream(context.Background(), ContainerStream(org), 0, 1000)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	var out []ContainerLeaseRefused
-	for _, e := range evs {
-		if e.Type != (ContainerLeaseRefused{}).EventType() {
-			continue
-		}
-		var r ContainerLeaseRefused
-		if err := json.Unmarshal(e.Payload, &r); err != nil {
-			f.t.Fatal(err)
-		}
-		out = append(out, r)
-	}
-	return out
-}
-
 // An org's container holds one live run, whichever runner process leased it (D16): two runners
 // placed in acme's container ask for acme's runs, and only one is leased one. The other is
-// refused, recorded, and not counted acme's runs while that run lives, including after a daemon
+// refused, and not counted acme's runs while that run lives, including after a daemon
 // restart; another org's container, and a host runner, are not affected. A validation run counts
 // as much as a Pilot's.
 func TestAnOrgsContainerHoldsOneLiveRun(t *testing.T) {
@@ -722,13 +699,6 @@ func TestAnOrgsContainerHoldsOneLiveRun(t *testing.T) {
 	}
 	refused("box2")
 	refused("box1") // the runner holding a#1 gets no second run there either
-	want := []ContainerLeaseRefused{
-		{Org: "acme", Runner: "box2", Run: "a#1", Holder: "box1"},
-		{Org: "acme", Runner: "box1", Run: "a#1", Holder: "box1"},
-	}
-	if got := f.refusals("acme"); !slices.Equal(got, want) {
-		t.Fatalf("recorded refusals %+v, want %+v", got, want)
-	}
 	if l, ok, err := f.b.Lease(ctx, "box3", PlacementContainer, "beta", 0); err != nil || !ok || l.Run != "b#1" {
 		t.Fatalf("beta's container lease: %+v, %v, %v", l, ok, err)
 	}

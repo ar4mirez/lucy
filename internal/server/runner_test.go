@@ -301,8 +301,8 @@ func TestContainerRunnerWaitsOutAHeldContainer(t *testing.T) {
 }
 
 // A second runner placed in acme's container, on the far side of the socket, is refused a lease
-// with container_busy while a run of acme leased to another runner lives there, and the refusal is
-// recorded as container.lease_refused; once that run ends it leases the next.
+// with container_busy while a run of acme leased to another runner lives there; once that run ends
+// it leases the next.
 func TestASecondContainerRunnerIsRefusedWhileARunLives(t *testing.T) {
 	f := start(t, os.Geteuid(), 0, withProvenPlacement)
 	b := f.srv.opts.Runs
@@ -322,11 +322,6 @@ func TestASecondContainerRunnerIsRefusedWhileARunLives(t *testing.T) {
 	}
 	if _, _, err := remote.Lease(ctx, "box2", runner.PlacementContainer, "acme", time.Minute); !errors.Is(err, runner.ErrContainerBusy) {
 		t.Fatalf("box2's lease through the runner's protocol: %v, want ErrContainerBusy", err)
-	}
-	evs, err := f.store.ReadStream(ctx, runner.ContainerStream("acme"), 0, 100)
-	if err != nil || len(evs) != 2 || evs[0].Type != "container.lease_refused" ||
-		!strings.Contains(string(evs[0].Payload), `"runner":"box2","run":"f1#1","holder":"box1"`) {
-		t.Fatalf("acme's container stream %v, %v; want box2's two refusals", evs, err)
 	}
 	if q, err := f.client.RunnerQueued(ctx, api.QueuedParams{Placement: "container", Org: "acme"}); err != nil || q.Queued != 0 {
 		t.Fatalf("runner.queued for a container runner while f1#1 lives: %+v, %v; want 0", q, err)
