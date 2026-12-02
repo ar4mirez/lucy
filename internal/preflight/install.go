@@ -243,9 +243,11 @@ type Installation struct {
 	Result  string    `json:"result"` // "installed", or why not
 }
 
-// StepError is Apply's failure at one tool's step: its install, or linking its programs.
+// StepError is Apply's failure at one tool's step: its install, or linking its programs. Done
+// lists the tools whose step Apply finished in that phase before it: installed, or linked.
 type StepError struct {
 	Tool string
+	Done []string
 	Err  error
 }
 
@@ -272,6 +274,7 @@ func Apply(ctx context.Context, m Mise, plan []Step, log string, now func() time
 	if err := os.WriteFile(m.Space.ConfigFile(), []byte(b.String()), 0o600); err != nil {
 		return err
 	}
+	var done []string
 	for _, s := range plan {
 		if s.Action != "install" {
 			continue
@@ -285,9 +288,11 @@ func Apply(ctx context.Context, m Mise, plan []Step, log string, now func() time
 			return lerr
 		}
 		if err != nil {
-			return &StepError{Tool: s.Tool.Name, Err: fmt.Errorf("installing %s %s: %w: %s", s.Tool.Name, s.Tool.Version, err, lastLine(out))}
+			return &StepError{Tool: s.Tool.Name, Done: done, Err: fmt.Errorf("installing %s %s: %w: %s", s.Tool.Name, s.Tool.Version, err, lastLine(out))}
 		}
+		done = append(done, s.Tool.Name)
 	}
+	done = nil
 	for _, s := range plan {
 		if s.Action == "present" {
 			continue
@@ -295,12 +300,13 @@ func Apply(ctx context.Context, m Mise, plan []Step, log string, now func() time
 		for _, bin := range s.Tool.Bins {
 			target, err := m.which(ctx, s.Tool, bin)
 			if err != nil {
-				return &StepError{Tool: s.Tool.Name, Err: err}
+				return &StepError{Tool: s.Tool.Name, Done: done, Err: err}
 			}
 			if err := link(m.Space.Bin, bin, target); err != nil {
-				return &StepError{Tool: s.Tool.Name, Err: err}
+				return &StepError{Tool: s.Tool.Name, Done: done, Err: err}
 			}
 		}
+		done = append(done, s.Tool.Name)
 	}
 	return nil
 }

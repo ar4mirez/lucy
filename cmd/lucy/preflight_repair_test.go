@@ -127,8 +127,8 @@ func TestPreflightRepairLeavesANamedSocketsDirectory(t *testing.T) {
 	if strings.Contains(out, "invariants/runtime-dir,chmod") {
 		t.Errorf("planned a chmod of the named socket's directory: %s", out)
 	}
-	if !strings.Contains(out, "invariants/runtime-dir,fail") {
-		t.Errorf("the named socket's directory is not in the left list: %s", out)
+	if !strings.Contains(out, "invariants/runtime-dir,fail") || !strings.Contains(out, "fix invariants/runtime-dir: chmod 0700 "+named+"\n") {
+		t.Errorf("the named socket's directory is not in the left list with a plain chmod: %s", out)
 	}
 	if fi, _ := os.Stat(named); fi.Mode().Perm() != 0o755 {
 		t.Errorf("%s changed to %04o", named, fi.Mode().Perm())

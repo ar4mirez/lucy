@@ -72,6 +72,9 @@ type Dirs struct {
 	Socket, DB, Vault, Backups   string
 	Remotes, Lock                string
 	Space, Bin                   string // lucy's mise space and the bin directory it links programs into
+	// Named is set when the socket was named with --socket: its directory is the user's choice,
+	// not necessarily lucy's, so --repair never changes its mode.
+	Named bool
 }
 
 // Check runs every check, in order: inventory, invariants, incidents, host.

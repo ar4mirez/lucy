@@ -30,8 +30,12 @@ type privatePath struct {
 
 func privatePaths(env Env) []privatePath {
 	d := env.Dirs
+	runtime := d.Runtime
+	if d.Named {
+		runtime = ""
+	}
 	ps := []privatePath{
-		{"data-dir", d.Data, true}, {"state-dir", d.State, true}, {"runtime-dir", d.Runtime, true}, {"vault-dir", d.Vault, true},
+		{"data-dir", d.Data, true}, {"state-dir", d.State, true}, {"runtime-dir", runtime, true}, {"vault-dir", d.Vault, true},
 		{"backups-dir", d.Backups, true}, {"remotes-dir", d.Remotes, true}, {"tools-dir", d.Space, true}, {"bin-dir", d.Bin, true},
 		{"config-dir", d.Config, true}, {"database", d.DB, false}, {"socket", d.Socket, false},
 	}
@@ -120,7 +124,8 @@ type Repaired struct {
 // ApplyRepairs makes the repairs: modes first, then the stale socket (through clearSocket, after
 // SocketGuard), then the tools (through Apply, with plan, the whole install plan). Each outcome is
 // appended to log; the first failure stops it. When Apply fails at one tool's step, the tool
-// repairs before it are recorded repaired, that one failed, and none after.
+// repairs whose step Apply finished are recorded repaired, then that one failed; the others,
+// which did not run, are not recorded.
 func ApplyRepairs(ctx context.Context, env Env, m Mise, rs []Repair, plan []Step, clearSocket func(string) error, home, log string, now func() time.Time) error {
 	record := func(r Repair, err error) error {
 		res := "repaired"
@@ -158,21 +163,29 @@ func ApplyRepairs(ctx context.Context, env Env, m Mise, rs []Repair, plan []Step
 	}
 	err := Apply(ctx, m, plan, log, now)
 	var se *StepError
-	failed := ""
+	failed, done := "", map[string]bool{}
 	if errors.As(err, &se) {
 		failed = se.Tool
+		for _, n := range se.Done {
+			done[n] = true
+		}
 	}
-	for _, r := range rs {
+	var failing *Repair
+	for i, r := range rs {
 		if r.Kind != "tool" {
 			continue
 		}
-		var rerr error
-		if err != nil && (failed == "" || r.Step.Tool.Name == failed) {
-			rerr = err
+		switch name := r.Step.Tool.Name; {
+		case err != nil && failing == nil && (failed == "" || name == failed):
+			failing = &rs[i]
+		case err == nil || done[name]:
+			if lerr := record(r, nil); lerr != nil {
+				return lerr
+			}
 		}
-		if lerr := record(r, rerr); lerr != nil {
-			return lerr
-		}
+	}
+	if failing != nil {
+		return record(*failing, err)
 	}
 	return err
 }

@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -254,9 +253,6 @@ func runPreflightRepair(sock string, yes bool, stdout, stderr io.Writer) int {
 		}
 	}
 	repairs := preflight.PlanRepair(env, plan)
-	if sock != "" { // the socket's directory is one the user named, not necessarily lucy's
-		repairs = slices.DeleteFunc(repairs, func(r preflight.Repair) bool { return r.Check == "invariants/runtime-dir" })
-	}
 	covered := map[string]bool{}
 	fmt.Fprintf(stdout, "repairs[%d]{check,action,path}:\n", len(repairs))
 	for _, r := range repairs {
@@ -383,6 +379,7 @@ func realPreflightEnv(sock string) (preflight.Env, func()) {
 		return probe(ctx, name, args...)
 	}
 	state, _ := eventstore.StateDir()
+	named := sock != ""
 	if sock == "" {
 		sock, _ = daemon.DefaultSocketPath()
 	}
@@ -406,7 +403,7 @@ func realPreflightEnv(sock string) (preflight.Env, func()) {
 	}
 	remotes, _ := config.RemotesDir()
 	env.Dirs = preflight.Dirs{Data: data, State: state, Config: cfgDir, Runtime: runtimeDir, Socket: sock, DB: db, Vault: vaultDir, Backups: backups,
-		Remotes: remotes, Lock: lockPath, Space: space.Home, Bin: space.Bin}
+		Remotes: remotes, Lock: lockPath, Space: space.Home, Bin: space.Bin, Named: named}
 	cfg, err := config.LoadDefault()
 	env.RemoteErr = err
 	env.RemoteListen = cfg.Remote.Listen

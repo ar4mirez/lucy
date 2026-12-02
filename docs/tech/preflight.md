@@ -93,7 +93,7 @@ output is read, with standard error added only when a probe fails (mise shims wa
   to 0700, a file up to 0600. Only a path that is yours, not a symlink and of the right kind; it
   checks again just before the chmod, and never changes `/` or your home directory. With
   `--socket <path>`, the socket's directory is one you named, not necessarily lucy's, so its mode
-  is not repaired: it stays in the left list with its fix. A stale socket there is still removed
+  is not repaired: it stays in the left list with a plain `chmod 0700 <dir>`. A stale socket there is still removed
   only through the guards below: a secure directory, the daemon's lock, and a real socket.
 - **A stale socket:** when the dial to the socket is refused (nothing listens) and the path is a
   socket directly in lucy's runtime directory, it is removed the way a starting daemon removes one:

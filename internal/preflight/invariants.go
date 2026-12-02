@@ -124,7 +124,10 @@ func private(env Env, id, path string, dir bool, loose Status) Result {
 	case fi.Mode().Perm()&0o077 != 0 && loose == Warn:
 		r.Status, r.Detail, r.Fix = Warn, fmt.Sprintf("%s has mode %04o", path, fi.Mode().Perm()), fmt.Sprintf("chmod %s %s", want[1:], path)
 	case fi.Mode().Perm()&0o077 != 0:
-		r.Status, r.Detail, r.Fix = Fail, fmt.Sprintf("%s has mode %04o", path, fi.Mode().Perm()), fmt.Sprintf("chmod %s %s (lucy preflight --repair does it)", want, path)
+		r.Status, r.Detail, r.Fix = Fail, fmt.Sprintf("%s has mode %04o", path, fi.Mode().Perm()), fmt.Sprintf("chmod %s %s", want, path)
+		if known && (id != "runtime-dir" || !env.Dirs.Named) {
+			r.Fix += " (lucy preflight --repair does it)"
+		}
 	default:
 		r.Status, r.Detail = Pass, fmt.Sprintf("%s %04o, yours", path, fi.Mode().Perm())
 	}

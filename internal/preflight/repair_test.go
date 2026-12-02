@@ -173,14 +173,19 @@ func TestApplyRepairsGuardsTheSocket(t *testing.T) {
 // When the second of two tool installs fails, the log records the first repaired, the second
 // failed, and nothing else.
 func TestApplyRepairsRecordsTheFailedTool(t *testing.T) {
+	berth, claude := preflight.Manifest[0], preflight.Manifest[1]
+	recordsTheFailedTool(t, []preflight.Step{{Tool: berth, Action: "install"}, {Tool: claude, Action: "install"}},
+		[]string{"inventory/berth repaired", "inventory/claude-code failed"})
+	// A link planned before the install that fails never ran: it is not recorded at all.
+	recordsTheFailedTool(t, []preflight.Step{{Tool: berth, Action: "link"}, {Tool: claude, Action: "install"}},
+		[]string{"inventory/claude-code failed"})
+}
+
+func recordsTheFailedTool(t *testing.T, plan []preflight.Step, want []string) {
+	t.Helper()
 	data := t.TempDir()
 	f := &fakeMise{t: t, installed: map[string][]string{}, fail: "claude@" + claudecode.Pinned}
 	m := preflight.Mise{Space: preflight.SpaceIn(data), Run: f.run, Path: "/usr/bin", Home: data}
-	tools, _ := preflight.Select(nil)
-	plan, err := preflight.Plan(context.Background(), m, tools)
-	if err != nil {
-		t.Fatal(err)
-	}
 	env := fakeEnv(t, "linux", nil, nil)
 	rs := preflight.PlanRepair(env, plan)
 	log := filepath.Join(data, "preflight.log")
@@ -198,7 +203,7 @@ func TestApplyRepairsRecordsTheFailedTool(t *testing.T) {
 			got = append(got, rec.Check+" "+strings.SplitN(rec.Result, ":", 2)[0])
 		}
 	}
-	if want := []string{"inventory/berth repaired", "inventory/claude-code failed"}; !slices.Equal(got, want) {
+	if !slices.Equal(got, want) {
 		t.Errorf("recorded %v, want %v\n%s", got, want, raw)
 	}
 }
