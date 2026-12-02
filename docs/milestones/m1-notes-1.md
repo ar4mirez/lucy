@@ -2,7 +2,7 @@
 id: m1-notes-1
 title: "m1: notes for slices 1 to 5"
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-CRED-004, LUCY-CRED-005, LUCY-RUN-001, LUCY-RUN-006, LUCY-SBX-001]
 ---
@@ -19,9 +19,9 @@ What slices 1 to 5 of [m1](m1.md) built and what they still wait on, split out o
   the event that granted the lease, so fences only grow; an expired, finished or replaced lease is
   refused (`fenced`). `runner.Runtime` is the Tower's Runtime seam over it; `lucy runner` is the
   local runner with a process executor. The in-container runner is the same binary placed with
-  `--placement container`; mounting the socket and per-runner credentials wait for slices 3 and 4.
-  Done: the rest of LUCY-RUN-001, the in-container runner reaching the daemon through berth with
-  its own credentials, is part of slices 3 and 4.
+  `--placement container`. Slice 18 ([D16](../decisions/D16-pilots-in-berth-containers.md)) replaced
+  the planned in-container runner: the runner stays on the host and the Pilot runs in the container.
+  Per-runner credentials are not built.
 - **2, Claude Code adapter.** `internal/harness` is the seam (an `Adapter` names a session's
   arguments and environment, checks the pinned version and decodes the protocol);
   `internal/harness/claudecode` drives `claude --print` over stream-json both ways, pinned to one
@@ -48,42 +48,38 @@ What slices 1 to 5 of [m1](m1.md) built and what they still wait on, split out o
 - **3, berth sandbox.** `internal/sandbox` is the runtime seam ([sandbox](../tech/sandbox.md)): a
   `Provider` runs org containers, opened from an ai-sdlc `AdapterBinding` with `interface: Sandbox`
   (`sandbox.Providers`), and `internal/sandbox/berth` is the first one, a client of berth's
-  documented API v1 on its socket, checked against an excerpt of berth's OpenAPI document and a
-  fake berth (`berthtest`); tests and CI never reach a real berth. Every `up`, `restart` or `down`
-  goes through `sandbox.Sandbox`, which asks the policy engine with the org container's live
-  sessions as facts (the `container` kind, rule set version 6), records the decision before acting,
-  and holds while sessions are live until the owner confirms stopping exactly those sessions; a
-  confirmation lapses when they change and is spent once used. A cleared `restart` or `down` holds
-  the container in the runner broker until berth is done, so no session is placed in it meanwhile;
-  the hold is rebuilt from the log and expires on its own. The owner lists what waits with
-  `lucy sandbox held` (`sandbox.held`) and confirms one decision with `lucy sandbox confirm`
-  (`sandbox.confirm`); a decision a newer request replaced is refused. An org's running container with
-  no work for 30 minutes is stopped by the same guarded `down` (`Sandbox.StopIdle`), and only for
-  the orgs lucy holds a binding for, and only when lucy's latest successful `up` or `down` of it
-  was an `up` (a failed stop is retried on the next check): a container someone else started is
-  left alone (seeing an outside restart of one lucy started needs berth to report the container's
-  start time, a berth follow-up). Slice 3 is blocked on berth#216, filed for berth: an API to start a supervised process
-  in an org's container, mount lucy's socket there, pin lucy's version in the image and report when
-  a container started. What remains once it lands: the daemon opens the org's binding, runs the idle
-  stop and places the in-container runner through the seam, and the berth provider is checked
-  against a real berth on a test host (TODO(LUCY-SBX-001)); until then its contract is proven
-  against the fake berth only. Slice 3's remaining work resumes when berth#216 lands; slices
-  continue in order meanwhile.
+  documented API v1 on its socket, checked against an excerpt of berth's OpenAPI document and a fake
+  berth (`berthtest`); tests and CI never reach a real berth. Every `up`, `restart` or `down` goes
+  through `sandbox.Sandbox`, which asks the policy engine with the org container's live sessions as
+  facts (the `container` kind, rule set version 6), records the decision before acting, and holds
+  while sessions are live until the owner confirms stopping exactly those sessions; a confirmation
+  lapses when they change and is spent once used. A cleared `restart` or `down` holds the container
+  in the runner broker until berth is done, so no session is placed in it meanwhile; the hold is
+  rebuilt from the log and expires on its own. The owner lists what waits with `lucy sandbox held`
+  (`sandbox.held`) and confirms one decision with `lucy sandbox confirm` (`sandbox.confirm`); a
+  decision a newer request replaced is refused. An org's running container with no work for 30
+  minutes is stopped by the same guarded `down` (`Sandbox.StopIdle`), and only for the orgs lucy
+  holds a binding for, and only when lucy's latest successful `up` or `down` of it was an `up` (a
+  failed stop is retried on the next check): a container someone else started is left alone (seeing
+  an outside restart of one lucy started needs berth to report the container's start time, a berth
+  follow-up). Slice 18 built the container Pilot on berth's supervised processes
+  ([D16](../decisions/D16-pilots-in-berth-containers.md)). What remains: the daemon's guarded
+  operations and idle stop on an org's binding, and those checked against a real berth
+  (TODO(LUCY-SBX-001)); CI's `pilot-isolation` job runs a real berth for processes and placement.
 - **4a, credential gateway.** `internal/gateway` ([gateway](../tech/gateway.md)): one gateway per
   org, outside its container. A worker calls `/<route>/<path>`; the route's allowlist (methods on a
   segment-bounded path prefix) decides what is forwarded, to an `https://` upstream only. The name
   is resolved once and refused if any address is private, loopback, link-local, metadata, shared,
   reserved or multicast; the connection goes only to the checked address. The worker's own
-  credential headers are removed, the route's credential is added, the use is decided by the
-  policy engine and recorded before anything is sent, a redirect goes back to the worker, an
-  echoed credential is scrubbed, and every request, forwarded or denied, is in the audit chain; any
-  failure refuses. A test proves a Pilot's environment carries none of the runner's credentials.
-  An org's routes are a `SecretStore` AdapterBinding of type `lucy-gateway`, which the daemon
-  reads strictly (a binding that does not read gives the org no routes); `lucy gateway --org`
-  serves them on a 0600 socket and records every request through the daemon (`gateway.routes`,
-  `gateway.use`, `gateway.deny`, `gateway.complete`, scope `gateway`), which decides from its own
-  routes. Left in 4a: the socket reachable only from the org's container (berth#216) and the
-  worker's tools pointed at it; the vault and capability tokens are 4b.
+  credential headers are removed, the route's credential is added, the use is decided by the policy
+  engine and recorded before anything is sent, a redirect goes back to the worker, an echoed
+  credential is scrubbed, and every request, forwarded or denied, is in the audit chain; any failure
+  refuses. A test proves a Pilot's environment carries none of the runner's credentials. An org's
+  routes are a `SecretStore` AdapterBinding of type `lucy-gateway`, which the daemon reads strictly
+  (a binding that does not read gives the org no routes); `lucy gateway --org` serves them on a 0600
+  socket and records every request through the daemon (`gateway.routes`, `gateway.use`,
+  `gateway.deny`, `gateway.complete`, scope `gateway`), which decides from its own routes. Left in
+  4a: the worker's tools pointed at a run's gateway socket; the vault and capability tokens are 4b.
 - **4b, vault and capability tokens.** `internal/vault` ([vault](../tech/vault.md)): each org's
   credentials sealed with AES-256-GCM under the org's own 32-byte key, bound to the org and name,
   keys kept apart from the sealed files, every file operation confined to the vault by `os.Root`.
@@ -102,11 +98,12 @@ What slices 1 to 5 of [m1](m1.md) built and what they still wait on, split out o
   1. Built, as decided in [D14](../decisions/D14-vault-passphrase-kek.md): the org keys wrapped
      under a passphrase-derived key (#32). Left: changing the passphrase.
   2. Built, as decided in [D13](../decisions/D13-run-gateway-socket.md): a run reaches its org's
-     gateway through its own gateway socket, which the runner fronts and which adds the run's
-     token, so the runner never puts the token in the Pilot's process; the host serves one org.
-     A host Pilot still shares the daemon's uid and API authority for its own org: [#36](https://github.com/ar4mirez/lucy/issues/36). Left: pointing the worker's tools at it (slice 6 and berth#216).
-  3. The gateway's socket reachable only from the org's container, and the worker's tools pointed
-     at it: blocked on berth#216.
+     gateway through its own gateway socket, which the runner fronts and which adds the run's token,
+     so the runner never puts the token in the Pilot's process; the host serves one org. A host
+     Pilot, fixtures only since slice 18, shares the daemon's uid and API authority. Left: pointing
+     the worker's tools at it.
+  3. A container run reaches the gateway only through its run's peer-checked socket (slice 18).
+     Left: the worker's tools pointed at it.
   4. Health checks and restart of the gateway process (LUCY-CRED-004): with `lucy preflight`'s
      service setup (slice 15).
   5. `lucy preflight --check` scanning containers' environments and mounts for tokens
@@ -118,21 +115,20 @@ What slices 1 to 5 of [m1](m1.md) built and what they still wait on, split out o
   `runner.DefaultTTL` from now, recorded as `run.resumed` (`Broker.Resume`), so the runner renews
   under its old fence and the Tower sees the same Pilot rather than a lost one; a restart with no
   outage moves nothing. The move keeps the run, not the runner's authority: a capability token is
-  honoured only up to the expiry the runner itself last earned (`RunInfo.Earned`), and a moved
-  lease is not moved again before its runner renews it. Queuing a newer Pilot generation fences
-  the flight's live run in the same transaction (`run.replaced`), and a stale generation is
-  refused. `sim.World` flies Pilots through the runner protocol when `Options.Runners` is set, with
-  faults for a daemon outage (`Down`) and a runner cut off (`Cut`); the corpus uses it for
-  sessions-03 and sessions-04. A runner cut off from the daemon keeps its Pilot running until it
-  reconnects and is fenced; the Pilot's capability token dies with the lease, so it cannot act
-  through the gateway meanwhile. A runner drains on SIGTERM or `lucy runner drain` (`Runner.Drain`):
-  it leases nothing more and exits once its runs end, so a planned restart or upgrade loses no
-  work; runners register in `runners/` in lucy's runtime directory, a locked file each, so the
-  drain signals only live ones. An unplanned crash still loses the runner's runs, each replaced
-  once; a per-run keeper process is a later option, to weigh with #36's per-run OS boundary, as
-  both change how a run's process is owned. An in-place upgrade ([upgrade runbook](../runbooks/upgrade.md)) restarts the
-  daemon first, then drains and restarts the runners (drain applies to runners from this release
-  on; a 0.6.0 runner is left to finish its runs, then replaced by one started with `--org`);
-  `TestUpgradeFromV060` checks it against a
-  store v0.6.0's own code wrote with a run leased (`internal/daemon/testdata/upgrade/v0.6.0.sql`).
-  Slice 5 is done.
+  honoured only up to the expiry the runner itself last earned (`RunInfo.Earned`), and a moved lease
+  is not moved again before its runner renews it. Queuing a newer Pilot generation fences the
+  flight's live run in the same transaction (`run.replaced`), and a stale generation is refused.
+  `sim.World` flies Pilots through the runner protocol when `Options.Runners` is set, with faults
+  for a daemon outage (`Down`) and a runner cut off (`Cut`); the corpus uses it for sessions-03 and
+  sessions-04. A runner cut off from the daemon keeps its Pilot running until it reconnects and is
+  fenced; the Pilot's capability token dies with the lease, so it cannot act through the gateway
+  meanwhile. A runner drains on SIGTERM or `lucy runner drain` (`Runner.Drain`): it leases nothing
+  more and exits once its runs end, so a planned restart or upgrade loses no work; runners register
+  in `runners/` in lucy's runtime directory, a locked file each, so the drain signals only live
+  ones. An unplanned crash still loses the runner's runs, each replaced once; a per-run keeper
+  process is a later option, since it changes how a run's process is owned. An in-place upgrade
+  ([upgrade runbook](../runbooks/upgrade.md)) restarts the daemon first, then drains and restarts
+  the runners (drain applies to runners from this release on; a 0.6.0 runner is left to finish its
+  runs, then replaced by one started with `--org`); `TestUpgradeFromV060` checks it against a store
+  v0.6.0's own code wrote with a run leased (`internal/daemon/testdata/upgrade/v0.6.0.sql`). Slice 5
+  is done.

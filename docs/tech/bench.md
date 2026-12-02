@@ -2,7 +2,7 @@
 id: tech-bench
 title: The validation benchmark
 status: active
-version: 5
+version: 6
 owner: ar4mirez
 requirements: [LUCY-VAL-008]
 ---
@@ -134,8 +134,8 @@ recorded cases, replays and gate, for takeover (step 13) to check before it take
 ## Not yet
 
 - TODO(LUCY-VAL-008): lucy-check stages in a bench run. Running past pull requests' code needs runs
-  with an OS boundary of their own first, so this waits for issue #36 and is scheduled in m1 right
-  after it. It is planned as a runner task of its own: the case's head in a worktree slot, the same
-  placement and scrubbed environment as a real run, no Pilot. It runs only for a case whose line
+  with an OS boundary of their own, which m1 slice 18 built for container runs; this is m1 step 12b,
+  scheduled right after it. It is planned as a runner task of its own: the case's head in a worktree
+  slot, the same placement and scrubbed environment as a real run, no Pilot. It runs only for a case whose line
   says `"checks": true` and only when `lucy bench run --checks` asks, so a file alone never starts
   code. A blocking check catch then counts as caught when a hard stage failed at the case's head.

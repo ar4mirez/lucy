@@ -2,7 +2,7 @@
 id: tech-sandbox
 title: The org sandbox and the runtime seam
 status: active
-version: 13
+version: 14
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002, LUCY-SBX-003, LUCY-SPEC-016]
 ---
@@ -60,10 +60,11 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
 - **The contract.** `internal/sandbox/berth/testdata/berth-api-v1.json` is an unchanged excerpt of
   berth's OpenAPI document with the operations lucy uses: the org's state and its up, restart and
   down; and, for slice 18 ([D16](../decisions/D16-pilots-in-berth-containers.md)), its supervised
-  processes, socket mounts, tool pins and placement keys. The excerpt comes from berth v0.14.0.
-  The tests check every request the client sends against its request schemas, and every answer of the fake berth server
-  (`berthtest`, which also applies berth's documented rules: unknown arguments, a missing
-  `confirm`, a read-only server) against its response schemas. Tests and CI use only the fake.
+  processes, socket mounts, tool pins and placement keys. The excerpt comes from berth v0.14.0. The
+  tests check every request the client sends against its request schemas, and every answer of the
+  fake berth server (`berthtest`, which also applies berth's documented rules: unknown arguments, a
+  missing `confirm`, a read-only server) against its response schemas. Unit tests use only the fake;
+  CI's `pilot-isolation` job runs a real berth 0.14.0.
 
 - **Supervised processes and placement** (slice 18, [D16](../decisions/D16-pilots-in-berth-containers.md)).
   A provider that offers them is a `sandbox.Processes`: it starts, reads and stops a named process in
@@ -97,14 +98,14 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
 - **The runner's container path** (slice 18). With `runner.ContainerPlacement` set, the runner, on
   the host, starts a harness run's Pilot in its org's container. It runs `lucy pilot-io --socket
   <mount>/<process>.io -- claude ...` as a supervised process named from the run (`lucy-` and 12 hex
-  digits), with a placement token and only lucy's run variables and the harness's own. No host
-  path, home, `PATH`, scratch directory or gateway socket reaches it. The runner verifies the
-  shim's token with the provider's keys and places it against the org's container as it runs now.
-  Then it drives the harness over the run's I/O socket as it does a host child: the protocol, the
-  flight recorder, questions and results. A prompted file tool's path is checked lexically under
-  the Pilot's working directory in the container. One run lives in an org's container at a time.
-  A run with a checkout gets it through the run's git socket (below). The process is removed when
-  the run ends.
+  digits), with a placement token and only lucy's run variables and the harness's own. No host path,
+  home, `PATH`, scratch directory or gateway socket reaches it. The runner verifies the shim's token
+  with the provider's keys and places it against the org's container as it runs now. Then it drives
+  the harness over the run's I/O socket as it does a host child: the protocol, the flight recorder,
+  questions and results. A prompted file tool's path is checked lexically under the Pilot's working
+  directory in the container. A runner refuses a second live run in its org's container; the daemon
+  does not enforce that across runner processes. A run with a checkout gets it through the run's git
+  socket (below). The process is removed when the run ends.
 
 - **The git socket** (slice 18). A container run's checkout is made in the container from the run's
   git socket, never from the real repository. On the host, `gitsock.Prepare` makes the run's two
@@ -130,17 +131,19 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
 - **A container run's checkout** (slice 18). For a run whose lease names a checkout, the runner
   makes the run's git socket from its work tree on the host, at the base on the run's branch. It
   serves the socket, at `<mount>/<process>.git`, only once the shim proved its placement. The
-  program `lucy pilot-io` starts is `lucy pilot-checkout --git <socket> --dir <work>/<process>-<generation>
-  -- claude ...`. It clones the base into that directory, which must not exist yet, and becomes the
-  harness there. The Pilot is told to commit and `git push origin HEAD` before it ends a turn. After
-  each turn, before lucy check, the runner takes the commit the Pilot last pushed into the work
-  tree on the host. It takes only a commit on the base whose files since the base `CheckSizes`
-  allows, checked before anything is fetched, then fetched by its id with every object checked. A
-  commit it refuses stops the run for the owner (push held). Review and the push gate then run in
-  that work tree as for a run on the host. The repository's instructions come from it too.
-  No check stage runs on the host, where it would run the Pilot's code as the daemon's user. The
-  run's checks run in the org's container (below). The git socket's refusals are the run's events. The
-  socket is closed, and every git it served has ended, before the run's scratch directory goes.
+  program `lucy pilot-io` starts is `lucy pilot-checkout --git <socket> --dir
+  <work>/<process>-<generation> -- claude ...`. It clones the base into that directory, which must
+  not exist yet, and becomes the harness there. The Pilot is told to commit and `git push origin
+  HEAD` before it ends a turn. After each turn, before lucy check, the runner takes the commit the
+  Pilot last pushed into the work tree on the host. It takes only a commit on the base whose files
+  since the base `CheckSizes` allows, checked before anything is fetched, then fetched by its id
+  with every object checked. A commit it refuses stops the run for the owner (push held). Review and
+  the push gate then run in that work tree as for a run on the host. The repository's instructions
+  come from it too. No check stage runs on the host, where it would run the Pilot's code as the
+  daemon's user. The run's checks run in the org's container (below). The git socket's refusals are
+  the run's events. The socket is closed, and every git it served has ended, before the run's
+  scratch directory goes. The Pilot's checkout stays in the container
+  ([#129](https://github.com/ar4mirez/lucy/issues/129)).
 
 - **Placement, proven by the daemon** (slice 18). A runner placed in a container stays on the host:
   its lease proves nothing and carries no capability, and its run gets a worktree slot as a host
@@ -197,14 +200,17 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   unknown outcome, is an error result, and a count that does not match fails the check. A
   validation run holds its org's container while it runs, as a Pilot run does.
 
+- **What the container protects** (slice 18). What holds, what is left and what CI's
+  `pilot-isolation` job proves are in [SECURITY.md](../../SECURITY.md#pilot-isolation).
+
 - **The owner's confirmation.** The `sandbox_held` projection keeps, per org and operation, the
   latest request that waits on the owner: the decision, its outcome (holding, or denied when an
   earlier confirmation lapsed) and the sessions it would stop. `sandbox.held` (scope `read`) lists
   them and `sandbox.confirm` (scope `decide`, a recorded command) confirms one by its decision: a
   decision a newer request has replaced is refused, so the owner confirms only sessions they were
   shown. `lucy sandbox held` and `lucy sandbox confirm <org> <op> <decision>` are the CLI. A
-  confirmation does not touch the container; the daemon's next request is cleared on it. Until the
-  daemon opens a Sandbox binding, nothing is held and a confirmation is `unavailable`.
+  confirmation does not touch the container; the daemon's next request is cleared on it. The daemon
+  does not yet give this guard a Sandbox, so nothing is held and a confirmation is `unavailable`.
 
 - **Idle orgs.** `Sandbox.StopIdle` stops an org's container that is running and has had no
   work for the idle time (30 minutes by default): no run of the org is queued or live in its
@@ -227,12 +233,13 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
 
 ## Not built yet
 
-- TODO(LUCY-SBX-001): the daemon opens the org's Sandbox binding, places a run's Pilot in its
-  org's container through the seam (the runner stays on the host, [D16](../decisions/D16-pilots-in-berth-containers.md),
-  slice 18) and runs the idle stop on a timer. The daemon does not call a provider yet, so
-  nothing here acts on a live container.
-- TODO(LUCY-SBX-001): proving the provider against a real berth needs a real berth on a test
-  host; the contract tests run against the fake only.
+- TODO(LUCY-SBX-001): the daemon opens an org's Sandbox binding only to verify placement
+  (`runner.placed`). Its guarded `up`, `restart` and `down` and the idle stop on a timer are not
+  wired to it, so the daemon changes no live container. `lucy runner` opens berth from
+  `--berth-socket`, not from the binding (LUCY-SBX-002).
+- TODO(LUCY-SBX-001): the provider's `up`, `restart` and `down` are proven against the fake only.
+  CI's `pilot-isolation` job uses a real berth 0.14.0 for supervised processes, placement keys and
+  the container's status.
 
 berth v0.14.0 provides the Sandbox operations lucy's container Pilots use
 ([D16](../decisions/D16-pilots-in-berth-containers.md)). berth's `GET /v1` document's schema name, `berth.api/v1`, is

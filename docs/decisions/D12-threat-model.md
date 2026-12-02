@@ -2,7 +2,7 @@
 id: D12
 title: "D12: lucy's STRIDE threat model"
 status: accepted
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-SEC-003, LUCY-SEC-002, LUCY-API-003, LUCY-API-004, LUCY-API-005, LUCY-API-006, LUCY-POL-001, LUCY-POL-002, LUCY-POL-003, LUCY-POL-004, LUCY-SPEC-009, LUCY-SIM-002, LUCY-REL-002, LUCY-REL-003, LUCY-REL-004, LUCY-REL-008, LUCY-REPO-008, LUCY-CRED-001, LUCY-CRED-003, LUCY-CRED-004, LUCY-VIEW-006, LUCY-VIEW-007, LUCY-VAL-007, LUCY-SEC-006]
 decided: 2026-11-26
@@ -63,12 +63,12 @@ CLI, TUI, web dashboard, Claude chat (MCP), paired devices.
 
 | | Threat | Mitigation | Lands |
 |---|---|---|---|
-| S | A rogue process poses as a runner | Runner capability tokens bound to org and lease; fencing tokens | m1 |
-| T | An agent tampers with the runner, instructions or image | Agents run as a separate user; instructions read-only; skills hashed; images pinned | m1 |
+| S | A rogue process poses as a runner | Runs bound to org and lease with fencing tokens; a container run's processes prove placement to the daemon with berth's signed token, and the run's gateway capability comes only then. Per-runner credentials are not built | m1 |
+| T | An agent tampers with the runner, instructions or image | The runner stays on the host, outside the Pilot's container; no separate uid is built ([D16](D16-pilots-in-berth-containers.md)). Skills hashed in the host org home; read-only instructions and pinned images in the container are not built by lucy | m1 |
 | R | Not knowing which agent did what | Per-session event log and flight recorder | m1 |
-| I | Cross-org leakage through shared paths | A container per org, no shared mounts, data dirs 0700 | m1 |
+| I | Cross-org leakage through shared paths | A container per org with its own runs directory, whose mounts the owner sets up and lucy does not check; one org on the host; data dirs 0700 | m1 |
 | D | One org's runaway agent starves the machine | Memory caps per runner, concurrency limits, preemption | m2 |
-| E | Container escape | berth's container and host guard; no engine socket inside; microVMs with Agent Substrate later | m1; m4 |
+| E | Container escape | The runtime is the boundary, so only a run's sockets cross: no daemon socket, lucy state or host home. With rootless containers an escape reaches the daemon's uid, a full compromise. microVMs with Agent Substrate later | m1; m4 |
 
 ### 4. Credential gateway
 
@@ -90,7 +90,7 @@ CLI, TUI, web dashboard, Claude chat (MCP), paired devices.
 | R | Disputed output | Transcripts and tool calls in the flight recorder, hashed into the PR's proof (LUCY-VAL-007) | m1 |
 | I | Repo or client data sent to other hosts | Per-org egress allowlist; model provider per org policy | m1 |
 | D | Runaway token spend or loops | Per-task budgets with hard stops; bounded fix rounds | m1-m2 |
-| E | A prompt-injected agent tries to merge, push or use credentials | Policy engine; agents hold no credentials; pushes go through the gateway under branch rules | m0-m1 |
+| E | A prompt-injected agent tries to merge, push or use credentials | Policy engine; agents hold no credentials; a Pilot on real work has no daemon API authority, being in its org's container; its push lands in a quarantine and only lucy's push gate delivers it; the gateway refuses git push | m0-m1 |
 
 ### 6. Forge (GitHub)
 
@@ -156,6 +156,23 @@ Residual risks m0 accepts, each with the milestone that removes it:
 - CI turns red on a finding, but only the repository's branch protection can make a red check stop
   a merge. It is a repository setting ([repository settings](../runbooks/repository-settings.md)),
   not code.
+
+## Slice 18 check: isolation and authorization
+
+The rows slice 18 ([D16](D16-pilots-in-berth-containers.md)) changes, checked against what was
+built. This is not m1's exit check; what is left is in
+[SECURITY.md](../../SECURITY.md#pilot-isolation).
+
+| Row | Built | Shown by |
+|---|---|---|
+| 3-S (part) | Placement proven per process and verified by the daemon (`runner.placed`) before its I/O, git or gateway traffic | LUCY-SBX-001, `internal/server` placement tests |
+| 3-I, 3-E (part) | Only the run's sockets are made in the mounted directory; the gateway and git sockets admit only the placed process's mount namespace (Linux; macOS refuses container placement). That check does not stop a deliberate process of the daemon's uid | `TestPilotIsolation` (CI's `pilot-isolation`), `internal/peerns` tests |
+| 5-E (part) | From the container the probe gets no daemon API call, no other route, no revoked capability, no ref but its base and no push past quarantine and the push gate | `TestPilotIsolation` |
+
+## Revisions
+
+- **Version 2, m1 slice 18:** rows 3-S, 3-T, 3-I, 3-E and 5-E restated to what was built, and the
+  check above added.
 
 ## Consequences
 
