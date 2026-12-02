@@ -248,18 +248,19 @@ func TestTheTakeoverGate(t *testing.T) {
 	o2.TowerPollInterval = 20 * time.Millisecond
 	o2.Dispatch = true
 	o2.WorktreeRoot = filepath.Join(shortTempDir(t), "worktrees")
-	fixture := filepath.Join(shortTempDir(t), "web.git")
+	dataHome := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", dataHome)
+	fixture := filepath.Join(dataHome, "lucy", "web.git")
 	if err := os.MkdirAll(fixture, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	o2.WorktreeRemote = func(string) string { return "file://" + fixture }
-	writeFlights(t, o2, "spec: { repository: acme/web }")
+	writeFlights(t, o2, "spec: { fixtureRemote: \"file://"+fixture+"\" }")
 	c2 := startClient(t, o2)
-	if n := queued(t, c2, 1); n != 1 {
-		t.Fatalf("%d runs queued for a local fixture, want 1", n)
-	}
 	if d := dispatched(t, c2, "acme", "fix-login"); d.Status != "True" || d.Reason != ReasonDispatched {
 		t.Fatalf("the Dispatched condition: %+v", d)
+	}
+	if n := queued(t, c2, 1); n != 1 {
+		t.Fatalf("%d runs queued for a local fixture, want 1", n)
 	}
 }
 
@@ -274,22 +275,35 @@ func writeTakeoverSandbox(t *testing.T, o Options) {
 }
 
 func TestTakeoverGateRemotes(t *testing.T) {
-	tmp := t.TempDir()
+	root := t.TempDir()
+	tmp := filepath.Join(root, "temp")
+	data := filepath.Join(root, "data")
 	fixture := filepath.Join(tmp, "web.git")
-	if err := os.MkdirAll(fixture, 0o700); err != nil {
-		t.Fatal(err)
+	dataFixture := filepath.Join(data, "lucy", "web.git")
+	outside := filepath.Join(root, "temp-other", "web.git")
+	for _, dir := range []string{fixture, dataFixture, outside} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("XDG_DATA_HOME", data)
 	escape := filepath.Join(tmp, "escape")
-	if err := os.Symlink("/", escape); err != nil {
+	if err := os.Symlink(outside, escape); err != nil {
 		t.Fatal(err)
 	}
-	for _, ok := range []string{"file://" + fixture, fixture} {
+	alias := filepath.Join(tmp, "alias")
+	if err := os.Symlink(dataFixture, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, ok := range []string{"file://" + fixture, fixture, dataFixture, alias} {
 		if err := takeoverGate(ok); err != nil {
 			t.Errorf("%s: %v", ok, err)
 		}
 	}
 	for _, bad := range []string{"https://github.com/acme/web.git", "ssh://git@github.com/acme/web.git", "git@github.com:acme/web.git",
-		"file://" + escape, escape, "file:///", "/", "relative/web.git", "file://host" + fixture, filepath.Join(tmp, "missing")} {
+		"file://" + escape, escape, outside, "file:///", "/", tmp, "relative/web.git", "file://host" + fixture,
+		"file://localhost" + fixture, "file://" + fixture + "?x=y", filepath.Join(tmp, "missing")} {
 		if err := takeoverGate(bad); !errors.Is(err, ErrTakeoverGate) {
 			t.Errorf("%s: %v, want ErrTakeoverGate", bad, err)
 		}

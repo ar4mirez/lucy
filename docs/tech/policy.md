@@ -2,7 +2,7 @@
 id: tech-policy
 title: "lucy: the policy engine"
 status: active
-version: 14
+version: 15
 owner: ar4mirez
 requirements: [LUCY-POL-001, LUCY-POL-002, LUCY-POL-003, LUCY-POL-004, LUCY-POL-006, LUCY-POL-007, LUCY-SBX-003]
 ---
@@ -19,7 +19,8 @@ LUCY-SPEC-010) feed them data, not code.
 
 - **Request.** Actor (id, role, org: set by the daemon from the authenticated caller), kind (`read`,
   `write`, `merge`, `delete`, `force_push`, `branch_delete`, `history_rewrite`, `credential_use`,
-  `exec`, `fetch`, `container`, `push`, `reopen`, `update_branch`, `prove`; no rule allows `exec` or `fetch` yet; a `container` request names
+  `exec`, `fetch`, `fixture_git`, `container`, `push`, `reopen`, `update_branch`, `prove`.
+  The default rule denies `exec` and `fetch`. A `container` request names
   the operation on the org's container, `up`, `restart` or `down`, as its resource; a `push`, only
   the daemon's, names the run's own branch and is cleared only when every push gate the daemon
   checked passed, never onto the base or default branch: see [check](check.md#push), LUCY-VAL-005;
@@ -27,8 +28,8 @@ LUCY-SPEC-010) feed them data, not code.
   [closing](closing.md); an `update_branch`, only the daemon's, names a holder flight's pull
   request, such as `pr/7`: see [merge](merge.md#holder-flights); a `prove`, only the daemon's, names
   a validation run's commit and is cleared only when every gate about the commit passed: see
-  [proof](proof.md)),
-  target (org, project, resource) and inputs, each with its source (`owner`, `config`, `daemon`,
+  [proof](proof.md). The target names the org, project and resource. Inputs each have a source
+  (`owner`, `config`, `daemon`,
   `task` are trusted; `agent`, `tool_output`, `repo_content`, `issue`, `pr_body`, `pr_comment`,
   `web`, `email` are not). The requester never sets trust (LUCY-POL-004).
 - **Facts.** What the daemon knows from trusted sources: posture (owner by default; the
@@ -54,7 +55,7 @@ LUCY-SPEC-010) feed them data, not code.
   the actor role's AgentRole blocks is denied: the facts' `blocked_paths` globs, relative to
   `work_root`, the run's checkout, matched ignoring case by `pathguard.MatchGlob`; `**` matches any
   number of segments; a shell command is an exec request, refused by default, and is not checked
-  against them), `read.in-org`, `write.worker-only`, `credential.gateway-only`,
+  against them), `read.in-org`, `write.worker-only`, `fixture.git`, `credential.gateway-only`,
   `merge.role`, `merge.head-known` (deny when the PR's head SHA is unknown), `merge.checks-green` (never red, pending, unknown or with a required check
   unreported), `merge.closing-refs` (denies a pull request that would close an issue its flight does not name, naming them: [closing](closing.md)), `merge.proof` (holds without lucy's verified proof of the exact head and a diff with no blocked path), `merge.fixed-list` (needs the owner's approval, then lets
   the posture decide, so a client-posture fixed-list merge needs both the owner's approval and
@@ -75,7 +76,8 @@ LUCY-SPEC-010) feed them data, not code.
   daemon could not gather are denied under `engine.error`.
 - **Recording.** `policy.evaluate` appends a `policy.decision` event (stream `policy`) before it
   returns the decision; an unrecorded decision is never returned (LUCY-POL-003). An `exec` or
-  `fetch` resource is recorded redacted (see SECURITY.md, Audit and log data).
+  `fetch` resource is recorded redacted (see SECURITY.md, Audit and log data). A `fixture_git`
+  resource is recorded by digest only.
   `policy.decisions` pages them. TODO(LUCY-POL-001): the privileged executors of m1 (merge, delete,
   push, the gateway) call the engine and act only on a recorded clearance.
 - **Path guard** (`internal/pathguard`, LUCY-POL-007): refuses `/`, `$HOME` and its ancestors, the
@@ -85,3 +87,14 @@ LUCY-SPEC-010) feed them data, not code.
   refused when declared. A delete inside the task's scratch root is cleared; inside a project it
   needs the owner. Its delete executor, `Guard.RemoveAll`, takes every recursive delete lucy
   makes (LUCY-SEC-005); SECURITY.md (Deletes) owns how it deletes and the inventory of deletes.
+
+### Fixture staging and commits
+
+Rule set version 17 adds `fixture.git`. The daemon clears a `fixture_git` request only for a
+worker holding a ready host checkout of an explicit local fixture. The runner recognizes a single
+literal file in `git add -- <relative file>` or a literal message in `git commit -m '<message>'`.
+Staging respects the worker's blocked paths and refuses symlinks, Git metadata and paths outside
+the checkout. The runner records a clearance before using fixed Git arguments to stage the file
+or commit the index on the leased branch. Its staging and commit creation use a separate Git
+configuration. Hooks, fsmonitor and signing are disabled. The harness receives the operation's
+result and its original Bash call is denied. Delivery still requires the [push gate](check.md#push).

@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 121
+version: 122
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -13,6 +13,12 @@ Changes since the last release. When a version is cut, its section moves to
 `docs/changes/<version>.md` and a fresh `## Unreleased` starts here ([rotation](docs/changes/README.md)).
 
 ## Unreleased
+
+### Fixed
+
+- A Runway can name a local fixture with `fixtureRemote`. A host Pilot can stage and commit in
+  its leased fixture checkout through the runner. The Flight ends at its branch in the local
+  fixture after the push gate clears it. Real remotes remain refused.
 
 ### Changed
 

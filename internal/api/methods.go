@@ -111,7 +111,7 @@ var methods = []Method{
 	{MethodSlot, "How a held run's slot of the worktree pool stands: preparing, ready or failed, and why when failed. It reads only: it neither renews the lease nor records anything, so a runner polls it while the slot is prepared and starts the work as soon as it is ready. Refused with fenced unless the runner holds the run under that fence.", "query", ScopeRun, false, typeOf[SlotParams](), typeOf[SlotResult]()},
 	{MethodPlaced, "Prove that a process of a held run placed in a container runs in the run's org's container (D16): the daemon verifies its placement token, signed by the org's Sandbox provider, against the provider's keys and the org's container as it runs now, for this run's process, and records it. The run's Pilot is placed once per lease, and that answer carries the run's capability for its org's gateway; a check process gets none. Refused with placement_proof when the token does not prove the placement, fenced unless the runner holds the run under that fence, and unavailable when the daemon has no Sandbox binding open for the org.", "command", ScopeRun, true, typeOf[PlacedParams](), typeOf[PlacedResult]()},
 	{MethodFinish, "Finish a leased run with its outcome.", "command", ScopeRun, true, typeOf[FinishParams](), typeOf[FinishResult]()},
-	{MethodPermit, "Ask the policy engine whether a leased run's Pilot may use a prompted file tool; the decision is recorded before it is returned.", "command", ScopeRun, true, typeOf[PermitParams](), typeOf[PermitResult]()},
+	{MethodPermit, "Ask the policy engine about a leased run's prompted tool or runner-mediated fixture Git request; the decision is recorded before it is returned.", "command", ScopeRun, true, typeOf[PermitParams](), typeOf[PermitResult]()},
 	{MethodDecList, "The decisions that wait on the owner, projected from the event log as the spec's Decision resources (RFC-0035): a Pilot's question, a merge holding for approval, a container operation holding for confirmation. Only the owner's recorded word closes one.", "query", ScopeRead, false, typeOf[CatalogParams](), typeOf[CatalogList]()},
 	{MethodReload, "Load the config directory again and re-run admission, without a restart. A load with no refused resource replaces the config: its statuses are recorded, its Ready Flights dispatched (when the daemon dispatches) and its flights in flight tightened to a stricter posture their config now asks for. A load with refused resources changes nothing but that tightening, which then also moves to owner every flight in flight whose Runway or AutonomyPolicy became invalid or vanished; the last good config stays. A config directory that cannot be read, or no longer exists, fails the reload (failed says why): the last good config stays whole and no flight changes. A loosening never applies to a flight in flight.", "command", ScopeAdmin, true, typeOf[NoParams](), typeOf[ReloadResult]()},
 	{MethodFlights, "Every Flight the daemon loaded, with its goal, its readiness, whether the Tower flies it and the Tower's state of it: lucy's backlog, which lucy flights --json writes as the spec's BacklogTask documents (LUCY-SPEC-017).", "query", ScopeRead, false, typeOf[NoParams](), typeOf[FlightList]()},
@@ -309,7 +309,7 @@ type PolicyDecision struct {
 	Kind           string    `json:"kind" doc:"The action."`
 	Org            string    `json:"org" doc:"The target's org."`
 	Project        string    `json:"project,omitempty" doc:"The target's project."`
-	Resource       string    `json:"resource,omitempty" doc:"The target resource. A shell command, URL or search (exec, fetch) is redacted and capped, followed by sha256:<hex> of the original."`
+	Resource       string    `json:"resource,omitempty" doc:"The target resource. A shell command, URL or search (exec, fetch) is redacted and capped, followed by sha256:<hex> of the original. A fixture_git request is recorded by digest only."`
 }
 
 // DecisionsParams pages through recorded decisions.
@@ -422,6 +422,7 @@ type RunLease struct {
 	Capability       string    `json:"capability,omitempty" doc:"The run's capability token for its org's gateway: valid only while this lease is held, for the org's gateway routes, until it expires (five minutes, renewed by each heartbeat) or is revoked. lucy keeps only its digest; give it to nothing but the run's own gateway calls. A run placed in a container gets it from runner.placed once its Pilot is placed, not here."`
 	Worktree         string    `json:"worktree,omitempty" doc:"When the run's project names a repository: the absolute path, on the daemon's host, of the run's slot of lucy's worktree pool, which the daemon prepares (reset to the base and checked out on branch) after the lease. The run works there once it is ready; a run placed in a container works in a checkout lucy serves into its container from it."`
 	Branch           string    `json:"branch,omitempty" doc:"With worktree: the branch the run works on."`
+	Fixture          bool      `json:"fixture,omitempty" doc:"With worktree: the Runway explicitly names a local fixture repository."`
 	WorktreeState    string    `json:"worktree_state,omitempty" doc:"With worktree, or worktree_error: preparing, or failed. Hold a preparing lease, heartbeating as usual, without starting the work; start it once a heartbeat reports ready, and finish the run as failed if one reports failed or the preparation is still not done a while past worktree_deadline."`
 	WorktreeDeadline time.Time `json:"worktree_deadline,omitempty,omitzero" doc:"With worktree: when the daemon stops preparing it at the latest, UTC."`
 	WorktreeError    string    `json:"worktree_error,omitempty" doc:"When the run's project names a repository but no slot could be leased for it: why (worktree_state is failed). The runner then fails the run without starting it."`
@@ -523,8 +524,8 @@ type PermitParams struct {
 	Run      string `json:"run" lucy:"required,maxlen=256" doc:"The leased run."`
 	Fence    int64  `json:"fence" lucy:"min=1" doc:"The lease's fencing token."`
 	Tool     string `json:"tool" lucy:"required,maxlen=64" doc:"The prompted tool's name, as the harness gave it. Untrusted."`
-	Kind     string `json:"kind" lucy:"required,maxlen=16" doc:"read, write, delete, exec or fetch."`
-	Resource string `json:"resource,omitempty" lucy:"maxlen=4096" doc:"For a read, write or delete, the absolute path inside the run's directory, empty when the tool names none; for an exec, the shell command; for a fetch, the URL or search. Untrusted text: the engine decides on it as written, and an exec or fetch is recorded redacted, with its SHA-256."`
+	Kind     string `json:"kind" lucy:"required,maxlen=16" doc:"read, write, delete, exec, fetch or fixture_git."`
+	Resource string `json:"resource,omitempty" lucy:"maxlen=4096" doc:"For read, write or delete, the absolute path inside the run's directory, empty when the tool names none; for exec, the shell command; for fetch, the URL or search; for fixture_git, the stage or commit request. Untrusted text: exec and fetch are recorded redacted with their SHA-256; fixture_git is recorded by digest only."`
 }
 
 // PermitResult answers runner.permit.
@@ -1105,12 +1106,13 @@ type PushParams struct {
 
 // PushDecision answers push.request.
 type PushDecision struct {
-	Cleared  bool       `json:"cleared" doc:"Whether every push gate passed: only then may the runner push."`
-	Branch   string     `json:"branch,omitempty" doc:"When cleared, the run's own branch to push to, as a fast-forward."`
-	Commit   string     `json:"commit,omitempty" doc:"When cleared, the full commit cleared."`
-	Decision int64      `json:"decision" doc:"The sequence number of the recorded push policy decision."`
-	Reason   string     `json:"reason" doc:"Why, as the policy engine decided."`
-	Gates    []PushGate `json:"gates" doc:"Each push gate's result."`
+	Cleared       bool       `json:"cleared" doc:"Whether every push gate passed: only then may the runner push."`
+	Branch        string     `json:"branch,omitempty" doc:"When cleared, the run's own branch to push to, as a fast-forward."`
+	Commit        string     `json:"commit,omitempty" doc:"When cleared, the full commit cleared."`
+	FixtureRemote string     `json:"fixture_remote,omitempty" doc:"For a cleared fixture push, the resolved local destination approved by the push gate."`
+	Decision      int64      `json:"decision" doc:"The sequence number of the recorded push policy decision."`
+	Reason        string     `json:"reason" doc:"Why, as the policy engine decided."`
+	Gates         []PushGate `json:"gates" doc:"Each push gate's result."`
 }
 
 // PushGate is one push gate's result.

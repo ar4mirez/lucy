@@ -24,11 +24,12 @@ type Prover interface {
 
 // PushDecision is the push gate's answer.
 type PushDecision struct {
-	Cleared bool
-	Branch  string   // when cleared: the run's own branch
-	Commit  string   // when cleared: the full commit cleared
-	Reason  string   // why, as the policy engine decided
-	Failed  []string // each gate that did not pass, as "name: why"
+	Cleared       bool
+	Branch        string   // when cleared: the run's own branch
+	Commit        string   // when cleared: the full commit cleared
+	FixtureRemote string   // for a cleared fixture push: the gate's checked local destination
+	Reason        string   // why, as the policy engine decided
+	Failed        []string // each gate that did not pass, as "name: why"
 }
 
 // pushTurn asks the push gate to clear the work tree's HEAD and, when it does, pushes it to the
@@ -68,7 +69,16 @@ func (pe *processExecution) pushTurn() (next string, prompt string) {
 		return pe.held2("the push gate cleared another commit than the work tree's")
 	}
 	// An explicit refspec without '+': git refuses anything but a fast-forward of the branch.
-	if _, err := runGit(pe.ctx, pe.work, pe.env, "push", "--quiet", "--no-verify", "--", "origin", head+":refs/heads/"+dec.Branch); err != nil {
+	ref := "refs/heads/" + dec.Branch
+	switch {
+	case pe.fixture != nil && dec.FixtureRemote != "":
+		err = pe.fixture.push(pe.ctx, dec.FixtureRemote, head, ref)
+	case pe.fixture != nil || dec.FixtureRemote != "":
+		return pe.held2("the lease and push gate disagree about the fixture")
+	default:
+		_, err = runGit(pe.ctx, pe.work, pe.env, "push", "--quiet", "--no-verify", "--", "origin", head+":"+ref)
+	}
+	if err != nil {
 		return pe.held2("the push was refused: " + err.Error())
 	}
 	pe.note(fmt.Sprintf("lucy: pushed %s to %s, as the push gate cleared it", head, dec.Branch))

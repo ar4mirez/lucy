@@ -176,7 +176,7 @@ func (Adapter) Protected() []string { return []string{".claude"} }
 
 // Open implements harness.Adapter: it writes the goal as the session's first user message.
 func (Adapter) Open(in io.WriteCloser, s harness.Session) (harness.Conn, error) {
-	c := &conn{in: in, permit: s.Permit}
+	c := &conn{in: in, permit: s.Permit, mediateCommand: s.MediateCommand}
 	if err := c.write(initialize()); err != nil {
 		return nil, err
 	}
@@ -340,7 +340,8 @@ type conn struct {
 	qmu     sync.Mutex // guards pending, never held while writing
 	pending *question
 
-	permit harness.Permit // nil refuses every prompted file tool
+	permit         harness.Permit // nil refuses every prompted file tool
+	mediateCommand func(string) (bool, string)
 
 	// usageID is the id of the assistant message whose usage was last counted. Claude Code
 	// streams a turn's content blocks as consecutive messages that share an id and repeat its
@@ -548,6 +549,12 @@ func (c *conn) control(m message) []harness.Event {
 		var why string
 		if a, ok := actionTools[m.Request.ToolName]; ok {
 			what, _ := m.Request.Input[a.field].(string)
+			if a.access == harness.Exec && c.mediateCommand != nil {
+				if handled, message := c.mediateCommand(what); handled {
+					_ = c.respond(m.RequestID, permission{Behavior: "deny", Message: message})
+					return []harness.Event{ev(harness.Activity, "runner handled tool request: "+tool)}
+				}
+			}
 			allowed, why = c.permit(m.Request.ToolName, a.access, what)
 		} else {
 			p, refused := toolPath(m.Request.ToolName, m.Request.Input)

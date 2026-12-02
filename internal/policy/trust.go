@@ -53,6 +53,7 @@ var privileged = map[Kind]bool{
 	KindHistoryRewrite: true,
 	KindCredentialUse:  true,
 	KindExec:           true,
+	KindFixtureGit:     true,
 	KindFetch:          true,
 	KindContainer:      true,
 	KindPush:           true,

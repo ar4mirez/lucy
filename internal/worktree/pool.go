@@ -57,9 +57,10 @@ var (
 
 // Repo names a repository and where to fetch it from.
 type Repo struct {
-	Org    string // a label: a-z, 0-9 and '-'
-	Name   string // a label: a-z, 0-9, '.', '_' and '-'
-	Remote string // an https://, ssh:// or file URL, or a local path, of the repository
+	Org     string // a label: a-z, 0-9 and '-'
+	Name    string // a label: a-z, 0-9, '.', '_' and '-'
+	Remote  string // an https://, ssh:// or file URL, or a local path, of the repository
+	Fixture bool   // Remote is the checked absolute path of a local fixture
 }
 
 // Proof is the forge's word that the work landed: it merged the pull request whose head was Head,
@@ -103,6 +104,7 @@ func (p *Pool) max() int {
 
 // Lease is a slot a run holds.
 type Lease struct {
+	Fixture bool // the slot belongs to an explicitly configured local fixture
 	Slot    int
 	Path    string // the slot's worktree: the run's working directory
 	Branch  string // the branch the run works on, made at BaseSHA
@@ -312,7 +314,7 @@ func (p *Pool) plan(ctx context.Context, repo Repo, l *Lease, base string) (stri
 		how, err := p.heldPrep(ctx, baseDir, *l)
 		return baseDir, how, err
 	}
-	if _, err := g.run(ctx, baseDir, "fetch", "--prune", "--quiet", "origin"); err != nil {
+	if err := p.fetch(ctx, repo, baseDir, "--prune", "--quiet", "origin"); err != nil {
 		return "", 0, err
 	}
 	baseSHA, err := g.run(ctx, baseDir, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+base+"^{commit}")
@@ -340,7 +342,7 @@ func (p *Pool) plan(ctx context.Context, repo Repo, l *Lease, base string) (stri
 		// must be the head lucy recorded; its base is that head's merge-base with the base, so the
 		// diff it is checked on holds every change the pull request makes (D15).
 		ref := "refs/pull/" + strconv.Itoa(l.PR) + "/head"
-		if _, err := g.run(ctx, baseDir, "fetch", "--quiet", "--no-tags", "origin", "+"+ref+":refs/lucy/validate/"+strconv.Itoa(l.PR)); err != nil {
+		if err := p.fetch(ctx, repo, baseDir, "--quiet", "--no-tags", "origin", "+"+ref+":refs/lucy/validate/"+strconv.Itoa(l.PR)); err != nil {
 			return "", 0, fmt.Errorf("%w: the remote's %s could not be fetched: %v", ErrInvalid, ref, err)
 		}
 		got, err := g.run(ctx, baseDir, "rev-parse", "--verify", "--quiet", "refs/lucy/validate/"+strconv.Itoa(l.PR)+"^{commit}")
@@ -588,10 +590,23 @@ func (p *Pool) Release(ctx context.Context, repo Repo, slot int, run string, pro
 
 // fetchVerdict fetches the remote and reads whether s's work has landed.
 func (p *Pool) fetchVerdict(ctx context.Context, repo Repo, s SlotInfo, proof Proof) (verdict, error) {
-	if _, err := p.git().run(ctx, p.basePath(repo), "fetch", "--prune", "--quiet", "origin"); err != nil {
+	if err := p.fetch(ctx, repo, p.basePath(repo), "--prune", "--quiet", "origin"); err != nil {
 		return verdict{}, err
 	}
 	return p.verdict(ctx, s, proof)
+}
+
+func (p *Pool) fetch(ctx context.Context, repo Repo, dir string, args ...string) error {
+	g := p.git()
+	if repo.Fixture {
+		path, err := filepath.EvalSymlinks(repo.Remote)
+		if err != nil || path != repo.Remote {
+			return fmt.Errorf("%w: the fixture remote no longer resolves to its checked path", ErrInvalid)
+		}
+		g.fileOnly = true
+	}
+	_, err := g.run(ctx, dir, append([]string{"fetch"}, args...)...)
+	return err
 }
 
 // settle appends ev for slot s, refused (ErrNotHeld) when the slot changed since s was read.

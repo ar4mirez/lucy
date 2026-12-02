@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.51.0"
+    "version": "1.52.0"
   },
   "servers": [
     {
@@ -556,7 +556,7 @@
               "type": "string"
             },
             "resource": {
-              "description": "The target resource. A shell command, URL or search (exec, fetch) is redacted and capped, followed by sha256:\u003chex\u003e of the original.",
+              "description": "The target resource. A shell command, URL or search (exec, fetch) is redacted and capped, followed by sha256:\u003chex\u003e of the original. A fixture_git request is recorded by digest only.",
               "type": "string"
             },
             "role": {
@@ -691,7 +691,7 @@
                     "type": "string"
                   },
                   "resource": {
-                    "description": "The target resource. A shell command, URL or search (exec, fetch) is redacted and capped, followed by sha256:\u003chex\u003e of the original.",
+                    "description": "The target resource. A shell command, URL or search (exec, fetch) is redacted and capped, followed by sha256:\u003chex\u003e of the original. A fixture_git request is recorded by digest only.",
                     "type": "string"
                   },
                   "role": {
@@ -1152,6 +1152,10 @@
                 "fence": {
                   "description": "The fencing token: name it on every heartbeat and finish. Fences only grow; an old one is refused.",
                   "type": "integer"
+                },
+                "fixture": {
+                  "description": "With worktree: the Runway explicitly names a local fixture repository.",
+                  "type": "boolean"
                 },
                 "flight": {
                   "description": "The flight (task) the run is for.",
@@ -1677,7 +1681,7 @@
     },
     {
       "name": "runner.permit",
-      "summary": "Ask the policy engine whether a leased run's Pilot may use a prompted file tool; the decision is recorded before it is returned.",
+      "summary": "Ask the policy engine about a leased run's prompted tool or runner-mediated fixture Git request; the decision is recorded before it is returned.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -1721,7 +1725,7 @@
         },
         {
           "name": "kind",
-          "description": "read, write, delete, exec or fetch.",
+          "description": "read, write, delete, exec, fetch or fixture_git.",
           "required": true,
           "schema": {
             "maxLength": 16,
@@ -1731,7 +1735,7 @@
         },
         {
           "name": "resource",
-          "description": "For a read, write or delete, the absolute path inside the run's directory, empty when the tool names none; for an exec, the shell command; for a fetch, the URL or search. Untrusted text: the engine decides on it as written, and an exec or fetch is recorded redacted, with its SHA-256.",
+          "description": "For read, write or delete, the absolute path inside the run's directory, empty when the tool names none; for exec, the shell command; for fetch, the URL or search; for fixture_git, the stage or commit request. Untrusted text: exec and fetch are recorded redacted with their SHA-256; fixture_git is recorded by digest only.",
           "required": false,
           "schema": {
             "maxLength": 4096,
@@ -5639,6 +5643,10 @@
               "description": "The sequence number of the recorded push policy decision.",
               "type": "integer"
             },
+            "fixture_remote": {
+              "description": "For a cleared fixture push, the resolved local destination approved by the push gate.",
+              "type": "string"
+            },
             "gates": {
               "description": "Each push gate's result.",
               "items": {
@@ -5747,6 +5755,10 @@
             "decision": {
               "description": "The sequence number of the recorded push policy decision.",
               "type": "integer"
+            },
+            "fixture_remote": {
+              "description": "For a cleared fixture push, the resolved local destination approved by the push gate.",
+              "type": "string"
             },
             "gates": {
               "description": "Each push gate's result.",

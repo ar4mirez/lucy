@@ -115,7 +115,7 @@ const prDirective = harness.PRDirective
 // directory, the directory its prompted file tools are allowed in and the one its harness reads
 // repository instructions from (LUCY-RUN-007); its TMPDIR stays its scratch directory. A run whose
 // worktree could not be leased fails without starting.
-func (p *ProcessExecutor) Start(_ context.Context, l Lease) (Execution, error) {
+func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error) {
 	if (len(p.Command) == 0 || p.Command[0] == "") && !l.Validation() {
 		return nil, errors.New("runner: the process executor has no command")
 	}
@@ -170,6 +170,15 @@ func (p *ProcessExecutor) Start(_ context.Context, l Lease) (Execution, error) {
 			return nil, err
 		}
 	}
+	if l.Fixture && !l.Research() && !l.Validation() {
+		initCtx, cancel := context.WithTimeout(ctx, versionTimeout)
+		pe.fixture, err = newFixtureGit(initCtx, dir, work, l.Branch)
+		cancel()
+		if err != nil {
+			pe.cleanup()
+			return nil, err
+		}
+	}
 	if p.prepare != nil {
 		if err := p.prepare(work); err != nil {
 			pe.cleanup()
@@ -209,7 +218,15 @@ func (p *ProcessExecutor) Start(_ context.Context, l Lease) (Execution, error) {
 		if p.Harness != nil {
 			protected = p.Harness.Protected()
 		}
+		if l.Fixture {
+			protected = append(slices.Clip(protected), ".git")
+		}
 		session.Permit = permitFor(work, protected, l, p.Permitter, log)
+		if pe.fixture != nil {
+			session.MediateCommand = func(command string) (bool, string) {
+				return pe.fixture.mediate(pe.ctx, l, p.Permitter, log, protected, command)
+			}
+		}
 	}
 	if conv, ok := p.Harness.(harness.Converger); ok {
 		// Re-assert the harness's account state in the org's home before every spawn, through a
@@ -254,6 +271,12 @@ func (p *ProcessExecutor) Start(_ context.Context, l Lease) (Execution, error) {
 		if session.Role, err = skills.Instructions(string(l.Role())); err != nil {
 			pe.cleanup()
 			return nil, err
+		}
+		if session.MediateCommand != nil {
+			session.Role += "\nThis Flight delivers to a local fixture. Use separate Bash requests for " +
+				"git add -- <one relative file> and git commit -m '<message>'. The runner carries them out " +
+				"and reports the result in the tool response. After committing, end your turn so lucy " +
+				"can run checks, request review and deliver the branch through its push gate.\n"
 		}
 		if session.Instructions, err = harness.Instructions(work); err != nil {
 			pe.cleanup()
@@ -318,14 +341,15 @@ func (p *ProcessExecutor) Start(_ context.Context, l Lease) (Execution, error) {
 }
 
 type processExecution struct {
-	guard *pathguard.Guard
-	dir   string
-	log   *slog.Logger
-	proc  pilotProc       // the Pilot's program: on the host, or in its org's container (D16)
-	gw    *runGateway     // the run's gateway socket, when it has one
-	conn  harness.Conn    // with a harness: the session's protocol
-	proto *protocolLines  // with a harness: its standard output, split into messages
-	rec   *flightRecorder // the run's flight recorder, when it has one
+	guard   *pathguard.Guard
+	dir     string
+	log     *slog.Logger
+	fixture *fixtureGit
+	proc    pilotProc       // the Pilot's program: on the host, or in its org's container (D16)
+	gw      *runGateway     // the run's gateway socket, when it has one
+	conn    harness.Conn    // with a harness: the session's protocol
+	proto   *protocolLines  // with a harness: its standard output, split into messages
+	rec     *flightRecorder // the run's flight recorder, when it has one
 
 	recStream string       // the stream pe's own lines are recorded as
 	recOut    *recordLines // with a harness and a recorder: its standard output, recorded

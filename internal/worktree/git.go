@@ -18,11 +18,16 @@ const gitTimeout = 10 * time.Minute
 // configuration, no prompt for credentials, a plain C locale, and only the https, ssh and file
 // transports, so a remote can never name a transport that runs a command (ext::).
 type git struct {
-	path string // the git program; "git" on PATH when empty
-	home string // the HOME git sees: the pool's own directory, never the user's
+	path     string // the git program; "git" on PATH when empty
+	home     string // the HOME git sees: the pool's own directory, never the user's
+	fileOnly bool   // a fixture fetch may only use the local file transport
 }
 
 func (g git) env() []string {
+	protocols := "https:ssh:file"
+	if g.fileOnly {
+		protocols = "file"
+	}
 	return []string{
 		"PATH=" + os.Getenv("PATH"),
 		"HOME=" + g.home,
@@ -30,7 +35,7 @@ func (g git) env() []string {
 		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_CONFIG_GLOBAL=/dev/null",
 		"GIT_TERMINAL_PROMPT=0",
-		"GIT_ALLOW_PROTOCOL=https:ssh:file",
+		"GIT_ALLOW_PROTOCOL=" + protocols,
 		"GIT_AUTHOR_NAME=lucy", "GIT_AUTHOR_EMAIL=lucy@localhost",
 		"GIT_COMMITTER_NAME=lucy", "GIT_COMMITTER_EMAIL=lucy@localhost",
 	}

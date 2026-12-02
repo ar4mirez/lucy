@@ -19,6 +19,7 @@ type Dispatched struct {
 	Exceptions []policy.Exception `json:"exceptions,omitempty"`
 	Delivery   string             `json:"delivery,omitempty"`   // empty for a flight dispatched before readiness was checked
 	Acceptance string             `json:"acceptance,omitempty"` // the acceptance test, capped
+	Fixture    bool               `json:"fixture,omitempty"`    // the Flight delivers to a local fixture branch
 	// Pipeline is how the flight is flown; nil for a flight dispatched before Pipelines were
 	// read, which the Tower flies on its own defaults.
 	Pipeline *Pipeline `json:"pipeline,omitempty"`

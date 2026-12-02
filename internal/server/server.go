@@ -125,7 +125,7 @@ type Options struct {
 	// PushFacts gathers a push decision's facts for a leased run's commit from the daemon's own
 	// records and the run's worktree slot, and the branch to push to (LUCY-VAL-005); nil means
 	// push.request refuses every push.
-	PushFacts func(ctx context.Context, ri runner.RunInfo, commit string) (branch string, f policy.Facts, err error)
+	PushFacts func(ctx context.Context, ri runner.RunInfo, commit string) (branch, fixtureRemote string, f policy.Facts, err error)
 	// Reviews runs and reads the daemon's reviews of runs' commits; nil means review.request refuses
 	// every review.
 	Reviews Reviews

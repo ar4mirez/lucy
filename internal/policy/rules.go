@@ -179,6 +179,24 @@ var rules = []Rule{
 		}
 		return deny(actorName(c.req.Actor.Role) + " never writes to a project")
 	}},
+	{"fixture.git", "Only a worker with a ready host fixture checkout may ask the runner to stage a file or commit.", func(c *evalCtx) (verdict, bool) {
+		if !c.kindIs(KindFixtureGit) {
+			return pass()
+		}
+		if c.req.Actor.Role != RoleWorker || !c.facts.FixtureGit || c.facts.WorkRoot == "" {
+			return deny("staging and committing by the runner needs a worker's ready local fixture checkout")
+		}
+		action, ok := ParseFixtureGit(c.req.Target.Resource)
+		if !ok {
+			return deny("the runner accepts only a literal fixture staging or commit request")
+		}
+		if action.Path != "" {
+			if g, ok := pathguard.BlockedBy(c.facts.WorkRoot, filepath.Join(c.facts.WorkRoot, action.Path), c.facts.BlockedPaths); ok {
+				return deny(fmt.Sprintf("the path matches %q, which the worker role's AgentRole blocks", g))
+			}
+		}
+		return allow("the runner may stage or commit in the run's own fixture checkout")
+	}},
 	{"credential.gateway-only", "Only the org's credential gateway uses credentials; no agent role ever does.", func(c *evalCtx) (verdict, bool) {
 		if !c.kindIs(KindCredentialUse) {
 			return pass()
@@ -499,7 +517,7 @@ func validRequest(r Request) string {
 		KindWrite: {"project"}, KindMerge: {"project", "resource"}, KindDelete: {"resource"},
 		KindForcePush: {"project", "resource"}, KindBranchDelete: {"project", "resource"},
 		KindHistoryRewrite: {"project", "resource"}, KindCredentialUse: {"resource"},
-		KindExec: {"project", "resource"}, KindFetch: {"resource"}, KindContainer: {"resource"},
+		KindExec: {"project", "resource"}, KindFixtureGit: {"project", "resource"}, KindFetch: {"resource"}, KindContainer: {"resource"},
 		KindPush: {"project", "resource"}, KindReopen: {"project", "resource"}, KindUpdateBranch: {"project", "resource"}, KindProve: {"project", "resource"},
 	}
 	for _, field := range needs[r.Kind] {

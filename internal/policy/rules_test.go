@@ -421,6 +421,22 @@ func TestExecAndFetchDenied(t *testing.T) {
 	})
 }
 
+func TestFixtureGitPermission(t *testing.T) {
+	root := t.TempDir()
+	fixture := Facts{FixtureGit: true, WorkRoot: root, BlockedPaths: []string{"private/**"}}
+	commit := request(worker, KindFixtureGit, "app", "git commit -m 'record the fix'")
+	runCases(t, []ruleCase{
+		{"fixture commit", commit, fixture, Cleared, "fixture.git"},
+		{"checkout without a fixture", commit, Facts{WorkRoot: root}, Denied, "fixture.git"},
+		{"researcher", request(researcher, KindFixtureGit, "app", commit.Target.Resource), fixture, Denied, "fixture.git"},
+		{"blocked path", request(worker, KindFixtureGit, "app", "git add -- private/note"), fixture, Denied, "fixture.git"},
+		{"absolute path", request(worker, KindFixtureGit, "app", "git add -- /elsewhere/note"), fixture, Denied, "fixture.git"},
+		{"git configuration", request(worker, KindFixtureGit, "app", "git add -- .GiT/config"), fixture, Denied, "fixture.git"},
+		{"command composition", request(worker, KindFixtureGit, "app", "git add -- file && git push"), fixture, Denied, "fixture.git"},
+		{"shell exec", request(worker, KindExec, "app", commit.Target.Resource), fixture, Denied, "default.deny"},
+	})
+}
+
 // TestContainer covers LUCY-SBX-003: starting, restarting or stopping an org's container stops
 // the work in it, so with live sessions it needs the owner's confirmation for exactly those
 // sessions, and no agent may ask at all.

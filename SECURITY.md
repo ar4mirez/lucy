@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 30
+version: 31
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -146,11 +146,19 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
 ### What holds
 
 - **Host runs are fixtures.** A runner on the host leases only runs, validation runs included,
-  whose Runway names no repository or a local fixture under lucy's data directory or the system
-  temp directory. The takeover gate still keeps every real repository closed, in a container too:
+  whose Runway names no repository or explicitly names a local fixture under lucy's data directory
+  or the system temporary directory. The takeover gate also keeps real repositories closed in containers:
   no dispatch (`daemon.ErrTakeoverGate`), no checkout, no push (`takeover-gate`). A container
   run's push also needs its Pilot's proven placement. Opening the gate for a class of work is m1
   step 13, with the owner's approval.
+- **Fixture Git operations are mediated.** With an active host lease and a ready fixture checkout,
+  a worker can request a literal file stage or commit. The runner records policy clearance before it
+  performs the operation with fixed Git arguments, a separate configuration for staging and creating
+  the commit, and hooks, fsmonitor and signing disabled. Staging checks every component of the path
+  inside the checkout, and the Git metadata is protected from Pilot file tools. Arbitrary shell
+  remains denied. The push gate separately clears the exact commit and the run branch. The runner
+  uses the gate's resolved local destination over Git's file transport with receive hooks disabled.
+  Fixture Flights finish at the pushed branch without calling a forge.
 - **Only the run's sockets cross.** The owner mounts one directory per org into its container
   (`lucy runner --runs-dir`, `--mount-dir`). lucy makes the run's I/O, gateway and git sockets
   there, and an I/O and a git socket for each check process. It mounts no daemon socket, state

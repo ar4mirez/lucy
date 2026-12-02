@@ -77,6 +77,9 @@ type Exit struct {
 type Session struct {
 	Goal   string // the flight's goal: data for the Pilot to act on
 	Permit Permit // decides the session's prompted file tools; nil refuses them all
+	// MediateCommand handles a recognized command inside the runner. When handled is true the
+	// adapter refuses the original shell tool and returns the runner's message to the Pilot.
+	MediateCommand func(command string) (handled bool, message string)
 	// Instructions are the repository's agent instructions, as Instructions read them from the
 	// run's directory: repository text the Pilot follows, never the owner's authority.
 	Instructions string

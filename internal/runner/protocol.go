@@ -222,6 +222,7 @@ type Lease struct {
 	// only then. WorktreeError is why none could be leased or prepared; the run then fails without
 	// starting.
 	Worktree      string `json:"worktree,omitempty"`
+	Fixture       bool   `json:"fixture,omitempty"`
 	Branch        string `json:"branch,omitempty"`
 	WorktreeState string `json:"worktree_state,omitempty"`
 	WorktreeError string `json:"worktree_error,omitempty"`

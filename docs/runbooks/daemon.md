@@ -2,7 +2,7 @@
 id: runbook-daemon
 title: The daemon and its API
 status: active
-version: 46
+version: 47
 owner: ar4mirez
 requirements: [LUCY-RUN-001, LUCY-RUN-005, LUCY-OPS-005, LUCY-API-001, LUCY-API-003, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-002, LUCY-POL-003, LUCY-SPEC-003, LUCY-SPEC-007, LUCY-SPEC-009]
 ---
@@ -118,7 +118,7 @@ the pid, so two runners never share an id. Each run gets a fresh directory under
 `$XDG_DATA_HOME/lucy/runner/<org>`, created 0700; the runner refuses a root, symlinks resolved,
 too long for a run's gateway socket and names the longest it takes),
 deleted through the path guard when the command exits; the command sees only PATH, HOME, TMPDIR
-and the `LUCY_RUN_*` variables. A run of a project whose Runway names a `repository` works in its
+and the `LUCY_RUN_*` variables. A run of a project whose Runway names a repository works in its
 own slot of the daemon's worktree pool (`worktrees/` in lucy's data directory), checked out on its
 own `lucy/<run>-<hash>` branch at the Runway's `defaultBranch`, rather than in the empty scratch
 directory, which stays its TMPDIR. The daemon reserves the slot with the lease and prepares it in
@@ -193,9 +193,9 @@ backoff is kept in memory only: a restarted daemon retries every flight at once.
 | True / `Dispatched` | this start dispatched it |
 | True / `InFlight` | the Tower is flying it from its log, dispatched by an earlier start, with or without `--dispatch` now |
 | False / `DispatchDisabled` | nothing flies it and the daemon was started without `--dispatch` |
-| False / `TakeoverGate` | its Runway names a repository whose remote, symlinks resolved, is not a `file://` URL or absolute path under lucy's data directory or the system temp directory; real repositories are refused, whatever Sandbox the org has, until step 13's takeover record opens their class (the Pilot isolation acceptance test passes and the owner approves it) |
+| False / `TakeoverGate` | its Runway names a forge repository, or its `fixtureRemote` fails to resolve inside lucy's data directory or the system temporary directory |
 | False / `NameInUse` | a flight of another org or runway holds its name; rename the Flight |
-| False / `Finished` | the flight with its name is finished (grounded, takeoff or merged outside); a new Flight needs a new name |
+| False / `Finished` | the Flight with its name is finished. A new Flight needs a new name |
 | False / `PipelineInvalid` | the org's Pipeline for the Flight's shape (`ship` or `research` in its namespace) is invalid: the spec loader rejected it, or it has a field lucy refuses; the message names it and why. lucy never falls back to its built-in Pipeline; fix the org's Pipeline and restart |
 | False / `AutonomyInvalid` | the Flight's posture cannot be set: its Runway names an AutonomyPolicy or level that is not admitted, a `requireApproval` other than `all` or `security-critical-only`, or a field lucy refuses; or the Flight's `autonomy` is looser than its Runway's |
 | False / `WorktreePoolInvalid` | the org's `WorktreePool` cannot be accepted: the spec loader rejected it, it has a field lucy refuses (`rootDir` among them), or the org declares two; the message names it and the field |
@@ -207,6 +207,11 @@ container runner. A host runner skips such a run, which stays queued; a containe
 one gets the gate as its `worktree_error`, with nothing reserved or cloned, and fails without
 starting.
 The gateway refuses every git push (see [gateway](../tech/gateway.md)).
+
+### Fly a local fixture
+
+Use a host runner with a seeded bare repository set as `spec.fixtureRemote`.
+[Fixture setup](../tech/spec.md#local-fixture-runway) lists the steps.
 
 A Runway's posture change takes effect without a restart: run `lucy config reload` (or send the
 daemon SIGHUP) after editing the config, or it applies at the next start. A reload with no

@@ -282,7 +282,7 @@ func Run(ctx context.Context, opts Options) error {
 		return err
 	}
 	worktrees := &worktree.Source{Pool: &worktree.Pool{Store: store, Root: wtRoot, Git: opts.WorktreeGit}, Remote: opts.WorktreeRemote,
-		Gate: takeoverGate, Context: ctx, Timeout: opts.WorktreePrepareTimeout, Log: log}
+		ResolveFixture: fixturePath, Gate: takeoverGate, Context: ctx, Timeout: opts.WorktreePrepareTimeout, Log: log}
 	worktrees.SetRunways(set.Admitted())
 	broker.HostPlacementWith(func(org, project string) bool {
 		remote, ok, err := worktrees.RemoteOf(org, project)
@@ -308,8 +308,9 @@ func Run(ctx context.Context, opts Options) error {
 	// researcher's for a research run), relative to its checkout (LUCY-SPEC-015).
 	broker.PermitFactsWith(func(ctx context.Context, ri runner.RunInfo) policy.Facts {
 		f := policy.Facts{BlockedPaths: roles.BlockedPaths(ri.Org, string(ri.Role()))}
-		if p, ok := worktrees.Checkout(ctx, ri.Org, ri.Project, ri.Run); ok {
-			f.WorkRoot = p
+		if slot, _, _, fixture, ok := worktrees.SlotRemote(ctx, ri.Org, ri.Project, ri.Run); ok {
+			f.WorkRoot, _ = filepath.EvalSymlinks(slot.Path)
+			f.FixtureGit = fixture && slot.Prep == worktree.PrepReady && ri.Placement == runner.PlacementHost && !ri.Validation()
 		}
 		return f
 	})
@@ -335,6 +336,9 @@ func Run(ctx context.Context, opts Options) error {
 	gate := func(org, project string) error {
 		remote, ok, err := worktrees.RemoteOf(org, project)
 		if err != nil {
+			if errors.Is(err, ErrTakeoverGate) {
+				return err
+			}
 			return fmt.Errorf("%w: %v", ErrTakeoverGate, err)
 		}
 		if !ok {
