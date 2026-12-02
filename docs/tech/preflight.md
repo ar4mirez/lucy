@@ -2,22 +2,50 @@
 id: tech-preflight
 title: "lucy: preflight"
 status: active
-version: 1
+version: 2
 owner: ar4mirez
-requirements: [LUCY-OPS-002, LUCY-SEC-007]
+requirements: [LUCY-OPS-001, LUCY-OPS-002, LUCY-SEC-007]
 ---
 
 # lucy: preflight
 
 `lucy preflight` sets up and checks what lucy needs ([D8](../decisions/D8-built-in-vs-external.md)).
-This page covers `lucy preflight --check` (LUCY-OPS-002, LUCY-SEC-007); installing from the pinned
-manifest and `--repair` are the next steps of slice 15. The code is `internal/preflight`.
+This page covers `lucy preflight`, which installs lucy's pinned tools (LUCY-OPS-001), and
+`lucy preflight --check` (LUCY-OPS-002, LUCY-SEC-007); `--repair` is the next step of slice 15. The
+code is `internal/preflight`.
+
+## What lucy preflight installs
+
+lucy's manifest is embedded in the binary, each tool at an exact version; raising a pin is a pull
+request. mise itself, git and a container runtime are OS prerequisites: `--check` checks them, and
+`lucy preflight` never installs them.
+
+| Tool | Pin | Installed |
+|---|---|---|
+| berth | 0.13.0 (`github:ar4mirez/berth`), whose API is byte-identical to lucy's berth contract excerpt | always |
+| Claude Code | the adapter's pin, 2.1.332 (`claude`) | always |
+| Node | 26.13.1 | with `--with node`, or with an axi tool |
+| gh-axi, chrome-devtools-axi, lavish-axi | 0.1.52, 0.1.46, 0.1.98 (`npm:`) | with `--with <tool>` |
+
+It installs them through mise in lucy's own space, `mise/` in lucy's data directory: mise runs
+there with its data, cache, state and config directories, its global and system config files all
+inside the space, and `MISE_CEILING_PATHS` set to the space, so it reads no config of yours and
+looks for none above the space. It writes lucy's own `mise/config/config.toml` with the pins, and
+links each tool's programs into `bin/` in lucy's data directory (both 0700). It never changes your
+mise config, your shell files or your `PATH`, and it never runs sudo. A link in `bin/` is replaced
+only when it is lucy's own link; anything else there is refused.
+
+It plans first: each tool, its pin, and `install` or `present` (lucy's space has that version). It
+installs only after a yes on a terminal, or with `--yes`; otherwise it changes nothing. Tools are
+installed one at a time, in manifest order, and each outcome is appended to `preflight.log` (0600)
+in lucy's state directory; the first failure stops the run, with mise's reason.
 
 ## What --check reads
 
 It only reads. It never runs sudo, never installs or changes anything, and never starts, stops or
-inspects berth or any container: a container runtime and berth are found by their binaries on
-`PATH` and not run. Each check is **pass**, **warn**, **fail** or **unknown**, with what to do;
+inspects berth or any container: a container runtime is found by its binary on `PATH`, and berth's
+pin is read from what mise lists in lucy's space (a berth only on `PATH` is a warning, its version
+unchecked); neither is run. Programs are looked for in lucy's `bin/` first, then on `PATH`. Each check is **pass**, **warn**, **fail** or **unknown**, with what to do;
 **unknown** means it could not be checked without root or a running daemon, and its fix names the
 command to run by hand. `lucy preflight --check` exits 1 when any check fails; `--json` prints the
 results as JSON.

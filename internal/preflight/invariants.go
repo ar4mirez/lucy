@@ -31,7 +31,7 @@ func invariants(ctx context.Context, env Env) []Result {
 	var out []Result
 	for _, p := range []struct{ id, path string }{
 		{"data-dir", d.Data}, {"state-dir", d.State}, {"runtime-dir", d.Runtime},
-		{"vault-dir", d.Vault}, {"backups-dir", d.Backups}, {"remotes-dir", d.Remotes},
+		{"vault-dir", d.Vault}, {"backups-dir", d.Backups}, {"remotes-dir", d.Remotes}, {"tools-dir", d.Space}, {"bin-dir", d.Bin},
 	} {
 		out = append(out, private(env, p.id, p.path, true, Fail))
 	}

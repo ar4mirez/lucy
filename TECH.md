@@ -2,7 +2,7 @@
 id: tech
 title: "lucy: technical specification"
 status: active
-version: 46
+version: 47
 owner: ar4mirez
 requirements: [LUCY-EVT-001, LUCY-EVT-002, LUCY-EVT-003, LUCY-EVT-004, LUCY-EVT-005, LUCY-EVT-006, LUCY-API-001, LUCY-API-002, LUCY-API-003, LUCY-API-004, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-001, LUCY-POL-002, LUCY-POL-003, LUCY-POL-004, LUCY-POL-005, LUCY-POL-006, LUCY-POL-007, LUCY-SPEC-004, LUCY-SPEC-009, LUCY-SIM-001, LUCY-SIM-002, LUCY-RUN-001, LUCY-RUN-002, LUCY-RUN-003, LUCY-RUN-013, LUCY-CRED-001, LUCY-OPS-001, LUCY-REPO-007, LUCY-SEC-002]
 ---
@@ -179,15 +179,16 @@ before returning it. The request model, facts, rule order, decision record and p
 ## 7. External dependencies
 
 Every external is a managed risk ([D8](docs/decisions/D8-built-in-vs-external.md)); `lucy preflight`
-installs through mise from a pinned manifest and `lucy preflight --check` checks each row
-(LUCY-OPS-001).
+installs through mise from a pinned manifest, in lucy's own mise space with its programs linked into
+lucy's bin directory, never the user's mise config or shell files, and `lucy preflight --check`
+checks each row (LUCY-OPS-001, [preflight](docs/tech/preflight.md)).
 
 | Component | Kind | Install or check | Main risk and mitigation |
 |---|---|---|---|
 | git | hard | checked, minimum version | missing worktree features: preflight refuses below the minimum |
 | Container runtime (Docker, Podman, Apple `container`) | hard | checked | daemon down: preflight names the engine in use |
 | berth | hard | mise, exact version; driven by its API | API change: pin plus contract tests |
-| Claude Code | hard (one harness) | berth image in containers; version range checked | near-daily releases: structured adapter, nightly contract tests, held upgrades |
+| Claude Code | hard (one harness) | mise, the adapter's exact pin; berth image in containers | near-daily releases: structured adapter, nightly contract tests, held upgrades |
 | mise | hard | bootstrap, minimum version | behaviour change: version check, lockfile |
 | Another model family's harness | optional | mise | without it review is recorded as same-family |
 | herdr, tmux | optional | checked | viewers only; never own a session |
