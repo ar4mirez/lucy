@@ -2,7 +2,7 @@
 id: tech-sandbox
 title: The org sandbox and the runtime seam
 status: active
-version: 6
+version: 7
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002, LUCY-SBX-003, LUCY-SPEC-016]
 ---
@@ -95,6 +95,18 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   SIGTERM, and 5s later the shim kills the group and hangs up if the run has not ended. Stdin is
   queued, so a harness that does not read it holds up neither a stop nor a hang-up. The
   harness's environment does not carry `BERTH_PLACEMENT_FILE`.
+
+- **The runner's container path** (slice 18). With `runner.ContainerPlacement` set, the runner, on
+  the host, starts a harness run's Pilot in its org's container. It runs `lucy pilot-io --socket
+  <mount>/<process>.io -- claude ...` as a supervised process named from the run (`lucy-` and 12 hex
+  digits), with a placement token and only lucy's run variables and the harness's own. No host
+  path, home, `PATH`, scratch directory or gateway socket reaches it. The runner verifies the
+  shim's token with the provider's keys and places it against the org's container as it runs now.
+  Then it drives the harness over the run's I/O socket as it does a host child: the protocol, the
+  flight recorder, questions and results. A prompted file tool's path is checked lexically under
+  the Pilot's working directory in the container. One run lives in an org's container at a time.
+  A run with a checkout is refused until lucy serves its code through the git socket. The process
+  is removed when the run ends.
 
 - **The owner's confirmation.** The `sandbox_held` projection keeps, per org and operation, the
   latest request that waits on the owner: the decision, its outcome (holding, or denied when an
