@@ -80,6 +80,9 @@ type ProcessExecutor struct {
 	// Prover proves a validation run's head with no push (D15). A validation run needs it, its
 	// worktree and Checks: it runs no program, only lucy check, the review and the proof.
 	Prover Prover
+	// Container, when set, places each run's Pilot in its org's container rather than on the host
+	// (D16): the runner stays here and drives it through berth and the run's I/O socket.
+	Container *ContainerPlacement
 	// Reviewer, with a Pusher, asks the daemon to review the run's commit once its checks pass, and
 	// gives a review's blockers back to the same warm session within the same fix rounds, before the
 	// push gate is asked (LUCY-VAL-003). Nil asks for no review: the push gate then holds the work.
@@ -184,6 +187,9 @@ func (p *ProcessExecutor) Start(_ context.Context, l Lease) (Execution, error) {
 	}
 	if l.Validation() {
 		return p.startValidation(pe, l, work, env)
+	}
+	if p.Container != nil {
+		return p.startContainer(pe, l, home, log)
 	}
 	if p.GatewayDir != "" && l.Capability != "" {
 		upstream := filepath.Join(p.GatewayDir, l.Org+".sock")
@@ -299,7 +305,7 @@ func (p *ProcessExecutor) Start(_ context.Context, l Lease) (Execution, error) {
 	if cmd.WaitDelay <= 0 {
 		cmd.WaitDelay = 2 * time.Second
 	}
-	pe.cmd = cmd // before Start: the protocol's reader may stop the program as soon as it runs
+	pe.proc = hostProc{cmd} // before Start: the protocol's reader may stop the program as soon as it runs
 	if err := cmd.Start(); err != nil {
 		pe.cleanup()
 		return nil, err
@@ -312,7 +318,7 @@ type processExecution struct {
 	guard *pathguard.Guard
 	dir   string
 	log   *slog.Logger
-	cmd   *exec.Cmd
+	proc  pilotProc       // the Pilot's program: on the host, or in its org's container (D16)
 	gw    *runGateway     // the run's gateway socket, when it has one
 	conn  harness.Conn    // with a harness: the session's protocol
 	proto *protocolLines  // with a harness: its standard output, split into messages
@@ -436,7 +442,7 @@ func (pe *processExecution) harnessLine(b []byte) {
 	}
 	pe.message(exit, "")
 	if exit != nil && !exit.OK {
-		if err := killProcessGroup(pe.cmd); err != nil {
+		if err := pe.proc.kill(); err != nil {
 			pe.log.Warn("runner could not kill a failed harness session", "dir", pe.dir, "err", err)
 		}
 	}
@@ -551,13 +557,7 @@ func (pe *processExecution) ignoredPR(number string) {
 }
 
 func (pe *processExecution) wait() {
-	err := pe.cmd.Wait()
-	if kerr := killProcessGroup(pe.cmd); kerr != nil {
-		pe.log.Warn("runner could not kill a run's leftover processes", "dir", pe.dir, "err", kerr)
-	}
-	if errors.Is(err, exec.ErrWaitDelay) && pe.cmd.ProcessState.Success() {
-		err = nil
-	}
+	err := pe.proc.wait(pe.log, pe.dir)
 	if pe.proto != nil {
 		pe.proto.flush()
 	}
@@ -692,8 +692,8 @@ func (pe *processExecution) Stop() {
 	if pe.cancel != nil {
 		pe.cancel() // stops a lucy check in progress
 	}
-	if pe.cmd != nil && pe.cmd.Process != nil {
-		_ = killProcessGroup(pe.cmd) // an already exited program is fine
+	if pe.proc != nil {
+		_ = pe.proc.kill() // an already exited program is fine
 	}
 }
 

@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 106
+version: 107
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -33,3 +33,8 @@ Changes since the last release. When a version is cut, its section moves to
   placement over the run's I/O socket first, starts the harness only once the runner verified it,
   and then relays its stdin, stdout, stderr, a stop and its exit code. The runner's side serves the
   first connection that proves its placement, and no other. Nothing starts it yet.
+- The runner can run a harness run's Pilot in its org's container (`ContainerPlacement`): it starts
+  `lucy pilot-io` there through berth, verifies its placement token against the org's running
+  container before anything else, and drives the harness over the run's I/O socket, with nothing of
+  the host in the process's arguments or environment. One run lives in an org's container at a time,
+  and a run with a checkout waits for lucy's git socket. `lucy runner` does not use it yet.
