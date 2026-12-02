@@ -7,7 +7,8 @@
 // git-upload-pack serves the run's export repository, which holds the base commit and nothing
 // else; git-receive-pack writes into the run's quarantine repository, and only to the run's own
 // branch, never deleting. Every other service is refused. In the container, git reaches the socket
-// through `lucy git-relay`, the ext:: transport's command.
+// through `lucy git-relay`, the ext:: transport's command. A socket whose Repos has no quarantine
+// (PrepareExport, for a contained run's check) serves fetch only and refuses every push.
 package gitsock
 
 import (
@@ -39,10 +40,10 @@ const (
 // requestTimeout bounds how long a connection may take to name its service.
 const requestTimeout = 10 * time.Second
 
-// Repos are a run's two repositories on the host.
+// Repos are a run's repositories on the host: two from Prepare, the export alone from PrepareExport.
 type Repos struct {
 	Export     string // bare: refs/heads/<Branch> at the base commit, and only its history
-	Quarantine string // bare: receives the Pilot's pushes; its objects borrow Export's
+	Quarantine string // bare: receives the Pilot's pushes; its objects borrow Export's; "" serves fetch only
 	Branch     string // the run's branch: the one ref a push may write
 }
 
