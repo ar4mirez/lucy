@@ -26,8 +26,12 @@ import (
 const (
 	StatementType = "https://in-toto.io/Statement/v1"
 	PredicateType = "https://lucy.dev/proof/v1"
-	PayloadType   = "application/vnd.in-toto+json"
-	BundleType    = "application/vnd.dev.sigstore.bundle.v0.3+json"
+
+	// The kinds of proof a Predicate names.
+	KindPush       = "push"
+	KindValidation = "validation"
+	PayloadType    = "application/vnd.in-toto+json"
+	BundleType     = "application/vnd.dev.sigstore.bundle.v0.3+json"
 )
 
 // MaxPayload bounds a statement, and what a gateway agrees to sign.
@@ -50,6 +54,11 @@ type Subject struct {
 // Predicate is what lucy attests about the commit: facts from the daemon's own records, never a
 // finding's text, a diff or a file's content.
 type Predicate struct {
+	// Kind says what was proven, so one kind is never taken for the other: KindPush, a run's commit
+	// its push gate cleared and lucy pushed; KindValidation, a holder flight's head, a bot's commit
+	// lucy checked, reviewed and pushed nothing of (D15). Empty in a proof made before kinds were
+	// named, which was a push proof.
+	Kind     string  `json:"kind,omitempty"`
 	Org      string  `json:"org"`
 	Runway   string  `json:"runway"`
 	Flight   string  `json:"flight"`
@@ -60,7 +69,7 @@ type Predicate struct {
 	KeyID    string  `json:"key_id"`   // the key that signs this proof
 	Checks   []Check `json:"checks"`   // each lucy-check stage, as a runner recorded it under its lease
 	Review   Review  `json:"review"`   // the review of the commit
-	Decision int64   `json:"decision"` // the push policy decision's seq
+	Decision int64   `json:"decision"` // the policy decision's seq: the push's, or a validation's prove
 	Facts    string  `json:"facts_sha256"`
 	Gates    []Gate  `json:"gates"`
 	Signed   string  `json:"signed"` // when, RFC 3339 UTC
@@ -235,4 +244,12 @@ func Verify(raw []byte, keys map[string]Key) (Statement, error) {
 		return Statement{}, ErrFormat
 	}
 	return s, nil
+}
+
+// ProofKind is the predicate's kind, KindPush for a proof made before kinds were named.
+func (p Predicate) ProofKind() string {
+	if p.Kind == "" {
+		return KindPush
+	}
+	return p.Kind
 }

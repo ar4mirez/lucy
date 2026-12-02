@@ -59,7 +59,7 @@ func (r Remote) Lease(ctx context.Context, runner string, placement Placement, o
 	l := res.Run
 	return Lease{
 		Task: Task{Run: l.Run, Org: l.Org, Project: l.Project, Flight: l.Flight, Generation: l.Generation,
-			Goal: l.Goal, Base: l.Base, Delivery: l.Delivery},
+			Goal: l.Goal, Base: l.Base, Delivery: l.Delivery, Head: l.Head, PullRequest: l.PullRequest},
 		Runner: runner, Fence: l.Fence, Expires: l.ExpiresAt, Capability: l.Capability,
 		Worktree: l.Worktree, Branch: l.Branch, WorktreeState: l.WorktreeState, WorktreeError: l.WorktreeError,
 		WorktreeDeadline: l.WorktreeDeadline,
@@ -121,6 +121,21 @@ func (r Remote) RequestPush(ctx context.Context, runner, run string, fence int64
 		return PushDecision{}, remoteError(err)
 	}
 	out := PushDecision{Cleared: d.Cleared, Branch: d.Branch, Commit: d.Commit, Reason: d.Reason}
+	for _, g := range d.Gates {
+		if !g.Passed {
+			out.Failed = append(out.Failed, g.Name+": "+g.Why)
+		}
+	}
+	return out, nil
+}
+
+// RequestProof implements Prover: proof.request.
+func (r Remote) RequestProof(ctx context.Context, runner, run string, fence int64, commit string) (PushDecision, error) {
+	var d api.PushDecision
+	if err := r.Client.Call(ctx, api.MethodProofReq, api.ProofReqParams{Runner: runner, Run: run, Fence: fence, Commit: commit}, &d); err != nil {
+		return PushDecision{}, remoteError(err)
+	}
+	out := PushDecision{Cleared: d.Cleared, Commit: d.Commit, Reason: d.Reason}
 	for _, g := range d.Gates {
 		if !g.Passed {
 			out.Failed = append(out.Failed, g.Name+": "+g.Why)

@@ -891,3 +891,53 @@ func TestReserveRefusesAnOpenRoot(t *testing.T) {
 		t.Fatalf("slots %+v, %v", slots, err)
 	}
 }
+
+// A validation run's slot is checked out at the pull request's head, as the remote's
+// refs/pull/<n>/head names it, on the run's branch, with that head's merge-base with the base as its
+// base; a head the remote does not name refuses the preparation; and the slot, clean at the head,
+// is freed on release, never quarantined for a commit lucy did not make (D15).
+func TestValidationSlotIsAtThePullRequestsHead(t *testing.T) {
+	f := open(t)
+	base := f.head(f.work)
+	f.must(f.g.run(ctx, f.work, "checkout", "--quiet", "-b", "bot"))
+	head := f.commitAs(f.work, "go.sum", "bumped\n", "bump a dependency")
+	f.must(f.g.run(ctx, f.work, "push", "--quiet", "origin", "HEAD:refs/pull/7/head"))
+	f.must(f.g.run(ctx, f.work, "checkout", "--quiet", "main"))
+	f.commit(f.work, "main.go", "package main\n")
+	f.must(f.g.run(ctx, f.work, "push", "--quiet", "origin", "HEAD:main")) // the base moved on
+
+	if _, err := f.pool.ReserveAt(ctx, f.repo, "v#1", "main", "abc", 7); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a short head: %v", err)
+	}
+	l, err := f.pool.ReserveAt(ctx, f.repo, "v#1", "main", head, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l, err = f.pool.Prepare(ctx, f.repo, "v#1", l.Slot); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.head(l.Path); got != head || l.BaseSHA != base || l.Validate != head {
+		t.Fatalf("the slot is at %s with base %s (lease %+v); want the head %s and the merge-base %s", got, l.BaseSHA, l, head, base)
+	}
+	if b, _ := f.g.run(ctx, l.Path, "rev-parse", "--abbrev-ref", "HEAD"); b != l.Branch {
+		t.Fatalf("the slot is on %q, want the run's branch %q", b, l.Branch)
+	}
+	if err := f.pool.Release(ctx, f.repo, l.Slot, "v#1", Proof{}); err != nil {
+		t.Fatalf("releasing a clean validation slot: %v", err)
+	}
+	if s := f.slot(l.Slot); s.State != StateFree {
+		t.Fatalf("the slot after release: %+v", s)
+	}
+
+	// The remote names another head than lucy recorded: the preparation is refused, nothing checked out.
+	other, err := f.pool.ReserveAt(ctx, f.repo, "v#2", "main", base, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Prepare(ctx, f.repo, "v#2", other.Slot); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "not the head lucy recorded") {
+		t.Fatalf("a head the remote does not name: %v", err)
+	}
+	if s := f.slot(other.Slot); s.Prep != PrepFailed {
+		t.Fatalf("the refused slot: %+v", s)
+	}
+}

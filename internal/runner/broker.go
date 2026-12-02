@@ -121,7 +121,7 @@ func (b *Broker) Submit(ctx context.Context, t Task) error {
 		}
 		_, err = tx.Append(ctx, Stream(t.Org, t.Run), eventstore.NoStream, ActorDaemon, Queued{
 			Org: t.Org, Project: t.Project, Flight: t.Flight, Generation: t.Generation, Goal: capText(t.Goal), Base: t.Base,
-			Delivery: t.Delivery,
+			Delivery: t.Delivery, Head: t.Head, PR: t.PullRequest,
 		})
 		return err
 	})
@@ -594,15 +594,18 @@ func (b *Broker) Finish(ctx context.Context, runner, run string, fence int64, re
 		return fmt.Errorf("%w: a report is at most %d bytes", ErrInvalid, tower.MaxReportBytes)
 	}
 	err := b.held(ctx, runner, run, fence, func(tx *eventstore.Tx, ri RunInfo) error {
-		if (res.Commit != "" || res.Branch != "") && (ri.PushCommit == "" || res.Commit != ri.PushCommit || res.Branch != ri.PushBranch) {
+		if !ri.Validation() && (res.Commit != "" || res.Branch != "") && (ri.PushCommit == "" || res.Commit != ri.PushCommit || res.Branch != ri.PushBranch) {
 			return fmt.Errorf("%w: the run reports a push the daemon did not clear for it", ErrInvalid)
 		}
 		if res.Report != "" && !ri.Research() {
 			return fmt.Errorf("%w: only a research run reports a report; a ship run's work reaches the Tower as its push", ErrInvalid)
 		}
+		if ri.Validation() && res.Outcome == OutcomeDone && (res.Commit == "" || res.Commit != ri.Proven || res.Commit != ri.Head || res.Branch != "") {
+			return fmt.Errorf("%w: a validation run is done only with the head it validated, as the daemon proved it, and pushes nothing", ErrInvalid)
+		}
 		_, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, runnerActor(runner),
 			Finished{Fence: fence, Outcome: res.Outcome, Reason: capText(res.Reason), Need: res.Need, CostMicros: res.CostMicros,
-				Pushed: res.Commit != "", Report: res.Report})
+				Pushed: res.Commit != "" && !ri.Validation(), Report: res.Report})
 		return err
 	})
 	if err == nil {
@@ -811,6 +814,18 @@ func (b *Broker) FlightsUsage(ctx context.Context) (map[string]FlightUsage, erro
 // ClearPush records, on the run's stream, that the daemon cleared runner's run under fence to push
 // commit to branch by the policy decision at decisionSeq (LUCY-VAL-005). The run must still be
 // leased to runner under fence.
+// ClearProof records that the daemon proved runner's validation run's commit under fence, by the
+// decision at decisionSeq (D15). The commit must be the head the run validates.
+func (b *Broker) ClearProof(ctx context.Context, runner, run string, fence int64, commit string, decisionSeq int64) error {
+	return b.held(ctx, runner, run, fence, func(tx *eventstore.Tx, ri RunInfo) error {
+		if !ri.Validation() || commit != ri.Head {
+			return fmt.Errorf("%w: only a validation run's own head is proven", ErrInvalid)
+		}
+		_, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, "daemon", ProofCleared{Fence: fence, Commit: commit, DecisionSeq: decisionSeq})
+		return err
+	})
+}
+
 func (b *Broker) ClearPush(ctx context.Context, runner, run string, fence int64, commit, branch string, decisionSeq int64) error {
 	return b.held(ctx, runner, run, fence, func(tx *eventstore.Tx, ri RunInfo) error {
 		_, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, "daemon",

@@ -37,6 +37,8 @@ func (s *Server) proofShow(ctx context.Context, p *api.ProofShowParams) (api.Pro
 		out.Verified, out.Why = false, err.Error()
 	} else if st.Commit() != pr.Commit {
 		out.Verified, out.Why = false, "the bundle proves another commit"
+	} else {
+		out.Kind = st.Predicate.ProofKind()
 	}
 	return out, nil
 }

@@ -192,7 +192,14 @@ type Task struct {
 	// a researcher, reports what it found and is never cleared to push; empty or
 	// tower.DeliveryPullRequest for a ship worker's run.
 	Delivery string `json:"delivery,omitempty"`
+	// Head and PR, for a validation run (delivery tower.DeliveryValidate, D15): the pull request's
+	// head it checks, reviews and proves, with no Pilot and no push, and that pull request.
+	Head        string `json:"head,omitempty"`
+	PullRequest int    `json:"pull_request,omitempty"`
 }
+
+// Validation reports whether the run is a validation-only run of a holder flight's head (D15).
+func (t Task) Validation() bool { return t.Delivery == tower.DeliveryValidate }
 
 // Research reports whether the run is a research flight's: it delivers a report, never a push.
 func (t Task) Research() bool { return t.Delivery == tower.DeliveryReport }
@@ -329,11 +336,18 @@ func checkTask(t Task) error {
 		return bad("a task's run, org, project and flight are at most 200 bytes")
 	case strings.ContainsAny(t.Org, "/#") || strings.ContainsRune(t.Run, '/'):
 		return bad("an org may not contain '/' or '#', a run may not contain '/'")
-	case t.Delivery != "" && t.Delivery != tower.DeliveryPullRequest && t.Delivery != tower.DeliveryReport:
-		return bad(fmt.Sprintf("a task's delivery is %s or %s, not %q", tower.DeliveryPullRequest, tower.DeliveryReport, t.Delivery))
+	case t.Delivery != "" && t.Delivery != tower.DeliveryPullRequest && t.Delivery != tower.DeliveryReport && t.Delivery != tower.DeliveryValidate:
+		return bad(fmt.Sprintf("a task's delivery is %s, %s or %s, not %q", tower.DeliveryPullRequest, tower.DeliveryReport, tower.DeliveryValidate, t.Delivery))
+	case t.Validation() != (t.Head != "") || t.Validation() != (t.PullRequest != 0):
+		return bad("a validation run, and only one, names the head and the pull request it validates")
+	case t.Validation() && (!fullCommit.MatchString(t.Head) || t.PullRequest < 0):
+		return bad("a validation run names a full commit id and a pull request number")
 	}
 	return nil
 }
+
+// fullCommit is a full commit id: 40 or 64 lowercase hex digits.
+var fullCommit = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 
 // checkOrg reports whether org can name an org: what checkTask accepts, and not empty.
 func checkOrg(org string) error {

@@ -181,7 +181,11 @@ func (p *proofs) predicate(ctx context.Context, ri runner.RunInfo, commit, branc
 	if p.now != nil {
 		now = p.now
 	}
-	pred := proof.Predicate{Org: ri.Org, Runway: ri.Project, Flight: ri.Flight, Run: ri.Run, Branch: branch, Decision: decision,
+	kind := proof.KindPush
+	if ri.Validation() {
+		kind = proof.KindValidation
+	}
+	pred := proof.Predicate{Kind: kind, Org: ri.Org, Runway: ri.Project, Flight: ri.Flight, Run: ri.Run, Branch: branch, Decision: decision,
 		Facts: factsDigest, Signed: now().UTC().Format(time.RFC3339), Checks: []proof.Check{}, Gates: []proof.Gate{}}
 	for _, g := range facts.Gates {
 		pred.Gates = append(pred.Gates, proof.Gate{Name: g.Name, Passed: g.Passed})

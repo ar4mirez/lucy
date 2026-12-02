@@ -94,8 +94,9 @@ const Version = 1
 // devices.list's paired_at and last_used. Revision 44 added backups: backup.take, backup.list and
 // backup.copy. Revision 45 added audit.export. Revision 46 added research Flights: a run lease's
 // delivery, runner.finish's report and a Flight's report. Revision 47 added flights.adopt and a
-// Flight's adopted pull request.
-const SchemaRevision = 47
+// Flight's adopted pull request. Revision 48 added validation runs: a run lease's head and pull
+// request, proof.request and a proof's kind.
+const SchemaRevision = 48
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

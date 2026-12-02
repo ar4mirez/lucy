@@ -107,6 +107,10 @@ type Lease struct {
 	Path    string // the slot's worktree: the run's working directory
 	Branch  string // the branch the run works on, made at BaseSHA
 	BaseSHA string
+	// Validate and PR, for a validation run (D15): the head the worktree is checked out at, on the
+	// run's branch, and its pull request; BaseSHA is that head's merge-base with the base then.
+	Validate string
+	PR       int
 	// Deadline is when the slot's background preparation stops at the latest (Source.Acquire).
 	Deadline time.Time
 }
@@ -126,8 +130,18 @@ func (p *Pool) Acquire(ctx context.Context, repo Repo, run, base string) (Lease,
 // quarantined or discarded slot is never leased and not counted. The slot is then being prepared,
 // and the returned lease has no base commit until Prepare has made it ready.
 func (p *Pool) Reserve(ctx context.Context, repo Repo, run, base string) (Lease, error) {
+	return p.ReserveAt(ctx, repo, run, base, "", 0)
+}
+
+// ReserveAt is Reserve, for a validation run when head is set (D15): its slot is checked out at
+// head, the head of pull request pr, which the remote's refs/pull/<pr>/head must name when the slot
+// is prepared.
+func (p *Pool) ReserveAt(ctx context.Context, repo Repo, run, base, head string, pr int) (Lease, error) {
 	if err := p.check(repo); err != nil {
 		return Lease{}, err
+	}
+	if head != "" && (!objectID(head) || pr <= 0) {
+		return Lease{}, fmt.Errorf("%w: a validation run names a full commit and a pull request, not %q and %d", ErrInvalid, head, pr)
 	}
 	branch, err := branchFor(run)
 	if err != nil {
@@ -142,12 +156,13 @@ func (p *Pool) Reserve(ctx context.Context, repo Repo, run, base string) (Lease,
 			ORDER BY slot LIMIT 1`, repo.Org, repo.Name, StateLeased, run))
 		switch {
 		case err == nil:
-			if held.Base != base {
-				return fmt.Errorf("%w: run %q holds slot %d of %s/%s on base %q, not %q", ErrInvalid, run, held.Slot, repo.Org, repo.Name, held.Base, base)
+			if held.Base != base || held.Validate != head || held.ValidatePR != pr {
+				return fmt.Errorf("%w: run %q holds slot %d of %s/%s on base %q (head %q), not %q (head %q)", ErrInvalid, run, held.Slot,
+					repo.Org, repo.Name, held.Base, held.Validate, base, head)
 			}
-			l = Lease{Slot: held.Slot, Path: held.Path, Branch: held.Branch, BaseSHA: held.BaseSHA}
+			l = Lease{Slot: held.Slot, Path: held.Path, Branch: held.Branch, BaseSHA: held.BaseSHA, Validate: head, PR: pr}
 			_, err = tx.Append(ctx, Stream(repo.Org, repo.Name), eventstore.AnyVersion, "daemon",
-				Leased{Slot: held.Slot, Run: run, Branch: held.Branch, Base: base, BaseSHA: held.BaseSHA})
+				Leased{Slot: held.Slot, Run: run, Branch: held.Branch, Base: base, BaseSHA: held.BaseSHA, Validate: head, PR: pr})
 			return err
 		case !errors.Is(err, ErrNotHeld):
 			return err
@@ -171,9 +186,9 @@ func (p *Pool) Reserve(ctx context.Context, repo Repo, run, base string) (Lease,
 		} else if err != nil {
 			return err
 		}
-		l = Lease{Slot: s.Slot, Path: s.Path, Branch: branch}
+		l = Lease{Slot: s.Slot, Path: s.Path, Branch: branch, Validate: head, PR: pr}
 		_, err = tx.Append(ctx, Stream(repo.Org, repo.Name), eventstore.AnyVersion, "daemon",
-			Leased{Slot: s.Slot, Run: run, Branch: branch, Base: base})
+			Leased{Slot: s.Slot, Run: run, Branch: branch, Base: base, Validate: head, PR: pr})
 		return err
 	})
 	if err != nil {
@@ -256,7 +271,7 @@ func (p *Pool) prepare(ctx context.Context, repo Repo, run string, slot int) (Le
 	if s.State != StateLeased || s.Run != run {
 		return Lease{}, fmt.Errorf("%w: slot %d of %s/%s", ErrNotHeld, slot, repo.Org, repo.Name)
 	}
-	l := Lease{Slot: s.Slot, Path: s.Path, Branch: s.Branch, BaseSHA: s.BaseSHA}
+	l := Lease{Slot: s.Slot, Path: s.Path, Branch: s.Branch, BaseSHA: s.BaseSHA, Validate: s.Validate, PR: s.ValidatePR}
 	if s.Prep == PrepReady {
 		return l, errReady
 	}
@@ -318,6 +333,22 @@ func (p *Pool) plan(ctx context.Context, repo Repo, l *Lease, base string) (stri
 		}
 		if !landed {
 			return "", 0, fmt.Errorf("%w: the run's branch %s holds commits that have not landed on %q", ErrUnlanded, l.Branch, base)
+		}
+	}
+	if l.Validate != "" {
+		// A validation run's slot is at the pull request's head as the remote names it now, which
+		// must be the head lucy recorded; its base is that head's merge-base with the base, so the
+		// diff it is checked on holds every change the pull request makes (D15).
+		ref := "refs/pull/" + strconv.Itoa(l.PR) + "/head"
+		if _, err := g.run(ctx, baseDir, "fetch", "--quiet", "--no-tags", "origin", "+"+ref+":refs/lucy/validate/"+strconv.Itoa(l.PR)); err != nil {
+			return "", 0, fmt.Errorf("%w: the remote's %s could not be fetched: %v", ErrInvalid, ref, err)
+		}
+		got, err := g.run(ctx, baseDir, "rev-parse", "--verify", "--quiet", "refs/lucy/validate/"+strconv.Itoa(l.PR)+"^{commit}")
+		if err != nil || got != l.Validate {
+			return "", 0, fmt.Errorf("%w: the remote's %s is %q, not the head lucy recorded, %s", ErrInvalid, ref, got, l.Validate)
+		}
+		if baseSHA, err = g.run(ctx, baseDir, "merge-base", "--end-of-options", l.Validate, baseSHA); err != nil {
+			return "", 0, fmt.Errorf("%w: the head %s shares no history with base %q", ErrInvalid, l.Validate, base)
 		}
 	}
 	if err := p.reclaim(ctx, repo, baseDir); err != nil {
@@ -496,7 +527,11 @@ func (p *Pool) reset(ctx context.Context, baseDir string, l Lease, how int) erro
 			}
 		}
 	}
-	_, err := g.run(ctx, l.Path, "checkout", "--quiet", "-B", l.Branch, l.BaseSHA)
+	at := l.BaseSHA
+	if l.Validate != "" {
+		at = l.Validate // a validation run works at the pull request's head
+	}
+	_, err := g.run(ctx, l.Path, "checkout", "--quiet", "-B", l.Branch, at)
 	return err
 }
 
@@ -603,6 +638,9 @@ func (p *Pool) verdict(ctx context.Context, s SlotInfo, proof Proof) (verdict, e
 		return verdict{}, err
 	case head == s.BaseSHA:
 		v.proof = ProofEmpty
+		return v, nil
+	case s.Validate != "" && head == s.Validate:
+		v.proof = ProofValidated
 		return v, nil
 	case onBase:
 		v.proof = ProofAncestor

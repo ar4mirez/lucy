@@ -394,3 +394,46 @@ func TestResearchRunOverTheSocket(t *testing.T) {
 		t.Fatalf("run %+v, %v; want it done with its report as written", ri, err)
 	}
 }
+
+// proof.request proves only a validation run's own head, under its lease, and a daemon that gathers
+// no gate facts proves nothing, recording its refusal (D15).
+func TestProofRequestOverTheSocket(t *testing.T) {
+	f := start(t, os.Geteuid(), 0, withBroker)
+	head := strings.Repeat("d", 40)
+	for _, task := range []runner.Task{
+		{Run: "ship#1", Org: "acme", Project: "web", Flight: "ship", Generation: 1, Goal: "g"},
+		{Run: "hold#1", Org: "acme", Project: "web", Flight: "hold", Generation: 1, Goal: "g", Delivery: tower.DeliveryValidate, Head: head, PullRequest: 7},
+	} {
+		if err := f.srv.opts.Runs.Submit(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ship, err := f.client.RunnerLease(ctx, api.LeaseParams{Runner: "local", Org: "acme"})
+	if err != nil || ship.Run.Run != "ship#1" {
+		t.Fatalf("lease %+v, %v", ship, err)
+	}
+	hold, err := f.client.RunnerLease(ctx, api.LeaseParams{Runner: "local", Org: "acme"})
+	if err != nil || hold.Run.Run != "hold#1" || hold.Run.Head != head {
+		t.Fatalf("lease %+v, %v", hold, err)
+	}
+	prove := func(run string, fence int64, commit string) (api.PushDecision, error) {
+		var d api.PushDecision
+		err := f.client.Call(ctx, api.MethodProofReq, api.ProofReqParams{Runner: "local", Run: run, Fence: fence, Commit: commit}, &d)
+		return d, err
+	}
+	if _, err := prove("ship#1", ship.Run.Fence, head); err == nil {
+		t.Fatal("a ship run's commit was put to the proof")
+	}
+	if _, err := prove("hold#1", hold.Run.Fence, strings.Repeat("e", 40)); err == nil {
+		t.Fatal("another commit than the validation run's head was put to the proof")
+	}
+	_, err = prove("hold#1", hold.Run.Fence+1, head)
+	wantCode(t, err, api.CodeFenced)
+	d, err := prove("hold#1", hold.Run.Fence, head)
+	if err != nil || d.Cleared || d.Decision == 0 || !strings.Contains(d.Reason, "gathers no gate facts") {
+		t.Fatalf("with no gate facts: %+v, %v; want a recorded refusal", d, err)
+	}
+	if ri, _ := f.srv.opts.Runs.Run(ctx, "hold#1"); ri.Proven != "" {
+		t.Fatalf("a refused proof marked the run proven: %+v", ri)
+	}
+}

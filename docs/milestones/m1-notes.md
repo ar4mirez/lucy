@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 80
+version: 81
 owner: ar4mirez
 requirements: []
 ---
@@ -210,5 +210,6 @@ status](m1-status.md).
   flight `adopt-<org>-<runway>-<pr>`, a bot the Runway's `bots` names, onto its base; no Pilot, held
   on `merge.proof` until a bot's head is proven); updating that pull request's branch (built: `update_branch`, cleared by `update_branch.adopted`
   for a holder flight's pull request at the head lucy saw, once per head and base); a proof for
-  a bot's head (built in the Tower: a validation-only run of the head, once per head; the runner's
-  side, a checkout at the bot's head, lucy check, the review and a proof with no push, follows).
+  a bot's head (built: the Tower's validation-only run of the head, once per head; the runner's
+  side, a slot at the remote's head with its merge-base as base, lucy check and the review with no
+  fix round, `proof.request`, a validation proof with no push and no gateway capability).

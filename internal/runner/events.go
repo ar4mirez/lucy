@@ -17,7 +17,9 @@ type Queued struct {
 	Generation int    `json:"generation"`
 	Goal       string `json:"goal"`
 	Base       string `json:"base"`
-	Delivery   string `json:"delivery,omitempty"` // tower.DeliveryReport for a research run
+	Delivery   string `json:"delivery,omitempty"` // tower.DeliveryReport for a research run, tower.DeliveryValidate for a validation run
+	Head       string `json:"head,omitempty"`     // a validation run's head
+	PR         int    `json:"pr,omitempty"`       // a validation run's pull request
 }
 
 // Leased records a runner taking the run. The event's sequence number is the lease's fence.
@@ -99,6 +101,15 @@ type PushCleared struct {
 	DecisionSeq int64  `json:"decision_seq"`
 }
 
+// ProofCleared records that the daemon proved a validation run's commit, under Fence, by the policy
+// decision at DecisionSeq (prove.gates) and the signed proof it then recorded (D15). Nothing is
+// pushed: the commit is the pull request's head the run validated.
+type ProofCleared struct {
+	Fence       int64  `json:"fence"`
+	Commit      string `json:"commit"`
+	DecisionSeq int64  `json:"decision_seq"`
+}
+
 // Expired ends a run whose lease under Fence was not renewed by ExpiresAt. The run is lost.
 type Expired struct {
 	Fence     int64     `json:"fence"`
@@ -144,7 +155,9 @@ func (StopRequested) EventType() string { return "run.stop_requested" }
 func (Answered) EventType() string      { return "run.answered" }
 func (Finished) EventType() string      { return "run.finished" }
 func (PushCleared) EventType() string   { return "run.push_cleared" }
+func (ProofCleared) EventType() string  { return "run.proof_cleared" }
 func (PushCleared) EventVersion() int   { return 1 }
+func (ProofCleared) EventVersion() int  { return 1 }
 func (Replaced) EventType() string      { return "run.replaced" }
 func (Expired) EventType() string       { return "run.expired" }
 
@@ -170,7 +183,7 @@ func (HostOrgSet) EventVersion() int        { return 1 }
 // Payloads returns the run, container hold and host org events, for the store's registry.
 func Payloads() []eventstore.Payload {
 	return []eventstore.Payload{Queued{}, Leased{}, Renewed{}, Resumed{}, Streamed{}, StopRequested{}, Answered{}, Finished{}, Expired{}, Replaced{},
-		ContainerHeld{}, ContainerReleased{}, HostOrgSet{}, PushCleared{}}
+		ContainerHeld{}, ContainerReleased{}, HostOrgSet{}, PushCleared{}, ProofCleared{}}
 }
 
 // StreamPrefix starts every run stream.

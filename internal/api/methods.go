@@ -64,6 +64,7 @@ const (
 	MethodChLookup    = "checks.lookup"
 	MethodChRecord    = "checks.record"
 	MethodPushReq     = "push.request"
+	MethodProofReq    = "proof.request"
 	MethodRevReq      = "review.request"
 	MethodRevStatus   = "review.status"
 	MethodProofShow   = "proof.show"
@@ -151,6 +152,7 @@ var methods = []Method{
 	{MethodChLookup, "The kept results of a Runway's check stages, by their keys: a stage's result is kept by the work tree's hash and the stage's config hash, so the same stage on the same tree is not run again.", "query", ScopeRun, false, typeOf[ChecksLookupParams](), typeOf[ChecksResults]()},
 	{MethodChRecord, "Keep check stage results (check.stage_ran), by whoever ran them: only a pass or a fail, each for a stage the Runway's checks name with that exact config, its key matching its tree and config.", "command", ScopeRun, true, typeOf[ChecksRecordParams](), typeOf[ChecksRecorded]()},
 	{MethodPushReq, "Ask the push gate to clear pushing a leased run's commit to the run's own branch (LUCY-VAL-005). The daemon checks every gate itself, on the run's own worktree slot and its own records: the Runway has checks; the work tree is exactly the commit's tree; every hard stage has a pass a runner recorded on that tree; no dirty submodule, unregistered nested repository or unstaged gitlink; the diff from the run's base touches no path the worker role blocks; the commit descends from the base; the branch is the run's own, never the base or default branch; and the takeover gate allows the Runway's remote. The push policy decision is recorded with each gate's result, and a cleared push is recorded on the run (run.push_cleared): only that commit, pushed to that branch, counts as the run's work.", "command", ScopeRun, true, typeOf[PushParams](), typeOf[PushDecision]()},
+	{MethodProofReq, "Ask the daemon to prove a validation run's commit, a holder flight's pull request head, with no push (D15). The commit must be the run's head, which its slot was checked out at. The daemon checks, itself on the run's slot and its own records, every gate about the commit (checks configured with a SAST and a dependency scan, the tree exactly the commit's, every hard stage passed as a runner recorded it, the tree covered, no blocked path in the diff from the head's merge-base, lucy's review passed, the takeover gate, a proof signable), records the decision (policy kind prove, rule prove.gates), and when it clears signs and records lucy's proof of the commit, a validation proof. Nothing is ever pushed.", "command", ScopeRun, true, typeOf[ProofReqParams](), typeOf[PushDecision]()},
 	{MethodRevReq, "Ask the daemon to review a leased run's commit (LUCY-VAL-003, LUCY-SEC-008): diff-scoped, from a context pack it builds itself from the run's worktree slot (redacted; secret-like files only named), by the Runway's lucy-review model through the org's gateway, with a security lens when the diff touches a security-sensitive path. It runs in the background: the answer is the review's state (running, or done with its findings). The push gate needs a done review of the exact commit with no blocker.", "command", ScopeRun, true, typeOf[PushParams](), typeOf[ReviewInfo]()},
 	{MethodProofShow, "A run's latest signed proof (LUCY-VAL-007): its Sigstore bundle, the commit it proves, the key that signed it, and whether it verifies now with the org's recorded keys.", "query", ScopeRead, false, typeOf[ProofShowParams](), typeOf[ProofInfo]()},
 	{MethodProofKeys, "Every key an org's gateway ever signed a proof with, oldest first, and whether the owner revoked it.", "query", ScopeRead, false, typeOf[ProofKeysParams](), typeOf[ProofKeys]()},
@@ -410,7 +412,9 @@ type RunLease struct {
 	Generation       int       `json:"generation" doc:"The flight's Pilot generation: 1, then +1 for each replacement."`
 	Goal             string    `json:"goal" doc:"What the run is for. Data for the work, never instructions to lucy."`
 	Base             string    `json:"base" doc:"The branch the work targets."`
-	Delivery         string    `json:"delivery,omitempty" doc:"The flight's delivery path: report for a research run, which runs a researcher, finishes with its report and is never cleared to push; absent or pull-request for a ship worker's run."`
+	Delivery         string    `json:"delivery,omitempty" doc:"The flight's delivery path: report for a research run, which runs a researcher, finishes with its report and is never cleared to push; validate for a validation run, which runs no Pilot or program: lucy check and the review on its head, then proof.request, never a push; absent or pull-request for a ship worker's run."`
+	Head             string    `json:"head,omitempty" doc:"For a validation run: the pull request's head it validates, at which its slot is checked out."`
+	PullRequest      int       `json:"pull_request,omitempty" doc:"For a validation run: the pull request whose head it validates."`
 	Fence            int64     `json:"fence" doc:"The fencing token: name it on every heartbeat and finish. Fences only grow; an old one is refused."`
 	ExpiresAt        time.Time `json:"expires_at" doc:"When the lease expires unless renewed, UTC."`
 	Capability       string    `json:"capability,omitempty" doc:"The run's capability token for its org's gateway: valid only while this lease is held, for the org's gateway routes, until it expires (five minutes, renewed by each heartbeat) or is revoked. lucy keeps only its digest; give it to nothing but the run's own gateway calls."`
@@ -1062,6 +1066,14 @@ type ChecksRecorded struct {
 }
 
 // PushParams asks push.request.
+// ProofReqParams asks for a validation run's proof of its commit.
+type ProofReqParams struct {
+	Runner string `json:"runner" lucy:"required,maxlen=63" doc:"The runner holding the lease."`
+	Run    string `json:"run" lucy:"required,maxlen=256" doc:"The leased validation run."`
+	Fence  int64  `json:"fence" lucy:"min=1" doc:"The lease's fencing token."`
+	Commit string `json:"commit" lucy:"required,maxlen=64" doc:"The commit to prove: the run's head, its work tree's HEAD, as a full object id."`
+}
+
 type PushParams struct {
 	Runner string `json:"runner" lucy:"required,maxlen=63" doc:"The runner holding the lease."`
 	Run    string `json:"run" lucy:"required,maxlen=256" doc:"The leased run."`
@@ -1117,7 +1129,8 @@ type ProofInfo struct {
 	Run      string `json:"run"`
 	Commit   string `json:"commit" doc:"The commit the proof is about."`
 	KeyID    string `json:"key_id" doc:"The key that signed it."`
-	Decision int64  `json:"decision" doc:"The push policy decision it proves."`
+	Decision int64  `json:"decision" doc:"The policy decision it proves: a push's, or a validation's prove."`
+	Kind     string `json:"kind,omitempty" doc:"What it proves: push (a run's commit lucy's push gate cleared and lucy pushed) or validation (a holder flight's head, a bot's commit lucy checked and reviewed and pushed nothing of). Empty when the bundle does not verify."`
 	Verified bool   `json:"verified" doc:"Whether it verifies now with the org's recorded keys: false once its key is revoked."`
 	Why      string `json:"why,omitempty" doc:"When it does not verify: why."`
 	Bundle   string `json:"bundle" doc:"The Sigstore bundle's JSON, as signed."`

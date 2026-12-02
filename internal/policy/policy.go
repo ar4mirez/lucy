@@ -58,6 +58,7 @@ const (
 	KindPush           Kind = "push"            // push a run's commit to the run's own branch, as a fast-forward (LUCY-VAL-005)
 	KindReopen         Kind = "reopen"          // reopen an issue a merge closed: its resource is the issue, such as #12 (LUCY-VAL-009)
 	KindUpdateBranch   Kind = "update_branch"   // merge a pull request's base into its branch, at the head lucy observed: its resource is the pull request (D15)
+	KindProve          Kind = "prove"           // sign lucy's proof of a validation run's commit, a holder flight's head, with no push: its resource is the commit (D15)
 )
 
 // Source is where an input to a request came from. It is set by lucy where the text enters the
@@ -192,6 +193,7 @@ type Facts struct {
 	WorkRoot        string           `json:"work_root,omitempty"`        // the checkout blocked paths are relative to
 	Research        bool             `json:"research,omitempty"`         // the run is a research flight's, which delivers a report (LUCY-SPEC-012)
 	Adopted         bool             `json:"adopted,omitempty"`          // the pull request is a holder flight's: a bot's, adopted by the owner (D15)
+	Validation      bool             `json:"validation,omitempty"`       // the run is a validation-only run of a holder flight's head: it never pushes (D15)
 	Approvals       []Approval       `json:"approvals,omitempty"`
 	// Gates are the gates the daemon checked itself on the exact commit: a push is cleared only when
 	// every push gate passed (LUCY-VAL-005), a merge only when every merge gate did (LUCY-VAL-007).
@@ -229,6 +231,12 @@ var MergeGates = []string{GateProofVerified, GateBlockedPaths}
 // PushGates lists every push gate a cleared push needs.
 var PushGates = []string{GateChecksConfigured, GateScansConfigured, GateTreeExact, GateChecksPassed, GateTreeCovered,
 	GateBlockedPaths, GatePublicText, GateReviewPassed, GateOwnBranch, GateFastForward, GateTakeover, GateProofSignable}
+
+// ProveGates are the push gates a validation run's proof of a holder flight's head needs (D15):
+// every gate about the commit itself. The run's own branch, a fast-forward and the public-text lint
+// do not apply: nothing is pushed, and the commits and their messages are the bot's, not lucy's.
+var ProveGates = []string{GateChecksConfigured, GateScansConfigured, GateTreeExact, GateChecksPassed, GateTreeCovered,
+	GateBlockedPaths, GateReviewPassed, GateTakeover, GateProofSignable}
 
 // Outcome is what a decision says.
 type Outcome string

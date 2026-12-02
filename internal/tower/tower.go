@@ -833,7 +833,7 @@ func (t *Tower) startValidation(ctx context.Context, f *flight, head string) err
 	gen := f.generation + 1
 	session, err := t.cfg.Runtime.Start(ctx, PilotRequest{Flight: f.spec.ID, Org: f.spec.Org, Project: f.spec.Project,
 		Goal: fmt.Sprintf("validate the head %s of pull request #%d", head, f.pr), Base: f.spec.Base, Generation: gen,
-		Delivery: DeliveryValidate, Head: head})
+		Delivery: DeliveryValidate, Head: head, PR: f.pr})
 	if errors.Is(err, ErrStartRefused) {
 		return t.record(ctx, f, ActorDaemon, Validated{Head: head, Reason: capText(err.Error())})
 	}

@@ -75,9 +75,11 @@ func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.Lease
 	}
 	res := api.LeaseResult{Leased: true, Run: api.RunLease{
 		Run: l.Run, Org: l.Org, Project: l.Project, Flight: l.Flight, Generation: l.Generation, Goal: l.Goal,
-		Base: l.Base, Delivery: l.Delivery, Fence: l.Fence, ExpiresAt: l.Expires,
+		Base: l.Base, Delivery: l.Delivery, Head: l.Head, PullRequest: l.PullRequest, Fence: l.Fence, ExpiresAt: l.Expires,
 	}}
-	if s.opts.Capabilities != nil {
+	// A validation run gets no gateway capability at all: it reads nothing remote beyond the
+	// daemon's own fetch of the pull request's head (D15).
+	if s.opts.Capabilities != nil && !l.Validation() {
 		// The run's token for its org's gateway, for the org's routes, bound to this lease; a
 		// research run's only reads (GET, HEAD) through them. If it cannot be issued the lease is
 		// not handed out; it expires unrenewed.
@@ -100,7 +102,7 @@ func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.Lease
 		// The run's checkout: a slot of its project's repository, reserved here without running
 		// git and prepared in the background; the runner starts the work once a heartbeat reports
 		// it ready. A slot that cannot be reserved is reported, and the runner fails the run.
-		wt, ok, err := s.opts.Worktrees.Acquire(ctx, l.Org, l.Project, l.Run, l.Base)
+		wt, ok, err := s.opts.Worktrees.Acquire(ctx, l.Org, l.Project, l.Run, l.Base, l.Head, l.PullRequest)
 		switch {
 		case err != nil:
 			res.Run.WorktreeState, res.Run.WorktreeError = worktree.PrepFailed, capWorktreeError(err.Error())

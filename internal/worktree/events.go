@@ -28,6 +28,10 @@ type Leased struct {
 	Branch  string `json:"branch"`
 	Base    string `json:"base"`
 	BaseSHA string `json:"base_sha"`
+	// Validate and PR, for a validation run (D15): the pull request's head the slot is checked out
+	// at, which the remote's refs/pull/<PR>/head must name, and that pull request's number.
+	Validate string `json:"validate,omitempty"`
+	PR       int    `json:"pr,omitempty"`
 }
 
 // Prepared records a leased slot made ready for its run: its worktree is at BaseSHA, on the run's
@@ -102,6 +106,7 @@ const (
 	ProofMerged     = "merged"     // the forge merged exactly the slot's head, and the merge is on the base branch
 	ProofPushed     = "pushed"     // every commit of the slot's head is on a ref of the remote
 	ProofUnprepared = "unprepared" // the slot was never made ready for the run, so its work never started in it
+	ProofValidated  = "validated"  // a validation run's slot, clean at the head it was checked out at: nothing was made in it
 )
 
 func (Added) EventType() string         { return "worktree.added" }

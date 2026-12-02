@@ -167,7 +167,7 @@ type fakeWorktrees struct {
 	acquired []string
 }
 
-func (w *fakeWorktrees) Acquire(_ context.Context, _, _, run, _ string) (worktree.Lease, bool, error) {
+func (w *fakeWorktrees) Acquire(_ context.Context, _, _, run, _, _ string, _ int) (worktree.Lease, bool, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.acquired = append(w.acquired, run)

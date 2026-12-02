@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 102
+version: 103
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -49,5 +49,14 @@ Changes since the last release. When a version is cut, its section moves to
   proof when they pass; no Pilot, no push), once per head, recorded as `task.validation_started`
   and `task.validated`. Proven, the merge is decided again under the Runway's posture; refused,
   failed, lost or silent past the Pilot timeout, the merge keeps holding and that head is not tried
-  again. Runners do not run validation runs yet, so on a daemon each one is refused and recorded.
+  again. A runner runs it with no program and no Pilot: the daemon checks its worktree slot out at
+  the pull request's head as the remote's `refs/pull/<n>/head` names it, refusing any other head
+  than the one the Tower recorded, with that head's merge-base as its base; lucy check runs, the
+  review is asked for, with no fix round, and the new runner method `proof.request` has the daemon
+  check every gate about the commit (policy kind `prove`, rule `prove.gates`, rule set version 16;
+  not the run's own branch, a fast-forward or the public-text lint, which concern a push and lucy's
+  own words) and sign lucy's proof of it, a validation proof: a proof's predicate now names its
+  kind, `push` or `validation`, which `lucy proof` shows. A validation run gets no gateway
+  capability, and `push.delivery` refuses it any push. The OpenRPC schema moves to revision 48: a
+  run lease's `head` and `pull_request`, `proof.request` and a proof's `kind`.
   The conformance corpus runs flow-11, a bot's pull request updated, validated and merged.
