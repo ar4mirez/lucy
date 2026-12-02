@@ -27,10 +27,17 @@ async function post(path, body, withCsrf) {
   return { status: resp.status, data };
 }
 
+const UNAVAILABLE = "lucy is not answering right now; reload to try again";
+
 let rpcID = 0;
 async function rpc(method, params) {
   const { status, data } = await post("/rpc/v1", { jsonrpc: "2.0", id: ++rpcID, method, params: params || {} }, true);
-  if (status === 401) { await start(); throw new Error("this browser is no longer paired"); }
+  if (status === 401) {
+    const session = await start();
+    if (session === "unpaired") throw new Error("this browser is no longer paired");
+    if (session === "unavailable") throw new Error(UNAVAILABLE);
+    throw new Error("try again");
+  }
   if (!data) throw new Error("the daemon did not answer");
   if (data.error) throw new Error(data.error.message + (data.error.data && data.error.data.help ? ": " + data.error.data.help : ""));
   return data.result;
@@ -40,15 +47,15 @@ async function start() {
   attachToken++;
   const resp = await fetch("/web/v1/session", { credentials: "same-origin" });
   if (resp.status === 503) {
-    showError("the daemon could not check this browser; reload to try again");
-    return;
+    showError(UNAVAILABLE);
+    return "unavailable";
   }
   if (resp.status !== 200) {
     csrf = "";
     $("app").hidden = true;
     $("pair").hidden = false;
     $("who").textContent = "";
-    return;
+    return "unpaired";
   }
   const s = await resp.json();
   csrf = s.csrf;
@@ -56,6 +63,7 @@ async function start() {
   $("pair").hidden = true;
   $("app").hidden = false;
   show("decisions");
+  return "paired";
 }
 
 async function pair() {
