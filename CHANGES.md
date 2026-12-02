@@ -59,4 +59,5 @@ Changes since the last release. When a version is cut, its section moves to
   the host keys and keeps their results from its own hash of the work tree, and a failure goes
   back to the Pilot as a fix round, as on the host. On a runner that places real work in containers, a
   validation run of a bot's head runs its checks there too, holding the org's container while it
-  does.
+  does. Each check's checkout in the container (`lucy check-stages --root <dir>`) and its export
+  on the host are removed once its results are back.

@@ -150,11 +150,15 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   run on the host. Only the stages the cache does not answer go to a `check.StageRunner`, the
   runner's `containerChecks`. Each time, it starts a supervised process of its own there, named
   `<process>-c<n>` and placed and verified as the Pilot's is:
-  `lucy pilot-io -- lucy pilot-checkout --git <socket> --dir <work>/<process>-c<n> -- lucy check-stages`.
+  `lucy pilot-io -- lucy pilot-checkout --git <socket> --dir <work>/<process>-c<n> -- lucy check-stages --root <work>`.
   Its checkout is of the work tree's HEAD on the host. It comes from a git socket of its own
   (`gitsock.PrepareExport`), which serves fetch of that commit only, refuses every push, and is
   served only once the process's placement is proven. `lucy check-stages` reads the stages as
-  JSON on stdin, runs them with a scrubbed environment and writes their results as JSON. From
+  JSON on stdin, runs them with a scrubbed environment and writes their results as JSON. Then it
+  removes its checkout, only a real directory strictly inside `--root` (symlinks resolved), named
+  `lucy-<hex>-c<n>` and holding neither / nor the home directory, never following a symlink in it;
+  otherwise it keeps it and says why on stderr, with the results and exit status unchanged. The
+  runner removes the call's export repository on the host once its git socket has ended. From
   them the runner takes each stage's outcome, exit status, output tail and duration only. It keys
   and keeps them from its own hash of the work tree. A result for another stage, or with an
   unknown outcome, is an error result, and a count that does not match fails the check. A

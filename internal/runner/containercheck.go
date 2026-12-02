@@ -25,10 +25,11 @@ const maxStageResults = 4 << 20
 // containerChecks runs a run's check stages in its org's container (D16), never on the host, where
 // they would run the Pilot's or a bot's code as the daemon's user. Each time, the runner starts a
 // supervised process there, placed and verified as the Pilot's is:
-// `lucy pilot-io -- lucy pilot-checkout --git <its socket> --dir <fresh> -- lucy check-stages`. Its
-// checkout is of the work tree's HEAD on the host, served by a git socket of its own that serves
-// fetch only, and only once its placement is proven. lucy on the host hashes the work tree, keys and
-// keeps the results (check.Runner); the container gives back each stage's outcome only.
+// `lucy pilot-io -- lucy pilot-checkout --git <its socket> --dir <fresh> -- lucy check-stages --root
+// <work>`, which removes that checkout once its results are written. Its checkout is of the work
+// tree's HEAD on the host, served by a git socket of its own that serves fetch only, and only once
+// its placement is proven. lucy on the host hashes the work tree, keys and keeps the results
+// (check.Runner); the container gives back each stage's outcome only.
 type containerChecks struct {
 	c        *ContainerPlacement
 	org, run string
@@ -57,7 +58,9 @@ func (cc *containerChecks) RunStages(ctx context.Context, stages []check.Stage) 
 	if err != nil {
 		return nil, fmt.Errorf("runner: the work tree has no commit to check: %w", err)
 	}
-	repos, err := gitsock.PrepareExport(ctx, filepath.Join(cc.dir, name), cc.work, head, "lucy/check")
+	export := filepath.Join(cc.dir, name)
+	defer func() { _ = os.RemoveAll(export) }()
+	repos, err := gitsock.PrepareExport(ctx, export, cc.work, head, "lucy/check")
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +89,7 @@ func (cc *containerChecks) RunStages(ctx context.Context, stages []check.Stage) 
 	argv := append(append([]string{}, shim...), "pilot-io", "--socket", path.Join(c.MountDir, name+".io"), "--")
 	argv = append(append(argv, shim...), gitsock.CheckoutCommand, "--git", path.Join(c.MountDir, name+".git"),
 		"--dir", path.Join(cwd, name), "--")
-	argv = append(append(argv, shim...), check.StagesCommand)
+	argv = append(append(argv, shim...), check.StagesCommand, "--root", cwd)
 	spec := sandbox.ProcessSpec{Argv: argv, Cwd: cwd, Env: map[string]string{"LUCY_RUN": cc.run, "LUCY_RUN_ORG": cc.org},
 		Placement: true, StopGrace: cc.grace}
 	if _, err := c.Provider.StartProcess(ctx, cc.org, name, spec); err != nil {

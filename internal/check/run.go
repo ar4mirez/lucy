@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -205,7 +206,8 @@ func RunHere(ctx context.Context, dir string, env []string, stages []Stage) []Re
 }
 
 // StagesCommand is `lucy check-stages`: in an org's container, it reads a run's check stages as
-// JSON on stdin, runs them in its working directory and writes their results as JSON (ServeStages).
+// JSON on stdin, runs them in its working directory and writes their results as JSON (ServeStages),
+// then removes that checkout (RemoveCheckout).
 const StagesCommand = "check-stages"
 
 // MaxStagesInput bounds the stages `lucy check-stages` reads.
@@ -234,6 +236,58 @@ func ServeStages(ctx context.Context, dir string, env []string, in io.Reader, ou
 		}
 	}
 	return json.NewEncoder(out).Encode(RunHere(ctx, dir, env, stages))
+}
+
+// checkoutName is the name the runner gives a check's checkout in the container: its process's.
+var checkoutName = regexp.MustCompile(`^lucy-[0-9a-f]{12}-c[0-9]+$`)
+
+// RemoveCheckout removes dir, the checkout `lucy check-stages` ran a check's stages in, once their
+// results are written. It removes only a real directory strictly inside root, both compared with
+// their symlinks resolved, named as the runner names a check's checkout, and neither / nor the home
+// directory nor an ancestor of either; otherwise it removes nothing and says why. The removal
+// deletes a symlink in the checkout as a link and never follows it.
+func RemoveCheckout(root, dir string) error {
+	if !filepath.IsAbs(root) || filepath.Clean(root) != root {
+		return fmt.Errorf("check: the root %q is not an absolute, clean path", root)
+	}
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("check: the checkout %q is not an absolute path", dir)
+	}
+	dir = filepath.Clean(dir)
+	if !checkoutName.MatchString(filepath.Base(dir)) {
+		return fmt.Errorf("check: %s is not named as a check's checkout", dir)
+	}
+	rroot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return err
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(dir))
+	if err != nil {
+		return err
+	}
+	resolved := filepath.Join(parent, filepath.Base(dir))
+	if rel, err := filepath.Rel(rroot, resolved); err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("check: %s is not inside the root %s", resolved, rroot)
+	}
+	if resolved == string(filepath.Separator) {
+		return fmt.Errorf("check: %s is the root directory", resolved)
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if h, err := filepath.EvalSymlinks(home); err == nil {
+			home = h
+		}
+		if rel, err := filepath.Rel(resolved, filepath.Clean(home)); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("check: %s is the home directory %s or holds it", resolved, home)
+		}
+	}
+	fi, err := os.Lstat(resolved)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("check: %s is not a directory (it is %v)", resolved, fi.Mode())
+	}
+	return os.RemoveAll(resolved)
 }
 
 func runStage(ctx context.Context, dir string, env []string, s Stage) Result {

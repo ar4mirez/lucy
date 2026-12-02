@@ -634,3 +634,83 @@ func TestServeStages(t *testing.T) {
 		}
 	}
 }
+
+// `lucy check-stages` removes the checkout it ran in once its results are written: a real
+// directory strictly inside the root, named as the runner names a check's checkout. A symlink in
+// it goes as a link, never followed. Anything else is kept, and why is said.
+func TestRemoveCheckout(t *testing.T) {
+	resolved := func(dir string) string {
+		t.Helper()
+		r, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	mkdir := func(dir string) string {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	root := resolved(t.TempDir())
+	outside := resolved(t.TempDir())
+	target := filepath.Join(outside, "keep.txt")
+	if err := os.WriteFile(target, []byte("keep\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := mkdir(filepath.Join(root, "lucy-0123456789ab-c1"))
+	if err := os.Symlink(outside, filepath.Join(dir, "out")); err != nil {
+		t.Fatal(err)
+	}
+	in, err := json.Marshal([]check.Stage{sh("where", "pwd -P", check.Hard)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := check.ServeStages(ctx, dir, check.Scrubbed(os.Environ()), bytes.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	if err := check.RemoveCheckout(root, dir); err != nil {
+		t.Fatal(err)
+	}
+	var rs []check.Result
+	if err := json.Unmarshal(out.Bytes(), &rs); err != nil || len(rs) != 1 || rs[0].Outcome != check.Pass {
+		t.Fatalf("results %+v, %v", rs, err)
+	}
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Fatalf("the checkout is still there: %v", err)
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != "keep\n" {
+		t.Fatalf("the symlink's target was touched: %q, %v", b, err)
+	}
+
+	itself := mkdir(filepath.Join(root, "lucy-0123456789ab-c9"))
+	link := filepath.Join(root, "lucy-0123456789ab-c3")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	holdsHome := mkdir(filepath.Join(root, "lucy-0123456789ab-c4"))
+	t.Setenv("HOME", mkdir(filepath.Join(holdsHome, "home")))
+	for name, c := range map[string]struct{ root, dir string }{
+		"outside the root": {root, mkdir(filepath.Join(outside, "lucy-0123456789ab-c2"))},
+		"the root itself":  {itself, itself},
+		"another name":     {root, mkdir(filepath.Join(root, "src"))},
+		"a symlink":        {root, link},
+		"holding the home": {root, holdsHome},
+		"a relative root":  {"tmp", mkdir(filepath.Join(root, "lucy-0123456789ab-c5"))},
+		"an unclean root":  {root + "/", mkdir(filepath.Join(root, "lucy-0123456789ab-c6"))},
+	} {
+		if err := check.RemoveCheckout(c.root, c.dir); err == nil {
+			t.Errorf("%s: %s was removed", name, c.dir)
+		}
+		if _, err := os.Lstat(c.dir); err != nil {
+			t.Errorf("%s: %s is gone: %v", name, c.dir, err)
+		}
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != "keep\n" {
+		t.Fatalf("the symlink's target was touched: %q, %v", b, err)
+	}
+}
