@@ -33,16 +33,18 @@ results as JSON.
 socket, a fail. Any other `status.get` error, such as a timeout from a busy daemon or a refused
 call, is unknown, with the error. `--check` never takes the daemon's lock (`lucy.lock` in the
 runtime directory), not even briefly. The runtime directory and the lock are the ones beside the
-socket checked, so `--socket <path>` checks that daemon's, as `lucy daemon --socket` keeps them. On Linux it reads `/proc/locks` for a flock on the lock
-file's inode and checks that the holder's `/proc/<pid>` exists: held while the daemon answers is a
-pass; held while nothing listens on the socket (the dial is refused) is a fail (stop that process,
-then start `lucy daemon`); held while `status.get` timed out or was refused for another reason is
-unknown, with the error; not held and no daemon is unknown (not running); `/proc/locks` unreadable
-is unknown with the command to run. On btrfs the lock file's device may not match the one
-`/proc/locks` prints, so the lock is not found and the check reports unknown, never a wrong fail. On macOS it is a pass when the daemon answers and otherwise unknown, with `lsof <lockfile>`
-to run by hand. With more runs than `--check` pages through, the run checks are unknown, not pass.
+socket checked, so `--socket <path>` checks that daemon's, as `lucy daemon --socket` keeps them. On
+Linux it reads `/proc/locks` for a flock on the lock file's inode and checks that the holder's
+`/proc/<pid>` exists: held while the daemon answers is a pass; held while nothing listens on the
+socket (the dial is refused) is a fail (stop that process, then start `lucy daemon`); held while
+`status.get` timed out or was refused for another reason is unknown, with the error; not held and
+no daemon is unknown (not running); `/proc/locks` unreadable is unknown with the command to run. On
+btrfs the lock file's device may not match the one `/proc/locks` prints, so the lock is not found
+and the check reports unknown, never a wrong fail. On macOS it is a pass when the daemon answers
+and otherwise unknown, with `lsof <lockfile>` to run by hand. With more runs than `--check` pages
+through, the run checks are unknown, not pass.
 
 The host baseline (LUCY-SEC-007, checklist 4.7) is advice: a baseline not met is a warning, never a
 fail, because lucy still runs; it is the machine that is weaker. Probes run with no shell, a
-scrubbed environment (`PATH`, `HOME`, `LANG=C`) and a 10-second timeout, and only their standard
-output is read.
+scrubbed environment (`PATH`, `HOME`, `LANG=C`, `LC_ALL=C`) and a 10-second timeout; their standard
+output is read, with standard error added only when a probe fails (mise shims warn on stderr).
