@@ -61,6 +61,47 @@ jobs:
       - name: Tests (race)
         run: go test -race ./...
 
+  pilot-isolation:
+    name: Pilot isolation (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GOFLAGS: -p=2
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Build the candidate and install berth 0.14.0
+        run: |
+          mkdir -p bin/.pilot-isolation/tmp
+          export TMPDIR="$PWD/bin/.pilot-isolation/tmp"
+          CGO_ENABLED=0 go build -o bin/.pilot-isolation/lucy ./cmd/lucy
+          CGO_ENABLED=0 go test -c -o bin/.pilot-isolation/pilot-probe ./cmd/lucy/testdata/pilotprobe
+          archive=bin/.pilot-isolation/berth.tar.gz
+          curl --fail --silent --show-error --location --output "$archive" \
+            https://github.com/ar4mirez/berth/releases/download/v0.14.0/berth_0.14.0_linux_amd64.tar.gz
+          echo "3f77a23b96b377ba473f5a7ea37c105ed525edeaa0507627e0ee05ffae997bc8  $archive" | sha256sum --check --strict
+          tar -xzf "$archive" -C bin/.pilot-isolation berth
+
+      - name: Run the throwaway container acceptance test
+        run: |
+          docker compose version
+          # The event store refuses any directory with a Git checkout in its ancestry.
+          scratch="$(mktemp -d "$RUNNER_TEMP/lucy-pilot.XXXXXX")"
+          trap 'rm -rf -- "$scratch"' EXIT
+          mkdir -m 700 "$scratch/home" "$scratch/tmp"
+          env -i PATH="$PATH" HOME="$scratch/home" TMPDIR="$scratch/tmp" \
+            GOFLAGS="$GOFLAGS" GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" \
+            LUCY_PILOT_ISOLATION_DIR="$PWD/bin/.pilot-isolation" \
+            go test -timeout=16m -count=1 -run '^TestPilotIsolation$' -v ./cmd/lucy
+
   # The release config, proven on every pull request without publishing (docs/runbooks/release.md):
   # goreleaser check, then a snapshot build with SBOMs and checksums. No signing here: keyless
   # signing needs an OIDC token, which only the tag-triggered release workflow gets.

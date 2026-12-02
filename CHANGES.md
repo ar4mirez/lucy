@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 113
+version: 114
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -37,6 +37,10 @@ Changes since the last release. When a version is cut, its section moves to
   berth release, which includes supervised processes, socket mounts, tool pins and placement keys.
 
 ### Added
+
+- Linux CI exercises Pilot isolation in throwaway berth 0.14.0 containers. It checks daemon and
+  host data isolation, gateway scope and revocation, Git quarantine, and check stages for Pilot
+  commits and bot heads.
 
 - lucy's berth binding speaks berth#216's API: it starts, reads and stops a supervised process in
   an org's container (never restarted), lists the org's socket mounts and pinned tools, and reads
