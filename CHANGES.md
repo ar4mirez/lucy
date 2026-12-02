@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 100
+version: 101
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -37,5 +37,10 @@ Changes since the last release. When a version is cut, its section moves to
   adopted pull request holds on `merge.proof`. Like any dispatch, adoption needs the daemon started
   with `--dispatch` and passes the takeover gate. `lucy flights` lists a holder flight with shape
   `hold`. The OpenRPC schema moves to revision 47: `flights.adopt` and a Flight's `adopted` pull
-  request. The conformance corpus gains two flows: an adopted pull request holds without lucy's
-  proof, and only an allowed bot's pull request onto the base is adopted, by one flight.
+  request. When an adopted pull request falls behind its base, the Tower updates it with the base,
+  at the head it observed, once per head and base: a new forge write, a policy request of kind
+  `update_branch` that rule `update_branch.adopted` clears only for the daemon and a holder
+  flight's pull request (rule set version 15), recorded as `task.branch_updated`. A ship flight's
+  pull request is never updated. The conformance corpus gains three flows: an adopted pull request
+  holds without lucy's proof; only an allowed bot's pull request onto the base is adopted, by one
+  flight; and an adopted pull request behind its base is updated once, a ship flight's never.

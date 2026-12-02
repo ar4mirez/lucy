@@ -179,6 +179,19 @@ type Reported struct {
 	Report  string `json:"report"`
 }
 
+// BranchUpdated records the Tower updating a holder flight's pull request with its base (D15): the
+// head it expected (Head) and the base's head (BaseSHA) it saw, by the policy decision at
+// DecisionSeq; NewHead is the forge's new head, and Error says why there is none (the decision did
+// not clear it, the head had moved, the forge failed). The Tower asks once per head and base.
+type BranchUpdated struct {
+	PR          int    `json:"pr"`
+	Head        string `json:"head"`
+	BaseSHA     string `json:"base_sha"`
+	DecisionSeq int64  `json:"decision_seq"`
+	NewHead     string `json:"new_head,omitempty"`
+	Error       string `json:"error,omitempty"`
+}
+
 // Grounding reasons.
 const (
 	GroundStartFailed = "start_failed" // the runtime refused to start a Pilot (ErrStartRefused)
@@ -227,6 +240,7 @@ func (Takeoff) EventType() string       { return "task.takeoff" }
 func (Grounded) EventType() string      { return "task.grounded" }
 func (MergedOutside) EventType() string { return "task.merged_outside" }
 func (Reported) EventType() string      { return "task.reported" }
+func (BranchUpdated) EventType() string { return "task.branch_updated" }
 
 func (Dispatched) EventVersion() int       { return 1 }
 func (PilotStarted) EventVersion() int     { return 1 }
@@ -247,6 +261,7 @@ func (AnswerProposed) EventVersion() int   { return 1 }
 func (PostureTightened) EventVersion() int { return 1 }
 func (MergedOutside) EventVersion() int    { return 1 }
 func (Reported) EventVersion() int         { return 1 }
+func (BranchUpdated) EventVersion() int    { return 1 }
 
 // Payloads returns a sample of every event the Tower appends, for an eventstore.Registry. The
 // Tower also appends policy.DecisionRecord.
@@ -254,7 +269,7 @@ func Payloads() []eventstore.Payload {
 	return []eventstore.Payload{
 		Dispatched{}, PilotStarted{}, PilotAsked{}, PilotAnswered{}, PilotExited{}, PRObserved{},
 		Approved{}, Cleared{}, MergeFailed{}, Takeoff{}, Grounded{}, MergedOutside{}, PilotStartFailed{}, PostureTightened{}, AnswerProposed{},
-		IssueReopened{}, IssuesChecked{}, ReopenAcknowledged{}, Reported{},
+		IssueReopened{}, IssuesChecked{}, ReopenAcknowledged{}, Reported{}, BranchUpdated{},
 	}
 }
 

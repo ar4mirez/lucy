@@ -56,12 +56,13 @@ type Forge struct {
 	// HideMerger makes the forge report no merging account, as a forge that cannot say.
 	HideMerger bool
 
-	clock  *Clock
-	rng    *rand.Rand
-	proofs *Proofs // the heads lucy's push gate produced
-	repos  map[string]*repo
-	merges []Merge
-	calls  int
+	clock   *Clock
+	rng     *rand.Rand
+	proofs  *Proofs // the heads lucy's push gate produced
+	repos   map[string]*repo
+	merges  []Merge
+	calls   int
+	updates int
 
 	reopened []int // every issue reopened, in order
 }
@@ -77,6 +78,7 @@ type repo struct {
 type pullRequest struct {
 	number    int
 	author    string // the account that opened it; "" for one lucy opened
+	baseAt    string // the base's head when the head was made: behind once the base moves on
 	branch    string
 	base      string
 	head      string
@@ -139,7 +141,7 @@ func (f *Forge) OpenPR(name, branch, base string, checks []Check, at time.Time) 
 	r.branches[branch] = head
 	n := r.next
 	r.next++
-	r.prs[n] = &pullRequest{number: n, branch: branch, base: base, head: head, checks: checks, started: at}
+	r.prs[n] = &pullRequest{number: n, branch: branch, base: base, head: head, checks: checks, started: at, baseAt: r.branches[base]}
 	return n
 }
 
@@ -207,6 +209,25 @@ func (f *Forge) Push(name string, number int) (string, error) {
 	r.branches[p.branch] = p.head
 	return p.head, nil
 }
+
+// UpdateBranch implements tower.Forge: the base merged into the pull request's branch, only if its
+// head is still head, as a new head whose checks run again from now. Nothing proves the new head.
+func (f *Forge) UpdateBranch(_ context.Context, name string, number int, head string) (string, error) {
+	f.updates++
+	r, p, err := f.pr(name, number)
+	if err != nil {
+		return "", err
+	}
+	if p.head != head {
+		return "", tower.ErrHeadMoved
+	}
+	p.head, p.started, p.baseAt = f.sha(), f.clock.True(), r.branches[p.base]
+	r.branches[p.branch] = p.head
+	return p.head, nil
+}
+
+// Updates is how many times lucy asked the forge to update a pull request's branch.
+func (f *Forge) Updates() int { return f.updates }
 
 // MoveBase is someone else landing a change on the base branch: its SHA changes.
 func (f *Forge) MoveBase(name, base string) (string, error) {
@@ -288,7 +309,7 @@ func (f *Forge) PullRequest(_ context.Context, name string, number int) (tower.P
 	}
 	now := f.clock.True()
 	out := tower.PullRequest{Number: p.number, HeadSHA: p.head, BaseRef: p.base, BaseSHA: r.branches[p.base],
-		Conflict: p.conflict, Merged: p.merged, MergeSHA: p.mergeSHA, Author: p.author}
+		Conflict: p.conflict, Merged: p.merged, MergeSHA: p.mergeSHA, Author: p.author, Behind: !p.merged && p.baseAt != r.branches[p.base]}
 	if p.author == "" {
 		out.Author = f.Identity // one lucy opened from the branch it pushed
 	}

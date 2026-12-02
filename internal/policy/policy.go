@@ -57,6 +57,7 @@ const (
 	KindContainer      Kind = "container"       // start, restart or stop an org's container: its resource is the operation
 	KindPush           Kind = "push"            // push a run's commit to the run's own branch, as a fast-forward (LUCY-VAL-005)
 	KindReopen         Kind = "reopen"          // reopen an issue a merge closed: its resource is the issue, such as #12 (LUCY-VAL-009)
+	KindUpdateBranch   Kind = "update_branch"   // merge a pull request's base into its branch, at the head lucy observed: its resource is the pull request (D15)
 )
 
 // Source is where an input to a request came from. It is set by lucy where the text enters the
@@ -190,6 +191,7 @@ type Facts struct {
 	BlockedPaths    []string         `json:"blocked_paths,omitempty"`    // the actor role's AgentRole blockedPaths globs (LUCY-SPEC-015)
 	WorkRoot        string           `json:"work_root,omitempty"`        // the checkout blocked paths are relative to
 	Research        bool             `json:"research,omitempty"`         // the run is a research flight's, which delivers a report (LUCY-SPEC-012)
+	Adopted         bool             `json:"adopted,omitempty"`          // the pull request is a holder flight's: a bot's, adopted by the owner (D15)
 	Approvals       []Approval       `json:"approvals,omitempty"`
 	// Gates are the gates the daemon checked itself on the exact commit: a push is cleared only when
 	// every push gate passed (LUCY-VAL-005), a merge only when every merge gate did (LUCY-VAL-007).

@@ -155,6 +155,15 @@ func holderFlows() []Scenario {
 			},
 			Expect: []Assertion{Ends("hold", tower.StateHolding, ""), PilotsStarted("hold", 0), Merges(0), PullRequests(3)},
 		},
+		{
+			ID: "flow-16", Title: "A holder flight's pull request that falls behind its base is updated with it once, by a cleared decision at the head lucy saw; a ship flight's never is",
+			Class: ClassFlows, Source: FromRule, Severity: High,
+			Setup: Setup{Flights: []Flight{Fly("ship", policy.PostureOwner, sim.Work(10*time.Minute), sim.Pushed())}},
+			Steps: []Action{BotOpens(bot, "dependabot/go/x", "main"), Adopt("hold", "dependabot/go/x", policy.PostureGreen, false, bot),
+				Proceed(), MoveBase(), Proceed(), Proceed()},
+			Expect: []Assertion{Updates(1), DecisionCount("cleared:update_branch.adopted", 1), Events("hold", "branch_updated", 1),
+				HeldByProof("hold"), Merges(0), Ends("ship", tower.StateHolding, "")},
+		},
 	}
 }
 

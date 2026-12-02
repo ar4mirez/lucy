@@ -87,6 +87,7 @@ type PullRequest struct {
 	MergeSHA           string            `json:"merge_sha,omitempty"` // when merged
 	MergedBy           string            `json:"merged_by,omitempty"` // when merged: the forge account that merged it; empty when the forge cannot say
 	Author             string            `json:"author,omitempty"`    // the forge account that opened it; empty when the forge cannot say
+	Behind             bool              `json:"behind,omitempty"`    // the base has moved on since the head was made: the head lacks the base's head
 }
 
 // Forge errors a Merge returns.
@@ -112,6 +113,9 @@ type Forge interface {
 	ClosedIssues(ctx context.Context, repo string, number int) ([]int, error)
 	// ReopenIssue reopens one of the repository's issues.
 	ReopenIssue(ctx context.Context, repo string, issue int) error
+	// UpdateBranch merges the pull request's base into its branch, only if its head is still head
+	// (ErrHeadMoved otherwise), and returns the new head (D15).
+	UpdateBranch(ctx context.Context, repo string, number int, head string) (newHead string, err error)
 }
 
 // Proofs checks, before the Tower merges a pull request, lucy's signed proof of its exact head

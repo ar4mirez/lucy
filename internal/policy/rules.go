@@ -417,6 +417,20 @@ var rules = []Rule{
 		}
 		return allow("the daemon reopens an issue its flight's merge closed though the flight did not name it")
 	}},
+	{"update_branch.adopted", "Only the daemon updates a pull request's branch, only an adopted bot's pull request, and only at the head it observed.", func(c *evalCtx) (verdict, bool) {
+		if !c.kindIs(KindUpdateBranch) {
+			return pass()
+		}
+		switch {
+		case c.req.Actor.Role != RoleDaemon:
+			return deny(actorName(c.req.Actor.Role) + " never updates a pull request's branch")
+		case !c.facts.Adopted:
+			return deny("the pull request is no holder flight's: lucy updates only an adopted bot's pull request")
+		case c.facts.HeadSHA == "":
+			return deny("the pull request's head is unknown: the update names the head it expects")
+		}
+		return allow("the daemon updates an adopted bot's pull request with its base, at the head it observed")
+	}},
 	{"default.deny", "Anything no rule allows is denied.", func(*evalCtx) (verdict, bool) {
 		return deny("no rule allows this action")
 	}},
@@ -454,7 +468,7 @@ func validRequest(r Request) string {
 		KindForcePush: {"project", "resource"}, KindBranchDelete: {"project", "resource"},
 		KindHistoryRewrite: {"project", "resource"}, KindCredentialUse: {"resource"},
 		KindExec: {"project", "resource"}, KindFetch: {"resource"}, KindContainer: {"resource"},
-		KindPush: {"project", "resource"}, KindReopen: {"project", "resource"},
+		KindPush: {"project", "resource"}, KindReopen: {"project", "resource"}, KindUpdateBranch: {"project", "resource"},
 	}
 	for _, field := range needs[r.Kind] {
 		if field == "project" && r.Target.Project == "" || field == "resource" && r.Target.Resource == "" {

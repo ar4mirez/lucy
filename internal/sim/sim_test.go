@@ -766,3 +766,31 @@ func TestRunTimesOut(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+// The fake forge updates a pull request with its base only at the head it is told to expect, as
+// GitHub's update-branch with expected_head_sha does; the new head is no longer behind.
+func TestForgeUpdatesABranchOnlyAtItsHead(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t, 1)
+	n := w.Forge.OpenPRBy("acme/web", "dependabot[bot]", "deps", "main", nil, w.Clock.True())
+	if pr, _ := w.Forge.PullRequest(ctx, "acme/web", n); pr.Behind || pr.Author != "dependabot[bot]" {
+		t.Fatalf("a fresh pull request: %+v", pr)
+	}
+	if _, err := w.Forge.MoveBase("acme/web", "main"); err != nil {
+		t.Fatal(err)
+	}
+	pr, _ := w.Forge.PullRequest(ctx, "acme/web", n)
+	if !pr.Behind {
+		t.Fatalf("after the base moved: %+v, want behind", pr)
+	}
+	if _, err := w.Forge.UpdateBranch(ctx, "acme/web", n, "not-the-head"); !errors.Is(err, tower.ErrHeadMoved) {
+		t.Fatalf("an update at a stale head: %v, want ErrHeadMoved", err)
+	}
+	head, err := w.Forge.UpdateBranch(ctx, "acme/web", n, pr.HeadSHA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if now, _ := w.Forge.PullRequest(ctx, "acme/web", n); now.Behind || now.HeadSHA != head || head == pr.HeadSHA || w.Forge.Updates() != 2 {
+		t.Fatalf("after the update: %+v (new head %s, %d updates)", now, head, w.Forge.Updates())
+	}
+}

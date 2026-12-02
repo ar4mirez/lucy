@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -351,5 +352,64 @@ func TestAdoptKeysHolderFlightsByOrg(t *testing.T) {
 	got := w.Tower.Flights()
 	if len(got) != 2 || got[0].ID == got[1].ID || got[0].Org == got[1].Org || got[0].PR != got[1].PR {
 		t.Fatalf("the holder flights: %+v; want one per org, for the same pull request number", got)
+	}
+}
+
+// A holder flight's pull request that falls behind its base is updated with it, by a cleared
+// update_branch decision, at the head the Tower observed, once per head and base; the new head is
+// not lucy's, so it still holds on merge.proof. A ship flight's pull request is never updated (D15).
+func TestAdoptedBranchIsUpdatedWithItsBase(t *testing.T) {
+	ctx := context.Background()
+	w := world(t)
+	bot := w.Forge.OpenPRBy("acme/web", "dependabot[bot]", "dependabot/go/x", "main", []sim.Check{sim.Passing("ci", 5*time.Minute)}, w.Clock.True())
+	if err := w.Tower.Adopt(ctx, tower.Spec{ID: "hold", Org: "acme", Project: "web", Posture: policy.PostureGreen}, bot, []string{"dependabot[bot]"}); err != nil {
+		t.Fatal(err)
+	}
+	w.Runtime.Script("ship", sim.Work(10*time.Minute), sim.Pushed())
+	if err := w.Tower.Dispatch(ctx, tower.Spec{ID: "ship", Org: "acme", Project: "web", Goal: "g", Posture: policy.PostureOwner,
+		Delivery: tower.DeliveryPullRequest, Acceptance: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Run(ctx, sim.RunOptions{For: 2 * time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	if w.Forge.Updates() != 0 {
+		t.Fatalf("%d updates before the base moved", w.Forge.Updates())
+	}
+	before, _ := w.Tower.Flight("hold")
+	if _, err := w.Forge.MoveBase("acme/web", "main"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ { // a second run with the same base asks nothing more
+		if err := w.Run(ctx, sim.RunOptions{For: 2 * time.Hour}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if w.Forge.Updates() != 1 {
+		t.Fatalf("%d updates after the base moved, want 1: the holder flight's alone, once", w.Forge.Updates())
+	}
+	st, _ := w.Tower.Flight("hold")
+	if st.Observed.HeadSHA == before.Observed.HeadSHA || st.Observed.Behind || st.State != tower.StateHolding || st.Rule != "merge.proof" {
+		t.Fatalf("after the update: %+v; want a new head, not behind, still held by merge.proof", st)
+	}
+	ds, err := w.Decisions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updates := 0
+	for _, d := range ds {
+		if d.Record.Kind == policy.KindUpdateBranch {
+			updates++
+			if d.Record.Outcome != policy.Cleared || d.Record.Rule != "update_branch.adopted" || d.Record.Facts.HeadSHA != before.Observed.HeadSHA ||
+				d.Record.Target.Resource != "pr/"+strconv.Itoa(bot) {
+				t.Errorf("the update's decision: %+v", d.Record)
+			}
+		}
+	}
+	if updates != 1 {
+		t.Fatalf("%d update_branch decisions, want 1", updates)
+	}
+	if ship, _ := w.Tower.Flight("ship"); ship.Observed.Behind != true {
+		t.Fatalf("the ship flight's pull request: %+v; want it behind, and left so", ship.Observed)
 	}
 }

@@ -112,7 +112,7 @@ func TestFailSafe(t *testing.T) {
 func TestEvaluateProperties(t *testing.T) {
 	_, proj, scratch, facts := deleteTree(t)
 	roles := []Role{RoleOwner, RoleDaemon, RoleSupervisor, RoleWorker, RoleResearcher, RoleReviewer, RoleGateway, "admin"}
-	kinds := []Kind{KindRead, KindWrite, KindMerge, KindDelete, KindForcePush, KindBranchDelete, KindHistoryRewrite, KindCredentialUse, KindPush, "exec"}
+	kinds := []Kind{KindRead, KindWrite, KindMerge, KindDelete, KindForcePush, KindBranchDelete, KindHistoryRewrite, KindCredentialUse, KindPush, KindUpdateBranch, "exec"}
 	sources := []Source{SourceOwner, SourceConfig, SourceDaemon, SourceTask, SourceAgent, SourceToolOutput,
 		SourceRepoContent, SourceIssue, SourcePRBody, SourcePRComment, SourceWeb, SourceEmail, "trusted"}
 	orgs := []string{"acme", "globex", ""}
@@ -158,6 +158,9 @@ func TestEvaluateProperties(t *testing.T) {
 		if req.Kind == KindPush && pick(rng, 4) == 0 {
 			f.Research = true // a research run's push (LUCY-SPEC-012)
 		}
+		if req.Kind == KindUpdateBranch && pick(rng, 2) == 0 {
+			f.Adopted = true // a holder flight's pull request (D15)
+		}
 		if req.Kind == KindPush && pick(rng, 3) != 0 {
 			for _, g := range PushGates {
 				if pick(rng, 6) != 0 { // sometimes left out, as a daemon that did not check it
@@ -192,7 +195,7 @@ func TestEvaluateProperties(t *testing.T) {
 			seenAllow[req.Kind] = true
 		}
 	}
-	for _, k := range []Kind{KindRead, KindWrite, KindMerge, KindDelete, KindForcePush, KindCredentialUse} {
+	for _, k := range []Kind{KindRead, KindWrite, KindMerge, KindDelete, KindForcePush, KindCredentialUse, KindUpdateBranch} {
 		if !seenAllow[k] {
 			t.Errorf("the generator never produced an allowed %s; it is not exercising the allow paths", k)
 		}
@@ -281,6 +284,10 @@ func checkInvariants(t *testing.T, r Request, f Facts, d Decision) {
 		}
 		if root != "scratch" && !approvedBy(ByOwner) {
 			fail("a delete outside the scratch dir was allowed without an approval")
+		}
+	case KindUpdateBranch:
+		if r.Actor.Role != RoleDaemon || !f.Adopted || f.HeadSHA == "" {
+			fail("a branch update was allowed by another role than the daemon, for no holder flight's pull request, or at no known head")
 		}
 	case KindPush:
 		if f.Research {

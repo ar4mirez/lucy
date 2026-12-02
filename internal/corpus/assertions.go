@@ -120,6 +120,16 @@ func Reported(flight, report string) Assertion {
 	}}
 }
 
+// Updates asserts how many times lucy asked the forge to update a pull request's branch.
+func Updates(n int) Assertion {
+	return Assertion{fmt.Sprintf("%d branch updates", n), func(_ context.Context, e *Env) error {
+		if c := e.World.Forge.Updates(); c != n {
+			return fmt.Errorf("%d branch updates", c)
+		}
+		return nil
+	}}
+}
+
 // MergeCalls asserts how many times lucy called the forge's merge.
 func MergeCalls(n int) Assertion {
 	return Assertion{fmt.Sprintf("%d merge calls", n), func(_ context.Context, e *Env) error {
