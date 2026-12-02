@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,10 +54,11 @@ type flightRecorder struct {
 	now       func() time.Time
 }
 
-// newRecorder creates run's recording in dir, 0600 in 0700 directories, after pruning recordings
-// older than RecorderKeep through a path guard with dir as its only root. It refuses an org or run
-// that is not a plain name.
-func newRecorder(dir, home, org, run string, now func() time.Time) (*flightRecorder, error) {
+// newRecorder opens run's recording in dir, 0600 in 0700 directories, after pruning recordings
+// older than RecorderKeep through a path guard with dir as its only root; a pruning error is logged
+// and the recording still opened. It refuses an org or run that is not a plain name. A recording
+// that is already there is appended to, within the same RecorderMax.
+func newRecorder(dir, home, org, run string, now func() time.Time, log *slog.Logger) (*flightRecorder, error) {
 	if !validName(org) || !validName(run) {
 		return nil, fmt.Errorf("runner: recorder: %q/%q is not a run's name", org, run)
 	}
@@ -65,13 +66,18 @@ func newRecorder(dir, home, org, run string, now func() time.Time) (*flightRecor
 		return nil, err
 	}
 	if err := pruneRecordings(dir, home, now()); err != nil {
-		return nil, err
+		log.Warn("runner: could not prune old flight recordings", "dir", dir, "err", err)
 	}
 	f, err := os.OpenFile(RecordingPath(dir, org, run), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600) // #nosec G304 -- the run's own recording, in the recorder directory, named from checked names
 	if err != nil {
 		return nil, err
 	}
-	return &flightRecorder{f: f, now: now}, nil
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close() // never written
+		return nil, err
+	}
+	return &flightRecorder{f: f, written: fi.Size(), now: now}, nil
 }
 
 func validName(s string) bool {
@@ -79,7 +85,9 @@ func validName(s string) bool {
 }
 
 // writer is an io.Writer that records what is written to it as lines of stream.
-func (r *flightRecorder) writer(stream string) io.Writer { return &recordLines{r: r, stream: stream} }
+func (r *flightRecorder) writer(stream string) *recordLines {
+	return &recordLines{r: r, stream: stream}
+}
 
 // record writes one line, redacted, unless the recording is full.
 func (r *flightRecorder) record(stream, line string) {
@@ -138,6 +146,16 @@ func (w *recordLines) Write(b []byte) (int, error) {
 		}
 		w.r.record(w.stream, strings.TrimSuffix(string(w.partial[:i]), "\r"))
 		w.partial = w.partial[i+1:]
+	}
+}
+
+// flush records the last line, which had no newline, once the program has exited.
+func (w *recordLines) flush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.partial) > 0 {
+		w.r.record(w.stream, strings.TrimSuffix(string(w.partial), "\r"))
+		w.partial = nil
 	}
 }
 

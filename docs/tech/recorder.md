@@ -17,7 +17,10 @@ afterwards as it happened. The code is `internal/runner/recorder.go` and `cmd/lu
 Every line the run's program writes, on standard output or standard error, its harness's
 protocol included (Claude Code's stream-json), is recorded as one JSON line with its time and
 stream, in `recorder/<org>/<run>.jsonl` in lucy's state directory (`lucy runner --recorder-dir`
-to choose another), 0600 in 0700 directories.
+to choose another), 0600 in 0700 directories. A harness's standard output is `out` and its
+standard error `err`; a program without a harness writes both to one pipe, as it always has, so
+its lines are all `out`. A last line without a newline is kept. A run started again on the same
+machine appends to its recording within the same 16 MiB.
 
 - **Redacted before it is written.** Each line goes through the same redaction as policy decision
   records (`policy.Redact`): Authorization and Cookie values, URL credentials,

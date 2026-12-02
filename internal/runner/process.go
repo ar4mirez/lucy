@@ -273,13 +273,16 @@ func (p *ProcessExecutor) Start(_ context.Context, l Lease) (Execution, error) {
 		cmd.Stdout = pe.proto
 	}
 	if p.RecorderDir != "" {
-		rec, err := newRecorder(p.RecorderDir, home, l.Org, l.Run, time.Now)
-		if err != nil {
+		rec, err := newRecorder(p.RecorderDir, home, l.Org, l.Run, time.Now, log)
+		switch {
+		case err != nil:
 			log.Warn("runner: the run's flight recorder is off", "run", l.Run, "err", err)
-		} else {
-			pe.rec = rec
-			cmd.Stdout = io.MultiWriter(cmd.Stdout, rec.writer("out"))
-			cmd.Stderr = io.MultiWriter(cmd.Stderr, rec.writer("err"))
+		case pe.proto != nil:
+			pe.rec, pe.recStream, pe.recOut = rec, "err", rec.writer("out")
+			cmd.Stdout = io.MultiWriter(pe.proto, pe.recOut)
+		default:
+			// a plain program's stdout and stderr stay one pipe, so they are recorded as one stream
+			pe.rec, pe.recStream = rec, "out"
 		}
 	}
 	ownProcessGroup(cmd)
@@ -305,6 +308,9 @@ type processExecution struct {
 	conn  harness.Conn    // with a harness: the session's protocol
 	proto *protocolLines  // with a harness: its standard output, split into messages
 	rec   *flightRecorder // the run's flight recorder, when it has one
+
+	recStream string       // the stream pe's own lines are recorded as
+	recOut    *recordLines // with a harness and a recorder: its standard output, recorded
 
 	mu      sync.Mutex
 	partial []byte
@@ -518,6 +524,9 @@ func (pe *processExecution) Write(b []byte) (int, error) {
 // line takes one line of output; pe.mu is held.
 func (pe *processExecution) line(s string) {
 	s = strings.TrimSuffix(s, "\r")
+	if pe.rec != nil {
+		pe.rec.record(pe.recStream, s)
+	}
 	if v, ok := strings.CutPrefix(s, prDirective); ok {
 		pe.ignoredPR(v)
 		return
@@ -541,6 +550,9 @@ func (pe *processExecution) wait() {
 	}
 	if pe.proto != nil {
 		pe.proto.flush()
+	}
+	if pe.recOut != nil {
+		pe.recOut.flush()
 	}
 	pe.mu.Lock()
 	if len(pe.partial) > 0 {
