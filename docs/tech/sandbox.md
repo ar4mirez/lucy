@@ -84,11 +84,14 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   then relays the harness's stdin, stdout and stderr, a stop and its exit code as frames
   (`internal/pilotio`: a kind byte, a 4-byte length, at most 1 MiB). A refused placement starts
   nothing. The runner's side serves one session: the first connection that proves its placement.
-  Each connection's handshake runs on its own and gets 5s for its Hello, so a silent connection
-  holds back no shim, which waits 30s for its answer. The socket is removed once that session
+  Each connection's handshake runs on its own, so a silent connection holds back no shim; either
+  side waits 30s for the handshake. The socket is removed once that session
   holds, and every other connection is closed, so no other connection reaches the run. A program
   killed by a signal exits 128 plus that signal. When the harness exits, the shim kills what is
-  left in its process group and relays its output to the end before the exit code. A stop sends
+  left in its process group, tells the runner the harness's exit code, and relays its output to
+  the end before the final exit code. If a descendant that left the group holds the output, the
+  runner ends the session itself once nothing has arrived for 30s after the harness exited. A
+  SIGTERM, SIGINT or SIGHUP to the shim kills the harness's group. A stop sends
   SIGTERM, and 5s later the shim kills the group and hangs up if the run has not ended. Stdin is
   queued, so a harness that does not read it holds up neither a stop nor a hang-up. The
   harness's environment does not carry `BERTH_PLACEMENT_FILE`.

@@ -19,6 +19,7 @@ package pilotio
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -34,26 +35,31 @@ import (
 
 // Frame kinds.
 const (
-	kindHello       byte = 1 // shim to host: its placement token
-	kindReady       byte = 2 // host to shim: the token verified; start the program
-	kindRefused     byte = 3 // host to shim: why the token did not verify
-	kindStdin       byte = 4 // host to shim
-	kindStdinClosed byte = 5 // host to shim
-	kindStop        byte = 6 // host to shim: stop the program
-	kindStdout      byte = 7 // shim to host
-	kindStderr      byte = 8 // shim to host
-	kindExit        byte = 9 // shim to host: its exit code, then the shim closes
+	kindHello       byte = 1  // shim to host: its placement token
+	kindReady       byte = 2  // host to shim: the token verified; start the program
+	kindRefused     byte = 3  // host to shim: why the token did not verify
+	kindStdin       byte = 4  // host to shim
+	kindStdinClosed byte = 5  // host to shim
+	kindStop        byte = 6  // host to shim: stop the program
+	kindStdout      byte = 7  // shim to host
+	kindStderr      byte = 8  // shim to host
+	kindExit        byte = 9  // shim to host: its exit code, then the shim closes
+	kindLeaderExit  byte = 10 // shim to host: the program's leader exited with this code; output may follow
 )
 
 // MaxFrame bounds one frame's payload.
 const MaxFrame = 1 << 20
 
-// HelloTimeout is how long the shim waits for the host's answer to its placement.
+// HelloTimeout is how long either side waits for the handshake.
 const HelloTimeout = 30 * time.Second
 
-// helloWait is how long the host waits for a connection's Hello, well within the shim's
-// HelloTimeout. Each connection's handshake runs on its own, so a silent one delays no other.
-const helloWait = 5 * time.Second
+// ExitIdle is how long, once the program's leader has exited, a session waits for the shim's next
+// frame before it ends the session itself; Listener.ExitIdle overrides it.
+const ExitIdle = 30 * time.Second
+
+// ErrExitIdle is a session the host ended because, after the program's leader exited, the shim
+// sent nothing for the exit idle bound: an escaped descendant still held the program's output.
+var ErrExitIdle = errors.New("pilotio: the session went idle after the program exited")
 
 // stopGrace is how long a stop waits, after SIGTERM, for the program to exit and its output to
 // reach the host before the shim kills the group and hangs up.
@@ -248,7 +254,6 @@ func RunShim(ctx context.Context, c net.Conn, token string, argv []string, env [
 	groupMu.Lock()
 	reaped = true
 	groupMu.Unlock()
-	relay.Wait()
 	code := 0
 	var ee *exec.ExitError
 	switch {
@@ -263,6 +268,8 @@ func RunShim(ctx context.Context, c net.Conn, token string, argv []string, env [
 	}
 	var b [4]byte
 	binary.BigEndian.PutUint32(b[:], uint32(int32(code)))
+	_ = cn.send(kindLeaderExit, b[:])
+	relay.Wait()
 	return code, cn.send(kindExit, b[:])
 }
 
@@ -317,6 +324,8 @@ func (b *inbox) pop() ([]byte, bool) {
 type Listener struct {
 	path string
 	l    net.Listener
+	// ExitIdle, when set, replaces the package's ExitIdle for the sessions Accept returns.
+	ExitIdle time.Duration
 }
 
 // Listen makes the run's I/O socket at path, 0600: its directory, mounted into the org's
@@ -344,7 +353,7 @@ func (l *Listener) Close() error {
 
 // Accept waits, until ctx ends, for the first connection whose placement token verify accepts,
 // answers it Ready and returns its session. Each connection's handshake runs on its own: one that
-// sends no Hello within helloWait, or whose token does not verify, is refused with why and closed,
+// sends no Hello within HelloTimeout, or whose token does not verify, is refused with why and closed,
 // and Accept waits on. Once it returns a session, the socket is closed and removed, and every other
 // connection is refused or closed: nothing else reaches the run. verify may run for several
 // connections at once.
@@ -369,7 +378,7 @@ func (l *Listener) Accept(ctx context.Context, verify func(token string) error) 
 	case cn := <-h.won:
 		cancel()
 		_ = l.Close() // one session: nothing else connects to this run
-		return newSession(cn), nil
+		return newSession(cn, cmp.Or(l.ExitIdle, ExitIdle)), nil
 	case err := <-failed:
 		if ctx.Err() != nil {
 			err = ctx.Err()
@@ -404,7 +413,7 @@ func (h *handshakes) end() {
 func (h *handshakes) run(ctx context.Context, c net.Conn, verify func(token string) error) {
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	cn := &conn{c: c, r: bufio.NewReader(c)}
-	_ = c.SetReadDeadline(time.Now().Add(helloWait))
+	_ = c.SetReadDeadline(time.Now().Add(HelloTimeout))
 	kind, p, err := readFrame(cn.r)
 	_ = c.SetReadDeadline(time.Time{})
 	if err == nil && kind != kindHello {
@@ -445,12 +454,16 @@ type Session struct {
 	done           chan struct{}
 	code           int
 	err            error
+	idle           time.Duration
+	leader         chan struct{}
+	leaderCode     int
 }
 
-func newSession(c *conn) *Session {
+func newSession(c *conn, idle time.Duration) *Session {
 	or, ow := io.Pipe()
 	er, ew := io.Pipe()
-	s := &Session{c: c, stdout: or, stderr: er, ow: ow, ew: ew, done: make(chan struct{})}
+	s := &Session{c: c, stdout: or, stderr: er, ow: ow, ew: ew, done: make(chan struct{}), idle: idle,
+		leader: make(chan struct{})}
 	go s.read()
 	return s
 }
@@ -458,8 +471,21 @@ func newSession(c *conn) *Session {
 func (s *Session) read() {
 	defer close(s.done)
 	defer func() { _ = s.c.c.Close() }()
+	exited := false
 	for {
+		if exited {
+			_ = s.c.c.SetReadDeadline(time.Now().Add(s.idle))
+		}
 		kind, p, err := readFrame(s.c.r)
+		if exited && errors.Is(err, os.ErrDeadlineExceeded) {
+			_ = s.c.c.SetWriteDeadline(time.Now().Add(time.Second))
+			_ = s.c.send(kindStop, nil)
+			s.code = s.leaderCode
+			s.err = fmt.Errorf("%w: nothing for %v after its leader exited with %d", ErrExitIdle, s.idle, s.leaderCode)
+			s.ow.CloseWithError(s.err)
+			s.ew.CloseWithError(s.err)
+			return
+		}
 		if err != nil {
 			s.err = fmt.Errorf("pilotio: the Pilot's shim went away: %w", err)
 			s.ow.CloseWithError(s.err)
@@ -471,6 +497,12 @@ func (s *Session) read() {
 			_, _ = s.ow.Write(p)
 		case kindStderr:
 			_, _ = s.ew.Write(p)
+		case kindLeaderExit:
+			if !exited && len(p) == 4 {
+				s.leaderCode = int(int32(binary.BigEndian.Uint32(p)))
+				exited = true
+				close(s.leader)
+			}
 		case kindExit:
 			if len(p) == 4 {
 				s.code = int(int32(binary.BigEndian.Uint32(p)))
@@ -502,7 +534,23 @@ func (w stdinWriter) Close() error                { return w.c.send(kindStdinClo
 // does not wait for the request to be sent, so it never waits behind a Stdin write.
 func (s *Session) Stop() { go func() { _ = s.c.send(kindStop, nil) }() }
 
-// Wait waits for the program's exit and returns its code, or why the shim went away first.
+// LeaderExited is closed once the program's leader has exited; its output may still follow.
+func (s *Session) LeaderExited() <-chan struct{} { return s.leader }
+
+// LeaderCode is the leader's exit code, and whether it has exited yet.
+func (s *Session) LeaderCode() (int, bool) {
+	select {
+	case <-s.leader:
+		return s.leaderCode, true
+	default:
+		return 0, false
+	}
+}
+
+// Wait waits for the program's exit and returns its code, or why the shim went away first. When a
+// descendant that left the program's process group still holds its output after the leader
+// exited, and the shim sends nothing for the exit idle bound, the session stops the program and
+// hangs up itself: Wait returns the leader's code and ErrExitIdle.
 func (s *Session) Wait() (int, error) {
 	<-s.done
 	return s.code, s.err

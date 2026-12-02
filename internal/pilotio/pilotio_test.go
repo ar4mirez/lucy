@@ -221,7 +221,7 @@ func TestASilentConnectionDoesNotDelayTheShim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d := time.Since(start); d > helloWait/2 {
+	if d := time.Since(start); d > 5*time.Second {
 		t.Fatalf("the shim waited %v behind a silent connection", d)
 	}
 	if code, err := s.Wait(); code != 0 || err != nil {
@@ -351,5 +351,110 @@ func TestUnreadStdinHoldsUpNeitherStopNorHangUp(t *testing.T) {
 			t.Fatalf("hang-up %v: took %v", hangUp, d)
 		}
 		_ = s.Close()
+	}
+}
+
+// TestEscapedChildHelper is not a test: run as the program's child, it leaves the program's
+// process group, says so in the file named by PILOTIO_ESCAPE, and holds the output it inherited.
+func TestEscapedChildHelper(t *testing.T) {
+	path := os.Getenv("PILOTIO_ESCAPE")
+	if path == "" {
+		t.Skip("a helper process")
+	}
+	if _, err := syscall.Setsid(); err != nil {
+		os.Exit(1)
+	}
+	_ = os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())), 0o600)
+	time.Sleep(30 * time.Second)
+	os.Exit(0)
+}
+
+// shimOn runs the shim against the socket at path, with the token the tests verify.
+func shimOn(path string, argv []string, env []string) chan int {
+	code := make(chan int, 1)
+	go func() {
+		c, err := net.Dial("unix", path)
+		if err != nil {
+			code <- -1
+			return
+		}
+		n, _ := RunShim(context.Background(), c, "good-token", argv, env)
+		code <- n
+	}()
+	return code
+}
+
+// A descendant that left the program's group and holds its output does not keep the session open:
+// once the leader exited and nothing came for the idle bound, the session ends itself.
+func TestAnEscapedChildDoesNotHoldTheSession(t *testing.T) {
+	l, path := listen(t)
+	l.ExitIdle = time.Second
+	marker := filepath.Join(t.TempDir(), "escaped")
+	t.Cleanup(func() {
+		if b, err := os.ReadFile(marker); err == nil {
+			if pid, err := strconv.Atoi(string(b)); err == nil {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	shimCode := shimOn(path, []string{"sh", "-c",
+		`"$0" -test.run='^TestEscapedChildHelper$' & while [ ! -s "$1" ]; do sleep 0.05; done; exit 3`,
+		os.Args[0], marker}, append(os.Environ(), "PILOTIO_ESCAPE="+marker))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s, err := l.Accept(ctx, okToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _, _ = io.Copy(io.Discard, s.Stdout()) }()
+	go func() { _, _ = io.Copy(io.Discard, s.Stderr()) }()
+	select {
+	case <-s.LeaderExited():
+	case <-time.After(10 * time.Second):
+		t.Fatal("no word of the leader's exit")
+	}
+	if code, ok := s.LeaderCode(); code != 3 || !ok {
+		t.Fatalf("the leader: %d %v", code, ok)
+	}
+	done := make(chan struct{})
+	var code int
+	go func() { code, err = s.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("an escaped child held the session open")
+	}
+	if code != 3 || !errors.Is(err, ErrExitIdle) {
+		t.Fatalf("wait: %d %v", code, err)
+	}
+	select {
+	case <-shimCode:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the shim outlived the session")
+	}
+}
+
+// The idle bound counts only time spent waiting on the shim: a slow reader of a large final output
+// is not ended early.
+func TestASlowReaderIsNotEndedForIdleness(t *testing.T) {
+	const n = 5 << 20
+	l, path := listen(t)
+	l.ExitIdle = time.Second
+	shimCode := shimOn(path, []string{"sh", "-c", fmt.Sprintf("head -c %d /dev/zero; exit 5", n)}, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s, err := l.Accept(ctx, okToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _, _ = io.Copy(io.Discard, s.Stderr()) }()
+	time.Sleep(3 * time.Second) // well past the idle bound, with output still to deliver
+	out, _ := io.ReadAll(s.Stdout())
+	code, err := s.Wait()
+	if len(out) != n || code != 5 || err != nil {
+		t.Fatalf("%d bytes of %d, code %d, %v", len(out), n, code, err)
+	}
+	if c := <-shimCode; c != 5 {
+		t.Fatalf("the shim: %d", c)
 	}
 }

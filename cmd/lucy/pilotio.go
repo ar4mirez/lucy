@@ -10,8 +10,10 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/signal"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/pilotio"
@@ -56,7 +58,9 @@ func runPilotIO(args []string, stdout, stderr io.Writer) int {
 		return 126
 	}
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "BERTH_PLACEMENT_FILE=") })
-	code, err := pilotio.RunShim(context.Background(), c, strings.TrimSpace(string(b)), argv, env)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	code, err := pilotio.RunShim(ctx, c, strings.TrimSpace(string(b)), argv, env)
 	switch {
 	case errors.Is(err, pilotio.ErrRefused):
 		fmt.Fprintf(stderr, "error: %v\n", err)

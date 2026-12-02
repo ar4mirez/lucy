@@ -3,12 +3,15 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -75,5 +78,63 @@ func TestPilotIO(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) || <-refusedOut != "refused" {
 		t.Fatalf("the program ran without a verified placement: %v", err)
+	}
+}
+
+// A signal to lucy pilot-io, as berth stops a supervised process, ends the program it started.
+func TestPilotIOSignalEndsTheProgram(t *testing.T) {
+	dir, err := os.MkdirTemp("", "pio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) }) // a temp dir this test made
+	tokenFile := filepath.Join(dir, "placement")
+	if err := os.WriteFile(tokenFile, []byte("good-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BERTH_PLACEMENT_FILE", tokenFile)
+	path := filepath.Join(dir, "s.io")
+	l, err := pilotio.Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	pidc := make(chan int, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		s, err := l.Accept(ctx, func(string) error { return nil })
+		if err != nil {
+			pidc <- 0
+			return
+		}
+		go func() { _, _ = io.Copy(io.Discard, s.Stderr()) }()
+		r := bufio.NewReader(s.Stdout())
+		line, _ := r.ReadString('\n')
+		pid, _ := strconv.Atoi(strings.TrimSpace(line))
+		pidc <- pid
+		_, _ = io.Copy(io.Discard, r)
+	}()
+	codec := make(chan int, 1)
+	go func() {
+		code, _, _ := lucy("pilot-io", "--socket", path, "--", "sh", "-c", "echo $$; exec sleep 30")
+		codec <- code
+	}()
+	pid := <-pidc
+	if pid <= 0 {
+		t.Fatal("the program did not start")
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-codec:
+	case <-time.After(10 * time.Second):
+		t.Fatal("lucy pilot-io outlived its SIGTERM")
+	}
+	for deadline := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the program outlived the shim's SIGTERM")
+		}
 	}
 }
