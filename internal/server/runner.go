@@ -129,13 +129,11 @@ func (s *Server) runnerHeartbeat(ctx context.Context, p *api.HeartbeatParams) (a
 		if err != nil {
 			return api.HeartbeatResult{}, err
 		}
-		{
-			state, why, err := s.opts.Worktrees.State(ctx, ri.Org, ri.Project, ri.Run)
-			if err != nil {
-				return api.HeartbeatResult{}, err
-			}
-			res.WorktreeState, res.WorktreeError = state, capWorktreeError(why)
+		state, why, err := s.opts.Worktrees.State(ctx, ri.Org, ri.Project, ri.Run)
+		if err != nil {
+			return api.HeartbeatResult{}, err
 		}
+		res.WorktreeState, res.WorktreeError = state, capWorktreeError(why)
 	}
 	if s.opts.Capabilities == nil {
 		return res, nil
