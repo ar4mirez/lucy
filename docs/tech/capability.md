@@ -2,7 +2,7 @@
 id: tech-capability
 title: Capability tokens
 status: active
-version: 6
+version: 7
 owner: ar4mirez
 requirements: [LUCY-CRED-003, LUCY-RUN-010]
 ---
@@ -18,7 +18,9 @@ is `internal/capability`; the gateway checks tokens through the daemon
   scoped to (org, run, actions, expiry): the run's org, the run and the lease's fencing token, the
   org's gateway routes, and an expiry five minutes after issue. A research run's token (its
   delivery is `report`) is read-only: recorded so on `capability.issued` (`read_only`), it may use
-  the org's routes only with GET or HEAD. A token issued before that field existed is not
+  the org's routes only with GET or HEAD, so a fetch's POST to `git-upload-pack` or a read sent
+  as POST (`POST /graphql`) is refused; it reads the code from its worktree slot and needs no
+  fetch. A token issued before that field existed is not
   read-only. The daemon keeps
   only its SHA-256: the `capability.issued` event and the `capabilities` projection hold the
   digest, never the token, and the token's id is the digest's first 16 hex digits. If a token

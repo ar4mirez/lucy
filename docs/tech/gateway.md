@@ -2,7 +2,7 @@
 id: tech-gateway
 title: The credential gateway
 status: active
-version: 10
+version: 11
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-004, LUCY-CRED-005, LUCY-SPEC-016, LUCY-VAL-007, LUCY-VAL-009]
 ---
@@ -73,7 +73,10 @@ How a worker reaches a service without ever holding its credential (TECH.md sect
   `git-receive-pack` (as `info/refs?service=git-receive-pack` does) is refused with a 403 and
   recorded as `gateway.denied` with a fixed reason naming the gateway, whatever the route allows,
   and a route whose allow rule names `git-receive-pack` is refused at load (`gateway.ErrPush`).
-  Fetches (`git-upload-pack`) and API reads are not affected.
+  For a ship run's token, fetches (`git-upload-pack`) and API reads are not affected. A research
+  run's token is read-only and refused any method but GET and HEAD, so a fetch's POST to
+  `git-upload-pack` and reads sent as POST (such as `POST /graphql`) are refused too; a research
+  run reads the code from the worktree slot the daemon prepares for it, so it needs no fetch.
 
 ## The Pilot's environment
 
