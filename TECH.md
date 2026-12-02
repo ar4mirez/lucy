@@ -130,7 +130,7 @@ Operations: [daemon runbook](docs/runbooks/daemon.md).
   proof, rate limited), one fixed message and `kind` per code; an internal error is logged; the caller sees only its correlation id.
 - **Remote transport (m1).** The same handler over HTTPS, off until the owner names loopback or
   tailnet addresses, with TLS 1.3 and paired devices' hashed, scoped, revocable credentials checked
-  per call ([remote](docs/tech/remote.md), LUCY-VIEW-006). Pairing is not built yet.
+  per call ([remote](docs/tech/remote.md), LUCY-VIEW-006).
 - **Clients.** `internal/api/client` is the Go client: strict about the envelope, tolerant of new
   result fields. The CLI's `lucy status`, `lucy events` and `lucy daemon stop` use it.
 
