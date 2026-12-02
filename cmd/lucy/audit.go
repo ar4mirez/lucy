@@ -29,10 +29,10 @@ RFC 8785 canonical JSON and SHA-256 (schemaVersion 2). verify recomputes every h
 each entry links to the one before it and that each entry matches its event.
 
 export writes the chain, verified against the events as it is written, one entry per line, to a
-new 0600 file in a directory you name (an existing absolute path only you can write, outside
-lucy's own directories, as lucy backup --to), and beside it <file>.sigstore.json: an in-toto
-statement about the file (its SHA-256, entries and head) signed by the org's gateway with the
-org's proof key. The org's gateway must be running.
+new 0600 file in a directory you name (an existing directory only you can write, outside lucy's
+own directories, as lucy backup --to; a relative path is made absolute), and beside it
+<file>.sigstore.json: an in-toto statement about the file (its SHA-256, entries and head) signed
+by the org's gateway with the org's proof key. The org's gateway must be running.
 
 verify --file checks an export with no daemon: every hash and link of the chain, from the file
 alone. With --bundle and --key it also checks the signature and that the statement names this
