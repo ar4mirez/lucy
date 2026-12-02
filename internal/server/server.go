@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/api"
+	"github.com/ar4mirez/lucy/internal/audit"
 	"github.com/ar4mirez/lucy/internal/backup"
 	"github.com/ar4mirez/lucy/internal/bench"
 	"github.com/ar4mirez/lucy/internal/capability"
@@ -139,6 +140,8 @@ type Options struct {
 	Remote func() *api.RemoteInfo
 	// Backups takes, lists and copies the database backups (LUCY-OPS-003); nil keeps none.
 	Backups Backups
+	// Audit exports the audit chain off the machine (audit.export); nil answers unavailable.
+	Audit AuditExporter
 }
 
 // Worktrees places runs in the worktree pool: a *worktree.Source.
@@ -285,7 +288,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.write(w, http.StatusOK, api.NewErrorResponse(id, derr))
 		return
 	}
-	if req.Method == api.MethodBackupTake || req.Method == api.MethodBackupCopy {
+	if req.Method == api.MethodBackupTake || req.Method == api.MethodBackupCopy || req.Method == api.MethodAuditExport {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(api.BackupTimeout + WriteTimeout))
 	}
 	s.write(w, http.StatusOK, s.dispatch(ctx, req))
@@ -384,6 +387,11 @@ func (s *Server) write(w http.ResponseWriter, status int, resp *api.Response) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	_, _ = w.Write(append(data, '\n'))
+}
+
+// AuditExporter writes a signed export of the audit chain to a directory the owner names.
+type AuditExporter interface {
+	Export(ctx context.Context, org, to, actor string) (audit.Exported, error)
 }
 
 // Backups takes, lists and copies the database backups: the daemon's.

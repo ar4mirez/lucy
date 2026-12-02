@@ -101,7 +101,7 @@ func Registry() (*eventstore.Registry, error) {
 	payloads = append(append(append(payloads, capability.Payloads()...), vault.Payloads()...), worktree.Payloads()...)
 	payloads = append(append(append(append(payloads, tower.Payloads()...), supervise.Payloads()...), shadow.Payloads()...), bench.Payloads()...)
 	payloads = append(append(append(append(payloads, check.Payloads()...), review.Payloads()...), proof.Payloads()...), remote.Payloads()...)
-	payloads = append(payloads, backup.Payloads()...)
+	payloads = append(append(payloads, backup.Payloads()...), audit.Payloads()...)
 	return eventstore.NewRegistry(payloads...)
 }
 
@@ -436,6 +436,7 @@ func Run(ctx context.Context, opts Options) error {
 	srv, err := server.New(server.Options{
 		Remote:       func() *api.RemoteInfo { return remoteInfo },
 		Backups:      backupRuns,
+		Audit:        &auditExports{store: store, own: ownDirs(sock, store.Path(), backupDir), proofs: prfs, now: time.Now},
 		Store:        store,
 		Version:      opts.Version,
 		Log:          log,

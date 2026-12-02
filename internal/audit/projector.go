@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 
@@ -231,6 +232,30 @@ func VerifyStore(ctx context.Context, store *eventstore.Store) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
+	return verifyThrough(ctx, store, head, nil)
+}
+
+// Export writes lucy's chain, one canonical entry per line (JSON Lines), to w, up to the log's head
+// when called, verifying it as VerifyStore does: an export holds only a chain that verified entry by
+// entry against its events. It returns the report and the sequence number of the last event the
+// export covers.
+func Export(ctx context.Context, store *eventstore.Store, w io.Writer) (Report, int64, error) {
+	head, err := store.Head(ctx)
+	if err != nil {
+		return Report{}, 0, err
+	}
+	rep, err := verifyThrough(ctx, store, head, func(s StoredEntry) error {
+		if _, err := w.Write(append(append([]byte{}, s.Entry...), '\n')); err != nil {
+			return fmt.Errorf("audit: export: %w", err)
+		}
+		return nil
+	})
+	return rep, head, err
+}
+
+// verifyThrough verifies the chain up to head, calling emit, when set, with each entry once it
+// verified.
+func verifyThrough(ctx context.Context, store *eventstore.Store, head int64, emit func(StoredEntry) error) (Report, error) {
 	var v Verifier
 	var after int64
 	prev := ""
@@ -276,6 +301,11 @@ func VerifyStore(ctx context.Context, store *eventstore.Store) (Report, error) {
 			}
 			if string(want) != string(stored[i].Entry) {
 				return Report{}, &VerifyError{Index: index, Seq: evs[i].Seq, Reason: "the entry does not match its event: the event or the entry was changed"}
+			}
+			if emit != nil {
+				if err := emit(stored[i]); err != nil {
+					return Report{}, err
+				}
 			}
 			prev = e.Hash
 			after = evs[i].Seq

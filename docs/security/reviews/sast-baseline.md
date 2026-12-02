@@ -2,7 +2,7 @@
 id: sast-baseline
 title: "SAST baseline: reviewed gosec suppressions"
 status: active
-version: 29
+version: 30
 owner: ar4mirez
 requirements: [LUCY-SEC-002]
 ---
@@ -37,11 +37,14 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 | `internal/backup/backup.go` | G304 | Opens a backup in lucy's own backups directory to copy it; only read |
 | `internal/backup/backup.go` | G304 | Opens lucy's own temporary copy, just written in the directory the owner named and verified, to copy it into place where that filesystem cannot hard-link; only read |
 | `internal/backup/backup.go` | G304 | Creates the copy as a new 0600 file (O_EXCL, never replacing anything) in the directory the owner named, where it cannot hard-link, after checking it is an existing absolute directory only its owner can write, outside lucy's own directories |
+| `internal/backup/backup.go` | G304 | Creates a new 0600 file (O_EXCL, never replacing one) in a directory backup.Destination checked: an audit export or its bundle (CreatePrivate) |
 | `internal/backup/backup.go` | G304 | Opens the directory the owner named, checked as above, only to flush its entries once the copy is in place; nothing is read or written |
 | `internal/check/run.go` | G204 | Runs a check stage the owner configured in a Runway's lucy-check binding: an argv array read through an allowlist, never a shell string or text from a task; a scrubbed environment (no token, no lucy socket), its own process group, and a timeout of at most 1 h |
 | `internal/check/run.go` | G204 | Runs git with fixed subcommands (`rev-parse --show-toplevel`, `ls-files -z`, `status --porcelain=v2 -z --ignore-submodules=none`, `ls-files -s -z` on the throwaway index and, read only, on the work tree's own, `config -z -f .gitmodules --get-regexp`, `add -A -- .`, `add -f --pathspec-from-file=- --pathspec-file-nul` with literal pathspecs, `write-tree`) at the top of the work tree being checked, through a fresh throwaway index file, with a scrubbed environment and no optional locks, so the work tree's own index is never written; no shell |
 | `internal/check/run.go` | G204 | Asks git for the top of a directory's work tree (`rev-parse --show-toplevel`), a fixed subcommand, with the run's environment scrubbed and no optional locks; no shell |
 | `internal/config/config.go` | G304 | Reads the owner's own settings file, from the path the owner's environment names |
+| `cmd/lucy/audit.go` | G304 | Reads the audit export file the user names, only to verify its chain offline |
+| `cmd/lucy/audit.go` | G304 | Reads the bundle file the user names, only to verify its signature offline |
 | `internal/corpus/runtime.go` | G204 | Runs git for the corpus's worktree-pool scenarios: fixed subcommands on repositories the scenario made in its own temporary directory, with no user or system git config |
 | `internal/corpus/runtime.go` | G304 | Reads the file a scenario's live run wrote in its own scratch directory, inside the scenario's runner root, to check another run's cleanup left it |
 | `internal/corpus/runtime.go` | G304 | Reads each bundled skill file back from the scenario's own synthetic home, at a path the skills manifest checked, to verify its hash |

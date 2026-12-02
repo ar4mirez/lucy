@@ -206,34 +206,29 @@ func fileSum(path string) (string, int64, error) {
 // ErrDestination refuses a destination for a copy.
 var ErrDestination = errors.New("backup: refused destination")
 
-// CopyTo copies backup b to the directory to, as a new 0600 file with the same name, verifies the
-// copy (the same checks as the original, and the same SHA-256) and records it as actor. It writes a
-// temporary file first and links it into place once verified (or, on a filesystem that cannot
-// hard-link, copies it into a new file there and checks it again), so a failed copy leaves nothing
-// under the backup's name, and it never replaces a file: a backup already there is a refused
-// destination. It removes only what it wrote, through the path guard with to as its only root.
-// to must be an existing directory, given as an absolute path, that only its owner can write, and
-// not inside any of lucy's own directories (own), where a copy would not survive losing them, nor
-// /, the home directory or a directory holding it.
-func CopyTo(ctx context.Context, s *eventstore.Store, b Info, to string, own []string, actor string) (string, error) {
+// Destination checks to as a directory for a copy off the machine, by CopyTo's rules: an existing
+// directory, given as an absolute path, that only its owner can write, not inside any of lucy's own
+// directories (own), and not /, the home directory or a directory holding it. It returns to
+// resolved, and a path guard whose only root it is, for removing what a copy wrote there.
+func Destination(to string, own []string) (string, *pathguard.Guard, error) {
 	if !filepath.IsAbs(to) {
-		return "", fmt.Errorf("%w: %q is not an absolute path", ErrDestination, to)
+		return "", nil, fmt.Errorf("%w: %q is not an absolute path", ErrDestination, to)
 	}
 	real, err := filepath.EvalSymlinks(to)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", fmt.Errorf("%w: %s does not exist", ErrDestination, to)
+		return "", nil, fmt.Errorf("%w: %s does not exist", ErrDestination, to)
 	}
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrDestination, err)
+		return "", nil, fmt.Errorf("%w: %v", ErrDestination, err)
 	}
 	fi, err := os.Stat(real)
 	switch {
 	case err != nil:
-		return "", fmt.Errorf("%w: %v", ErrDestination, err)
+		return "", nil, fmt.Errorf("%w: %v", ErrDestination, err)
 	case !fi.IsDir():
-		return "", fmt.Errorf("%w: %s is not a directory", ErrDestination, to)
+		return "", nil, fmt.Errorf("%w: %s is not a directory", ErrDestination, to)
 	case fi.Mode().Perm()&0o022 != 0:
-		return "", fmt.Errorf("%w: others can write to %s (mode %04o)", ErrDestination, to, fi.Mode().Perm())
+		return "", nil, fmt.Errorf("%w: others can write to %s (mode %04o)", ErrDestination, to, fi.Mode().Perm())
 	}
 	for _, d := range own {
 		if d == "" {
@@ -244,22 +239,59 @@ func CopyTo(ctx context.Context, s *eventstore.Store, b Info, to string, own []s
 			rd = filepath.Clean(d)
 		}
 		if rel, err := filepath.Rel(rd, real); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return "", fmt.Errorf("%w: %s is inside lucy's own %s", ErrDestination, to, d)
+			return "", nil, fmt.Errorf("%w: %s is inside lucy's own %s", ErrDestination, to, d)
 		}
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if rh, err := filepath.EvalSymlinks(home); err == nil {
 		home = rh
 	}
 	if err := pathguard.CheckRoot(home, real); err != nil {
-		return "", fmt.Errorf("%w: %s is /, your home directory or holds it; name a directory inside one", ErrDestination, to)
+		return "", nil, fmt.Errorf("%w: %s is /, your home directory or holds it; name a directory inside one", ErrDestination, to)
 	}
 	g, err := pathguard.New(home, pathguard.Root{Kind: pathguard.Scratch, Path: real})
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrDestination, err)
+		return "", nil, fmt.Errorf("%w: %v", ErrDestination, err)
+	}
+	return real, g, nil
+}
+
+// CreatePrivate creates name in dir, a directory Destination returned, as a new 0600 file that
+// never replaces one, and refuses the directory when the new file is not kept private there (as on
+// a FAT or SMB mount whose options set every file's mode); what it made is then removed through g.
+func CreatePrivate(g *pathguard.Guard, dir, name string) (*os.File, error) {
+	p := filepath.Join(dir, name)
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- a new file in a directory Destination checked
+	if errors.Is(err, fs.ErrExist) {
+		return nil, fmt.Errorf("%w: %s is already there", ErrDestination, p)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := keptPrivate(f, dir); err != nil {
+		_ = f.Close()      // the refusal is what matters
+		_ = g.RemoveAll(p) // lucy's own new file, through the guard
+		return nil, err
+	}
+	return f, nil
+}
+
+// CopyTo copies backup b to the directory to, as a new 0600 file with the same name, verifies the
+// copy (the same checks as the original, and the same SHA-256) and records it as actor. It writes a
+// temporary file first and links it into place once verified (or, on a filesystem that cannot
+// hard-link, copies it into a new file there and checks it again), so a failed copy leaves nothing
+// under the backup's name, and it never replaces a file: a backup already there is a refused
+// destination. It removes only what it wrote, through the path guard with to as its only root.
+// to must be an existing directory, given as an absolute path, that only its owner can write, and
+// not inside any of lucy's own directories (own), where a copy would not survive losing them, nor
+// /, the home directory or a directory holding it.
+func CopyTo(ctx context.Context, s *eventstore.Store, b Info, to string, own []string, actor string) (string, error) {
+	real, g, err := Destination(to, own)
+	if err != nil {
+		return "", err
 	}
 	dst := filepath.Join(real, b.Name)
 	if _, err := os.Lstat(dst); err == nil {

@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.44.0"
+    "version": "1.45.0"
   },
   "servers": [
     {
@@ -2554,6 +2554,82 @@
           "required": [
             "file",
             "path"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "admin",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
+    },
+    {
+      "name": "audit.export",
+      "summary": "Export lucy's audit chain off the machine (LUCY-OPS-004), to a directory the owner names, by backup.copy's rules: a new 0600 file of every entry, one per line, verified against the events as written, and beside it a Sigstore bundle of an in-toto statement about that file (its SHA-256, entries and head) signed by the org's gateway with the org's proof key. lucy audit verify --file checks both with no daemon. Recorded.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "The org whose gateway signs the export with its proof key; the gateway must be running.",
+          "required": true,
+          "schema": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "to",
+          "description": "An existing directory, as an absolute path, that only its owner can write and that is not inside lucy's own directories.",
+          "required": true,
+          "schema": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "bundle": {
+              "description": "The signed statement about the file.",
+              "type": "string"
+            },
+            "entries": {
+              "description": "How many entries it holds.",
+              "type": "integer"
+            },
+            "file": {
+              "description": "The export: the chain, one entry per line.",
+              "type": "string"
+            },
+            "head": {
+              "description": "The hash of its last entry: record it to compare later exports with.",
+              "type": "string"
+            },
+            "key_id": {
+              "description": "The proof key that signed it; lucy proof key ls shows its public key.",
+              "type": "string"
+            },
+            "sha256": {
+              "description": "The file's SHA-256.",
+              "type": "string"
+            },
+            "through_seq": {
+              "description": "The last event it covers.",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "file",
+            "bundle",
+            "sha256",
+            "entries",
+            "head",
+            "through_seq",
+            "key_id"
           ],
           "type": "object"
         }

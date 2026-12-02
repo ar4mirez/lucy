@@ -2,7 +2,7 @@
 id: runbooks
 title: Runbooks
 status: active
-version: 9
+version: 10
 owner: ar4mirez
 requirements: []
 ---
@@ -24,3 +24,4 @@ the result.
 | [database.md](database.md) | Adding an event type or migration; upgrading, rolling back or inspecting the database |
 | [upgrade.md](upgrade.md) | Upgrading lucy in place while runs are live |
 | [backup.md](backup.md) | Checking, copying or restoring lucy's database backups; backing up the vault |
+| [audit.md](audit.md) | Exporting the audit chain, signed, and verifying an export with no daemon |

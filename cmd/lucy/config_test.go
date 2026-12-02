@@ -59,7 +59,7 @@ func TestConfigValidate(t *testing.T) {
 	if code, _, errOut := lucy("config", "validate"); code != 2 || !strings.Contains(errOut, filepath.Join("lucy", "resources")) {
 		t.Errorf("default dir: code %d stderr %q", code, errOut)
 	}
-	for _, args := range [][]string{{"config"}, {"config", "nope"}, {"config", "validate", "a", "b"}, {"audit"}, {"audit", "nope"}, {"audit", "verify", "x"}, {"audit", "export"}, {"audit", "verify", "--file", "chain.jsonl"}} {
+	for _, args := range [][]string{{"config"}, {"config", "nope"}, {"config", "validate", "a", "b"}, {"audit"}, {"audit", "nope"}, {"audit", "verify", "x"}, {"audit", "export"}, {"audit", "verify", "--file"}, {"audit", "export", "--org", "acme"}} {
 		if code, _, _ := lucy(args...); code != 2 {
 			t.Errorf("%v: code %d, want 2", args, code)
 		}
