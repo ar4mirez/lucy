@@ -175,8 +175,12 @@ func (h *hostedTower) supervisorUsage(ctx context.Context, store *eventstore.Sto
 	return out, nil
 }
 
-// ErrTakeoverGate refuses real repositories unless the org can use container placement.
-var ErrTakeoverGate = errors.New("daemon: the takeover gate is closed: real repositories require container placement")
+// ErrTakeoverGate refuses to dispatch, check out or push a Flight whose Runway names a real
+// repository: a Pilot works only on a local fixture, whose remote is a file:// URL or absolute
+// path under lucy's data directory or the system temp directory. Container placement is a further
+// precondition, not the key: opening the gate for a class of work is step 13's takeover record,
+// once the Pilot isolation acceptance test passes and the owner approves that class.
+var ErrTakeoverGate = errors.New("daemon: the takeover gate is closed: no Flight is dispatched onto a real repository until the Pilot isolation acceptance test passes and the owner approves its class (step 13)")
 
 // ConditionDispatched is the condition the daemon adds to every admitted Ready Flight it loads:
 // whether the hosted Tower flies it, and if not, why.
@@ -200,9 +204,9 @@ const (
 	ReasonWorktreePoolInvalid = "WorktreePoolInvalid"
 )
 
-// hostCheckoutGate refuses remote unless it is a file:// URL or an absolute path that, with symlinks
+// takeoverGate refuses remote unless it is a file:// URL or an absolute path that, with symlinks
 // resolved, is under lucy's data directory or the system temp directory.
-func hostCheckoutGate(remote string) error {
+func takeoverGate(remote string) error {
 	p := remote
 	if u, err := url.Parse(remote); err == nil && u.Scheme == "file" && (u.Host == "" || u.Host == "localhost") {
 		p = u.Path

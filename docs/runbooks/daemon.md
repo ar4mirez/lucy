@@ -193,7 +193,7 @@ backoff is kept in memory only: a restarted daemon retries every flight at once.
 | True / `Dispatched` | this start dispatched it |
 | True / `InFlight` | the Tower is flying it from its log, dispatched by an earlier start, with or without `--dispatch` now |
 | False / `DispatchDisabled` | nothing flies it and the daemon was started without `--dispatch` |
-| False / `TakeoverGate` | its Runway names a real repository and the org lacks a Sandbox binding that can verify container placement on Linux |
+| False / `TakeoverGate` | its Runway names a repository whose remote, symlinks resolved, is not a `file://` URL or absolute path under lucy's data directory or the system temp directory; real repositories are refused, whatever Sandbox the org has, until step 13's takeover record opens their class (the Pilot isolation acceptance test passes and the owner approves it) |
 | False / `NameInUse` | a flight of another org or runway holds its name; rename the Flight |
 | False / `Finished` | the flight with its name is finished (grounded, takeoff or merged outside); a new Flight needs a new name |
 | False / `PipelineInvalid` | the org's Pipeline for the Flight's shape (`ship` or `research` in its namespace) is invalid: the spec loader rejected it, or it has a field lucy refuses; the message names it and why. lucy never falls back to its built-in Pipeline; fix the org's Pipeline and restart |
@@ -201,10 +201,11 @@ backoff is kept in memory only: a restarted daemon retries every flight at once.
 | False / `WorktreePoolInvalid` | the org's `WorktreePool` cannot be accepted: the spec loader rejected it, it has a field lucy refuses (`rootDir` among them), or the org declares two; the message names it and the field |
 | False / `DispatchFailed` | the Tower refused it; the message says why |
 
-The Tower's forge is a stub that reads no pull request and merges nothing. The lease check
-skips real repositories for host runners, including queued validation runs. A host runner can
-lease a checkout only for a local `file://` URL or absolute path that resolves under lucy's data
-directory or the system temp directory.
+The Tower's forge is a stub that reads no pull request and merges nothing. A host runner leases
+only runs on a local fixture, validation runs included; a run on a real repository waits for a
+container runner. The gate is checked again at every lease, on any placement: a run
+whose Runway names a real remote gets the gate as its `worktree_error`, with nothing reserved or
+cloned, and fails without starting.
 The gateway refuses every git push (see [gateway](../tech/gateway.md)).
 
 A Runway's posture change takes effect without a restart: run `lucy config reload` (or send the

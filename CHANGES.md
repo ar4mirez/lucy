@@ -29,9 +29,10 @@ Changes since the last release. When a version is cut, its section moves to
   binding and records (`run.placed`). The run gets its gateway capability only once its Pilot is
   placed, and a worktree slot as a host run does. The lease-time placement proof is gone:
   `runner.lease` ignores `placement_proof`.
-- Real repositories require container placement for both Pilot and bot-head validation runs.
-  Host runners lease only local fixture work. Dispatch on a real repository requires an org
-  Sandbox binding that can verify container placement on Linux.
+- Host runners lease only local fixture work, Pilot and bot-head validation runs alike; a run
+  on a real repository waits for a container runner. The takeover gate stays closed for every
+  real repository, whatever Sandbox the org binds: no dispatch, checkout or push. A container
+  run's push also needs its Pilot's proven placement.
 - `lucy preflight` installs and checks berth 0.14.0. The Sandbox contract excerpt uses the same
   berth release, which includes supervised processes, socket mounts, tool pins and placement keys.
 

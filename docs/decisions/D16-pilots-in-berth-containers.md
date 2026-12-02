@@ -52,8 +52,9 @@ API authority:
    rule stays as a backstop.
 8. **A separate uid on the host is not built now.**
 
-lucy pins berth v0.14.0 for preflight, the contract excerpt and the throwaway acceptance job.
-That release contains the Sandbox API operations introduced in berth#216.
+lucy pins berth v0.14.0 for preflight and the contract excerpt. That release contains the
+Sandbox API operations introduced in berth#216. The throwaway acceptance job is planned to pin
+the same release; it is not built yet.
 
 ## Consequences
 

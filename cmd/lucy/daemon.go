@@ -31,9 +31,12 @@ admitted. Stop it with Ctrl-C, SIGTERM or ` + "`lucy daemon stop`" + `.
 The daemon hosts the Tower and steps the flights in its log, but dispatches a Ready Flight only
 when started with --dispatch. Without it, a Ready Flight that nothing flies shows Dispatched
 False / DispatchDisabled, and a flight the Tower is already flying from its log shows InFlight.
-For a real repository, the takeover gate (TakeoverGate) requires a Sandbox binding that can
-verify placement in the org's container on Linux. Only container runners lease that work.
-Host runners serve local fixtures under lucy's data directory or the system temp directory.
+Even with --dispatch, a Flight whose Runway names a repository is dispatched only when its remote
+is a local fixture under lucy's data directory or the system temp directory: a real repository
+is refused at the takeover gate (TakeoverGate), whatever Sandbox the org binds, until step 13's
+takeover record opens its class after the Pilot isolation acceptance test passes and the owner
+approves it. Host runners lease only local fixture work; no run gets a checkout of a real
+repository or clears the push gate for one.
 
 An org whose Airspace opts in with spec.supervisor gets lucy's built-in safety rules and its own
 rules (spec.supervisor.rules) with no flag: they call nothing and spend nothing. --supervise arms

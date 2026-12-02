@@ -12,6 +12,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/api/client"
 	"github.com/ar4mirez/lucy/internal/peerns"
+	"github.com/ar4mirez/lucy/internal/runner"
 )
 
 // The daemon hosts the Tower: started with --dispatch, it dispatches the Ready Flights it loads,
@@ -210,7 +211,9 @@ func TestTheDaemonDispatchesNothingByDefault(t *testing.T) {
 	}
 }
 
-// D16 requires a container for a real repository. A fixture can still dispatch without a Sandbox.
+// With --dispatch, a Flight whose Runway names a repository on a real remote is refused at the
+// takeover gate and nothing is queued, even when its org has a Sandbox binding that can verify
+// container placement; one whose remote is a local fixture in the temp directory is dispatched.
 func TestTheTakeoverGate(t *testing.T) {
 	o := opts(shortTempDir(t))
 	o.TowerPollInterval = 20 * time.Millisecond
@@ -222,21 +225,23 @@ func TestTheTakeoverGate(t *testing.T) {
 		t.Fatalf("%d runs queued for a real repository", n)
 	}
 	if d := dispatched(t, c, "acme", "fix-login"); d.Status != "False" || d.Reason != ReasonTakeoverGate ||
-		!strings.Contains(d.Message, "container placement") {
+		!strings.Contains(d.Message, "step 13") || !strings.Contains(d.Message, "https://github.com/acme/web.git") {
 		t.Fatalf("the Dispatched condition: %+v", d)
 	}
 
-	if peerns.Supported {
-		dir := shortTempDir(t)
-		contained := opts(dir)
-		contained.TowerPollInterval = o.TowerPollInterval
-		contained.Dispatch = true
-		contained.WorktreeRoot = filepath.Join(dir, "worktrees")
-		writeFlights(t, contained, "spec: { repository: acme/web }")
-		writeTakeoverSandbox(t, contained)
-		if d := dispatched(t, startClient(t, contained), "acme", "fix-login"); d.Status != "True" || d.Reason != ReasonDispatched {
-			t.Fatalf("a real Flight with an org Sandbox: %+v", d)
-		}
+	dir := shortTempDir(t)
+	contained := opts(dir)
+	contained.TowerPollInterval = o.TowerPollInterval
+	contained.Dispatch = true
+	contained.WorktreeRoot = filepath.Join(dir, "worktrees")
+	writeFlights(t, contained, "spec: { repository: acme/web }")
+	writeTakeoverSandbox(t, contained)
+	cc := startClient(t, contained)
+	if n := queued(t, cc, 0); n != 0 {
+		t.Fatalf("%d runs queued for a real repository with an org Sandbox", n)
+	}
+	if d := dispatched(t, cc, "acme", "fix-login"); d.Status != "False" || d.Reason != ReasonTakeoverGate {
+		t.Fatalf("a real Flight with an org Sandbox (Linux: %v): %+v", peerns.Supported, d)
 	}
 
 	o2 := opts(shortTempDir(t))
@@ -279,13 +284,13 @@ func TestTakeoverGateRemotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, ok := range []string{"file://" + fixture, fixture} {
-		if err := hostCheckoutGate(ok); err != nil {
+		if err := takeoverGate(ok); err != nil {
 			t.Errorf("%s: %v", ok, err)
 		}
 	}
 	for _, bad := range []string{"https://github.com/acme/web.git", "ssh://git@github.com/acme/web.git", "git@github.com:acme/web.git",
 		"file://" + escape, escape, "file:///", "/", "relative/web.git", "file://host" + fixture, filepath.Join(tmp, "missing")} {
-		if err := hostCheckoutGate(bad); !errors.Is(err, ErrTakeoverGate) {
+		if err := takeoverGate(bad); !errors.Is(err, ErrTakeoverGate) {
 			t.Errorf("%s: %v, want ErrTakeoverGate", bad, err)
 		}
 	}
@@ -330,7 +335,8 @@ func TestAFlightNameInUseIsNotDispatched(t *testing.T) {
 }
 
 // When the Runway of an already queued flight gains a real remote, a host runner cannot lease
-// the run after a restart without --dispatch. No slot is reserved.
+// the run after a restart without --dispatch, and a container runner of an org with a Sandbox
+// leases it with the takeover gate as its worktree error. No slot is reserved.
 func TestTheTakeoverGateHoldsAtLease(t *testing.T) {
 	o := opts(shortTempDir(t))
 	o.TowerPollInterval = 20 * time.Millisecond
@@ -351,6 +357,7 @@ func TestTheTakeoverGateHoldsAtLease(t *testing.T) {
 	}
 	o.Dispatch = false
 	writeFlights(t, o, "spec: { repository: acme/web }")
+	writeTakeoverSandbox(t, o)
 	c = startClient(t, o)
 	if d := dispatched(t, c, "acme", "fix-login"); d.Status != "False" || d.Reason != ReasonTakeoverGate {
 		t.Fatalf("the Dispatched condition of a flight in the log on a real remote: %+v", d)
@@ -359,6 +366,12 @@ func TestTheTakeoverGateHoldsAtLease(t *testing.T) {
 	l, err := c.RunnerLease(ctx, api.LeaseParams{Runner: "acme-host-1", Org: "acme"})
 	if err != nil || l.Leased {
 		t.Fatalf("host lease: %+v, %v; want no lease for the real repository", l, err)
+	}
+	if peerns.Supported {
+		l, err = c.RunnerLease(ctx, api.LeaseParams{Runner: "acme-container-1", Org: "acme", Placement: string(runner.PlacementContainer)})
+		if err != nil || !l.Leased || !strings.Contains(l.Run.WorktreeError, "takeover gate") || l.Run.Worktree != "" {
+			t.Fatalf("container lease: %+v, %v; want the takeover gate as its worktree error", l, err)
+		}
 	}
 	slots, err := c.Worktrees(ctx, "")
 	if err != nil || len(slots.Slots) != 0 {

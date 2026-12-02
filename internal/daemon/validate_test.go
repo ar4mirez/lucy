@@ -20,6 +20,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/proof"
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/tower"
+	"github.com/ar4mirez/lucy/internal/worktree"
 )
 
 // apiRunChecks gives the runner's executor the Runway's checks and keeps their results through the
@@ -42,9 +43,10 @@ func (a apiRunChecks) Cache(_, _ string, lease runner.LeaseRef) check.Cache {
 	return recorder{c: a.c, lease: lease}
 }
 
-// A bot's real head is container-only. It cannot block a host runner from taking fixture work
-// queued behind it, and asking for a host lease leaves the bot's head queued for the container.
-func TestARealValidationRunRequiresContainerPlacement(t *testing.T) {
+// A validation run of a bot's head on a real repository is never leased on the host: it cannot
+// block a host runner from taking fixture work queued behind it, and a host lease leaves it queued.
+// A container runner leases it, but the takeover gate gives it no checkout, even with a Sandbox.
+func TestARealValidationRunIsRefusedAHostLeaseAndACheckout(t *testing.T) {
 	ctx := t.Context()
 	dir := shortTempDir(t)
 	o := opts(dir)
@@ -93,9 +95,12 @@ func TestARealValidationRunRequiresContainerPlacement(t *testing.T) {
 	}
 	if peerns.Supported {
 		l, err = c.RunnerLease(ctx, api.LeaseParams{Runner: "acme-container-1", Org: "acme", Placement: string(runner.PlacementContainer)})
-		if err != nil || !l.Leased || l.Run.Run != "hold#1" || l.Run.Head != head ||
-			l.Run.Capability != "" || l.Run.WorktreeState != "preparing" {
-			t.Fatalf("container lease: %+v, %v; want a checkout of the bot's head and no gateway capability", l, err)
+		if err != nil || !l.Leased || l.Run.Run != "hold#1" || l.Run.Capability != "" ||
+			l.Run.WorktreeState != worktree.PrepFailed || !strings.Contains(l.Run.WorktreeError, "takeover gate") {
+			t.Fatalf("container lease: %+v, %v; want the takeover gate as its worktree error and no gateway capability", l, err)
+		}
+		if slots, err := c.Worktrees(ctx, "acme"); err != nil || len(slots.Slots) != 0 {
+			t.Fatalf("slots after the container lease: %+v, %v", slots, err)
 		}
 	}
 }

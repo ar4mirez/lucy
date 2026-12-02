@@ -85,7 +85,7 @@ func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.Lease
 		// The run's checkout: a slot of its project's repository, reserved here without running
 		// git and prepared in the background; the runner starts the work once a heartbeat reports
 		// it ready. A slot that cannot be reserved is reported, and the runner fails the run.
-		wt, ok, err := s.opts.Worktrees.Acquire(ctx, l.Org, l.Project, l.Run, l.Base, l.Head, l.PullRequest, placement == runner.PlacementHost)
+		wt, ok, err := s.opts.Worktrees.Acquire(ctx, l.Org, l.Project, l.Run, l.Base, l.Head, l.PullRequest)
 		switch {
 		case err != nil:
 			res.Run.WorktreeState, res.Run.WorktreeError = worktree.PrepFailed, capWorktreeError(err.Error())
