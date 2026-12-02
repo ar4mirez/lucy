@@ -99,7 +99,8 @@ const Version = 1
 // container proves each process's placement there, and gets its capability once its Pilot is.
 // Revision 50 added the container_busy error: runner.lease refuses a runner with container
 // placement while a run of its org leased to any such runner is live.
-const SchemaRevision = 50
+// Revision 51 added daemon-only gateway routes and forge write decision metadata.
+const SchemaRevision = 51
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

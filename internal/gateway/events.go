@@ -31,8 +31,14 @@ type Forwarded struct {
 	Path        string `json:"path"` // redacted
 	Upstream    string `json:"upstream"`
 	DecisionSeq int64  `json:"decision_seq"`
-	Run         string `json:"run"`        // the run the request is for, from its capability
+	Run         string `json:"run"`        // the run or principal from its capability
 	Capability  string `json:"capability"` // the capability's id, never the token
+}
+
+// ForgeForwarded records the clearance for a forge write alongside its credential decision.
+type ForgeForwarded struct {
+	Forwarded
+	ForgeDecisionSeq int64 `json:"forge_decision_seq"`
 }
 
 // Completed records how a forwarded request ended: the upstream's status, how many echoed copies
@@ -49,10 +55,13 @@ func (Denied) EventType() string    { return "gateway.denied" }
 func (Forwarded) EventType() string { return "gateway.forwarded" }
 func (Completed) EventType() string { return "gateway.completed" }
 
-func (Denied) EventVersion() int    { return 1 }
-func (Forwarded) EventVersion() int { return 1 }
-func (Completed) EventVersion() int { return 1 }
+func (Denied) EventVersion() int         { return 1 }
+func (Forwarded) EventVersion() int      { return 1 }
+func (ForgeForwarded) EventVersion() int { return 2 }
+func (Completed) EventVersion() int      { return 1 }
 
 // Payloads returns a sample of every event the gateway appends, for an eventstore.Registry. The
 // store also needs policy.DecisionRecord.
-func Payloads() []eventstore.Payload { return []eventstore.Payload{Denied{}, Forwarded{}, Completed{}} }
+func Payloads() []eventstore.Payload {
+	return []eventstore.Payload{Denied{}, Forwarded{}, ForgeForwarded{}, Completed{}}
+}

@@ -2,7 +2,7 @@
 id: tech-gateway
 title: The credential gateway
 status: active
-version: 13
+version: 14
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-004, LUCY-CRED-005, LUCY-SPEC-016, LUCY-VAL-007, LUCY-VAL-009]
 ---
@@ -35,14 +35,16 @@ How a worker reaches a service without ever holding its credential (TECH.md sect
   daemon checks the token in `gateway.verify` before the credential is read or the upstream looked
   up, and again in `gateway.use` before the credential's use is decided. A research run's token
   is read-only: any method but GET or HEAD is refused and recorded, whatever the route allows. It
-  is never forwarded. A supervisor capability (`supervisor/<org>`, LUCY-RUN-010) is the one kind bound to
-  no run: the daemon mints it for an org's model route alone, for at most ten minutes, and the
+  is never forwarded. A supervisor capability (`supervisor/<org>`, LUCY-RUN-010) binds to the
+  org's model route alone and lives for at most ten minutes. The
   gateway verifies it the same way, with no lease to check. A proof capability (`proof/<org>`) is
   the daemon's own for the gateway's proof signing ([proof](proof.md)), bound to the reserved route
-  `_proof` alone.
+  `_proof` alone. A `for: daemon` route requires the org's `forge/<org>` capability at both
+  verification and use.
 - **Headers.** The worker's own credential and forwarding headers (`Authorization`, `Cookie`,
   `X-Api-Key`, `Proxy-Authorization`, `Forwarded`, `X-Forwarded-*` and the like) and hop-by-hop
-  headers are removed before the route's credential is added. So are `Accept-Encoding`, `Range`
+  headers are removed before the route's credential is added. The gateway also consumes
+  `X-Lucy-Decision` and `X-Lucy-Head-Sha` locally. So are `Accept-Encoding`, `Range`
   and `If-Range`, and the upstream is asked for `Accept-Encoding: identity`, so a worker cannot ask
   for an answer the scrubber cannot read whole.
 - **Policy and audit.** Each forwarded request is a `credential_use` by the org's gateway, decided
@@ -81,6 +83,36 @@ How a worker reaches a service without ever holding its credential (TECH.md sect
   is the daemon's push gate's call, and that gate refuses every real repository while the
   takeover gate is closed.
 
+## Forge decisions
+
+On a `for: daemon` route, the gateway sends checked request metadata to `gateway.use` for
+authorization. Every write carries its policy decision sequence in `X-Lucy-Decision`. The daemon
+reads that sequence on the policy stream and requires a cleared decision for the same org,
+operation and target. The target's Runway must resolve to the repository in the request path.
+
+| Request | Policy kind | Target |
+|---|---|---|
+| `POST /repos/{o}/{r}/pulls` | `push` | The JSON body's `head` branch and the observed commit in `X-Lucy-Head-Sha` |
+| `PUT /repos/{o}/{r}/pulls/{n}/merge` | `merge` | `pr/{n}` and the JSON body's `sha` |
+| `PUT /repos/{o}/{r}/pulls/{n}/update-branch` | `update_branch` | `pr/{n}` and the JSON body's `expected_head_sha` |
+| `PATCH /repos/{o}/{r}/issues/{n}` | `reopen` | `#{n}` with JSON body `{"state":"open"}` |
+
+The decision binds pull-request creation to the caller's observed branch head. The create
+request to the upstream still names the branch. Merge and update-branch send the head in the
+upstream body. The merge body accepts `merge` or `squash` as its optional `merge_method`.
+
+GET and HEAD are reads. `POST /graphql` accepts a single JSON query without a mutation or
+subscription token. The gateway rejects all other methods and paths on a daemon-only route.
+Inspected bodies are capped at 1 MiB. The gateway checks the path it will forward, including the
+upstream's base path. Each authorized forge write records `forge_decision_seq` on
+`gateway.forwarded` version 2, alongside the sequence for credential use. The policy decision can be
+reused to recover or retry a write.
+
+On regular routes, the gateway continues to refuse REST pull-request, auto-merge and branch
+merges, and POSTs to GraphQL that name a merge mutation. It also refuses writes to a pull request's
+`update-branch` endpoint. The forge capability's merge exception covers only the REST merge in
+the table. See [merge](merge.md) for the clearance rules.
+
 ## The Pilot's environment
 
 The runner gives a Pilot only `PATH`, `HOME`, `TMPDIR` and the run's `LUCY_RUN_*` variables, and
@@ -93,7 +125,8 @@ their names or values reaches the Pilot (LUCY-CRED-005).
 - **Config.** An org's routes are an ai-sdlc `AdapterBinding` with `interface: SecretStore` and
   `type: lucy-gateway` in the org's namespace (LUCY-SPEC-016), version 1.x, with `config.routes`:
   each a `name`, `upstream`, `credential` (its name, never its value), optional `scope`, `header`
-  and `prefix`, and `allow` rules of `methods` (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS) and a
+  and `prefix`, optional `for: daemon`, and `allow` rules of `methods` (GET, HEAD, POST, PUT,
+  PATCH, DELETE, OPTIONS) and a
   `path`. The daemon reads it when it loads config (`gateway.Bindings`). An unknown or misspelt
   key, a value of the wrong type, a route that does not check, or a second gateway binding for the
   same org is logged and that org's gateway gets no routes at all, so it forwards nothing.
@@ -102,9 +135,8 @@ their names or values reaches the Pilot (LUCY-CRED-005).
   `gateway.Remote`. The methods are `gateway.routes` (the org's routes, read), `gateway.verify`
   (check a request's capability first), `gateway.use` (decide and record a credential use before
   forwarding), `gateway.deny` and `gateway.complete`, all under
-  the `gateway` scope. The daemon decides from its own routes: a use names only the route and the
-  host the gateway will call, and a route the daemon does not have for the org, or another host, is
-  refused, so a gateway cannot widen what its credentials are used for. Each call is also an
+  the `gateway` scope. The daemon decides from its own routes. It checks the route name and
+  upstream host for every use, plus the operation metadata for daemon-only routes. Each call is an
   `api.command` holding only its parameters' digest.
 - **`lucy gateway --org <org>`** fetches the org's routes from the daemon, listens on a Unix socket
   (`gateway/<org>.sock` in lucy's runtime directory by default: a 0700 directory that must not be
@@ -121,11 +153,3 @@ their names or values reaches the Pilot (LUCY-CRED-005).
   ([sandbox](sandbox.md)).
 - TODO(LUCY-CRED-005): `lucy preflight --check` scans containers' environments and mounts for
   tokens (slice 15).
-- **No merge.** The gateway refuses every request that asks the forge to merge, whatever the
-  route allows, judged on the path it would forward (the upstream's base path plus the rest): any
-  method but GET and HEAD on `.../pulls/<n>/merge` and `.../auto-merge`, `POST .../merges`, and a
-  GraphQL request (`POST .../graphql`, read up to 1 MiB) with a JSON-decoded string naming
-  `mergePullRequest`, `enablePullRequestAutoMerge`, `mergeBranch` or `enqueuePullRequest`, in one
-  request or a batch; a larger body, or one that is not JSON, is taken as one. Each refusal is a
-  `gateway.denied` event. lucy merges only through its one merge function ([merge](merge.md),
-  LUCY-VAL-009).

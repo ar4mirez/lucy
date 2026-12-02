@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.50.0"
+    "version": "1.51.0"
   },
   "servers": [
     {
@@ -3376,6 +3376,10 @@
                     "description": "The credential's name in the org's vault; never its value.",
                     "type": "string"
                   },
+                  "for": {
+                    "description": "Daemon marks a route restricted to the org's forge capability.",
+                    "type": "string"
+                  },
                   "header": {
                     "description": "The header the credential goes in; Authorization when empty.",
                     "type": "string"
@@ -3482,6 +3486,42 @@
             "maxLength": 128,
             "type": "string"
           }
+        },
+        {
+          "name": "forge_path",
+          "description": "The checked upstream path on a daemon-only route, without query parameters. Checked by gateway.use and never logged raw.",
+          "required": false,
+          "schema": {
+            "maxLength": 512,
+            "type": "string"
+          }
+        },
+        {
+          "name": "forge_decision",
+          "description": "The policy decision named by X-Lucy-Decision on a forge write.",
+          "required": false,
+          "schema": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "forge_head_sha",
+          "description": "The checked forge write's head commit, when it names one.",
+          "required": false,
+          "schema": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        {
+          "name": "forge_branch",
+          "description": "The checked head branch for a pull request creation.",
+          "required": false,
+          "schema": {
+            "maxLength": 255,
+            "type": "string"
+          }
         }
       ],
       "result": {
@@ -3582,6 +3622,42 @@
             "maxLength": 128,
             "type": "string"
           }
+        },
+        {
+          "name": "forge_path",
+          "description": "The checked upstream path on a daemon-only route, without query parameters. Checked by gateway.use and never logged raw.",
+          "required": false,
+          "schema": {
+            "maxLength": 512,
+            "type": "string"
+          }
+        },
+        {
+          "name": "forge_decision",
+          "description": "The policy decision named by X-Lucy-Decision on a forge write.",
+          "required": false,
+          "schema": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "forge_head_sha",
+          "description": "The checked forge write's head commit, when it names one.",
+          "required": false,
+          "schema": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        {
+          "name": "forge_branch",
+          "description": "The checked head branch for a pull request creation.",
+          "required": false,
+          "schema": {
+            "maxLength": 255,
+            "type": "string"
+          }
         }
       ],
       "result": {
@@ -3590,7 +3666,7 @@
         "schema": {
           "properties": {
             "verified": {
-              "description": "Whether the capability is valid for the org, the route and a run still leased under it. False is recorded as gateway.denied; forward nothing.",
+              "description": "Whether the capability is valid for the org and route, including the route's principal restriction and any run lease. False is recorded as gateway.denied; forward nothing.",
               "type": "boolean"
             }
           },

@@ -24,7 +24,7 @@ func (s *Server) gatewayRoutes(_ context.Context, p *api.GatewayRoutesParams) (a
 	routes, _ := s.opts.Gateways.Routes(p.Org)
 	for _, r := range routes {
 		ar := api.GatewayRoute{Name: r.Name, Upstream: r.Upstream, Credential: r.Credential, Scope: r.Scope, Header: r.Header,
-			Prefix: r.Prefix, Allow: []api.GatewayRule{}}
+			Prefix: r.Prefix, For: r.For, Allow: []api.GatewayRule{}}
 		for _, rule := range r.Allow {
 			ar.Allow = append(ar.Allow, api.GatewayRule{Methods: rule.Methods, Path: rule.Path})
 		}
@@ -34,7 +34,11 @@ func (s *Server) gatewayRoutes(_ context.Context, p *api.GatewayRoutesParams) (a
 }
 
 func gatewayUse(p *api.GatewayUseParams) gateway.Use {
-	return gateway.Use{Route: p.Route, Method: p.Method, Path: p.Path, Upstream: p.Upstream, Capability: p.Capability}
+	u := gateway.Use{Route: p.Route, Method: p.Method, Path: p.Path, Upstream: p.Upstream, Capability: p.Capability}
+	if p.ForgePath != "" {
+		u.Forge = &gateway.ForgeUse{Path: p.ForgePath, Decision: p.ForgeDecision, HeadSHA: p.ForgeHeadSHA, Branch: p.ForgeBranch}
+	}
+	return u
 }
 
 func gatewayError(err error) error {

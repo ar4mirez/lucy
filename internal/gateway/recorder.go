@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -25,6 +24,7 @@ type Use struct {
 	// Capability is the token the worker presented (LUCY-CRED-003). The recorder verifies it
 	// before anything else; it is never recorded, only its id.
 	Capability string
+	Forge      *ForgeUse
 }
 
 // Verifier checks a capability token for a use of an org's route. *capability.Issuer is one.
@@ -68,6 +68,9 @@ type StoreRecorder struct {
 	Store *eventstore.Store // must register Payloads() and policy.DecisionRecord
 	// Capabilities verifies the token each request carries. Nil refuses every request.
 	Capabilities Verifier
+	// ForgeRepository resolves a policy decision's Runway to its configured owner/name.
+	// Nil refuses forge writes.
+	ForgeRepository func(org, project string) (string, bool)
 
 	mu     sync.RWMutex
 	routes map[string]map[string]Route // org -> name -> route
@@ -165,7 +168,10 @@ func (s *StoreRecorder) capability(ctx context.Context, org string, rt route, u 
 	} else {
 		c, cerr = s.Capabilities.Verify(ctx, u.Capability, org, rt.Name)
 	}
-	if cerr == nil && c.ReadOnly && u.Method != http.MethodGet && u.Method != http.MethodHead {
+	if cerr == nil && ((rt.For == DaemonOnly) != c.IsForge() || u.Forge != nil && !c.IsForge()) {
+		cerr = capability.ErrScope
+	}
+	if cerr == nil && c.ReadOnly && !readMethod(u.Method) {
 		cerr = capability.ErrReadOnly
 	}
 	if cerr == nil {
@@ -193,9 +199,27 @@ func (s *StoreRecorder) Decide(ctx context.Context, org string, u Use) (Decision
 	if refused != "" {
 		return Decision{Rule: "capability", Reason: refused}, nil
 	}
+	var forgeSeq int64
+	if c.IsForge() {
+		reason, err := s.forgeDecision(ctx, org, rt, u)
+		if err != nil {
+			return Decision{}, err
+		}
+		if reason != "" {
+			d := Denied{Route: rt.Name, Method: u.Method, Path: u.Path, Reason: reason, Run: c.Run, Capability: c.ID}
+			if _, err := s.Store.Append(ctx, Stream(org), eventstore.AnyVersion, a.ID, d); err != nil {
+				return Decision{}, err
+			}
+			return Decision{Rule: "forge.decision", Reason: reason}, nil
+		}
+		forgeSeq = u.Forge.Decision
+	}
 	whom := policy.Input{Source: policy.SourceTask, Ref: "run/" + c.Run}
 	if c.IsSupervisor() {
 		whom = policy.Input{Source: policy.SourceAgent, Ref: c.Run} // supervisor/<org>, bound to no run (LUCY-RUN-010)
+	}
+	if c.IsForge() {
+		whom = policy.Input{Source: policy.SourceDaemon, Ref: c.Run}
 	}
 	req := policy.Request{Actor: a, Kind: policy.KindCredentialUse,
 		Target: policy.Target{Org: org, Resource: rt.Credential},
@@ -210,11 +234,14 @@ func (s *StoreRecorder) Decide(ctx context.Context, org string, u Use) (Decision
 			return err
 		}
 		out.Seq = evs[0].Seq
-		var p eventstore.Payload = Forwarded{Route: rt.Name, Method: u.Method, Path: u.Path, Upstream: rt.upstream.Host, DecisionSeq: out.Seq,
+		f := Forwarded{Route: rt.Name, Method: u.Method, Path: u.Path, Upstream: rt.upstream.Host, DecisionSeq: out.Seq,
 			Run: c.Run, Capability: c.ID}
+		var p eventstore.Payload = f
 		if !out.Cleared {
 			p = Denied{Route: rt.Name, Method: u.Method, Path: u.Path, Reason: "the policy engine did not clear the credential: " + d.Rule,
 				Run: c.Run, Capability: c.ID}
+		} else if forgeSeq > 0 {
+			p = ForgeForwarded{Forwarded: f, ForgeDecisionSeq: forgeSeq}
 		}
 		_, err = tx.Append(ctx, Stream(org), eventstore.AnyVersion, a.ID, p)
 		return err

@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/eventstore"
@@ -85,6 +86,9 @@ type Issuer struct {
 	Store  *eventstore.Store
 	Leases Leases
 	Now    func() time.Time // time.Now when nil
+
+	forgeMu sync.Mutex
+	forge   map[string]forgeToken
 }
 
 func (i *Issuer) now() time.Time {
@@ -183,7 +187,7 @@ func ID(token string) string {
 // (DefaultTTL when zero, at most MaxTTL); a readOnly token may use them only to read (GET, HEAD).
 // It returns the token, which only the caller ever sees.
 func (i *Issuer) Issue(ctx context.Context, org, run string, fence int64, routes []string, readOnly bool, ttl time.Duration) (string, Capability, error) {
-	if org == "" || run == "" || fence <= 0 || strings.HasPrefix(run, SupervisorPrefix) || strings.HasPrefix(run, ProofPrefix) {
+	if org == "" || run == "" || fence <= 0 || strings.HasPrefix(run, SupervisorPrefix) || strings.HasPrefix(run, ProofPrefix) || strings.HasPrefix(run, ForgePrefix) {
 		return "", Capability{}, errors.New("capability: Issue needs an org, a run and its fence")
 	}
 	if len(routes) > MaxRoutes {
@@ -338,7 +342,7 @@ func (i *Issuer) Verify(ctx context.Context, token, org, route string) (Capabili
 	case !now.Before(c.Expires):
 		return c, ErrExpired
 	}
-	if c.IsSupervisor() || c.IsProof() {
+	if c.IsSupervisor() || c.IsProof() || c.IsForge() {
 		return c, nil // no run to check: its own expiry, its revocation and its one route bound it
 	}
 	live, err := i.leased(ctx, c, now, true)
@@ -394,8 +398,8 @@ func (i *Issuer) RevokeEnded(ctx context.Context) (int, error) {
 	}
 	n := 0
 	for _, c := range open {
-		if c.IsSupervisor() || strings.HasPrefix(c.Run, ProofPrefix) {
-			continue // bound to no run: it expires on its own, within SupervisorMaxTTL
+		if c.IsSupervisor() || strings.HasPrefix(c.Run, ProofPrefix) || c.IsForge() {
+			continue // bound to no run: it expires on its own
 		}
 		live, err := i.leased(ctx, c, now, false)
 		if err != nil {

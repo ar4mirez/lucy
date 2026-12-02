@@ -327,6 +327,7 @@ func Run(ctx context.Context, opts Options) error {
 		return fmt.Errorf("daemon: recover the worktree pool: %w", err)
 	}
 	gateways.Capabilities = caps
+	gateways.ForgeRepository = worktrees.RepositoryOf
 	poll := opts.TowerPollInterval
 	if poll <= 0 {
 		poll = tower.DefaultPollInterval

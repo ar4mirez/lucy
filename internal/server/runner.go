@@ -8,6 +8,7 @@ import (
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/capability"
+	"github.com/ar4mirez/lucy/internal/gateway"
 	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/sandbox"
@@ -186,7 +187,9 @@ func (s *Server) issueRunCapability(ctx context.Context, org, run string, fence 
 	if s.opts.Gateways != nil {
 		rs, _ := s.opts.Gateways.Routes(org)
 		for _, r := range rs {
-			routes = append(routes, r.Name)
+			if r.For != gateway.DaemonOnly {
+				routes = append(routes, r.Name)
+			}
 		}
 	}
 	tok, _, err := s.opts.Capabilities.Issue(ctx, org, run, fence, routes, research, 0)

@@ -24,7 +24,7 @@ func (r Remote) Routes(ctx context.Context, org string) ([]Route, error) {
 	}
 	out := make([]Route, 0, len(res.Routes))
 	for _, ar := range res.Routes {
-		rt := Route{Name: ar.Name, Upstream: ar.Upstream, Credential: ar.Credential, Scope: ar.Scope, Header: ar.Header, Prefix: ar.Prefix}
+		rt := Route{Name: ar.Name, Upstream: ar.Upstream, Credential: ar.Credential, Scope: ar.Scope, Header: ar.Header, Prefix: ar.Prefix, For: ar.For}
 		for _, rule := range ar.Allow {
 			rt.Allow = append(rt.Allow, Rule{Methods: rule.Methods, Path: rule.Path})
 		}
@@ -34,7 +34,11 @@ func (r Remote) Routes(ctx context.Context, org string) ([]Route, error) {
 }
 
 func useParams(org string, u Use) api.GatewayUseParams {
-	return api.GatewayUseParams{Org: org, Route: u.Route, Method: u.Method, Path: u.Path, Upstream: u.Upstream, Capability: u.Capability}
+	p := api.GatewayUseParams{Org: org, Route: u.Route, Method: u.Method, Path: u.Path, Upstream: u.Upstream, Capability: u.Capability}
+	if u.Forge != nil {
+		p.ForgePath, p.ForgeDecision, p.ForgeHeadSHA, p.ForgeBranch = u.Forge.Path, u.Forge.Decision, u.Forge.HeadSHA, u.Forge.Branch
+	}
+	return p
 }
 
 // routeError maps the API's refusal of an unknown route back to ErrUnknownRoute.
