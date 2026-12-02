@@ -48,6 +48,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/shadow"
 	"github.com/ar4mirez/lucy/internal/spec"
 	"github.com/ar4mirez/lucy/internal/supervise"
+	"github.com/ar4mirez/lucy/internal/telemetry"
 	"github.com/ar4mirez/lucy/internal/tower"
 	"github.com/ar4mirez/lucy/internal/vault"
 	"github.com/ar4mirez/lucy/internal/worktree"
@@ -146,6 +147,13 @@ type Options struct {
 	// BackupDir keeps the daily database backups (LUCY-OPS-003); when empty, backups/ beside the
 	// pre-migration snapshots: in SnapshotDir when set, else in lucy's state directory.
 	BackupDir string
+	// Traces turns on lucy's OpenTelemetry traces (LUCY-OPS-004): OTLP/JSON files in TraceDir and,
+	// when TraceCollector names a loopback or tailnet ip:port, the same sent to its /v1/traces. A
+	// collector at any other address refuses the daemon's start.
+	Traces         bool
+	TraceCollector string
+	// TraceDir holds the trace files; when empty, traces/ beside the backups directory.
+	TraceDir string
 	// BackupDelay is how long after start the daemon first checks whether a backup is due;
 	// DefaultBackupDelay when zero, and at once when negative. Later checks are hourly.
 	BackupDelay time.Duration
@@ -178,11 +186,19 @@ type Options struct {
 	OnReady func(socketPath string)
 }
 
+// traceInterval is how often the daemon exports the traces the log has gained.
+const traceInterval = 10 * time.Second
+
 // Run serves the API until ctx is cancelled or a daemon.shutdown call, then stops gracefully.
 func Run(ctx context.Context, opts Options) error {
 	log := opts.Log
 	if log == nil {
 		log = slog.Default()
+	}
+	if opts.Traces {
+		if err := telemetry.CheckCollector(opts.TraceCollector); err != nil {
+			return fmt.Errorf("daemon: [telemetry] %w", err)
+		}
 	}
 	sock := opts.SocketPath
 	if sock == "" {
@@ -530,6 +546,21 @@ func Run(ctx context.Context, opts Options) error {
 		defer close(backingUp)
 		backupRuns.run(ctx, backupDelay(opts.BackupDelay))
 	}()
+	tracing := make(chan struct{})
+	go func() {
+		defer close(tracing)
+		if !opts.Traces {
+			return
+		}
+		dir := opts.TraceDir
+		if dir == "" {
+			dir = filepath.Join(filepath.Dir(backupDir), "traces")
+		}
+		x := &telemetry.Exporter{Store: store, Dir: dir, Collector: opts.TraceCollector, Version: opts.Version, Log: log}
+		if err := x.Run(ctx, traceInterval); err != nil {
+			log.Error("telemetry: traces stopped", "err", err)
+		}
+	}()
 	log.Info("lucy daemon serving", "socket", sock, "api", api.Path, "version", opts.Version)
 	if opts.OnReady != nil {
 		opts.OnReady(sock)
@@ -556,6 +587,7 @@ func Run(ctx context.Context, opts Options) error {
 	stop(nil)
 	<-expiring
 	<-backingUp
+	<-tracing
 	<-towering
 	<-reloading
 	worktrees.Wait()
