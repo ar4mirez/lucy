@@ -89,7 +89,8 @@ func (pe *processExecution) held(why string) string {
 
 // runGit runs git in dir with env scrubbed, as a check stage gets it, and no prompt.
 func runGit(ctx context.Context, dir string, env []string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) // #nosec G204 -- fixed git subcommands; the refspec is a commit and the run's own branch
+	cmd := exec.CommandContext( // #nosec G702 -- dir and the arguments are lucy's own: the run's work tree and repositories, and commits git resolved
+		ctx, "git", append([]string{"-C", dir}, args...)...) // #nosec G204 -- fixed git subcommands; the refspec is a commit and the run's own branch
 	cmd.Env = append(check.Scrubbed(env), "GIT_TERMINAL_PROMPT=0")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

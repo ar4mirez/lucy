@@ -395,9 +395,8 @@ reviews and pushes only the commit you pushed there, through its push gate.`
 // work tree at the base, and the socket in the runs directory.
 type containerGit struct {
 	repos            gitsock.Repos
-	ln               net.Listener
-	sock             string
-	work, base       string // the run's work tree on the host, and the base commit it starts at
+	ln               net.Listener // a unix listener from net.Listen: closing it removes its socket file
+	work, base       string       // the run's work tree on the host, and the base commit it starts at
 	env              []string
 	maxBlob, maxTree int64
 	cancel           context.CancelFunc
@@ -427,7 +426,7 @@ func (c *ContainerPlacement) prepareGit(pe *processExecution, l Lease, work stri
 		_ = ln.Close()
 		return nil, err
 	}
-	g := &containerGit{repos: repos, ln: ln, sock: sock, work: work, base: base, env: slices.Clone(env),
+	g := &containerGit{repos: repos, ln: ln, work: work, base: base, env: slices.Clone(env),
 		maxBlob: c.maxBlob, maxTree: c.maxTree}
 	if g.maxBlob == 0 {
 		g.maxBlob = gitsock.MaxBlob
@@ -448,7 +447,7 @@ func (g *containerGit) serve(ctx context.Context, lucy string, onRefuse func(ser
 	}()
 }
 
-// close ends the socket and waits for every git it served, then removes it.
+// close ends the socket, which removes its file, and waits for every git it served.
 func (g *containerGit) close() {
 	if g.cancel != nil {
 		g.cancel()
@@ -456,9 +455,6 @@ func (g *containerGit) close() {
 	_ = g.ln.Close()
 	if g.done != nil {
 		<-g.done
-	}
-	if err := os.Remove(g.sock); err != nil && !errors.Is(err, os.ErrNotExist) {
-		slog.Warn("runner could not remove a run's git socket", "socket", g.sock, "err", err)
 	}
 }
 
