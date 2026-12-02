@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>lucy</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header><h1>lucy</h1><span id="who"></span></header>
+<main>
+<p id="error" class="error" role="alert"></p>
+<section id="pair" hidden>
+<h2>Pair this browser</h2>
+<p>This page is served with the certificate whose fingerprint is:</p>
+<p><code id="fingerprint">{{.Fingerprint}}</code></p>
+<p>Compare it with the fingerprint <code>lucy devices pair</code> printed, and with the certificate
+your browser shows for this page. Enter the code only if all three match.</p>
+<label for="code">Pairing code</label>
+<input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="16" placeholder="XXXXX-XXXXX">
+<button id="pair-button" type="button">Pair</button>
+<p id="pair-error" class="error" role="alert"></p>
+</section>
+<section id="app" hidden>
+<nav>
+<button type="button" data-view="decisions">Decisions</button>
+<button type="button" data-view="runs">Runs</button>
+<button type="button" data-view="status">Status</button>
+</nav>
+<div id="view"></div>
+<footer><button id="forget" type="button">Forget this browser</button></footer>
+</section>
+</main>
+</body>
+</html>

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -83,12 +84,22 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, caller api
 		return refuse(http.StatusTooManyRequests, api.NewError(api.CodeRateLimited, "too many failed authentications from this address; wait a minute"))
 	}
 	cred, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	fromPage := false
+	if !ok {
+		// The phone page: its HttpOnly cookie, and only from the page itself, with its CSRF token.
+		if c, err := r.Cookie(DeviceCookie); err == nil {
+			cred, ok, fromPage = c.Value, true, true
+		}
+	}
 	d, found := remote.Device{}, false
 	if ok {
 		if d, found, err = remote.Lookup(r.Context(), s.opts.Store, cred); err != nil {
 			s.opts.Log.Error("remote: device lookup failed", "err", err)
 			return refuse(http.StatusServiceUnavailable, api.NewError(api.CodeUnavailable, "try again"))
 		}
+	}
+	if found && fromPage && (!sameOrigin(r) || !hmac.Equal([]byte(r.Header.Get(CSRFHeader)), []byte(s.csrfToken(d.ID)))) {
+		return refuse(http.StatusForbidden, api.NewError(api.CodeForbidden, "missing or wrong CSRF token: reload lucy's page"))
 	}
 	if !found {
 		s.limits.fails.Allow(addr)
@@ -112,13 +123,29 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, caller api
 // (400) and a refused code each spend one of the address's failure tokens, and an address out of
 // them is refused (429) before the code is looked at.
 func (s *Server) pairDevice(w http.ResponseWriter, r *http.Request) {
+	d, cred, ok := s.pairCode(w, r)
+	if !ok {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	resp, err := api.NewResult([]byte("null"), api.Pairing{DeviceID: d.ID, Credential: cred, Name: d.Name, Scopes: d.Scopes})
+	if err != nil {
+		s.write(w, http.StatusInternalServerError, api.NewErrorResponse([]byte("null"), api.NewError(api.CodeInternal, "try again")))
+		return
+	}
+	s.write(w, http.StatusOK, resp)
+}
+
+// pairCode checks a pairing request's code and pairs the device: every refusal is answered here,
+// and ok is false. Every refusal of a code looks the same (403).
+func (s *Server) pairCode(w http.ResponseWriter, r *http.Request) (remote.Device, string, bool) {
 	refuse := func(status int, e *api.Error) {
 		s.write(w, status, api.NewErrorResponse([]byte("null"), e))
 	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		refuse(http.StatusMethodNotAllowed, api.NewError(api.CodeInvalidRequest, "use POST"))
-		return
+		return remote.Device{}, "", false
 	}
 	addr, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -126,7 +153,7 @@ func (s *Server) pairDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.limits.fails.Blocked(addr) {
 		refuse(http.StatusTooManyRequests, api.NewError(api.CodeRateLimited, "too many failed attempts from this address; wait a minute"))
-		return
+		return remote.Device{}, "", false
 	}
 	var p struct {
 		Code string `json:"code"`
@@ -136,7 +163,7 @@ func (s *Server) pairDevice(w http.ResponseWriter, r *http.Request) {
 	if err := dec.Decode(&p); err != nil || p.Code == "" || len(p.Code) > 64 {
 		s.limits.fails.Allow(addr)
 		refuse(http.StatusBadRequest, api.NewError(api.CodeInvalidRequest, `send {"code": "<the code lucy devices pair printed>"}`))
-		return
+		return remote.Device{}, "", false
 	}
 	id, cred, err := remote.Pair(r.Context(), s.opts.Store, "https/pair/"+addr, p.Code, s.opts.Now())
 	switch {
@@ -144,24 +171,19 @@ func (s *Server) pairDevice(w http.ResponseWriter, r *http.Request) {
 		s.limits.fails.Allow(addr)
 		s.opts.Log.Warn("remote: a pairing attempt failed", "addr", addr, "why", err)
 		refuse(http.StatusForbidden, api.NewError(api.CodeForbidden, "the code did not pair: ask for a new one with lucy devices pair"))
-		return
+		return remote.Device{}, "", false
 	case err != nil:
 		s.opts.Log.Error("remote: pairing failed", "err", err)
 		refuse(http.StatusServiceUnavailable, api.NewError(api.CodeUnavailable, "try again"))
-		return
+		return remote.Device{}, "", false
 	}
 	d, _, err := remote.Lookup(r.Context(), s.opts.Store, cred)
 	if err != nil {
 		s.opts.Log.Error("remote: the paired device does not read back", "err", err)
 	}
 	s.opts.Log.Info("remote: a device paired", "device", id, "name", d.Name, "addr", addr)
-	w.Header().Set("Cache-Control", "no-store")
-	resp, err := api.NewResult([]byte("null"), api.Pairing{DeviceID: id, Credential: cred, Name: d.Name, Scopes: d.Scopes})
-	if err != nil {
-		refuse(http.StatusInternalServerError, api.NewError(api.CodeInternal, "try again"))
-		return
-	}
-	s.write(w, http.StatusOK, resp)
+	d.ID = id
+	return d, cred, true
 }
 
 func (s *Server) pairOffer(ctx context.Context, p *api.PairOfferParams) (api.PairOffer, error) {

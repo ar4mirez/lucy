@@ -2,9 +2,9 @@
 id: tech-viewers
 title: "lucy: viewers"
 status: active
-version: 7
+version: 8
 owner: ar4mirez
-requirements: [LUCY-VIEW-001, LUCY-VIEW-002, LUCY-VIEW-004, LUCY-VIEW-003]
+requirements: [LUCY-VIEW-001, LUCY-VIEW-002, LUCY-VIEW-004, LUCY-VIEW-003, LUCY-VIEW-005, LUCY-VIEW-007]
 ---
 
 # lucy: viewers
@@ -12,7 +12,7 @@ requirements: [LUCY-VIEW-001, LUCY-VIEW-002, LUCY-VIEW-004, LUCY-VIEW-003]
 lucy owns every session; viewers only show them and send the owner's input through the API, so a
 viewer that closes or crashes never touches a session ([D5](../decisions/D5-session-ownership.md)).
 Slice 14 of m1 builds them in this order: `lucy attach`, the MCP server for Claude chat, the TUI,
-herdr panes, the HTTPS transport with device pairing, and the phone-first web page.
+herdr panes, the HTTPS transport with device pairing, and the phone-first web page, all built.
 
 ## lucy attach
 
@@ -104,3 +104,26 @@ CLI's are.
 
 Configure it in Claude as a stdio server whose command is `lucy mcp`. On another machine, the
 command is `lucy --remote <name> mcp`, through a paired remote ([remote](remote.md)).
+
+## The phone page
+
+`https://<address>/` on the remote transport ([remote](remote.md)) is a phone-first page
+(LUCY-VIEW-005): the decisions that wait on the owner, answered or approved there; the runs, each
+followed live like `lucy attach`; and the daemon's status. It is one HTML page, one script and one
+style sheet embedded in lucy, with no third-party asset. The full dashboard is m3.
+
+- **Pairing.** Unpaired, the page shows the daemon's certificate fingerprint and asks for a code
+  from `lucy devices pair`. It pairs at `/web/v1/pair`, from the page's own origin only, with the
+  same code rules as `lucy remote add`; the device's credential is set as a cookie, `lucy_device`:
+  HttpOnly (the script never reads it), Secure, SameSite=Strict, for 30 days or until the owner
+  revokes the device. "Forget this browser" clears the cookie; `lucy devices revoke` ends the device.
+- **CSRF** (LUCY-VIEW-007). The page reads its session at `/web/v1/session` (its device, name,
+  scopes and a CSRF token: an HMAC of the device's id under a key the daemon makes at start). Every
+  call it makes with the cookie needs that token in `X-Lucy-CSRF` and its own `Origin`; otherwise it
+  is refused (403). A credential sent as `Authorization: Bearer` needs neither.
+- **No markup from the API.** Every text the page shows from the API is set as text, never as
+  markup, under `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self';
+  connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+  with `nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`. A device's scopes
+  still apply: answering and approving need `decide`, following a run `attach-view`.
+- **Not on the socket.** The page and its routes are served only on the remote transport.

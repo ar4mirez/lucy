@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 81
+version: 82
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,12 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- A phone-first page on the remote transport, at `https://<address>/`: the decisions that wait on
+  you, answered or approved there, the runs followed live, and the daemon's status. It pairs in
+  the browser with a code from `lucy devices pair`, showing the certificate's fingerprint first; the
+  device's credential lives in an HttpOnly, Secure, SameSite=Strict cookie the page's script never
+  reads, and every call needs the page's CSRF token and origin. It is served under a strict
+  Content-Security-Policy, with no inline script and no third-party asset.
 - Pairing devices with the remote transport. `lucy devices pair --name <name>` offers a one-time
   code (single-use, 5 minutes, recorded only as a hash) and prints the certificate's fingerprint.
   On another machine, `lucy remote add <name> <https-url> --fingerprint <fp> --code <code>` pins

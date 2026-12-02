@@ -2,7 +2,7 @@
 id: tech-remote
 title: "lucy: the remote transport"
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-VIEW-006, LUCY-SEC-006]
 ---
@@ -11,8 +11,8 @@ requirements: [LUCY-VIEW-006, LUCY-SEC-006]
 
 The same API as the unix socket, over HTTPS, for the owner's other devices: a phone, another
 machine, Claude desktop (LUCY-VIEW-006). The code is `internal/remote` and the server's
-`RemoteListener`; the phone-first page that uses it is the next step of slice 14
-([viewers](viewers.md)).
+`RemoteListener`; the phone-first page it serves is in
+[viewers](viewers.md#the-phone-page).
 
 ## Off until the owner turns it on
 
@@ -89,6 +89,8 @@ device once when it is paired and recorded only as its SHA-256 (`device.register
   prints `remote: <name> (<url>)` in place of the socket, and no `you:` line. For example
   `lucy --remote home status`, `lucy --remote home questions`, `lucy --remote home attach --input acme/f1#2`, or
   `lucy --remote home mcp`, the MCP server for Claude desktop on that machine.
-- **A browser.** A browser cannot pin a certificate, so the phone page (the next step) shows the
-  fingerprint it connected with before the code is entered: compare it with what
-  `lucy devices pair` printed, and enter the code only when they match.
+- **A browser.** The phone page ([viewers](viewers.md#the-phone-page)) pairs in the browser. A
+  browser cannot pin a certificate, so the page shows the daemon's fingerprint before the code is
+  entered: compare it with what `lucy devices pair` printed and with the certificate your browser
+  shows for the page, and enter the code only when they match. The browser keeps the device's
+  credential in an HttpOnly cookie its script never reads.

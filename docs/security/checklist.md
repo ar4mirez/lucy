@@ -2,7 +2,7 @@
 id: security-checklist
 title: Security checklist mapped to milestones
 status: active
-version: 12
+version: 13
 owner: ar4mirez
 requirements: [LUCY-EVT-005, LUCY-POL-001, LUCY-POL-004, LUCY-POL-006, LUCY-POL-007, LUCY-API-003, LUCY-API-004, LUCY-API-005, LUCY-API-006, LUCY-API-008, LUCY-VIEW-006, LUCY-SEC-001, LUCY-SEC-002, LUCY-SEC-003, LUCY-SEC-004, LUCY-SEC-005, LUCY-SEC-006, LUCY-SEC-007, LUCY-SEC-008, LUCY-SEC-009, LUCY-SEC-010, LUCY-SEC-011, LUCY-SEC-012, LUCY-SEC-013]
 ---
@@ -107,6 +107,11 @@ changes as needing a decision, and every "later" becomes a backlog record.
 - **STRIDE 1-R, repudiation:** every mutating call is appended as an `api.command` event naming the
   actor, pid and device before it runs, and does not run if the append fails (LUCY-API-005); the
   hash chain over it is slice 6.
+- **2.1 and 2.3, the phone page (m1 slice 14):** served on the remote transport only, under a CSP
+  with no inline script and no third-party asset; everything from the API is set as text; every
+  call made with its HttpOnly, Secure, SameSite=Strict device cookie needs a CSRF token (an HMAC of
+  the device's id) and the page's own Origin; the cookie lasts 30 days or until the device is
+  revoked ([viewers](../tech/viewers.md#the-phone-page)).
 - **Remote authentication (m1 slice 14):** the remote transport is off until the owner names
   loopback or tailnet addresses; TLS 1.3 with a pinned self-signed certificate; every request
   names a paired device, whose credential is stored hashed, scoped (never admin) and revocable;
