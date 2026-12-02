@@ -1,0 +1,195 @@
+// lucy's phone-first page. Everything shown from the API is set with textContent, never as markup:
+// questions, goals and run output are untrusted text.
+"use strict";
+
+let csrf = "";
+let attachToken = 0;
+
+const $ = (id) => document.getElementById(id);
+
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined && text !== null) e.textContent = String(text);
+  if (cls) e.className = cls;
+  return e;
+}
+
+function showError(msg) {
+  $("error").textContent = msg || "";
+}
+
+async function post(path, body, withCsrf) {
+  const headers = { "Content-Type": "application/json" };
+  if (withCsrf) headers["X-Lucy-CSRF"] = csrf;
+  const resp = await fetch(path, { method: "POST", headers, credentials: "same-origin", body: JSON.stringify(body) });
+  let data = null;
+  try { data = await resp.json(); } catch (_) { data = null; }
+  return { status: resp.status, data };
+}
+
+let rpcID = 0;
+async function rpc(method, params) {
+  const { status, data } = await post("/rpc/v1", { jsonrpc: "2.0", id: ++rpcID, method, params: params || {} }, true);
+  if (status === 401) { await start(); throw new Error("this browser is no longer paired"); }
+  if (!data) throw new Error("the daemon did not answer");
+  if (data.error) throw new Error(data.error.message + (data.error.data && data.error.data.help ? ": " + data.error.data.help : ""));
+  return data.result;
+}
+
+async function start() {
+  attachToken++;
+  const resp = await fetch("/web/v1/session", { credentials: "same-origin" });
+  if (resp.status !== 200) {
+    csrf = "";
+    $("app").hidden = true;
+    $("pair").hidden = false;
+    $("who").textContent = "";
+    return;
+  }
+  const s = await resp.json();
+  csrf = s.csrf;
+  $("who").textContent = s.name + " (" + s.scopes.join(", ") + ")";
+  $("pair").hidden = true;
+  $("app").hidden = false;
+  show("decisions");
+}
+
+async function pair() {
+  $("pair-error").textContent = "";
+  const code = $("code").value.trim();
+  if (!code) return;
+  const { status, data } = await post("/web/v1/pair", { code }, false);
+  if (status !== 200) {
+    $("pair-error").textContent = (data && data.error && data.error.message) || "the code did not pair";
+    return;
+  }
+  $("code").value = "";
+  await start();
+}
+
+async function forget() {
+  await post("/web/v1/forget", {}, true);
+  await start();
+}
+
+async function show(view) {
+  attachToken++;
+  showError("");
+  const root = $("view");
+  root.replaceChildren(el("p", "loading…", "muted"));
+  try {
+    if (view === "decisions") await showDecisions(root);
+    else if (view === "runs") await showRuns(root);
+    else await showStatus(root);
+  } catch (e) {
+    root.replaceChildren();
+    showError(e.message);
+  }
+}
+
+async function showDecisions(root) {
+  const [qs, ds] = await Promise.all([rpc("questions.list"), rpc("decisions.list", { all: false })]);
+  const items = [];
+  for (const q of qs.questions) {
+    const card = el("article", null, "card");
+    card.append(el("h3", q.org + "/" + q.flight + " asks"), el("p", q.question, "untrusted"));
+    const box = el("textarea");
+    box.maxLength = 4096;
+    box.rows = 3;
+    const send = el("button", "Answer");
+    send.type = "button";
+    send.addEventListener("click", () => act(() => rpc("questions.answer", { flight: q.flight, answer: box.value })));
+    card.append(box, send);
+    if (q.proposal_id && !q.proposal_truncated) {
+      card.append(el("p", "Suggested by " + q.proposed_by + ": " + q.proposed, "untrusted"));
+      const accept = el("button", "Answer with the suggestion");
+      accept.type = "button";
+      accept.addEventListener("click", () => act(() => rpc("questions.answer",
+        { flight: q.flight, accept_proposal: q.proposal_id, question_sha256: q.question_sha256 })));
+      card.append(accept);
+    }
+    items.push(card);
+  }
+  for (const d of ds.decisions) {
+    if (d.kind !== "merge") continue;
+    const card = el("article", null, "card");
+    card.append(el("h3", d.scope), el("p", d.summary, "untrusted"));
+    const approve = el("button", "Approve the merge");
+    approve.type = "button";
+    approve.addEventListener("click", () => act(() => rpc("flights.approve", { flight: d.subject })));
+    card.append(approve);
+    items.push(card);
+  }
+  root.replaceChildren(...(items.length ? items : [el("p", "Nothing waits on you.", "muted")]));
+}
+
+async function act(fn) {
+  showError("");
+  try {
+    await fn();
+    await show("decisions");
+  } catch (e) {
+    showError(e.message);
+  }
+}
+
+async function showRuns(root) {
+  const page = await rpc("runs.list", { limit: 500 });
+  const runs = page.runs.slice().sort((a, b) => b.position - a.position).slice(0, 100);
+  const list = el("ul", null, "runs");
+  for (const r of runs) {
+    const li = el("li");
+    const b = el("button", r.org + "/" + r.run + "  " + r.state + (r.asking ? ", asking" : ""));
+    b.type = "button";
+    b.addEventListener("click", () => attach(r.org + "/" + r.run));
+    li.append(b);
+    list.append(li);
+  }
+  root.replaceChildren(runs.length ? list : el("p", "No runs yet.", "muted"));
+}
+
+async function attach(run) {
+  const token = ++attachToken;
+  const root = $("view");
+  const log = el("ol", null, "log");
+  const state = el("p", "attaching…", "muted");
+  root.replaceChildren(el("h3", run), state, log);
+  let after = 0;
+  while (token === attachToken) {
+    let page;
+    try {
+      page = await rpc("attach.read", { run, after_seq: after, wait_ms: 10000 });
+    } catch (e) {
+      showError(e.message);
+      return;
+    }
+    if (token !== attachToken) return;
+    for (const e of page.events) {
+      log.append(el("li", new Date(e.time).toLocaleTimeString() + " " + e.kind + ": " + (e.text || ""), "untrusted"));
+    }
+    after = page.next;
+    state.textContent = page.state + (page.asking ? ", asking: " + page.question : "");
+    if (page.final) {
+      state.textContent = "ended: " + page.state + (page.reason ? ": " + page.reason : "");
+      return;
+    }
+  }
+}
+
+async function showStatus(root) {
+  const st = await rpc("status.get");
+  const dl = el("dl");
+  for (const [k, v] of [["version", st.server_version], ["started", st.started_at], ["events", st.event_head]]) {
+    dl.append(el("dt", k), el("dd", v));
+  }
+  root.replaceChildren(dl);
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  $("pair-button").addEventListener("click", pair);
+  $("forget").addEventListener("click", forget);
+  for (const b of document.querySelectorAll("nav button")) {
+    b.addEventListener("click", () => show(b.dataset.view));
+  }
+  start();
+});

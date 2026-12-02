@@ -159,6 +159,7 @@ type Server struct {
 	started  time.Time
 	handlers map[string]handler
 	limits   remoteLimits
+	webKey   [32]byte // keys the page's CSRF tokens; made at start
 }
 
 type handler struct {
@@ -194,6 +195,9 @@ func New(opts Options) (*Server, error) {
 	s := &Server{opts: opts, started: opts.Now(), limits: remoteLimits{
 		device: remote.NewLimiter(remote.DeviceRate, remote.DeviceBurst, opts.Now),
 		fails:  remote.NewLimiter(remote.FailRate, remote.FailBurst, opts.Now)}}
+	if _, err := rand.Read(s.webKey[:]); err != nil {
+		return nil, err
+	}
 	s.handlers = s.bindAll()
 	for _, m := range api.Methods() {
 		h, ok := s.handlers[m.Name]
@@ -233,9 +237,15 @@ func (s *Server) HTTPServer() *http.Server {
 // ServeHTTP implements http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	nullID := json.RawMessage("null")
-	if caller, ok := api.CallerFrom(r.Context()); ok && caller.Transport == "https" && r.URL.Path == api.PairPath {
-		s.pairDevice(w, r)
-		return
+	if caller, ok := api.CallerFrom(r.Context()); ok && caller.Transport == "https" {
+		switch {
+		case r.URL.Path == api.PairPath:
+			s.pairDevice(w, r)
+			return
+		case webPath(r.URL.Path):
+			s.serveWeb(w, r)
+			return
+		}
 	}
 	if r.URL.Path != api.Path {
 		s.write(w, http.StatusNotFound, api.NewErrorResponse(nullID, api.NewError(api.CodeMethodNotFound, "POST requests to "+api.Path)))
