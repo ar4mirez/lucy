@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 82
+version: 83
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -55,3 +55,9 @@ Changes since the last release. When a version is cut, its section moves to
   what lucy records about the run, escaped, as it happens. Ctrl-C detaches and the session keeps
   running. It is view-only by default; with `--input`, a line typed while the run asks a question
   answers it as `lucy answer` would (`attach.read`, scope `attach-view`; OpenRPC revision 41).
+
+### Changed
+
+- TECH.md's repository-layout table moved to `docs/tech/layout.md`, which also lists the packages
+  added since it was last updated: `internal/review`, `internal/decision`, `internal/autonomy`,
+  `internal/worktree` and `internal/web`.

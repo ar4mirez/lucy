@@ -2,7 +2,7 @@
 id: tech
 title: "lucy: technical specification"
 status: active
-version: 45
+version: 46
 owner: ar4mirez
 requirements: [LUCY-EVT-001, LUCY-EVT-002, LUCY-EVT-003, LUCY-EVT-004, LUCY-EVT-005, LUCY-EVT-006, LUCY-API-001, LUCY-API-002, LUCY-API-003, LUCY-API-004, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-001, LUCY-POL-002, LUCY-POL-003, LUCY-POL-004, LUCY-POL-005, LUCY-POL-006, LUCY-POL-007, LUCY-SPEC-004, LUCY-SPEC-009, LUCY-SIM-001, LUCY-SIM-002, LUCY-RUN-001, LUCY-RUN-002, LUCY-RUN-003, LUCY-RUN-013, LUCY-CRED-001, LUCY-OPS-001, LUCY-REPO-007, LUCY-SEC-002]
 ---
@@ -217,50 +217,7 @@ gateway, pipeline, TUI, dashboard and MCP server. lucy's own Go dependencies are
 
 ## 8. Repository layout
 
-| Path | Contents |
-|---|---|
-| `cmd/lucy/` | The binary's entrypoint: version, help, self-update, `daemon`, `status`, `events`, `config`, `audit`, `runner`, `questions`, `answer`, `sandbox`, `gateway`, `vault`, `capability` |
-| `internal/api/` | The API's method table, wire format, errors and generated OpenRPC schema (section 4) |
-| `internal/api/client/` | The Go client of the API |
-| `internal/server/` | The API's HTTP handler, peer-credential listener and authorizer seam |
-| `internal/remote/` | The remote transport's binds, certificate, devices and rate limits ([remote](docs/tech/remote.md)) |
-| `internal/daemon/` | `lucy daemon`: runtime dir, lock, socket, store, graceful stop |
-| `internal/config/` | `config.toml`: lucy's settings, and rendering the owner's display title |
-| `internal/skills/` | lucy's bundled skills and their SHA-256 manifest, installed and verified in an org's home before every spawn (LUCY-RUN-009) |
-| `internal/spec/` | Spec resources: vendored and lucy schemas, safe YAML decoding, loading, admission, status (section 10) |
-| `internal/jcs/` | RFC 8785 canonical JSON |
-| `internal/audit/` | The hash-chained audit log: entries, projector, verification (section 10) |
-| `internal/` | All packages; nothing is a public Go API yet |
-| `internal/doccheck/` | Doc-rules checker and test |
-| `internal/eventstore/` | The SQLite event store: event log, projections, consumers, migrations (section 3) |
-| `internal/pathguard/` | The path guard every delete passes (section 5) |
-| `internal/pipeline/` | the ship and research Pipelines as bundled ai-sdlc Pipelines, an org's replacements, read into policy (LUCY-SPEC-014) |
-| `internal/backlog/` | a Flight as the spec's BacklogTask document, checked against the vendored schema (LUCY-SPEC-017) |
-| `internal/role/` | lucy's roles as bundled ai-sdlc AgentRoles, an org's additions, their blocked paths (LUCY-SPEC-015) |
-| `internal/policy/` | The policy engine: request model, rules, rule-set hash, decision record (section 5) |
-| `internal/runner/` | The runner protocol: broker and its projection, the Tower's Runtime over it, the runner loop, the process executor (section 6) |
-| `internal/gateway/` | The credential gateway (section 6) |
-| `internal/vault/`, `internal/capability/` | The vault and capability tokens (section 6) |
-| `internal/sandbox/` | The runtime seam: providers, the guard, berth's client, a fake berth (section 6) |
-| `internal/harness/` | The harness adapter seam; `claudecode/` is the Claude Code adapter and its recorded transcripts, `harnesstest/` replays them (section 6) |
-| `internal/tower/` | The flight state machine and its seams: Pilot runtime, forge, clock (section 11) |
-| `internal/check/` | `lucy check`: a Runway's build, test and lint as plain processes, failures only, results kept by tree and stage config ([check](docs/tech/check.md), LUCY-VAL-001, LUCY-VAL-006) |
-| `internal/shadow/` | Shadow mode: the existing supervisor's tasks, imported from an offline file through an allowlist, replayed through the Tower in simulation and compared per class ([shadow](docs/tech/shadow.md), LUCY-RUN-012) |
-| `internal/publictext/` | The public-text lint of commit messages and pull request text before a push ([public text](docs/tech/public-text.md), LUCY-VAL-011) |
-| `internal/closing/` | Closing references: the issues a pull request's body and commits would close ([closing](docs/tech/closing.md), LUCY-VAL-009) |
-| `internal/proof/` | Signed proofs: an in-toto statement per cleared push, DSSE-signed by the org's gateway, as a Sigstore bundle verified offline ([proof](docs/tech/proof.md), LUCY-VAL-007) |
-| `internal/bench/` | The validation benchmark: past pull requests and no-mistakes' blocking catches, imported offline and matched by lucy's pipeline ([bench](docs/tech/bench.md), LUCY-VAL-008) |
-| `internal/supervise/` | The supervisor: proposes answers to Pilots' questions by rules, then models through the org's gateway within a daily token budget (LUCY-RUN-010) |
-| `internal/sim/` | The simulation harness: virtual clock, fake forge, fake Pilot runtime, fault hooks (section 11) |
-| `internal/converge/` | converge loops: level-triggered reconcilers woken by the event log, with resync and backoff (LUCY-SPEC-008) |
-| `internal/corpus/` | The conformance corpus: scenario format, runner, corpus v1 (section 11) |
-| `internal/selfupdate/` | `lucy self-update`, which updates lucy through mise |
-| `internal/workflowcheck/` | Test enforcing the GitHub Actions rules: SHA pins, permissions, release trigger |
-| `internal/seccheck/` | Test keeping the gosec suppressions and the reviewed SAST baseline in step, and the scanners pinned |
-| `scripts/` | `verify-dist.sh`: checks a goreleaser `dist/` (assets, SBOMs, checksums) |
-| `.goreleaser.yaml` | The release build ([release runbook](docs/runbooks/release.md)) |
-| `docs/` | PRD, milestones, decisions, runbooks, security, changes, requirements index |
-| `.github/` | CI, security scans, Scorecard, the tag-triggered release workflow, Dependabot |
+What each directory holds is in [repository layout](docs/tech/layout.md).
 
 ## 9. Build and CI
 
