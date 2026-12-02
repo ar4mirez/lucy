@@ -137,6 +137,7 @@ func TestRemoteRefusesLocalCommands(t *testing.T) {
 		{[]string{"vault", "ls", "--org", "acme"}, "vault"},
 		{[]string{"gateway", "--org", "acme"}, "gateway"},
 		{[]string{"check", "acme/rw"}, "check"},
+		{[]string{"replay", "acme/f1#1"}, "replay"},
 		{[]string{"version"}, "version"},
 		{[]string{"--version"}, "--version"},
 		{[]string{"no-such-command"}, "no-such-command"},

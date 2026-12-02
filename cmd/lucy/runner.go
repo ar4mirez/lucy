@@ -29,7 +29,7 @@ import (
 const runnerUsage = `Usage:
   lucy runner --org <org> [--socket <path>] [--id <name>] [--root <dir>]
               [--placement host|container] [--ttl <seconds>] [--gateway-dir <dir>]
-              -- <command> [<args>...]
+              [--recorder-dir <dir>] -- <command> [<args>...]
   lucy runner [flags as above] --harness claude-code [-- <harness program> [<args>...]]
   lucy runner host-org [--socket <path>] <org>
   lucy runner drain [--org <org>] [--id <name>] [--no-wait]
@@ -70,6 +70,10 @@ the run sent dropped. The runner never puts the token itself in the run's enviro
 path is at most 107 bytes on Linux and 103 on macOS, so the runner refuses to start under a
 --root too long for a run's socket, once symlinks in it are resolved, and names the longest it
 can take.
+
+Each run has a flight recorder: every line its program writes, its harness's protocol included,
+redacted, in recorder/<org>/<run>.jsonl in lucy's state directory (--recorder-dir to choose
+another), 0600, at most 16 MiB a run, kept 14 days and never in a backup. lucy replay shows it.
 
 With --harness claude-code the runner drives Claude Code (lucy's bin/claude link when there is
 one, else ` + "`claude`" + ` on PATH, unless a program follows --) over its stream-json protocol
@@ -185,6 +189,7 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 	ttl := fs.Int("ttl", int(runner.DefaultTTL/time.Second), "")
 	harnessName := fs.String("harness", "", "")
 	gatewayDir := fs.String("gateway-dir", "", "")
+	recorderDir := fs.String("recorder-dir", "", "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, runnerUsage)
@@ -271,6 +276,11 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
+	recDir, err := recordingsDir(*recorderDir)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
 	c, code := dial(*sock, stderr)
 	if c == nil {
 		return code
@@ -280,7 +290,8 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 	r, err := runner.New(runner.Config{
 		ID: *id, Placement: runner.Placement(*placement), Org: *org, Protocol: runner.Remote{Client: c},
 		Executor: &runner.ProcessExecutor{Root: dir, Command: command, Harness: adapter, Permitter: runner.Remote{Client: c}, Log: log,
-			GatewayDir: gwDir, Checks: apiChecks{c: c}, Pusher: runner.Remote{Client: c}, Reviewer: runner.Remote{Client: c}},
+			GatewayDir: gwDir, Checks: apiChecks{c: c}, Pusher: runner.Remote{Client: c}, Reviewer: runner.Remote{Client: c},
+			RecorderDir: recDir},
 		TTL: time.Duration(*ttl) * time.Second, Log: log,
 	})
 	if err != nil {
