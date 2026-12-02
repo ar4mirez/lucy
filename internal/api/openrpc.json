@@ -2151,7 +2151,7 @@
               "type": "string"
             },
             "flight": {
-              "description": "The holder flight's id: adopt-\u003crunway\u003e-\u003cpr\u003e.",
+              "description": "The holder flight's id: adopt-\u003corg\u003e-\u003crunway\u003e-\u003cpr\u003e.",
               "type": "string"
             },
             "head": {

@@ -401,7 +401,7 @@ func (t *Tower) dispatch(ctx context.Context, s Spec) error {
 
 // ErrNotAdoptable refuses to adopt a pull request: one the forge cannot show, already merged, opened
 // by an author its Runway does not allow, onto another branch than the Runway's base, or held by
-// another flight.
+// another flight, or whose holder flight's id is already taken.
 var ErrNotAdoptable = errors.New("tower: the pull request cannot be adopted")
 
 // Adopt dispatches a holder flight for pull request pr of the flight's runway: one lucy did not
@@ -413,6 +413,9 @@ var ErrNotAdoptable = errors.New("tower: the pull request cannot be adopted")
 func (t *Tower) Adopt(ctx context.Context, s Spec, pr int, authors []string) error {
 	if pr <= 0 {
 		return fmt.Errorf("%w: a pull request number is positive", ErrNotAdoptable)
+	}
+	if f, ok := t.flights[s.ID]; ok {
+		return fmt.Errorf("%w: flight %s exists, %s", ErrNotAdoptable, s.ID, f.state)
 	}
 	repo := s.Org + "/" + s.Project
 	for _, f := range t.flights {

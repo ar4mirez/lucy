@@ -350,7 +350,7 @@ func (h *hostedTower) dispatch(ctx context.Context, set *spec.Set, enabled bool,
 // (D15): the Tower dispatches it, with no Pilot, under the Runway's own posture, base and ship
 // Pipeline, when its author is one of the Runway's bots (spec.bots). Like any dispatch it needs the
 // daemon started with --dispatch and passes the takeover gate. The flight's id is
-// adopt-<runway>-<pr>.
+// adopt-<org>-<runway>-<pr>.
 func (h *hostedTower) Adopt(ctx context.Context, org, runway string, pr int) (tower.Status, error) {
 	if !h.dispatching {
 		return tower.Status{}, api.NewError(api.CodeUnavailable, "this daemon dispatches no flight: start it with --dispatch to adopt a pull request")
@@ -398,7 +398,7 @@ func (h *hostedTower) Adopt(ctx context.Context, org, runway string, pr int) (to
 		return tower.Status{}, api.NewError(api.CodeInvalidParams, "the org's ship Pipeline: "+err.Error())
 	}
 	base, _ := rw.Spec["defaultBranch"].(string)
-	id := fmt.Sprintf("adopt-%s-%d", runway, pr)
+	id := fmt.Sprintf("adopt-%s-%s-%d", org, runway, pr)
 	err = h.tw.Adopt(ctx, tower.Spec{ID: id, Org: org, Project: runway, Base: base, Posture: posture, Pipeline: towerPipeline(p)}, pr, bots)
 	if errors.Is(err, tower.ErrNotAdoptable) {
 		return tower.Status{}, api.NewError(api.CodeInvalidParams, err.Error())

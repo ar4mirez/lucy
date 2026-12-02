@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 99
+version: 100
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -31,7 +31,7 @@ Changes since the last release. When a version is cut, its section moves to
 - Holder flights: `lucy flights adopt <org>/<runway> <pull-request>` adopts, by the owner's word
   only, a pull request a bot opened. The Runway names the bots it allows under its new `bots`
   field; the pull request must be one of theirs, onto the Runway's default branch, held by no
-  other flight. The flight, `adopt-<runway>-<pull-request>`, has no Pilot. The Tower watches the
+  other flight. The flight, `adopt-<org>-<runway>-<pull-request>`, has no Pilot. The Tower watches the
   pull request as its own, under the Runway's posture and ship Pipeline, and merges it only on a
   cleared decision of its exact head, lucy's proof included: until lucy proves a bot's head, an
   adopted pull request holds on `merge.proof`. Like any dispatch, adoption needs the daemon started

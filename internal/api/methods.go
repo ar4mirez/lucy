@@ -825,7 +825,7 @@ type AdoptParams struct {
 
 // AdoptResult answers flights.adopt: the holder flight the Tower now flies.
 type AdoptResult struct {
-	Flight string `json:"flight" doc:"The holder flight's id: adopt-<runway>-<pr>."`
+	Flight string `json:"flight" doc:"The holder flight's id: adopt-<org>-<runway>-<pr>."`
 	State  string `json:"state" doc:"Its state: review, as the Tower watches the pull request from the start."`
 	PR     int    `json:"pr" doc:"The pull request it holds."`
 	Author string `json:"author" doc:"The forge account that opened it, one the Runway's bots names. Forge text: show it escaped."`

@@ -118,12 +118,13 @@ func TestFlightsAdopt(t *testing.T) {
 		{"flights", "adopt", "--socket", sock, "web", "5"},
 		{"flights", "adopt", "--socket", sock, "acme/web", "five"},
 		{"flights", "adopt", "--socket", sock, "acme/web", "0"},
+		{"flights", "adopt", "--socket", sock, "acme/web", "#5"},
 	} {
 		if code, _, _ := lucy(args...); code != 2 {
 			t.Errorf("%q: exit %d, want 2", args, code)
 		}
 	}
-	code, _, errOut := lucy("flights", "adopt", "--socket", sock, "acme/web", "#5")
+	code, _, errOut := lucy("flights", "adopt", "--socket", sock, "acme/web", "5")
 	if code == 0 || !strings.Contains(errOut, "--dispatch") {
 		t.Fatalf("adopt on a daemon that dispatches nothing: exit %d, %q", code, errOut)
 	}

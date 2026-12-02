@@ -3,6 +3,7 @@ package tower_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -328,4 +329,27 @@ func TestAdoptHoldsABotsPullRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	check()
+	err := w.Tower.Adopt(ctx, hold("hold"), bot, bots)
+	if !errors.Is(err, tower.ErrNotAdoptable) || !strings.Contains(err.Error(), "flight hold exists, holding") {
+		t.Fatalf("an adoption under a holder flight's id: %v; want ErrNotAdoptable naming the flight and its state", err)
+	}
+}
+
+// Two orgs each with a Runway of the same name adopt their own pull request of the same number:
+// each holder flight's id names its org, so neither takes the other's (D15).
+func TestAdoptKeysHolderFlightsByOrg(t *testing.T) {
+	ctx := context.Background()
+	w := world(t)
+	bots := []string{"dependabot[bot]"}
+	for _, org := range []string{"acme", "beta"} {
+		pr := w.Forge.OpenPRBy(org+"/web", "dependabot[bot]", "dependabot/go/x", "main", nil, w.Clock.True())
+		id := fmt.Sprintf("adopt-%s-web-%d", org, pr)
+		if err := w.Tower.Adopt(ctx, tower.Spec{ID: id, Org: org, Project: "web", Posture: policy.PostureGreen}, pr, bots); err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+	}
+	got := w.Tower.Flights()
+	if len(got) != 2 || got[0].ID == got[1].ID || got[0].Org == got[1].Org || got[0].PR != got[1].PR {
+		t.Fatalf("the holder flights: %+v; want one per org, for the same pull request number", got)
+	}
 }

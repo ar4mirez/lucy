@@ -33,7 +33,7 @@ agent wrote, at most 16 KiB, printed line by line with every control or invisibl
 escaped (\uXXXX) and a backslash doubled, so it can neither move the cursor nor pass for lucy's
 own output. Exits 1 when the Flight has no report.
 
-adopt makes a pull request lucy did not open a holder flight, adopt-<runway>-<pull-request>: only
+adopt makes a pull request lucy did not open a holder flight, adopt-<org>-<runway>-<pull-request>: only
 one a bot the Runway names under spec.bots opened onto the Runway's default branch, and only when
 the daemon dispatches (--dispatch) and its takeover gate lets the Runway through. The flight has no
 Pilot. The Tower watches the pull request as its own, under the Runway's posture, and merges it
@@ -181,7 +181,7 @@ func runFlightsAdopt(args []string, stdout, stderr io.Writer) int {
 	}
 	pr, err := 0, error(nil)
 	if ok {
-		pr, err = strconv.Atoi(strings.TrimPrefix(rest[1], "#"))
+		pr, err = strconv.Atoi(rest[1])
 	}
 	if !ok || org == "" || runway == "" || err != nil || pr <= 0 {
 		fmt.Fprint(stderr, "error: lucy flights adopt needs a Runway, as <org>/<runway>, and a pull request number\nhelp: run `lucy flights --help`\n")
