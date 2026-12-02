@@ -37,7 +37,7 @@ Usage:
   lucy tui
   lucy devices ls | pair --name <n> | revoke <id>
   lucy backup [ls | --to <dir>]
-  lucy preflight --check [--json]
+  lucy preflight --check [--json] [--socket <path>]
   lucy remote add <name> <url> --fingerprint <fp> --code <code> | ls
   lucy --remote <name> <command> ...
   lucy questions

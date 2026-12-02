@@ -34,8 +34,8 @@ container (tools are checked by their binaries).
                optional tools (herdr, tmux, tailscale, node)
   invariants   lucy's own directories and files closed to group and others and owned by you, the
                remote transport's addresses, and the audit chain
-  incidents    the daemon answering (or a stale socket), no flight with two live runs, no lease
-               past its expiry, and a recent backup
+  incidents    the daemon answering (or a stale socket), the daemon's lock, no flight with two
+               live runs, no lease past its expiry, and a recent backup
   host         disk encryption, a firewall, snapshots of /home, automatic OS updates
 
 Each check is pass, warn, fail or unknown, with what to do. unknown means it could not be checked
