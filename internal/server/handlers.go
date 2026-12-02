@@ -33,6 +33,7 @@ func (s *Server) bindAll() map[string]handler {
 		api.MethodLease:       bind(s.runnerLease),
 		api.MethodHeartbeat:   bind(s.runnerHeartbeat),
 		api.MethodSlot:        bind(s.runnerSlot),
+		api.MethodPlaced:      bind(s.runnerPlaced),
 		api.MethodFinish:      bind(s.runnerFinish),
 		api.MethodPermit:      bind(s.runnerPermit),
 		api.MethodQuestions:   bind(s.questions),

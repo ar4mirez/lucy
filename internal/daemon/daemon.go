@@ -354,6 +354,8 @@ func Run(ctx context.Context, opts Options) error {
 	sup.SetOrgs(supervise.Configs(set.Admitted()))
 	checks := &checkSet{log: log}
 	checks.set(set)
+	placements := &placementSet{log: log}
+	placements.set(set.Admitted())
 	gwDir := opts.GatewayDir
 	if gwDir == "" {
 		rt, err := RuntimeDir()
@@ -415,6 +417,7 @@ func Run(ctx context.Context, opts Options) error {
 		hosted.mu.Unlock()
 		worktrees.SetRunways(next.Admitted())
 		checks.set(next)
+		placements.set(next.Admitted())
 		revs.set(next.Admitted())
 		public.set(next.Admitted())
 		sup.SetOrgs(supervise.Configs(next.Admitted()))
@@ -462,6 +465,7 @@ func Run(ctx context.Context, opts Options) error {
 		Gateways:     gateways,
 		Capabilities: caps,
 		Checks:       checks.get,
+		Placements:   placements.get,
 		Reviews:      revs,
 		Proofs:       prfs,
 		PushFacts: (&pushGate{public: public.get, prText: func(ri runner.RunInfo, commit string) (string, string) {

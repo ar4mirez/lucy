@@ -110,6 +110,18 @@ type ProofCleared struct {
 	DecisionSeq int64  `json:"decision_seq"`
 }
 
+// Placed records that a process of the run, under Fence, proved it runs in the run's org's
+// container (D16): the daemon verified its Sandbox provider's placement token against the
+// provider's keys and the org's container as it runs now. Process is the run's Pilot (ProcessName)
+// or one of its check processes; Container and ContainerStartedAt are the container the token
+// names. A run placed in a container gets its gateway capability only once its Pilot is placed.
+type Placed struct {
+	Fence              int64  `json:"fence"`
+	Process            string `json:"process"`
+	Container          string `json:"container"`
+	ContainerStartedAt string `json:"container_started_at"`
+}
+
 // Expired ends a run whose lease under Fence was not renewed by ExpiresAt. The run is lost.
 type Expired struct {
 	Fence     int64     `json:"fence"`
@@ -160,6 +172,8 @@ func (PushCleared) EventVersion() int   { return 1 }
 func (ProofCleared) EventVersion() int  { return 1 }
 func (Replaced) EventType() string      { return "run.replaced" }
 func (Expired) EventType() string       { return "run.expired" }
+func (Placed) EventType() string        { return "run.placed" }
+func (Placed) EventVersion() int        { return 1 }
 
 func (ContainerHeld) EventType() string     { return "container.held" }
 func (ContainerReleased) EventType() string { return "container.released" }
@@ -183,7 +197,7 @@ func (HostOrgSet) EventVersion() int        { return 1 }
 // Payloads returns the run, container hold and host org events, for the store's registry.
 func Payloads() []eventstore.Payload {
 	return []eventstore.Payload{Queued{}, Leased{}, Renewed{}, Resumed{}, Streamed{}, StopRequested{}, Answered{}, Finished{}, Expired{}, Replaced{},
-		ContainerHeld{}, ContainerReleased{}, HostOrgSet{}, PushCleared{}, ProofCleared{}}
+		ContainerHeld{}, ContainerReleased{}, HostOrgSet{}, PushCleared{}, ProofCleared{}, Placed{}}
 }
 
 // StreamPrefix starts every run stream.

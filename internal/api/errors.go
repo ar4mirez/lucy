@@ -25,7 +25,7 @@ const (
 	CodeSandboxBusy        Code = -32007 // every queued run's org container is being restarted or stopped; lease again later
 	CodeRunnerOrg          Code = -32008 // a runner named no org: every runner leases for one org
 	CodeHostOrg            Code = -32009 // host placement serves another org, or a host run is live
-	CodePlacementProof     Code = -32010 // a container lease without a placement proof the daemon accepts
+	CodePlacementProof     Code = -32010 // a container run's process whose placement token the daemon does not accept (runner.placed)
 	CodeRateLimited        Code = -32011 // a device, or an address failing to authenticate, called too often; wait and retry
 )
 

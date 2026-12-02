@@ -2,7 +2,7 @@
 id: D16
 title: "D16: Pilots for real work run only inside their org's berth container"
 status: accepted
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002]
 decided: 2026-12-02
@@ -59,9 +59,18 @@ switches to it once it is cut.
 
 ## Consequences
 
-- m1 gains slice 18, about 8 to 10 PRs. m1 is restated at 159-235 PRs, about 4.0-13.0B, and m0 to
-  m3 at 276-421 PRs, about 6.9-23.2B (about 8.0-27.3B with supervision). Slices 12b and 13 follow
-  it.
+- m1 gains slice 18. It was first sized at 8 to 10 PRs. It is restated at about 12 (11 to 13), 0.25-0.65B,
+  for lucy check of a container run in the org's container and placement split in two: the daemon
+  verifying each process's token (`runner.placed`), and the run's gateway socket with its peer
+  check. m1 is restated at 162-238 PRs, about 4.1-13.1B, and m0 to m3 at 279-424 PRs, about
+  7.0-23.3B (about 8.1-27.4B with supervision). Slices 12b and 13 follow it.
+- **Placement is proven per process, by the daemon.** A runner placed in a container stays on the
+  host and proves nothing at its lease: the lease-time placement proof, built when a runner was
+  expected inside the container, is gone. Each of a run's processes in the org's container (the
+  Pilot, and each check process) proves its placement with `runner.placed`. The daemon verifies
+  the token with the org's own Sandbox binding and records `run.placed`. A container run's
+  gateway capability is issued only once its Pilot is placed, so the org's gateway has no token of
+  an unplaced container run to accept.
 - The owner's one-time setup per org is: the socket mount, the pinned lucy tool, the org's
   container restarted (under lucy's existing confirmation of its live sessions), and berth served
   with `--allow-writes`. lucy itself never runs sudo, restarts a container on its own, or touches

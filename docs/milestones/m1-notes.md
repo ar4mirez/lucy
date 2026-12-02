@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 88
+version: 89
 owner: ar4mirez
 requirements: []
 ---
@@ -220,8 +220,8 @@ status](m1-status.md).
   the placement token's verification (built); the I/O shim, `lucy pilot-io` and
   `internal/pilotio`, placement first (built); the runner's container path (built: `runner.ContainerPlacement`, one live
   run per org container); the git socket and its quarantined push (built: `internal/gitsock`, `lucy git-relay`,
-  `lucy pilot-checkout`, the runner taking the Pilot's pushed commit); placement and the
+  `lucy pilot-checkout`, the runner taking the Pilot's pushed commit); placement by the daemon (built); the
   gateway socket's peer check; lucy check of a container run or a bot's head in the org's
-  container (built: `lucy check-stages`, placed, in a fresh fetch-only checkout); the takeover gate for container runs only; the
+  container (built: `lucy check-stages`); the takeover gate for container runs only; the
   acceptance test in a throwaway container (a check stage dialling the daemon socket or reading
   the host home fails, for a Pilot's commit and a bot's head); and the security docs.

@@ -184,9 +184,10 @@ func (w *fakeWorktrees) Discard(context.Context, string, string, int, string) (w
 	return worktree.SlotInfo{}, errors.New("not here")
 }
 
-// A run placed in its org's container gets no slot of the worktree pool, whose path would be the
-// host's: it works in its scratch directory there. A host run of the same project gets one.
-func TestContainerLeaseGetsNoWorktree(t *testing.T) {
+// A run placed in its org's container gets a slot of the worktree pool as a host run does (D16):
+// the runner, on the host, serves the run's checkout into the container from it, and checks and
+// pushes its work there. Its heartbeats report how the slot stands.
+func TestAContainerLeaseGetsAWorktree(t *testing.T) {
 	wt := &fakeWorktrees{}
 	f := start(t, os.Geteuid(), 0, func(o *Options) { withProvenPlacement(o); o.Worktrees = wt })
 	for _, run := range []string{"f1#1", "f2#1"} {
@@ -195,20 +196,20 @@ func TestContainerLeaseGetsNoWorktree(t *testing.T) {
 		}
 	}
 	remote := runner.Remote{Client: f.client}
-	cl, ok, err := remote.Lease(ctx, "box", runner.PlacementContainer, "acme", "test-proof", time.Minute)
-	if err != nil || !ok || cl.Worktree != "" || cl.Branch != "" || cl.WorktreeState != "" || cl.WorktreeError != "" {
+	cl, ok, err := remote.Lease(ctx, "box", runner.PlacementContainer, "acme", time.Minute)
+	if err != nil || !ok || cl.Worktree == "" || cl.WorktreeState != runner.WorktreePreparing {
 		t.Fatalf("the container lease: %+v, %v, %v", cl, ok, err)
 	}
 	beat, err := remote.Heartbeat(ctx, "box", cl.Run, cl.Fence, time.Minute, nil, "")
-	if err != nil || beat.WorktreeState != "" {
+	if err != nil || beat.WorktreeState == "" {
 		t.Fatalf("the container run's heartbeat: %+v, %v", beat, err)
 	}
-	hl, ok, err := remote.Lease(ctx, "acme-host-1", runner.PlacementHost, "acme", "", time.Minute)
+	hl, ok, err := remote.Lease(ctx, "acme-host-1", runner.PlacementHost, "acme", time.Minute)
 	if err != nil || !ok || hl.Worktree == "" || hl.WorktreeState != runner.WorktreePreparing {
 		t.Fatalf("the host lease: %+v, %v, %v", hl, ok, err)
 	}
-	if wt.acquired == nil || len(wt.acquired) != 1 || wt.acquired[0] != hl.Run {
-		t.Fatalf("slots asked for %v; only the host run %s should be", wt.acquired, hl.Run)
+	if len(wt.acquired) != 2 || wt.acquired[0] != cl.Run || wt.acquired[1] != hl.Run {
+		t.Fatalf("slots asked for %v; want %s and %s", wt.acquired, cl.Run, hl.Run)
 	}
 }
 
@@ -225,7 +226,7 @@ func TestWorktreeListAndDiscard(t *testing.T) {
 		if err := b.Submit(ctx, runner.Task{Run: run, Org: "acme", Project: "web", Flight: strings.TrimSuffix(run, "#1"), Generation: 1, Goal: "g"}); err != nil {
 			t.Fatal(err)
 		}
-		l, ok, err := remote.Lease(ctx, "acme-host-1", runner.PlacementHost, "acme", "", time.Minute)
+		l, ok, err := remote.Lease(ctx, "acme-host-1", runner.PlacementHost, "acme", time.Minute)
 		if err != nil || !ok {
 			t.Fatalf("lease %s: %v, %v", run, ok, err)
 		}
@@ -333,7 +334,7 @@ func TestOpenPoolRootFailsTheLeaseAtOnce(t *testing.T) {
 	if err := f.srv.opts.Runs.Submit(ctx, runner.Task{Run: "f1#1", Org: "acme", Project: "web", Flight: "f1", Generation: 1, Goal: "g"}); err != nil {
 		t.Fatal(err)
 	}
-	l, ok, err := runner.Remote{Client: f.client}.Lease(ctx, "acme-host-1", runner.PlacementHost, "acme", "", time.Minute)
+	l, ok, err := runner.Remote{Client: f.client}.Lease(ctx, "acme-host-1", runner.PlacementHost, "acme", time.Minute)
 	if err != nil || !ok || l.WorktreeState != runner.WorktreeFailed || !strings.Contains(l.WorktreeError, "only its owner can open") || l.Worktree != "" {
 		t.Fatalf("the lease: %+v, %v, %v", l, ok, err)
 	}
@@ -394,7 +395,7 @@ func TestRunnerSlotRecordsNothingAndIsFenced(t *testing.T) {
 		t.Fatal(err)
 	}
 	remote := runner.Remote{Client: f.client}
-	l, ok, err := remote.Lease(ctx, "acme-host-1", runner.PlacementHost, "acme", "", time.Minute)
+	l, ok, err := remote.Lease(ctx, "acme-host-1", runner.PlacementHost, "acme", time.Minute)
 	if err != nil || !ok || l.WorktreeState != runner.WorktreePreparing {
 		t.Fatalf("lease: %+v, %v, %v", l, ok, err)
 	}

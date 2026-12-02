@@ -2,7 +2,7 @@
 id: tech-sandbox
 title: The org sandbox and the runtime seam
 status: active
-version: 10
+version: 11
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002, LUCY-SBX-003, LUCY-SPEC-016]
 ---
@@ -143,6 +143,19 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   No check stage runs on the host, where it would run the Pilot's code as the daemon's user. The
   run's checks run in the org's container (below). The git socket's refusals are the run's events. The
   socket is closed, and every git it served has ended, before the run's scratch directory goes.
+
+- **Placement, proven by the daemon** (slice 18). A runner placed in a container stays on the host:
+  its lease proves nothing and carries no capability, and its run gets a worktree slot as a host
+  run does. When a process of the run (its Pilot, or a check process) sends its placement token
+  over its I/O socket, the runner, with `ContainerPlacement.Placer` set, asks the daemon with
+  `runner.placed` (runner, run, fence, process, token). The daemon verifies the token with the
+  org's own Sandbox binding (`berth.Open`, from the config it runs on): the provider's keys, the
+  org's container as it runs now, and the process's name, which is the run's Pilot
+  (`runner.ProcessName`) or one of its check processes (`-c<n>`). It records `run.placed`, and the
+  runner answers Ready only then. The Pilot is placed once per lease, and that answer carries the
+  run's gateway capability, so no token of an unplaced container run exists. A refused token is
+  `placement_proof`, and an org with no usable Sandbox binding answers unavailable. Without a
+  Placer the runner verifies the token itself, for local fixtures and tests.
 
 - **A contained run's checks** (slice 18). A container run's checks, and a validation run's on a
   runner that places real work in containers (a bot's head), run in the org's container, never on

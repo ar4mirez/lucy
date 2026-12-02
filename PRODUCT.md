@@ -2,7 +2,7 @@
 id: product
 title: "lucy: product specification"
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: [LUCY-REPO-006, LUCY-CORP-002, LUCY-RUN-011, LUCY-RUN-010, LUCY-ORG-007]
 ---
@@ -93,4 +93,4 @@ requirements in [docs/prd](docs/prd/README.md) and the [index](docs/requirements
 | m3 | Owner surface; the old supervisor retired | 29-46 | 0.7-2.5B |
 | m4 | Breadth, priced per item | 5-15 each | 0.1-0.8B each |
 
-Total m0-m3: 276-421 PRs, about 6.9-23.2B processed tokens (about 8.0-27.3B with supervision).
+Total m0-m3: 279-424 PRs, about 7.0-23.3B processed tokens (about 8.1-27.4B with supervision).

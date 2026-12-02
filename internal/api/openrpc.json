@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.48.0"
+    "version": "1.49.0"
   },
   "servers": [
     {
@@ -1065,7 +1065,7 @@
     },
     {
       "name": "runner.lease",
-      "summary": "Lease the oldest queued run of the runner's org under a new fencing token. A runner names its org, or is refused with runner_org. On the host that org must be the host org (the first host lease sets it; runner.host_org changes it), or the lease is refused with host_org. A runner placed in a container is leased only with a placement proof the daemon accepts, or is refused with placement_proof, and while its org's container is being restarted or stopped it is refused with sandbox_busy and leases again later.",
+      "summary": "Lease the oldest queued run of the runner's org under a new fencing token. A runner names its org, or is refused with runner_org. On the host that org must be the host org (the first host lease sets it; runner.host_org changes it), or the lease is refused with host_org. A runner placed in a container stays on the host and proves nothing at its lease: each of a run's processes in the org's container proves its placement when it starts, with runner.placed, and such a run's capability comes only once its Pilot is placed. While its org's container is being restarted or stopped, such a runner is refused with sandbox_busy and leases again later.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -1098,7 +1098,7 @@
         },
         {
           "name": "placement_proof",
-          "description": "A runner placed in a container: the Sandbox provider's proof of that placement. A placement a runner declares is never trusted; until berth can issue a proof (berth#216) no daemon accepts one, and every container lease is refused with placement_proof.",
+          "description": "Ignored. A runner placed in a container proves nothing at its lease: each of a run's processes proves its placement with runner.placed.",
           "required": false,
           "schema": {
             "maxLength": 4096,
@@ -1137,7 +1137,7 @@
                   "type": "string"
                 },
                 "capability": {
-                  "description": "The run's capability token for its org's gateway: valid only while this lease is held, for the org's gateway routes, until it expires (five minutes, renewed by each heartbeat) or is revoked. lucy keeps only its digest; give it to nothing but the run's own gateway calls.",
+                  "description": "The run's capability token for its org's gateway: valid only while this lease is held, for the org's gateway routes, until it expires (five minutes, renewed by each heartbeat) or is revoked. lucy keeps only its digest; give it to nothing but the run's own gateway calls. A run placed in a container gets it from runner.placed once its Pilot is placed, not here.",
                   "type": "string"
                 },
                 "delivery": {
@@ -1186,7 +1186,7 @@
                   "type": "string"
                 },
                 "worktree": {
-                  "description": "When the run is placed on the host and its project names a repository: the absolute path, on the daemon's host, of the run's slot of lucy's worktree pool, which the daemon prepares (reset to the base and checked out on branch) after the lease. The run works there once it is ready.",
+                  "description": "When the run's project names a repository: the absolute path, on the daemon's host, of the run's slot of lucy's worktree pool, which the daemon prepares (reset to the base and checked out on branch) after the lease. The run works there once it is ready; a run placed in a container works in a checkout lucy serves into its container from it.",
                   "type": "string"
                 },
                 "worktree_deadline": {
@@ -1467,6 +1467,85 @@
       "x-lucy-scope": "run",
       "x-lucy-mutating": false,
       "x-lucy-group": "query"
+    },
+    {
+      "name": "runner.placed",
+      "summary": "Prove that a process of a held run placed in a container runs in the run's org's container (D16): the daemon verifies its placement token, signed by the org's Sandbox provider, against the provider's keys and the org's container as it runs now, for this run's process, and records it. The run's Pilot is placed once per lease, and that answer carries the run's capability for its org's gateway; a check process gets none. Refused with placement_proof when the token does not prove the placement, fenced unless the runner holds the run under that fence, and unavailable when the daemon has no Sandbox binding open for the org.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "runner",
+          "description": "The runner holding the lease.",
+          "required": true,
+          "schema": {
+            "maxLength": 63,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "run",
+          "description": "The leased run.",
+          "required": true,
+          "schema": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "fence",
+          "description": "The lease's fencing token.",
+          "required": true,
+          "schema": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "process",
+          "description": "The process's name in the org's container: the run's Pilot, lucy- and 12 hex digits from the run's id, or one of its check processes, that name, -c and a number.",
+          "required": true,
+          "schema": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "token",
+          "description": "The process's placement token, as the Sandbox provider gave it the process: a compact JWS. It proves the placement for at most 15 minutes and is kept in no record.",
+          "required": true,
+          "schema": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "capability": {
+              "description": "When the process is the run's Pilot: the run's capability token for its org's gateway, as runner.lease gives a run on the host. Absent for a check process, and when the daemon issues none.",
+              "type": "string"
+            },
+            "container": {
+              "description": "The id of the org's container the process is placed in.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "container"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "run",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
     },
     {
       "name": "runner.finish",

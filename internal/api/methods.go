@@ -36,6 +36,7 @@ const (
 	MethodLease       = "runner.lease"
 	MethodHeartbeat   = "runner.heartbeat"
 	MethodSlot        = "runner.slot"
+	MethodPlaced      = "runner.placed"
 	MethodFinish      = "runner.finish"
 	MethodPermit      = "runner.permit"
 	MethodQuestions   = "questions.list"
@@ -105,9 +106,10 @@ var methods = []Method{
 	{MethodResources, "The config resources the daemon loaded and their status, as conditions.", "query", ScopeRead, false, typeOf[ResourcesParams](), typeOf[ResourcesPage]()},
 	{MethodAudit, "Verify the audit hash chain against the event log.", "query", ScopeRead, false, typeOf[NoParams](), typeOf[AuditReport]()},
 	{MethodQueued, "How many runs wait for a runner placed at placement, of the runner's org when it names one. A runner polls this and leases only when it is not zero, so an idle runner adds nothing to the log. A runner placed in a container is not counted the runs of an org whose container is being restarted or stopped.", "query", ScopeRun, false, typeOf[QueuedParams](), typeOf[QueuedResult]()},
-	{MethodLease, "Lease the oldest queued run of the runner's org under a new fencing token. A runner names its org, or is refused with runner_org. On the host that org must be the host org (the first host lease sets it; runner.host_org changes it), or the lease is refused with host_org. A runner placed in a container is leased only with a placement proof the daemon accepts, or is refused with placement_proof, and while its org's container is being restarted or stopped it is refused with sandbox_busy and leases again later.", "command", ScopeRun, true, typeOf[LeaseParams](), typeOf[LeaseResult]()},
+	{MethodLease, "Lease the oldest queued run of the runner's org under a new fencing token. A runner names its org, or is refused with runner_org. On the host that org must be the host org (the first host lease sets it; runner.host_org changes it), or the lease is refused with host_org. A runner placed in a container stays on the host and proves nothing at its lease: each of a run's processes in the org's container proves its placement when it starts, with runner.placed, and such a run's capability comes only once its Pilot is placed. While its org's container is being restarted or stopped, such a runner is refused with sandbox_busy and leases again later.", "command", ScopeRun, true, typeOf[LeaseParams](), typeOf[LeaseResult]()},
 	{MethodHeartbeat, "Renew a lease and record the run's newly streamed events, in one transaction.", "command", ScopeRun, true, typeOf[HeartbeatParams](), typeOf[HeartbeatResult]()},
 	{MethodSlot, "How a held run's slot of the worktree pool stands: preparing, ready or failed, and why when failed. It reads only: it neither renews the lease nor records anything, so a runner polls it while the slot is prepared and starts the work as soon as it is ready. Refused with fenced unless the runner holds the run under that fence.", "query", ScopeRun, false, typeOf[SlotParams](), typeOf[SlotResult]()},
+	{MethodPlaced, "Prove that a process of a held run placed in a container runs in the run's org's container (D16): the daemon verifies its placement token, signed by the org's Sandbox provider, against the provider's keys and the org's container as it runs now, for this run's process, and records it. The run's Pilot is placed once per lease, and that answer carries the run's capability for its org's gateway; a check process gets none. Refused with placement_proof when the token does not prove the placement, fenced unless the runner holds the run under that fence, and unavailable when the daemon has no Sandbox binding open for the org.", "command", ScopeRun, true, typeOf[PlacedParams](), typeOf[PlacedResult]()},
 	{MethodFinish, "Finish a leased run with its outcome.", "command", ScopeRun, true, typeOf[FinishParams](), typeOf[FinishResult]()},
 	{MethodPermit, "Ask the policy engine whether a leased run's Pilot may use a prompted file tool; the decision is recorded before it is returned.", "command", ScopeRun, true, typeOf[PermitParams](), typeOf[PermitResult]()},
 	{MethodDecList, "The decisions that wait on the owner, projected from the event log as the spec's Decision resources (RFC-0035): a Pilot's question, a merge holding for approval, a container operation holding for confirmation. Only the owner's recorded word closes one.", "query", ScopeRead, false, typeOf[CatalogParams](), typeOf[CatalogList]()},
@@ -393,7 +395,7 @@ type LeaseParams struct {
 	Runner         string `json:"runner" lucy:"required,maxlen=63" doc:"The runner's id: 1-63 of a-z, 0-9, '.', '_' and '-', starting with a letter or digit."`
 	Placement      string `json:"placement,omitempty" lucy:"maxlen=16" doc:"host (this machine; the default) or container (an org's container)."`
 	Org            string `json:"org,omitempty" lucy:"maxlen=200" doc:"The one org whose runs the runner leases. Required: a lease without one is refused with runner_org. On the host it must be the host org, or the lease is refused with host_org."`
-	PlacementProof string `json:"placement_proof,omitempty" lucy:"maxlen=4096" doc:"A runner placed in a container: the Sandbox provider's proof of that placement. A placement a runner declares is never trusted; until berth can issue a proof (berth#216) no daemon accepts one, and every container lease is refused with placement_proof."`
+	PlacementProof string `json:"placement_proof,omitempty" lucy:"maxlen=4096" doc:"Ignored. A runner placed in a container proves nothing at its lease: each of a run's processes proves its placement with runner.placed."`
 	TTLSeconds     int    `json:"ttl_seconds,omitempty" lucy:"min=0,max=300" doc:"The lease's life; 0 means 60, and values below 5 mean 5."`
 }
 
@@ -417,8 +419,8 @@ type RunLease struct {
 	PullRequest      int       `json:"pull_request,omitempty" doc:"For a validation run: the pull request whose head it validates."`
 	Fence            int64     `json:"fence" doc:"The fencing token: name it on every heartbeat and finish. Fences only grow; an old one is refused."`
 	ExpiresAt        time.Time `json:"expires_at" doc:"When the lease expires unless renewed, UTC."`
-	Capability       string    `json:"capability,omitempty" doc:"The run's capability token for its org's gateway: valid only while this lease is held, for the org's gateway routes, until it expires (five minutes, renewed by each heartbeat) or is revoked. lucy keeps only its digest; give it to nothing but the run's own gateway calls."`
-	Worktree         string    `json:"worktree,omitempty" doc:"When the run is placed on the host and its project names a repository: the absolute path, on the daemon's host, of the run's slot of lucy's worktree pool, which the daemon prepares (reset to the base and checked out on branch) after the lease. The run works there once it is ready."`
+	Capability       string    `json:"capability,omitempty" doc:"The run's capability token for its org's gateway: valid only while this lease is held, for the org's gateway routes, until it expires (five minutes, renewed by each heartbeat) or is revoked. lucy keeps only its digest; give it to nothing but the run's own gateway calls. A run placed in a container gets it from runner.placed once its Pilot is placed, not here."`
+	Worktree         string    `json:"worktree,omitempty" doc:"When the run's project names a repository: the absolute path, on the daemon's host, of the run's slot of lucy's worktree pool, which the daemon prepares (reset to the base and checked out on branch) after the lease. The run works there once it is ready; a run placed in a container works in a checkout lucy serves into its container from it."`
 	Branch           string    `json:"branch,omitempty" doc:"With worktree: the branch the run works on."`
 	WorktreeState    string    `json:"worktree_state,omitempty" doc:"With worktree, or worktree_error: preparing, or failed. Hold a preparing lease, heartbeating as usual, without starting the work; start it once a heartbeat reports ready, and finish the run as failed if one reports failed or the preparation is still not done a while past worktree_deadline."`
 	WorktreeDeadline time.Time `json:"worktree_deadline,omitempty,omitzero" doc:"With worktree: when the daemon stops preparing it at the latest, UTC."`
@@ -477,6 +479,21 @@ type SlotParams struct {
 type SlotResult struct {
 	WorktreeState string `json:"worktree_state,omitempty" doc:"When the run has a slot of the worktree pool: preparing, ready (start the work, if it waits) or failed. Absent when it has none."`
 	WorktreeError string `json:"worktree_error,omitempty" doc:"With worktree_state failed: why the slot could not be prepared."`
+}
+
+// PlacedParams asks runner.placed.
+type PlacedParams struct {
+	Runner  string `json:"runner" lucy:"required,maxlen=63" doc:"The runner holding the lease."`
+	Run     string `json:"run" lucy:"required,maxlen=256" doc:"The leased run."`
+	Fence   int64  `json:"fence" lucy:"min=1" doc:"The lease's fencing token."`
+	Process string `json:"process" lucy:"required,maxlen=64" doc:"The process's name in the org's container: the run's Pilot, lucy- and 12 hex digits from the run's id, or one of its check processes, that name, -c and a number."`
+	Token   string `json:"token" lucy:"required,maxlen=4096" doc:"The process's placement token, as the Sandbox provider gave it the process: a compact JWS. It proves the placement for at most 15 minutes and is kept in no record."`
+}
+
+// PlacedResult answers runner.placed.
+type PlacedResult struct {
+	Container  string `json:"container" doc:"The id of the org's container the process is placed in."`
+	Capability string `json:"capability,omitempty" doc:"When the process is the run's Pilot: the run's capability token for its org's gateway, as runner.lease gives a run on the host. Absent for a check process, and when the daemon issues none."`
 }
 
 // FinishParams ends a run.

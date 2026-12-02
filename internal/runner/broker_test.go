@@ -88,7 +88,7 @@ func (f *fixture) submit(runs ...string) {
 
 func (f *fixture) lease(runner string, ttl time.Duration) Lease {
 	f.t.Helper()
-	l, ok, err := f.b.Lease(context.Background(), runner, PlacementHost, "acme", "", ttl)
+	l, ok, err := f.b.Lease(context.Background(), runner, PlacementHost, "acme", ttl)
 	if err != nil || !ok {
 		f.t.Fatalf("lease: ok %v, err %v", ok, err)
 	}
@@ -129,7 +129,7 @@ func evs(from, to int64) []Event {
 func TestLeaseHeartbeatFinish(t *testing.T) {
 	ctx := context.Background()
 	f := open(t)
-	if _, ok, err := f.b.Lease(ctx, "r1", PlacementHost, "acme", "", 0); ok || err != nil {
+	if _, ok, err := f.b.Lease(ctx, "r1", PlacementHost, "acme", 0); ok || err != nil {
 		t.Fatalf("lease from an empty queue: ok %v, err %v", ok, err)
 	}
 	f.submit("a#1", "b#1")
@@ -484,8 +484,8 @@ func TestRefusals(t *testing.T) {
 		"generation 0":      f.b.Submit(ctx, Task{Run: "x#0", Org: "acme", Project: "web", Flight: "x", Goal: "g"}),
 		"slash in org":      f.b.Submit(ctx, Task{Run: "x#1", Org: "a/b", Project: "web", Flight: "x", Generation: 1, Goal: "g"}),
 		"slash in run":      f.b.Submit(ctx, Task{Run: "x/1", Org: "acme", Project: "web", Flight: "x", Generation: 1, Goal: "g"}),
-		"bad runner id":     second(f.b.Lease(ctx, "Runner One", PlacementHost, "acme", "", 0)),
-		"bad placement":     second(f.b.Lease(ctx, "r1", "cloud", "acme", "", 0)),
+		"bad runner id":     second(f.b.Lease(ctx, "Runner One", PlacementHost, "acme", 0)),
+		"bad placement":     second(f.b.Lease(ctx, "r1", "cloud", "acme", 0)),
 		"too many events":   first(f.b.Heartbeat(ctx, "r1", "a#1", 1, 0, evs(1, MaxBatch+1), "")),
 		"unknown kind":      first(f.b.Heartbeat(ctx, "r1", "a#1", 1, 0, []Event{{Seq: 1, Kind: "shout"}}, "")),
 		"event 0":           first(f.b.Heartbeat(ctx, "r1", "a#1", 1, 0, []Event{{Seq: 0, Kind: KindOutput}}, "")),
@@ -494,8 +494,8 @@ func TestRefusals(t *testing.T) {
 		"negative PR":       f.b.Finish(ctx, "r1", "a#1", 1, Result{Outcome: OutcomeDone, PR: -1}),
 		"PR on done":        f.b.Finish(ctx, "r1", "a#1", 1, Result{Outcome: OutcomeDone, PR: 3}),
 		"stop an unknown":   f.b.Stop(ctx, "nope"),
-		"runner id length":  second(f.b.Lease(ctx, string(make([]byte, 64)), PlacementHost, "acme", "", 0)),
-		"runner id leading": second(f.b.Lease(ctx, "-r", PlacementHost, "acme", "", 0)),
+		"runner id length":  second(f.b.Lease(ctx, string(make([]byte, 64)), PlacementHost, "acme", 0)),
+		"runner id leading": second(f.b.Lease(ctx, "-r", PlacementHost, "acme", 0)),
 	} {
 		if err == nil {
 			t.Errorf("%s: accepted", name)
@@ -550,20 +550,20 @@ func TestHostPlacementServesOneOrg(t *testing.T) {
 	}
 	sub("b#1", "beta")
 	sub("a#1", "acme")
-	if _, _, err := f.b.Lease(ctx, "r1", PlacementHost, "", "", 0); !errors.Is(err, ErrRunnerOrg) {
+	if _, _, err := f.b.Lease(ctx, "r1", PlacementHost, "", 0); !errors.Is(err, ErrRunnerOrg) {
 		t.Fatalf("a host lease without an org: %v, want ErrRunnerOrg", err)
 	}
 	if org, err := f.b.HostOrg(ctx); org != "" || err != nil {
 		t.Fatalf("host org before any host lease: %q, %v", org, err)
 	}
-	l, ok, err := f.b.Lease(ctx, "r1", PlacementHost, "acme", "", 0)
+	l, ok, err := f.b.Lease(ctx, "r1", PlacementHost, "acme", 0)
 	if err != nil || !ok || l.Run != "a#1" {
 		t.Fatalf("acme's runner leased %+v, %v, %v; want a#1, past beta's older run", l, ok, err)
 	}
 	if org, _ := f.b.HostOrg(ctx); org != "acme" {
 		t.Fatalf("host org after acme's lease: %q", org)
 	}
-	if _, _, err := f.b.Lease(ctx, "r2", PlacementHost, "beta", "", 0); !errors.Is(err, ErrHostOrg) {
+	if _, _, err := f.b.Lease(ctx, "r2", PlacementHost, "beta", 0); !errors.Is(err, ErrHostOrg) {
 		t.Fatalf("beta's host runner: %v, want ErrHostOrg", err)
 	}
 	if f.run("b#1").State != StateQueued {
@@ -582,15 +582,14 @@ func TestHostPlacementServesOneOrg(t *testing.T) {
 	if org, err := f.b.HostOrg(ctx); org != "beta" || err != nil {
 		t.Fatalf("host org after a restart: %q, %v", org, err)
 	}
-	if _, _, err := f.b.Lease(ctx, "r1", PlacementHost, "acme", "", 0); !errors.Is(err, ErrHostOrg) {
+	if _, _, err := f.b.Lease(ctx, "r1", PlacementHost, "acme", 0); !errors.Is(err, ErrHostOrg) {
 		t.Fatalf("acme's host runner after the switch: %v, want ErrHostOrg", err)
 	}
-	if l, ok, err := f.b.Lease(ctx, "r2", PlacementHost, "beta", "", 0); err != nil || !ok || l.Run != "b#1" {
+	if l, ok, err := f.b.Lease(ctx, "r2", PlacementHost, "beta", 0); err != nil || !ok || l.Run != "b#1" {
 		t.Fatalf("beta's runner leased %+v, %v, %v", l, ok, err)
 	}
 	sub("c#1", "gamma")
-	f.b.VerifyPlacementWith(testPlacement{})
-	if l, ok, err := f.b.Lease(ctx, "box", PlacementContainer, "gamma", "test-proof", 0); err != nil || !ok || l.Run != "c#1" {
+	if l, ok, err := f.b.Lease(ctx, "box", PlacementContainer, "gamma", 0); err != nil || !ok || l.Run != "c#1" {
 		t.Fatalf("a container lease of another org: %+v, %v, %v", l, ok, err)
 	}
 	if err := f.b.SetHostOrg(ctx, "a/b", "owner"); !errors.Is(err, ErrInvalid) {
@@ -598,29 +597,20 @@ func TestHostPlacementServesOneOrg(t *testing.T) {
 	}
 }
 
-// A placement a runner declares is never trusted: without a PlacementVerifier every container
-// lease is refused, and with one only a proof it accepts leases; every lease names its org.
-func TestContainerPlacementNeedsAProof(t *testing.T) {
+// A runner that places its runs in their org's container (D16) stays on the host: its lease proves
+// nothing and sets no host org, and every lease names its org. Each run's process proves its
+// placement when it starts, recorded by Placed: the Pilot once per lease, its check processes
+// each time, and nothing that is not the run's process or not a container run.
+func TestAContainerRunsPlacementIsRecordedPerProcess(t *testing.T) {
 	ctx := context.Background()
 	f := open(t)
 	f.submit("a#1")
-	for _, proof := range []string{"", "test-proof"} {
-		if _, _, err := f.b.Lease(ctx, "box", PlacementContainer, "acme", proof, 0); !errors.Is(err, ErrPlacementProof) {
-			t.Fatalf("a container lease with no verifier, proof %q: %v, want ErrPlacementProof", proof, err)
-		}
-	}
-	f.b.VerifyPlacementWith(testPlacement{})
-	if _, _, err := f.b.Lease(ctx, "box", PlacementContainer, "acme", "forged", 0); !errors.Is(err, ErrPlacementProof) {
-		t.Fatalf("a container lease with a forged proof: %v, want ErrPlacementProof", err)
-	}
-	if _, _, err := f.b.Lease(ctx, "box", PlacementContainer, "", "test-proof", 0); !errors.Is(err, ErrRunnerOrg) {
+	if _, _, err := f.b.Lease(ctx, "box", PlacementContainer, "", 0); !errors.Is(err, ErrRunnerOrg) {
 		t.Fatalf("a container lease without an org: %v, want ErrRunnerOrg", err)
 	}
-	if f.run("a#1").State != StateQueued {
-		t.Fatal("a refused lease took the run")
-	}
-	if l, ok, err := f.b.Lease(ctx, "box", PlacementContainer, "acme", "test-proof", 0); err != nil || !ok || l.Run != "a#1" {
-		t.Fatalf("a proven container lease: %+v, %v, %v", l, ok, err)
+	l, ok, err := f.b.Lease(ctx, "box", PlacementContainer, "acme", 0)
+	if err != nil || !ok || l.Run != "a#1" {
+		t.Fatalf("a container lease: %+v, %v, %v", l, ok, err)
 	}
 	if org, _ := f.b.HostOrg(ctx); org != "" {
 		t.Fatalf("a container lease set the host org to %q", org)
@@ -628,17 +618,53 @@ func TestContainerPlacementNeedsAProof(t *testing.T) {
 	if _, err := New(Config{ID: "box", Placement: PlacementContainer, Protocol: f.b, Executor: &fakeExecutor{}}); !errors.Is(err, ErrRunnerOrg) {
 		t.Fatalf("a runner without an org: %v, want ErrRunnerOrg", err)
 	}
-}
-
-// testPlacement is a test-only PlacementVerifier standing in for the Sandbox provider's: it
-// accepts the proof "test-proof" and nothing else.
-type testPlacement struct{}
-
-func (testPlacement) VerifyPlacement(_ context.Context, _, _, proof string) error {
-	if proof != "test-proof" {
-		return errors.New("not a placement proof")
+	pilot := ProcessName("a#1")
+	for name, c := range map[string]struct {
+		runner, process, container string
+		fence                      int64
+		want                       error
+	}{
+		"another runner":         {"other", pilot, "c1", l.Fence, ErrFenced},
+		"an old fence":           {"box", pilot, "c1", l.Fence - 1, ErrFenced},
+		"another run's process":  {"box", ProcessName("b#1"), "c1", l.Fence, ErrPlacementProof},
+		"a check numbered 0":     {"box", pilot + "-c0", "c1", l.Fence, ErrPlacementProof},
+		"a check with no number": {"box", pilot + "-c", "c1", l.Fence, ErrPlacementProof},
+		"no container":           {"box", pilot, "", l.Fence, ErrPlacementProof},
+	} {
+		if _, err := f.b.Placed(ctx, c.runner, "a#1", c.fence, c.process, c.container, "2026-12-02T10:00:00Z"); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", name, err, c.want)
+		}
 	}
-	return nil
+	if f.run("a#1").Placed != "" {
+		t.Fatal("a refused placement was recorded")
+	}
+	if first, err := f.b.Placed(ctx, "box", "a#1", l.Fence, pilot+"-c1", "c1", "2026-12-02T10:00:00Z"); err != nil || first {
+		t.Fatalf("a check process: first %v, %v", first, err)
+	}
+	if f.run("a#1").Placed != "" {
+		t.Fatal("a check process placed the run's Pilot")
+	}
+	if first, err := f.b.Placed(ctx, "box", "a#1", l.Fence, pilot, "c1", "2026-12-02T10:00:00Z"); err != nil || !first {
+		t.Fatalf("the Pilot: first %v, %v", first, err)
+	}
+	if got := f.run("a#1").Placed; got != "c1" {
+		t.Fatalf("the run's Pilot is placed in %q, want c1", got)
+	}
+	if _, err := f.b.Placed(ctx, "box", "a#1", l.Fence, pilot, "c1", "2026-12-02T10:00:00Z"); !errors.Is(err, ErrPlacementProof) {
+		t.Fatalf("the Pilot placed twice under one lease: %v, want ErrPlacementProof", err)
+	}
+	if first, err := f.b.Placed(ctx, "box", "a#1", l.Fence, pilot+"-c12", "c1", "2026-12-02T10:00:00Z"); err != nil || first {
+		t.Fatalf("a later check process: first %v, %v", first, err)
+	}
+	f.submit("h#1")
+	f.submit("h#2")
+	hl, ok, err := f.b.Lease(ctx, "r1", PlacementHost, "acme", 0)
+	if err != nil || !ok {
+		t.Fatalf("a host lease: %+v, %v, %v", hl, ok, err)
+	}
+	if _, err := f.b.Placed(ctx, "r1", hl.Run, hl.Fence, ProcessName(hl.Run), "c1", "2026-12-02T10:00:00Z"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a host run placed: %v, want ErrInvalid", err)
+	}
 }
 
 // A run whose harness needs the owner finishes as needs_owner, naming a known need, which is the
@@ -649,7 +675,7 @@ func TestFinishNeedsOwner(t *testing.T) {
 	if err := f.b.Submit(ctx, Task{Run: "a#1", Org: "acme", Project: "web", Flight: "a", Generation: 1, Goal: "g"}); err != nil {
 		t.Fatal(err)
 	}
-	l, ok, err := f.b.Lease(ctx, "r1", PlacementHost, "acme", "", 0)
+	l, ok, err := f.b.Lease(ctx, "r1", PlacementHost, "acme", 0)
 	if err != nil || !ok {
 		t.Fatalf("lease: %v, %v", ok, err)
 	}
@@ -681,7 +707,7 @@ func TestTokensAndCost(t *testing.T) {
 		if err := f.b.Submit(ctx, Task{Run: run, Org: "acme", Project: "web", Flight: "a", Generation: gen, Goal: "g"}); err != nil {
 			t.Fatal(err)
 		}
-		l, ok, err := f.b.Lease(ctx, "r1", PlacementHost, "acme", "", 0)
+		l, ok, err := f.b.Lease(ctx, "r1", PlacementHost, "acme", 0)
 		if err != nil || !ok {
 			t.Fatalf("lease: %v, %v", ok, err)
 		}
