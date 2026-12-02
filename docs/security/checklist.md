@@ -2,7 +2,7 @@
 id: security-checklist
 title: Security checklist mapped to milestones
 status: active
-version: 17
+version: 18
 owner: ar4mirez
 requirements: [LUCY-EVT-005, LUCY-POL-001, LUCY-POL-004, LUCY-POL-006, LUCY-POL-007, LUCY-API-003, LUCY-API-004, LUCY-API-005, LUCY-API-006, LUCY-API-008, LUCY-VIEW-006, LUCY-SEC-001, LUCY-SEC-002, LUCY-SEC-003, LUCY-SEC-004, LUCY-SEC-005, LUCY-SEC-006, LUCY-SEC-007, LUCY-SEC-008, LUCY-SEC-009, LUCY-SEC-010, LUCY-SEC-011, LUCY-SEC-012, LUCY-SEC-013]
 ---
@@ -53,7 +53,7 @@ changes as needing a decision, and every "later" becomes a backlog record.
 | 5.2 | Detection engineering | Deterministic rules over events | m2 | LUCY-SEC-009 |
 | 5.3 | Incident response to lessons learned | `lucy incident`; lessons become corpus scenarios; private advisories | m2 | LUCY-SEC-010, LUCY-SEC-004 |
 | 5.4 | Alert triage and escalation | Detections become Decisions with severity and an owner | m2 | LUCY-SEC-009 |
-| 5.5 | Forensics and evidence | Flight recorder, `lucy replay`, audit chain, evidence export | m1 | LUCY-OPS-004 |
+| 5.5 | Forensics and evidence | Flight recorder, `lucy replay`, audit chain, evidence export ([recorder](../tech/recorder.md), [audit export](../runbooks/audit.md)) | m1 | LUCY-OPS-004 |
 | 5.6 | Secure coding and security review | A security lens in review, by another model family | m1 | LUCY-SEC-008 |
 | 5.7 | Security testing in CI | Project SAST and dependency scans as hard gates; DAST later | m1 | LUCY-SEC-008, LUCY-SEC-013 |
 | 5.8 | Automation to cut toil | lucy itself: deterministic first | m1 | LUCY-RUN-010 |

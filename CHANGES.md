@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 94
+version: 95
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,10 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- A flight recorder for every run: each line the run's program writes, its harness's protocol
+  included, redacted before it is written, in `recorder/<org>/<run>.jsonl` in the state directory
+  (0600, at most 16 MiB a run, kept 14 days, never in a backup). `lucy replay <org>/<run>` shows a
+  recording on this machine, with no daemon, as a timeline; it is not available over `--remote`.
 - OpenTelemetry traces, off until `config.toml` has `[telemetry] traces = "on"`: a span per
   flight, Pilot session, run, check stage and review, built from the event log with lucy's own
   exporter, written as OTLP/JSON to `traces/` in the state directory (0600, seven days kept) and,

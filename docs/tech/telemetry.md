@@ -2,7 +2,7 @@
 id: tech-telemetry
 title: "lucy: traces"
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-OPS-004]
 ---
@@ -55,3 +55,5 @@ can point it elsewhere. The POST goes to that address only: no proxy from the
 environment, and a redirect is not followed. A collector that does not answer is logged, and the
 file still holds the spans. Nothing leaves the machine unless a collector is named. Turning traces
 on, or changing the collector, takes a daemon restart.
+
+A session's own lines are kept by the flight recorder, not in traces: see [recorder](recorder.md).

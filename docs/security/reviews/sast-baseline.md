@@ -2,7 +2,7 @@
 id: sast-baseline
 title: "SAST baseline: reviewed gosec suppressions"
 status: active
-version: 31
+version: 32
 owner: ar4mirez
 requirements: [LUCY-SEC-002]
 ---
@@ -72,6 +72,7 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 | `cmd/lucy/passphrase.go` | G703 | Opens that passphrase file after those checks and after checking it is outside the vault and lucy's data directory |
 | `cmd/lucy/passphrase.go` | G304 | The same open: the path is the passphrase file the owner named with `--passphrase-file`, checked as above |
 | `internal/worktree/git.go` | G204 | Runs git with the worktree pool's own arguments: subcommands are constants, org and repository names are labels, a base is checked as a branch name, a remote may not start with `-` or name a `::` transport, a proof's commits are full object ids passed after `--end-of-options`, and paths follow `--`; no shell, and only the https, ssh and file transports |
+| `cmd/lucy/replay.go` | G304 | Opens a run's recording under the recorder directory, named from a checked <org>/<run>, only to read it |
 | `cmd/lucy/remote.go` | G304 | Reads a paired remote's file, `remotes/<name>.json` under lucy's own config directory, with the name checked against `[a-z0-9-]` so it cannot leave that directory, and only after checking it is a regular 0600 file |
 | `cmd/lucy/remote.go` | G304 | Creates that file with O_EXCL, 0600, in a 0700 directory, so it never follows or replaces an existing file |
 | `internal/api/client/client.go` | G402 | The remote client turns off name verification only to pin the daemon's certificate by its SHA-256 fingerprint instead, in VerifyConnection, on every connection including resumed ones; a test checks another fingerprint is refused before any code or credential is sent |
@@ -79,6 +80,7 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 | `internal/remote/cert.go` | G304 | Reads the remote transport's private key from the same 0700 directory (`remote/key.pem`, written 0600); only parsed as PEM, never logged |
 | `internal/remote/cert.go` | G304 | Creates the certificate or key file in that directory with O_EXCL, 0600, so it never follows or replaces an existing file |
 | `internal/server/remote_test.go` | G402 | A test client turns off name verification only to pin the daemon's certificate by its SHA-256 fingerprint instead, as a paired device does; a test checks that another fingerprint is refused |
+| `internal/runner/recorder.go` | G304 | Opens a run's own recording, <org>/<run>.jsonl in the recorder directory, named from checked names, to append to it |
 | `internal/telemetry/export.go` | G304 | Appends a day's trace file in lucy's own traces directory, named from the date only |
 | `internal/vault/vault.go` | G115 | Writes the PBKDF2 iteration count, a small positive constant (600,000; lowered only in tests), as a uint32 in the vault's key-encryption parameters |
 | `internal/preflight/install.go` | G302 | Sets lucy's own space, config and bin directories to 0700: owner-only, and a directory needs the execute bit to be used, so 0600 would break them |
