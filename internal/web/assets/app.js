@@ -39,6 +39,10 @@ async function rpc(method, params) {
 async function start() {
   attachToken++;
   const resp = await fetch("/web/v1/session", { credentials: "same-origin" });
+  if (resp.status === 503) {
+    showError("the daemon could not check this browser; reload to try again");
+    return;
+  }
   if (resp.status !== 200) {
     csrf = "";
     $("app").hidden = true;
@@ -134,8 +138,21 @@ async function act(fn) {
 }
 
 async function showRuns(root) {
-  const page = await rpc("runs.list", { limit: 500 });
-  const runs = page.runs.slice().sort((a, b) => b.position - a.position).slice(0, 100);
+  const live = new Map();
+  let recent = [];
+  let after = 0;
+  for (let i = 0; i < 50; i++) {
+    const page = await rpc("runs.list", { after, limit: 500 });
+    for (const r of page.runs) {
+      if (r.state === "queued" || r.state === "leased") live.set(r.position, r);
+    }
+    recent = recent.concat(page.runs).slice(-100);
+    after = page.next;
+    if (!page.more) break;
+  }
+  const kept = new Map(recent.map((r) => [r.position, r]));
+  for (const [pos, r] of live) kept.set(pos, r);
+  const runs = [...kept.values()].sort((a, b) => b.position - a.position);
   const list = el("ul", null, "runs");
   for (const r of runs) {
     const li = el("li");

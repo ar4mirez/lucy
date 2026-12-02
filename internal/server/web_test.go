@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ar4mirez/lucy/internal/api"
+	"github.com/ar4mirez/lucy/internal/remote"
 	"github.com/ar4mirez/lucy/internal/web"
 )
 
@@ -157,5 +158,49 @@ func TestBrowserPairingAndCalls(t *testing.T) {
 	}
 	if resp, _ := r.web(t, http.MethodGet, "/web/v1/session", nil, jar); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("a revoked browser's session: %d", resp.StatusCode)
+	}
+}
+
+// A store error while reading the cookie is the daemon's trouble, not the browser's: the answer is
+// try again, the cookie stays, and no failure token is spent.
+func TestBrowserSessionKeepsItsCookieOnAStoreError(t *testing.T) {
+	r := startRemote(t, nil)
+	base := strings.TrimSuffix(r.url, api.Path)
+	var offer api.PairOffer
+	if err := r.client.Call(ctx, api.MethodPairOffer, api.PairOfferParams{Name: "phone"}, &offer); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]string{"code": offer.Code})
+	resp, data := r.web(t, http.MethodPost, "/web/v1/pair", body, map[string]string{"Origin": base, "Content-Type": "application/json"})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("pairing: %d %s", resp.StatusCode, data)
+	}
+	var jar map[string]string
+	for _, c := range resp.Cookies() {
+		if c.Name == DeviceCookie {
+			jar = map[string]string{"Cookie": DeviceCookie + "=" + c.Value}
+		}
+	}
+	if jar == nil {
+		t.Fatal("no device cookie")
+	}
+	r.store.Close()
+	// More tries than an address's failure tokens: were any spent, the last would be refused unread.
+	for i := 0; i <= remote.FailBurst; i++ {
+		for _, path := range []string{"/web/v1/session", "/web/v1/forget"} {
+			method, hdr := http.MethodGet, jar
+			if path == "/web/v1/forget" {
+				method, hdr = http.MethodPost, map[string]string{"Cookie": jar["Cookie"], "Origin": base}
+			}
+			resp, _ := r.web(t, method, path, nil, hdr)
+			if resp.StatusCode != http.StatusServiceUnavailable {
+				t.Fatalf("%s on a store error, try %d: %d", path, i, resp.StatusCode)
+			}
+			for _, c := range resp.Cookies() {
+				if c.Name == DeviceCookie {
+					t.Fatalf("%s cleared the cookie on a store error", path)
+				}
+			}
+		}
 	}
 }

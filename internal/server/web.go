@@ -104,7 +104,11 @@ func (s *Server) serveWeb(w http.ResponseWriter, r *http.Request) {
 // webSession tells the page who it is, with its CSRF token, when its cookie names a paired device.
 func (s *Server) webSession(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	d, ok := s.cookieDevice(w, r)
+	d, ok, err := s.cookieDevice(w, r)
+	if err != nil {
+		s.write(w, http.StatusServiceUnavailable, api.NewErrorResponse([]byte("null"), api.NewError(api.CodeUnavailable, "try again")))
+		return
+	}
 	if !ok {
 		s.write(w, http.StatusUnauthorized, api.NewErrorResponse([]byte("null"), api.NewError(api.CodeForbidden, "pair this browser first")))
 		return
@@ -121,23 +125,28 @@ func (s *Server) webSession(w http.ResponseWriter, r *http.Request) {
 }
 
 // cookieDevice returns the device a request's cookie names, when it is paired and not revoked. A
-// cookie that names none spends one of its address's failure tokens and is cleared.
-func (s *Server) cookieDevice(w http.ResponseWriter, r *http.Request) (remote.Device, bool) {
+// cookie that names none spends one of its address's failure tokens and is cleared. A store error
+// is returned as is, and the cookie, the browser's only copy of its credential, is kept.
+func (s *Server) cookieDevice(w http.ResponseWriter, r *http.Request) (remote.Device, bool, error) {
 	c, err := r.Cookie(DeviceCookie)
 	if err != nil {
-		return remote.Device{}, false
+		return remote.Device{}, false, nil
 	}
 	addr := remoteAddr(r)
 	if s.limits.fails.Blocked(addr) {
-		return remote.Device{}, false
+		return remote.Device{}, false, nil
 	}
 	d, ok, err := remote.Lookup(r.Context(), s.opts.Store, c.Value)
-	if err != nil || !ok {
+	if err != nil {
+		s.opts.Log.Error("remote: device lookup failed", "err", err)
+		return remote.Device{}, false, err
+	}
+	if !ok {
 		s.limits.fails.Allow(addr)
 		clearDeviceCookie(w)
-		return remote.Device{}, false
+		return remote.Device{}, false, nil
 	}
-	return d, true
+	return d, true, nil
 }
 
 // webPair pairs this browser: the same code check as /pair/v1, from this page only, and the
@@ -169,7 +178,11 @@ func (s *Server) webForget(w http.ResponseWriter, r *http.Request) {
 		s.write(w, http.StatusForbidden, api.NewErrorResponse([]byte("null"), api.NewError(api.CodeForbidden, "forget from lucy's own page")))
 		return
 	}
-	d, ok := s.cookieDevice(w, r)
+	d, ok, err := s.cookieDevice(w, r)
+	if err != nil {
+		s.write(w, http.StatusServiceUnavailable, api.NewErrorResponse([]byte("null"), api.NewError(api.CodeUnavailable, "try again")))
+		return
+	}
 	if ok && !hmac.Equal([]byte(r.Header.Get(CSRFHeader)), []byte(s.csrfToken(d.ID))) {
 		s.write(w, http.StatusForbidden, api.NewErrorResponse([]byte("null"), api.NewError(api.CodeForbidden, "missing or wrong CSRF token")))
 		return
