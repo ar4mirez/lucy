@@ -42,8 +42,15 @@ func TestSelect(t *testing.T) {
 			t.Errorf("--with %q: %v", bad, err)
 		}
 	}
-	// Every pin is exact, and Claude Code's is the adapter's.
+	// Every pin is exact, and Claude Code's is the adapter's. berth has none until a berth release
+	// carries berth#216 (D16): 0.13.0 must never count as enough.
 	for _, tool := range preflight.Manifest {
+		if tool.Awaiting != "" {
+			if tool.Name != "berth" || tool.Version != "" || !strings.Contains(tool.Awaiting, "berth#216") || !strings.Contains(tool.Awaiting, "0.13.0") {
+				t.Errorf("%s: awaiting %+v", tool.Name, tool)
+			}
+			continue
+		}
 		if strings.ContainsAny(tool.Version, "^~*<>= ") || tool.Version == "" || tool.Version == "latest" || len(tool.Bins) == 0 {
 			t.Errorf("%s: not an exact pin with programs: %+v", tool.Name, tool)
 		}
@@ -131,7 +138,7 @@ func TestPlanAndApply(t *testing.T) {
 		t.Fatalf("plan: %v %v", err, f.calls)
 	}
 	for _, s := range plan {
-		if s.Action != "install" {
+		if want := map[bool]string{true: "awaiting", false: "install"}[s.Tool.Awaiting != ""]; s.Action != want {
 			t.Fatalf("plan with no space: %+v", plan)
 		}
 	}
@@ -146,12 +153,12 @@ func TestPlanAndApply(t *testing.T) {
 			installs = append(installs, strings.TrimPrefix(c, "install "))
 		}
 	}
-	want := []string{"github:ar4mirez/berth@0.13.0", "claude@" + claudecode.Pinned, "node@26.13.1", "npm:gh-axi@0.1.52"}
+	want := []string{"claude@" + claudecode.Pinned, "node@26.13.1", "npm:gh-axi@0.1.52"} // no berth: none is pinned yet
 	if !slices.Equal(installs, want) {
 		t.Fatalf("installs %v, want %v", installs, want)
 	}
 	cfg, err := os.ReadFile(m.Space.ConfigFile())
-	if err != nil || !strings.Contains(string(cfg), `"github:ar4mirez/berth" = "0.13.0"`) || !strings.Contains(string(cfg), `"npm:gh-axi" = "0.1.52"`) {
+	if err != nil || strings.Contains(string(cfg), "berth") || !strings.Contains(string(cfg), `"npm:gh-axi" = "0.1.52"`) {
 		t.Fatalf("lucy's mise config: %s %v", cfg, err)
 	}
 	for p, want := range map[string]os.FileMode{m.Space.Home: 0o700, m.Space.Bin: 0o700, m.Space.ConfigFile(): 0o600, log: 0o600} {
@@ -159,13 +166,16 @@ func TestPlanAndApply(t *testing.T) {
 			t.Errorf("%s: %v %v, want %o", p, fi, err, want)
 		}
 	}
-	for _, bin := range []string{"berth", "claude", "node", "npm", "npx", "gh-axi"} {
+	for _, bin := range []string{"claude", "node", "npm", "npx", "gh-axi"} {
 		if target, err := os.Readlink(filepath.Join(m.Space.Bin, bin)); err != nil || target != filepath.Join(m.Space.Home, "data", "installs", bin) {
 			t.Errorf("bin/%s -> %q %v", bin, target, err)
 		}
 	}
+	if _, err := os.Lstat(filepath.Join(m.Space.Bin, "berth")); !os.IsNotExist(err) {
+		t.Errorf("bin/berth linked with no berth pinned: %v", err)
+	}
 	raw, _ := os.ReadFile(log)
-	if n := strings.Count(string(raw), `"result":"installed"`); n != 4 {
+	if n := strings.Count(string(raw), `"result":"installed"`); n != 3 {
 		t.Errorf("log: %s", raw)
 	}
 	// Planned again: every tool present, nothing to do.
@@ -174,7 +184,7 @@ func TestPlanAndApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, s := range plan {
-		if s.Action != "present" {
+		if want := map[bool]string{true: "awaiting", false: "present"}[s.Tool.Awaiting != ""]; s.Action != want {
 			t.Errorf("second plan: %+v", s)
 		}
 	}
@@ -220,7 +230,11 @@ func relink(t *testing.T, m preflight.Mise, tools []preflight.Tool, f *fakeMise,
 		t.Fatal(err)
 	}
 	for _, s := range plan {
-		if want := map[bool]string{true: "link", false: "present"}[s.Tool.Name == "node"]; s.Action != want {
+		want := map[bool]string{true: "link", false: "present"}[s.Tool.Name == "node"]
+		if s.Tool.Awaiting != "" {
+			want = "awaiting"
+		}
+		if s.Action != want {
 			t.Fatalf("plan: %s %s, want %s", s.Tool.Name, s.Action, want)
 		}
 	}
@@ -251,7 +265,7 @@ func TestApplyStopsAtTheFirstFailure(t *testing.T) {
 		t.Fatalf("apply: %v", err)
 	}
 	raw, _ := os.ReadFile(log)
-	if !strings.Contains(string(raw), `"tool":"berth","mise":"github:ar4mirez/berth","version":"0.13.0","result":"installed"`) ||
+	if strings.Contains(string(raw), `"tool":"berth"`) ||
 		!strings.Contains(string(raw), `"tool":"claude-code"`) || !strings.Contains(string(raw), "failed: exit status 1: mise ERROR checksum mismatch") {
 		t.Errorf("log: %s", raw)
 	}
@@ -260,7 +274,31 @@ func TestApplyStopsAtTheFirstFailure(t *testing.T) {
 	}
 }
 
+// Until a berth release carries berth#216, no berth is enough (D16): whatever is installed, the check
+// warns and names the release lucy waits for, and lucy preflight installs and links none.
+func TestBerthAwaitsARelease(t *testing.T) {
+	env := fakeEnv(t, "linux", map[string]string{"berth": ""}, nil)
+	env.Tools = func(context.Context) (map[string][]string, error) {
+		return map[string][]string{"github:ar4mirez/berth": {"0.13.0"}}, nil
+	}
+	env.Linked = func(context.Context, preflight.Tool) bool { return true }
+	r := byID(preflight.Check(context.Background(), env))["inventory/berth"]
+	if r.Status != preflight.Warn || !strings.Contains(r.Detail, "berth#216") || !strings.Contains(r.Detail, "0.13.0") {
+		t.Fatalf("berth 0.13.0 in lucy's space: %+v; want a warning naming the release lucy waits for", r)
+	}
+}
+
+// withPinnedBerth pins berth again for the test, as lucy will once a berth release carries
+// berth#216, so the checks for a pinned berth stay tested.
+func withPinnedBerth(t *testing.T) {
+	t.Helper()
+	old := preflight.Manifest[0]
+	preflight.Manifest[0].Version, preflight.Manifest[0].Awaiting = "0.13.0", ""
+	t.Cleanup(func() { preflight.Manifest[0] = old })
+}
+
 func TestBerthCheck(t *testing.T) {
+	withPinnedBerth(t)
 	space := func(m map[string][]string, err error) func(context.Context) (map[string][]string, error) {
 		return func(context.Context) (map[string][]string, error) { return m, err }
 	}

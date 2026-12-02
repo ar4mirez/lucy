@@ -52,7 +52,7 @@ func TestPreflightRepair(t *testing.T) {
 	stdin, stdinIsTerminal = strings.NewReader(""), func() bool { return false }
 
 	code, out := runCapture(t, "--repair")
-	for _, want := range []string{"invariants/data-dir,chmod 0700 (was 0755)", "incidents/daemon,remove the stale socket", "inventory/berth,install berth 0.13.0",
+	for _, want := range []string{"invariants/data-dir,chmod 0700 (was 0755)", "incidents/daemon,remove the stale socket", "inventory/claude-code,install claude-code",
 		"nothing repaired", "lucy preflight --repair --yes"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("plan: missing %q in %s", want, out)
@@ -81,7 +81,7 @@ func TestPreflightRepair(t *testing.T) {
 		t.Errorf("the stale socket is still there: %v", err)
 	}
 	space := preflight.SpaceIn(data)
-	for _, bin := range []string{"berth", "claude"} {
+	for _, bin := range []string{"claude"} { // no berth is pinned until a release carries berth#216
 		if _, err := os.Readlink(filepath.Join(space.Bin, bin)); err != nil {
 			t.Errorf("bin/%s: %v", bin, err)
 		}
@@ -144,7 +144,7 @@ func TestPreflightRepairLeavesANamedSocketsDirectory(t *testing.T) {
 		t.Errorf("the socket in the named directory was removed: %v", err)
 	}
 	space := preflight.SpaceIn(filepath.Join(dir, "data", "lucy"))
-	for _, bin := range []string{"berth", "claude"} {
+	for _, bin := range []string{"claude"} { // no berth is pinned until a release carries berth#216
 		if _, err := os.Readlink(filepath.Join(space.Bin, bin)); err != nil {
 			t.Errorf("the tool repairs did not run: bin/%s: %v\n%s", bin, err, out)
 		}

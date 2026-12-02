@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 81
+version: 82
 owner: ar4mirez
 requirements: []
 ---
@@ -213,3 +213,10 @@ status](m1-status.md).
   a bot's head (built: the Tower's validation-only run of the head, once per head; the runner's
   side, a slot at the remote's head with its merge-base as base, lucy check and the review with no
   fix round, `proof.request`, a validation proof with no push and no gateway capability).
+- **18.** In order ([D16](../decisions/D16-pilots-in-berth-containers.md), #36): D16 and berth's
+  contract for supervised processes, socket mounts, tool pins and placement keys, copied from berth
+  main at a named commit until a berth release carries berth#216, with lucy preflight pinning no
+  berth until then (built); then the Sandbox binding's processes, mounts and placement; the I/O
+  shim; the runner's container path; the git socket and its quarantined push; placement and the
+  gateway socket's peer check; the takeover gate for container runs only; the acceptance test in a
+  throwaway container; and the security docs.

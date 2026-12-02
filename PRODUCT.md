@@ -2,7 +2,7 @@
 id: product
 title: "lucy: product specification"
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-REPO-006, LUCY-CORP-002, LUCY-RUN-011, LUCY-RUN-010, LUCY-ORG-007]
 ---
@@ -88,9 +88,9 @@ requirements in [docs/prd](docs/prd/README.md) and the [index](docs/requirements
 | Order | Milestone | PRs | Tokens |
 |---|---|---|---|
 | m0 | Foundation: API, event store, policy engine, spec model, simulation, corpus harness, signed releases, security baseline | 37-57 | 0.9-3.1B |
-| m1 | ar4mirez end to end, shadow first, then takeover with rollback | 151-225 | 3.8-12.4B |
+| m1 | ar4mirez end to end, shadow first, then takeover with rollback | 159-235 | 4.0-13.0B |
 | m2 | Every org on lucy | 51-83 | 1.3-4.6B |
 | m3 | Owner surface; the old supervisor retired | 29-46 | 0.7-2.5B |
 | m4 | Breadth, priced per item | 5-15 each | 0.1-0.8B each |
 
-Total m0-m3: 268-411 PRs, about 6.7-22.6B processed tokens (about 7.8-26.6B with supervision).
+Total m0-m3: 276-421 PRs, about 6.9-23.2B processed tokens (about 8.0-27.3B with supervision).
