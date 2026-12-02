@@ -203,9 +203,9 @@ backoff is kept in memory only: a restarted daemon retries every flight at once.
 
 The Tower's forge is a stub that reads no pull request and merges nothing. A host runner leases
 only runs on a local fixture, validation runs included; a run on a real repository waits for a
-container runner. The gate is checked again at every lease, on any placement: a run
-whose Runway names a real remote gets the gate as its `worktree_error`, with nothing reserved or
-cloned, and fails without starting.
+container runner. A host runner skips such a run, which stays queued; a container lease of
+one gets the gate as its `worktree_error`, with nothing reserved or cloned, and fails without
+starting.
 The gateway refuses every git push (see [gateway](../tech/gateway.md)).
 
 A Runway's posture change takes effect without a restart: run `lucy config reload` (or send the
