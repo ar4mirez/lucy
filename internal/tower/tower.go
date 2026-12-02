@@ -1081,11 +1081,29 @@ func (t *Tower) Request(ctx context.Context, actor string, req policy.Request, f
 	return d, evs[0].Seq, nil
 }
 
-// record appends payloads to the flight's stream and applies them.
+// record appends payloads to the flight's stream and applies them. A payload that ends the flight
+// while a validation run is live stops that run first and records its end with it, so no run
+// outlives its flight.
 func (t *Tower) record(ctx context.Context, f *flight, actor string, payloads ...eventstore.Payload) error {
+	if f.validating != "" && slices.ContainsFunc(payloads, ends) {
+		if err := t.cfg.Runtime.Stop(ctx, f.validating); err != nil {
+			return err
+		}
+		v := Validated{Session: f.validating, Head: f.validatingHead, Reason: "the flight ended before its validation run did"}
+		payloads = append([]eventstore.Payload{v}, payloads...)
+	}
 	return t.cfg.Store.Update(ctx, func(tx *eventstore.Tx) error {
 		return t.appendTx(ctx, tx, f, actor, payloads...)
 	})
+}
+
+// ends reports whether p puts a flight in a final state.
+func ends(p eventstore.Payload) bool {
+	switch p.(type) {
+	case Takeoff, MergedOutside, Grounded, Reported:
+		return true
+	}
+	return false
 }
 
 func (t *Tower) appendTx(ctx context.Context, tx *eventstore.Tx, f *flight, actor string, payloads ...eventstore.Payload) error {
@@ -1220,6 +1238,9 @@ func (f *flight) apply(e eventstore.Event, p eventstore.Payload) {
 		if p.OK {
 			f.cleared = "" // the head's proof is on record now: decide the merge again
 		}
+	}
+	if f.state.Final() {
+		f.validating, f.validatingHead = "", ""
 	}
 }
 
