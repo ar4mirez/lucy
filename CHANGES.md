@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 105
+version: 106
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -29,3 +29,7 @@ Changes since the last release. When a version is cut, its section moves to
   berth's placement keys. A placement token is verified as berth documents it (an Ed25519-signed
   JWS) and placed against the org's running container, so a token from a recreated container does
   not count. Nothing uses them yet: m1 slice 18 builds the container Pilot on them.
+- `lucy pilot-io`, the shim a run's Pilot process will be in its org's container: it proves its
+  placement over the run's I/O socket first, starts the harness only once the runner verified it,
+  and then relays its stdin, stdout, stderr, a stop and its exit code. The runner's side serves the
+  first connection that proves its placement, and no other. Nothing starts it yet.

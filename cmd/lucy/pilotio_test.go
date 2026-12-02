@@ -1,0 +1,79 @@
+//go:build unix
+
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ar4mirez/lucy/internal/pilotio"
+)
+
+// lucy pilot-io, as berth starts it in a container: it sends the token from BERTH_PLACEMENT_FILE,
+// starts the program only once the runner accepts it, relays its streams and exits with its code,
+// and keeps BERTH_PLACEMENT_FILE out of the program's environment.
+func TestPilotIO(t *testing.T) {
+	dir, err := os.MkdirTemp("", "pio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) }) // a temp dir this test made
+	tokenFile := filepath.Join(dir, "placement")
+	if err := os.WriteFile(tokenFile, []byte("good-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	host := func(path string, verify func(string) error) chan string {
+		l, err := pilotio.Listen(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make(chan string, 1)
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			s, err := l.Accept(ctx, verify)
+			if err != nil {
+				out <- "refused"
+				return
+			}
+			_ = s.Stdin().Close()
+			b, _ := io.ReadAll(s.Stdout())
+			out <- string(b)
+		}()
+		return out
+	}
+	verify := func(tok string) error {
+		if tok != "good-token" {
+			return errors.New("the token does not verify")
+		}
+		return nil
+	}
+	if code, _, _ := lucy("pilot-io", "--socket", filepath.Join(dir, "x")); code != 2 {
+		t.Errorf("no program: exit %d, want 2", code)
+	}
+	t.Setenv("BERTH_PLACEMENT_FILE", "")
+	if code, _, errOut := lucy("pilot-io", "--socket", filepath.Join(dir, "x"), "--", "true"); code != 126 || !strings.Contains(errOut, "BERTH_PLACEMENT_FILE") {
+		t.Errorf("no placement token: exit %d, %q", code, errOut)
+	}
+	t.Setenv("BERTH_PLACEMENT_FILE", tokenFile)
+	out := host(filepath.Join(dir, "a.io"), verify)
+	code, _, errOut := lucy("pilot-io", "--socket", filepath.Join(dir, "a.io"), "--", "sh", "-c", `echo "file=${BERTH_PLACEMENT_FILE:-none}"; exit 4`)
+	if code != 4 || <-out != "file=none\n" {
+		t.Fatalf("a placed run: exit %d, %q", code, errOut)
+	}
+	refusedOut := host(filepath.Join(dir, "b.io"), func(string) error { return errors.New("another org's container") })
+	marker := filepath.Join(dir, "ran")
+	code, _, errOut = lucy("pilot-io", "--socket", filepath.Join(dir, "b.io"), "--", "touch", marker)
+	if code != 126 || !strings.Contains(errOut, "another org's container") {
+		t.Fatalf("a refused placement: exit %d, %q", code, errOut)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) || <-refusedOut != "refused" {
+		t.Fatalf("the program ran without a verified placement: %v", err)
+	}
+}

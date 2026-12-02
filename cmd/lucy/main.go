@@ -71,6 +71,7 @@ Commands:
   config         validate spec resources; show the daemon's view of them; reload them
   audit          verify the hash-chained audit log
   runner         run a runner on this machine: lease runs, run a command for each
+  pilot-io       a run's Pilot process in its org's container: relays the program's streams
   decisions      list the decisions that wait on you
   flights        list the Flights the daemon loaded; --json as the spec's BacklogTask;
                  report prints a research Flight's report; adopt holds a bot's pull request
@@ -148,6 +149,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runPreflight(args[1:], stdout, stderr)
 	case "replay":
 		return runReplay(args[1:], stdout, stderr)
+	case "pilot-io":
+		return runPilotIO(args[1:], stdout, stderr)
 	case "backup":
 		return runBackup(args[1:], stdout, stderr)
 	case "remote":
