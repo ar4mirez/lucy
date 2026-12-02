@@ -27,7 +27,7 @@ var ErrUnsupported = errors.New("peerns: a socket peer's mount namespace can be 
 
 // MountNS returns the mount namespace of the process on the far end of c, a Unix socket
 // connection: the link /proc/<pid>/ns/mnt names it, as "mnt:[<inode>]", for the pid the kernel
-// reports for the peer (SO_PEERCRED).
+// reports for the peer (SO_PEERCRED), held by the peer's pidfd where the kernel has SO_PEERPIDFD.
 func MountNS(c net.Conn) (string, error) {
 	uc, ok := c.(*net.UnixConn)
 	if !ok {

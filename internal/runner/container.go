@@ -348,7 +348,8 @@ func (cp *containerProc) serve(stdout io.Writer, pe *processExecution) {
 		return
 	}
 	// Only now, with the placement proven, are the run's git and gateway served, and only to the
-	// shim's own namespace, the org's container: never to another process on the host.
+	// shim's own namespace, the org's container: not to other host processes that connect by
+	// accident or naively (internal/peerns says what the check does not stop).
 	if cp.git != nil {
 		cp.git.serve(cp.ctx, peerChecked(cp.git.ln, ns, cp.onRefuse), cp.c.Lucy, cp.onRefuse)
 	}
