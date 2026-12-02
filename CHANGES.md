@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 91
+version: 92
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,10 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Changed
 
+- The chaos suite runs real processes too: the daemon killed with SIGKILL while a runner streams
+  a run's events keeps every event it acknowledged, once each, with the run's lease and its audit
+  chain; a Claude Code upgraded mid-flight is refused at the next spawn, leaving nothing behind,
+  until it is rolled back to the version lucy runs.
 - The conformance corpus gains its chaos suite's simulated faults: the daemon killed mid-merge
   after a lost reply, on a full disk and with the clock set back and ahead, a Pilot killed
   mid-merge, a clock jump past an approval timeout, a kill chain from injected issue text stopped
