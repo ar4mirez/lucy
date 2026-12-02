@@ -2,7 +2,7 @@
 id: tech-worktree
 title: The worktree pool
 status: active
-version: 5
+version: 6
 owner: ar4mirez
 requirements: [LUCY-RUN-007, LUCY-SPEC-017]
 ---
@@ -41,6 +41,13 @@ Where a run's checkout of its repository comes from (TECH.md section 6). The cod
   the first 8 hex digits of the SHA-256 of the run id, so two runs never share a branch). Ready is
   recorded with the base commit. Only a slot whose work landed, or never started, is free, so the
   reset loses nothing.
+- **A validation run's slot.** A lease that names a pull request's head (`Source.Acquire`'s head
+  and pr, a validation run: [merge](merge.md#holder-flights)) is prepared the same way, except that
+  the daemon fetches the remote's `refs/pull/<n>/head` into `base.git` at `refs/lucy/validate/<n>`
+  and refuses the preparation (nothing is checked out) unless it names exactly that head. The slot
+  is checked out at the head, on the run's branch, which is never pushed, and its base commit is
+  the head's merge-base with the base as fetched, so a diff from the base holds every change the
+  pull request makes.
 - **How a preparation fails.** A failure of the slot's own worktree (a `git worktree add` or reset
   that fails, a path that is not a directory) is recorded as broken, with git's error: the slot is
   never leased again. A failure that is not the slot's own (the fetch, a base the remote lacks, a
@@ -86,6 +93,8 @@ Where a run's checkout of its repository comes from (TECH.md section 6). The cod
     base); or
   - `pushed`: a commit every one of whose ancestors is on a ref of the remote (`refs/remotes/origin/*`
     after a fetch), so a run that pushed its branch frees its slot.
+  - `validated`: a validation run's slot still at the head it was checked out at, since lucy made
+    nothing in it.
 
   The proof that applied is recorded with the release.
 - **Quarantine.** A slot whose work has not landed is quarantined, recorded with why: `uncommitted
