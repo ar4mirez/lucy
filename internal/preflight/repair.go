@@ -58,14 +58,9 @@ func privatePaths(env Env) []privatePath {
 // the install plan's install or link step. Everything else is left to the owner.
 func PlanRepair(env Env, tools []Step) []Repair {
 	var out []Repair
-	remove := false
-	if s := env.Dirs.Socket; s != "" && env.Daemon == nil && errors.Is(env.DaemonErr, client.ErrNotRunning) {
-		if fi, err := env.Lstat(s); err == nil && fi.Mode()&os.ModeSocket != 0 {
-			remove = socketDirReady(env)
-		}
-	}
+	stale := staleSocket(env)
 	for _, p := range privatePaths(env) {
-		if p.path == "" || (p.id == "socket" && remove) { // a stale socket is removed, not chmodded
+		if p.path == "" || (p.id == "socket" && stale) { // a stale socket is removed, not chmodded
 			continue
 		}
 		fi, err := env.Lstat(p.path)
@@ -85,7 +80,7 @@ func PlanRepair(env Env, tools []Step) []Repair {
 		out = append(out, Repair{Check: "invariants/" + p.id, Kind: "chmod", Path: p.path, Mode: mode,
 			Action: fmt.Sprintf("chmod %04o (was %04o)", mode, fi.Mode().Perm())})
 	}
-	if remove {
+	if stale && socketDirReady(env) {
 		out = append(out, Repair{Check: "incidents/daemon", Kind: "socket", Path: env.Dirs.Socket, Action: "remove the stale socket, holding the daemon's lock"})
 	}
 	for i := range tools {
@@ -98,6 +93,17 @@ func PlanRepair(env Env, tools []Step) []Repair {
 		}
 	}
 	return out
+}
+
+// staleSocket reports whether a socket is at lucy's socket path with no daemon answering on it:
+// the dial was refused.
+func staleSocket(env Env) bool {
+	s := env.Dirs.Socket
+	if s == "" || env.Daemon != nil || !errors.Is(env.DaemonErr, client.ErrNotRunning) {
+		return false
+	}
+	fi, err := env.Lstat(s)
+	return err == nil && fi.Mode()&os.ModeSocket != 0
 }
 
 // socketDirReady reports whether a stale socket's directory is private by the time --repair removes

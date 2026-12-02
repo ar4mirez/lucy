@@ -126,11 +126,17 @@ func TestPreflightRepairLeavesANamedSocketsDirectory(t *testing.T) {
 	}
 	ln.(*net.UnixListener).SetUnlinkOnClose(false)
 	ln.Close() // a dead daemon's socket, in a directory lucy may not change
+	if err := os.Chmod(sock, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	oldIn, oldTerm := stdin, stdinIsTerminal
 	t.Cleanup(func() { stdin, stdinIsTerminal = oldIn, oldTerm })
 	stdin, stdinIsTerminal = strings.NewReader(""), func() bool { return false }
 
 	_, out := runCapture(t, "--repair", "--yes", "--socket", sock)
+	if strings.Contains(out, "invariants/socket,chmod") {
+		t.Errorf("planned a chmod of the stale socket: %s", out)
+	}
 	if strings.Contains(out, "incidents/daemon,remove") || !strings.Contains(out, "fix incidents/daemon: make "+named+" a private directory first") {
 		t.Errorf("planned a removal that the loose directory would refuse: %s", out)
 	}
