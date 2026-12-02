@@ -2,7 +2,7 @@
 id: D15
 title: "D15: m1 adds scout deliveries and holder flights; measured acceptance moves to m2"
 status: accepted
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-CORP-003]
 decided: 2026-12-02
@@ -44,7 +44,9 @@ move to m2.
 
 - m1 exit test 3 is met when slice 17 lands, with flow-08 pending on m2.
 - The Tower gains a second delivery path and a way to start a flight from a pull request it did
-  not open. Both are new forge writes, each a new policy request kind, so neither widens what any
-  existing flight may do.
+  not open. The scout delivery writes nothing to the forge: it is a report the Tower records, with
+  no branch, pull request or merge. Only the holder flight's update of a branch lucy did not push
+  is a new forge write, under its own policy request kind, so it widens nothing an existing flight
+  may do.
 - m2's scope gains measured acceptance and issue comments, with their own forge writes under
   policy.
