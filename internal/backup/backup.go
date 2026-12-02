@@ -354,23 +354,30 @@ func copyTemp(src, dir string) (string, error) {
 // keep a file's mode.
 var createTemp = os.CreateTemp
 
-// keptPrivate refuses dir, as a destination, when a new file f there is not a regular 0600 file the
-// owner owns, as on a FAT, exFAT or CIFS mount whose options set every file's mode and owner.
+// keptPrivate refuses dir, as a destination, when a new file f there is not a regular file only the
+// owner can use (no group or other permission) and owns, as on a FAT, exFAT or CIFS mount whose
+// options set every file's mode and owner.
 func keptPrivate(f *os.File, dir string) error {
 	fi, err := f.Stat()
 	if err != nil {
 		return err
 	}
-	uid, euid := -1, os.Geteuid()
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-		uid = int(st.Uid)
-	}
-	if fi.Mode().IsRegular() && fi.Mode().Perm() == 0o600 && uid == euid {
+	uid, euid := fileOwner(fi), os.Geteuid()
+	if fi.Mode().IsRegular() && fi.Mode().Perm()&0o077 == 0 && uid == euid {
 		return nil
 	}
 	return fmt.Errorf("%w: files in %s are not kept private (mode %04o, owner uid %d): mount it with "+
-		"uid=%d,fmask=0077 (vfat or exFAT) or uid=%d,file_mode=0600,dir_mode=0700 (CIFS), or choose another directory",
+		"uid=%d,fmask=0177,dmask=0077 (vfat or exFAT) or uid=%d,file_mode=0600,dir_mode=0700 (CIFS), or choose another directory",
 		ErrDestination, dir, fi.Mode().Perm(), uid, euid, euid)
+}
+
+// fileOwner is the uid that owns fi, or -1 when unknown; a variable so tests can stand in a file
+// another user owns.
+var fileOwner = func(fi os.FileInfo) int {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		return int(st.Uid)
+	}
+	return -1
 }
 
 // copyNew copies src to a new 0600 file dst, flushed to disk, never replacing a file. created

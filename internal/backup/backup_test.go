@@ -3,6 +3,7 @@ package backup_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -262,8 +263,20 @@ func TestFailedCopyWhereLinksAreUnsupported(t *testing.T) {
 	}
 }
 
+func createdWithMode(mode os.FileMode) func(dir, pattern string) (*os.File, error) {
+	return func(dir, pattern string) (*os.File, error) {
+		f, err := os.CreateTemp(dir, pattern)
+		if err == nil {
+			err = f.Chmod(mode)
+		}
+		return f, err
+	}
+}
+
 // A destination whose new files do not stay private (a FAT, exFAT or CIFS mount whose options make
-// every file 0644) is refused before anything is copied, saying how to mount it, and nothing is left.
+// every file 0644, or 0640, or give it to another user) is refused before anything is copied,
+// saying how to mount it, and nothing is left. One whose files come out owner-only but 0700, as on
+// FAT mounted with fmask=0077, is not.
 func TestCopyRefusesADestinationThatDoesNotKeepFilesPrivate(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
@@ -271,23 +284,48 @@ func TestCopyRefusesADestinationThatDoesNotKeepFilesPrivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	backup.SetCreateTemp(t.Cleanup, func(dir, pattern string) (*os.File, error) {
-		f, err := os.CreateTemp(dir, pattern)
-		if err == nil {
-			err = f.Chmod(0o644)
+	refused := func(name, seen string) {
+		t.Helper()
+		dest := dir700(t)
+		_, err := backup.CopyTo(ctx, s, b, dest, nil, "owner")
+		if !errors.Is(err, backup.ErrDestination) || !strings.Contains(err.Error(), "not kept private ("+seen) ||
+			!strings.Contains(err.Error(), "fmask=0177,dmask=0077") || !strings.Contains(err.Error(), "file_mode=0600,dir_mode=0700") {
+			t.Errorf("%s: %v", name, err)
 		}
-		return f, err
-	})
-	dest := dir700(t)
-	_, err = backup.CopyTo(ctx, s, b, dest, nil, "owner")
-	if !errors.Is(err, backup.ErrDestination) || !strings.Contains(err.Error(), "not kept private (mode 0644") || !strings.Contains(err.Error(), "fmask=0077") {
-		t.Fatalf("a destination that keeps no file private: %v", err)
+		if entries, err := os.ReadDir(dest); err != nil || len(entries) != 0 {
+			t.Errorf("%s: a refused copy left %v %v", name, entries, err)
+		}
 	}
-	if entries, err := os.ReadDir(dest); err != nil || len(entries) != 0 {
-		t.Fatalf("a refused copy left %v %v", entries, err)
+	for _, mode := range []os.FileMode{0o644, 0o640} {
+		backup.SetCreateTemp(t.Cleanup, createdWithMode(mode))
+		refused(fmt.Sprintf("mode %04o", mode), fmt.Sprintf("mode %04o", mode))
 	}
+	backup.SetCreateTemp(t.Cleanup, createdWithMode(0o600))
+	backup.SetFileOwner(t.Cleanup, func(os.FileInfo) int { return os.Geteuid() + 1 })
+	refused("another owner", fmt.Sprintf("mode 0600, owner uid %d", os.Geteuid()+1))
 	evs, err := s.ReadStream(ctx, backup.Stream, 0, 10)
 	if err != nil || len(evs) != 1 {
 		t.Fatalf("recorded %v %v", evs, err)
+	}
+}
+
+func TestCopyAcceptsAnOwnerOnlyDestination(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	b, err := backup.Take(ctx, s, filepath.Join(dir700(t), "backups"), "daemon", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup.SetCreateTemp(t.Cleanup, createdWithMode(0o700))
+	dest := dir700(t)
+	got, err := backup.CopyTo(ctx, s, b, dest, nil, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backup.Verify(ctx, got, b.Seq); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(dest); err != nil || len(entries) != 1 {
+		t.Fatalf("left %v %v", entries, err)
 	}
 }

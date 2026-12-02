@@ -13,3 +13,10 @@ func SetCreateTemp(cleanup func(func()), f func(dir, pattern string) (*os.File, 
 	createTemp = f
 	cleanup(func() { createTemp = os.CreateTemp })
 }
+
+// SetFileOwner stands in f for the owner of a file, until the test ends.
+func SetFileOwner(cleanup func(func()), f func(os.FileInfo) int) {
+	old := fileOwner
+	fileOwner = f
+	cleanup(func() { fileOwner = old })
+}
