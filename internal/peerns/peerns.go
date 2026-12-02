@@ -1,11 +1,18 @@
 // Package peerns tells which mount namespace the process on the far end of a Unix socket is in
 // (D16). The runner records the namespace of a run's shim once its placement in the org's
 // container is proven, and serves the run's gateway and git sockets only to peers in that same
-// namespace. So another process on the host, in the host's namespace, cannot use a socket the
-// runner made for a run in a container, even as the daemon's own user.
+// namespace. So another process on the host that connects to such a socket, by accident or
+// naively, is refused.
 //
-// It guards against other host processes, not against the Pilot: the Pilot is contained by what
-// is mounted into its container, and every process in the container shares the namespace.
+// It does not stop a process of the daemon's own uid that acts deliberately: one that enters the
+// container's namespaces, as a rootless container's user namespace allows, or ptraces a process in
+// the container. Such a process can already open the daemon's socket, so it is inside the trust
+// boundary already. On Linux 6.5 and later the peer is held by its pidfd (SO_PEERPIDFD), so a pid
+// reused after the connect is refused; on older kernels only SO_PEERCRED's pid is read, and a peer
+// whose pid is reused by a process in the container before its namespace is read is admitted.
+//
+// Nor does it guard against the Pilot: the Pilot is contained by what is mounted into its
+// container, and every process in the container shares the namespace.
 package peerns
 
 import (

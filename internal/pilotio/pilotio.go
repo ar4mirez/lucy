@@ -526,12 +526,12 @@ func (s *Session) read() {
 	}
 }
 
-// Stdout is the program's standard output; it ends at its exit. Stdout and Stderr share one
-// connection, so drain both at the same time: an undrained one holds back the other and Wait.
 // PeerMountNS is the mount namespace of the shim on the far end of the session (peerns.MountNS):
 // the namespace of the org's container it proved its placement in.
 func (s *Session) PeerMountNS() (string, error) { return peerns.MountNS(s.c.c) }
 
+// Stdout is the program's standard output; it ends at its exit. Stdout and Stderr share one
+// connection, so drain both at the same time: an undrained one holds back the other and Wait.
 func (s *Session) Stdout() io.Reader { return s.stdout }
 
 // Stderr is the program's standard error; it ends at its exit. Drain it with Stdout.

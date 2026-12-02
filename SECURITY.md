@@ -132,10 +132,17 @@ container proves its placement with `runner.placed`, which the daemon verifies a
 Sandbox binding and records (`placement_proof` when it does not verify), and the run's gateway
 token is issued only once its Pilot is placed (D16). That run's gateway and git sockets are
 served only to peers in the mount namespace of the run's shim, the org's container, on Linux
-alone (`internal/peerns`). This guards against other processes on the host, the daemon's own
-user's included, not against the Pilot: every process in the container shares the namespace, and
-the Pilot is contained by what is mounted into its container, never a daemon socket, lucy's state
-or the host home. Every runner names its org (`--org`, required for every placement; a runner without
+alone (`internal/peerns`). This keeps out other host processes that connect to those sockets, by
+accident or naively. It does not stop a process of the daemon's own uid that acts deliberately:
+one that enters the container's namespaces, as a rootless container's user namespace allows, or
+ptraces a process in the container, or, on a kernel older than 6.5 (no `SO_PEERPIDFD`), wins a
+race to have its pid reused by a process in the container before the runner reads its namespace.
+Such a process can already open the daemon's socket, so it is inside the trust boundary already.
+Nor does the check guard against the Pilot: every process in the container shares the namespace.
+With rootless containers the container's user maps to the daemon's uid on the host, so a
+container escape is a full compromise. The boundary is the container runtime, and that is why
+only mounts cross it: no daemon socket, lucy state or host home is ever mounted into the
+container. Every runner names its org (`--org`, required for every placement; a runner without
 one refuses to start), and its root defaults to that org's own, so no runner root spans orgs. One
 org's runs are therefore the only runs on the host at any time.
 
