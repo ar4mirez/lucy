@@ -2,7 +2,7 @@
 id: tech-merge
 title: The merge function
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: [LUCY-VAL-009]
 ---
@@ -31,7 +31,9 @@ only on a cleared policy decision it recorded. Nothing else can merge.
   pull request merge and auto-merge (a GET or HEAD only reads), the branch merge, and the GraphQL
   merge mutations (`mergePullRequest`, `enablePullRequestAutoMerge`, `mergeBranch`,
   `enqueuePullRequest`) as the JSON body decodes, each refusal recorded as
-  `gateway.denied`. So no shell pipeline can turn a refused merge into a landing.
+  `gateway.denied`. The one exception is the daemon's own REST merge on its `forge/<org>`
+  capability, which needs a cleared `merge` decision for that pull request and head
+  ([gateway](gateway.md)). So no shell pipeline can turn a refused merge into a landing.
 
 TODO(LUCY-VAL-009): the real GitHub client (m1's forge slice); the daemon's forge is still a stub,
 so the hosted Tower merges nothing yet.
