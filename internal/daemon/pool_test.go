@@ -55,7 +55,7 @@ func TestAnInvalidWorktreePoolHoldsItsOrgsFlights(t *testing.T) {
 			if d.Reason != c.reason || !strings.Contains(d.Message, c.why) {
 				t.Fatalf("the Dispatched condition %+v, want %s naming %q", d, c.reason, c.why)
 			}
-			if c.reason == ReasonWorktreePoolInvalid && queued(t, cl) != 0 {
+			if c.reason == ReasonWorktreePoolInvalid && queued(t, cl, 0) != 0 {
 				t.Fatal("a held Flight's run was queued")
 			}
 			fs := flightList(t, cl)

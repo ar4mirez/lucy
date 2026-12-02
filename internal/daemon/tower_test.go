@@ -157,15 +157,23 @@ func dispatched(t *testing.T, c *client.Client, ns, name string) api.ConditionIn
 	return api.ConditionInfo{}
 }
 
-// queued returns the runs the daemon holds, after a few Tower steps.
-func queued(t *testing.T, c *client.Client) int {
+// queued returns the runs the daemon holds after a few Tower steps, waiting up to 10s for want of
+// them: the daemon's backup at start shares the writer with the Tower, so a slow host can queue
+// the first run late. A count other than want is returned once the wait ends.
+func queued(t *testing.T, c *client.Client, want int) int {
 	t.Helper()
 	time.Sleep(100 * time.Millisecond)
-	page, err := c.Runs(context.Background(), api.RunsParams{})
-	if err != nil {
-		t.Fatal(err)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		page, err := c.Runs(context.Background(), api.RunsParams{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len(page.Runs); n == want || time.Now().After(deadline) {
+			return n
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	return len(page.Runs)
 }
 
 func startClient(t *testing.T, o Options) *client.Client {
@@ -183,7 +191,7 @@ func TestTheDaemonDispatchesNothingByDefault(t *testing.T) {
 	o.TowerPollInterval = 20 * time.Millisecond
 	writeFlights(t, o, "spec: {}")
 	c := startClient(t, o)
-	if n := queued(t, c); n != 0 {
+	if n := queued(t, c, 0); n != 0 {
 		t.Fatalf("%d runs queued without --dispatch", n)
 	}
 	if d := dispatched(t, c, "acme", "fix-login"); d.Status != "False" || d.Reason != ReasonDispatchDisabled {
@@ -212,7 +220,7 @@ func TestTheTakeoverGate(t *testing.T) {
 	o.WorktreeRoot = filepath.Join(shortTempDir(t), "worktrees")
 	writeFlights(t, o, "spec: { repository: acme/web }")
 	c := startClient(t, o)
-	if n := queued(t, c); n != 0 {
+	if n := queued(t, c, 0); n != 0 {
 		t.Fatalf("%d runs queued for a real repository", n)
 	}
 	if d := dispatched(t, c, "acme", "fix-login"); d.Status != "False" || d.Reason != ReasonTakeoverGate ||
@@ -231,7 +239,7 @@ func TestTheTakeoverGate(t *testing.T) {
 	o2.WorktreeRemote = func(string) string { return "file://" + fixture }
 	writeFlights(t, o2, "spec: { repository: acme/web }")
 	c2 := startClient(t, o2)
-	if n := queued(t, c2); n != 1 {
+	if n := queued(t, c2, 1); n != 1 {
 		t.Fatalf("%d runs queued for a local fixture, want 1", n)
 	}
 	if d := dispatched(t, c2, "acme", "fix-login"); d.Status != "True" || d.Reason != ReasonDispatched {
@@ -271,7 +279,7 @@ func TestAFlightNameInUseIsNotDispatched(t *testing.T) {
 	writeFlights(t, o, "spec: {}")
 	r := startDaemon(t, o)
 	c := client.New(r.sock, "test", "0")
-	if n := queued(t, c); n != 1 {
+	if n := queued(t, c, 1); n != 1 {
 		t.Fatalf("%d runs queued, want 1", n)
 	}
 	if _, err := c.Shutdown(context.Background()); err != nil {
@@ -292,7 +300,7 @@ func TestAFlightNameInUseIsNotDispatched(t *testing.T) {
 		}
 	}
 	c = startClient(t, o)
-	if n := queued(t, c); n != 1 {
+	if n := queued(t, c, 1); n != 1 {
 		t.Fatalf("%d runs queued, want the first flight's only", n)
 	}
 	if d := dispatched(t, c, "beta", "fix-login"); d.Status != "False" || d.Reason != ReasonNameInUse || !strings.Contains(d.Message, "acme") {
@@ -311,7 +319,7 @@ func TestTheTakeoverGateHoldsAtLease(t *testing.T) {
 	writeFlights(t, o, "spec: {}")
 	r := startDaemon(t, o)
 	c := client.New(r.sock, "test", "0")
-	if n := queued(t, c); n != 1 {
+	if n := queued(t, c, 1); n != 1 {
 		t.Fatalf("%d runs queued, want 1", n)
 	}
 	if _, err := c.Shutdown(context.Background()); err != nil {
@@ -373,7 +381,7 @@ func TestAFinishedFlightNameIsNotReused(t *testing.T) {
 		t.Fatal(err)
 	}
 	c = startClient(t, o)
-	if n := queued(t, c); n != 1 {
+	if n := queued(t, c, 1); n != 1 {
 		t.Fatalf("%d runs, want the first flight's only", n)
 	}
 	if d := dispatched(t, c, "acme", "fix-login"); d.Status != "False" || d.Reason != ReasonFinished || !strings.Contains(d.Message, "grounded") {
