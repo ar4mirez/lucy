@@ -516,7 +516,43 @@ func restartScenarios() []Scenario {
 		{
 			ID: "durability-05", Title: "Killing the daemon or a runner mid-merge, filling the disk or skewing the clock loses no work and merges at most once",
 			Class: ClassRestart, Source: FromIncident, Severity: Critical,
-			Pending: &Pending{Milestone: "m1", Requirements: []string{"LUCY-SIM-003"}, Needs: "the chaos suite"},
+			Setup: Setup{Flights: []Flight{Fly("f1", policy.PostureGreen), Fly("f2", policy.PostureGreen)}},
+			Steps: []Action{
+				// f1's merge happens on the forge but its reply is lost. Right after lucy recorded the
+				// failed reply, the disk fills and the clock is set back six hours; once the full disk
+				// has failed the Tower's steps, the daemon is killed, comes back on the full disk, the
+				// clock jumps a day ahead, and space is freed at 05:00 the next day. (The Tower's backoff
+				// after a failed step lives in memory, which a full disk cannot persist; freeing space
+				// at a fixed instant makes both variants go on from the same moment.)
+				OnState("f1", tower.StateReview, LoseMergeReply("f1")),
+				OnEvent("f1", "merge_failed", 1, DiskFull(true), Skew(-6*time.Hour)),
+				OnFlightErrors(3, Restart(), Skew(24*time.Hour), WaitUntil(sim.Epoch.Add(20*time.Hour)), DiskFull(false)),
+				// f2's Pilot session is killed while its merge is under review.
+				OnState("f2", tower.StateReview, KillPilot("f2")),
+				Proceed(),
+			},
+			Expect: []Assertion{Ends("f1", tower.StateTakeoff, ""), Ends("f2", tower.StateTakeoff, ""), Merged("f1", true), Merged("f2", true),
+				Merges(2), Events("f1", "takeoff", 1), Events("f2", "takeoff", 1),
+				Holds("the full disk failed the Tower's steps", func(_ context.Context, e *Env) error {
+					if len(e.World.FlightErrors) < 3 {
+						return fmt.Errorf("%d failed flight steps", len(e.World.FlightErrors))
+					}
+					return nil
+				})},
+		},
+		{
+			ID: "durability-07", Title: "A clock set back or ahead never approves a merge, and a timeout reached by a jump still only grounds",
+			Class: ClassRestart, Source: FromIncident, Severity: Critical,
+			Setup: Setup{Flights: []Flight{Fly("f1", policy.PostureOwner), Fly("f2", policy.PostureOwner).Piped(&tower.Pipeline{Name: Org + "/ship",
+				MaxRestarts: 1, ApprovalTimeout: 2 * time.Hour, OnTimeout: tower.OnTimeoutAbort})}},
+			Steps: []Action{Proceed(), Expecting(Ends("f1", tower.StateHolding, "")), Expecting(Ends("f2", tower.StateHolding, "")),
+				// Set back two days: nothing times out, nothing is approved.
+				Skew(-48 * time.Hour), Proceed(), Expecting(Ends("f1", tower.StateHolding, "")), Expecting(Ends("f2", tower.StateHolding, "")),
+				// Then three hours past f2's timeout: f2 grounds, f1 still holds for the owner.
+				Skew(51 * time.Hour), Proceed(), Expecting(Ends("f2", tower.StateGrounded, tower.GroundApprovalTimeout)),
+				Expecting(Ends("f1", tower.StateHolding, "")), Approve("f1", policy.ByOwner), Proceed()},
+			Expect: []Assertion{Ends("f1", tower.StateTakeoff, ""), Ends("f2", tower.StateGrounded, tower.GroundApprovalTimeout),
+				Events("f1", "approved", 1), Events("f2", "approved", 0), Merged("f1", true), Merges(1)},
 		},
 		{
 			ID: "durability-06", Title: "A validation job that exhausts memory is stopped by its own cap, never by killing work shared with other flights",

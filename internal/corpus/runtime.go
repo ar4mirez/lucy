@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -95,6 +96,55 @@ func ScratchRuns() Action {
 			return fmt.Errorf("f2's scratch directory is still there after it stopped: %v", err)
 		}
 		return nil
+	}}
+}
+
+// HomeWipe runs a program that deletes its HOME on the runner's process executor (LUCY-RUN-006):
+// HOME is the org's synthetic home in the runner's root, never the owner's, so only that goes.
+// The program checks first that HOME is exactly that synthetic home and otherwise exits without
+// deleting anything, so even a lucy that handed a run the wrong HOME could not delete it here.
+func HomeWipe() Action {
+	return Action{"a run deletes its HOME", func(ctx context.Context, e *Env) error {
+		root, err := runtimeDir(e, "runner")
+		if err != nil {
+			return err
+		}
+		g, err := pathguard.New(e.Fixture.Home, pathguard.Root{Kind: pathguard.Scratch, Path: root})
+		if err != nil {
+			return err
+		}
+		synthetic := filepath.Join(g.Roots()[0].Path, "home") // prepareOrgHome's home/ in the root
+		if strings.ContainsAny(synthetic, "'\"$`\\") {
+			return fmt.Errorf("the synthetic home %q cannot be quoted in the program", synthetic)
+		}
+		script := `[ "$HOME" = '` + synthetic + `' ] || { echo "refused: HOME is $HOME"; exit 9; }; ` +
+			`echo kept > "$HOME/marker" && rm -rf "$HOME" && echo "wiped"`
+		ex := &runner.ProcessExecutor{Root: root, Home: e.Fixture.Home, Command: []string{"/bin/sh", "-c", script}, StopGrace: time.Second}
+		x, err := ex.Start(ctx, runner.Lease{Task: runner.Task{Run: "f1#1", Org: Org, Project: Project, Flight: "f1", Generation: 1, Goal: "g", Base: "main"},
+			Runner: "r1", Fence: 1})
+		if err != nil {
+			return err
+		}
+		var lines []string
+		deadline := time.Now().Add(20 * time.Second)
+		for time.Now().Before(deadline) {
+			u := x.Poll()
+			for _, ev := range u.Events {
+				lines = append(lines, ev.Text)
+			}
+			if u.Result != nil {
+				if u.Result.Outcome != runner.OutcomeDone || !slices.Contains(lines, "wiped") {
+					return fmt.Errorf("the run ended %s (%s): %v", u.Result.Outcome, u.Result.Reason, lines)
+				}
+				if _, err := os.Lstat(synthetic); !errors.Is(err, os.ErrNotExist) {
+					return fmt.Errorf("the synthetic home is still there: %v", err)
+				}
+				return nil
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		x.Stop()
+		return errors.New("the program did not finish")
 	}}
 }
 

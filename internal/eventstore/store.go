@@ -390,3 +390,30 @@ func (s *Store) wakeWaiters() {
 		s.wake = nil
 	}
 }
+
+// maxPages is SQLite's largest max_page_count: no limit in practice.
+const maxPages = 4294967294
+
+// LimitPages is a fault for the simulation's chaos suite (LUCY-SIM-003): it caps the database at n
+// pages on the writer's connection, so the next write that needs a new page fails as on a full
+// disk (SQLITE_FULL), and n <= 0 lifts the cap. The cap lasts until it is lifted or the store is
+// reopened. A store lucy runs never calls it.
+func (s *Store) LimitPages(ctx context.Context, n int64) error {
+	if n <= 0 {
+		n = maxPages
+	}
+	var got int64
+	if err := s.writer.QueryRowContext(ctx, fmt.Sprintf("PRAGMA max_page_count = %d", n)).Scan(&got); err != nil {
+		return fmt.Errorf("eventstore: limit pages: %w", err)
+	}
+	return nil
+}
+
+// PageCount returns how many pages the database holds now.
+func (s *Store) PageCount(ctx context.Context) (int64, error) {
+	var n int64
+	if err := s.writer.QueryRowContext(ctx, "PRAGMA page_count").Scan(&n); err != nil {
+		return 0, fmt.Errorf("eventstore: page count: %w", err)
+	}
+	return n, nil
+}

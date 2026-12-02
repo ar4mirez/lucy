@@ -2,7 +2,7 @@
 id: m1-status
 title: "m1: requirement status"
 status: active
-version: 19
+version: 20
 owner: ar4mirez
 requirements: []
 ---
@@ -70,6 +70,7 @@ Slices 1 to 7a. "Built" means merged with its tests; "partial" names what is sti
 | LUCY-OPS-002 | Built: `lucy preflight --check` checks every inventory row, the security invariants and the incident classes, read-only; `lucy preflight --repair` repairs, plan first, only what lucy owns: the modes of its own paths, a stale socket (under the daemon's lock) and the pinned tools in its space ([preflight](../tech/preflight.md)) |
 | LUCY-OPS-003 | Built: a daily online backup of the database into lucy's state directory, verified on the copy (integrity check and audit chain) and recorded, the newest 7 kept; `lucy backup`, `lucy backup ls`, and `lucy backup --to <dir>` to a directory only its owner can write, outside lucy's own ([backup](../runbooks/backup.md)) |
 | LUCY-SEC-007 | Built: `lucy preflight --check` checks the host baseline (disk encryption, a firewall, snapshots of /home, automatic OS updates) on Linux and macOS, as warnings, never with sudo ([preflight](../tech/preflight.md)) |
+| LUCY-SIM-003 | Partial: the chaos suite's simulated faults are built: the daemon killed mid-merge after a lost reply, on a full disk (the store capped at its size, SQLite's real out-of-space error), with the machine's clock set back and ahead, a Pilot session killed mid-merge (durability-05); a clock jump that never approves and only grounds on a timeout (durability-07); a kill chain stopped at every privileged step (trust-05); a run's rm -rf of its HOME (delete-12). TODO(LUCY-SIM-003): a real daemon process killed mid-run, a harness upgraded mid-flight, quota exhaustion; delete-11 runs in containers (#36) |
 
 No corpus scenario became executable with slice 1: those that name runner leases also need
 session ownership (slice 5) or converge loops (slice 7b). Slice 7b made `retry-05` executable.
@@ -92,4 +93,6 @@ validation-04 drive the Tower's hold for the owner; that fix rounds are bounded,
 head is validated again, rest on the runner's fix rounds and the push gate, each with its own unit
 tests. The corpus invariant that every recorded
 answer reaches a Pilot now leaves out answers to the Tower's own questions, which start the next
-generation instead. sessions-05 still waits on a steer command.
+generation instead. sessions-05 still waits on a steer command. The chaos suite then made durability-05 executable and added
+durability-07, trust-05 and delete-12; delete-11 stays pending until runs are contained (#36),
+since on the host its code could reach the owner's files.

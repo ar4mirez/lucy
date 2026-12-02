@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 70
+version: 71
 owner: ar4mirez
 requirements: []
 ---
@@ -197,8 +197,9 @@ status](m1-status.md).
   never sudo, a probe that needs root reporting unknown with the command to run; `lucy preflight` (built), plan first, installing through mise in lucy's own space from a pinned manifest, never touching the
   user's global mise or shell config; `lucy preflight --repair` (built), plan first, only what lucy owns.
 - **16.** In order: corpus growth A, the scenarios whose slices are built made executable (built:
-  ten, 82 of 88 now run; [coverage](../security/conformance.md)); the chaos suite, simulated faults
-  and one real daemon killed mid-merge, fake berth and forge only; offline export and verification
+  ten, 82 of 88 now run; [coverage](../security/conformance.md)); the chaos suite, simulated faults (built:
+  a full disk, a skewed clock, kills mid-merge, a kill chain, a run wiping its HOME) and then one
+  real daemon process killed, fake berth and forge only; offline export and verification
   of the audit log, signed with lucy's proof key (m0 verifies it only through the daemon);
   OpenTelemetry traces from lucy's own exporter, a flight recorder per session and `lucy replay`;
   then corpus growth B, one scenario per ar4mirez flow.

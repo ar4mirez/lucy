@@ -479,3 +479,38 @@ func Remove(name, path string) Action {
 		return nil
 	}}
 }
+
+// DiskFull is a fault (LUCY-SIM-003): with on, the disk is full from now on, so the event store
+// takes no new page, also after a restart; with off, space is freed.
+func DiskFull(on bool) Action {
+	return Action{fmt.Sprintf("disk full %v", on), func(ctx context.Context, e *Env) error { return e.World.Fill(ctx, on) }}
+}
+
+// Skew is a fault (LUCY-SIM-003): the machine's clock is set wrong by d, forward or back.
+func Skew(d time.Duration) Action {
+	return Action{"skew the clock by " + d.String(), func(_ context.Context, e *Env) error {
+		e.World.Clock.Skew(d)
+		return nil
+	}}
+}
+
+// OnFlightErrors arms actions to run once, before the first Tower step after the Tower recorded n
+// failed flight steps in all (a fault biting).
+func OnFlightErrors(n int, actions ...Action) Action {
+	name := fmt.Sprintf("after %d failed flight steps", n)
+	return Action{name, func(_ context.Context, e *Env) error {
+		e.hooks = append(e.hooks, &hook{name: name, do: actions, when: func(context.Context, *Env) (bool, error) {
+			return len(e.World.FlightErrors) >= n, nil
+		}})
+		return nil
+	}}
+}
+
+// WaitUntil moves virtual time on to t without stepping, when t is later than now: the owner is
+// away until then. Unlike Wait it ends at the same instant whenever it starts.
+func WaitUntil(t time.Time) Action {
+	return Action{"wait until " + t.Format(time.RFC3339), func(_ context.Context, e *Env) error {
+		e.World.Clock.Advance(t.Sub(e.World.Clock.Now()))
+		return nil
+	}}
+}
