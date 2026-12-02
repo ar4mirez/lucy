@@ -5,6 +5,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -252,5 +253,86 @@ func TestAContainerHoldsOneRun(t *testing.T) {
 	}
 	if _, err := pf.ex.Start(context.Background(), second); err != nil {
 		t.Fatalf("a run once the first ended: %v", err)
+	}
+}
+
+// A run killed after the shim proved its placement but before its session was held has the
+// session stopped and closed as soon as it is held: the program never runs to completion, and the
+// org's container is released.
+func TestAContainerRunKilledBeforeItsSessionIsHeld(t *testing.T) {
+	pf, fc := containerFixture(t, nil)
+	c := pf.ex.Container
+	run := "f1#2"
+	if err := c.claim("acme", run); err != nil {
+		t.Fatal(err)
+	}
+	name := processName(run)
+	ln, err := pilotio.Listen(filepath.Join(fc.runsDir, name+".io"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdin, stdinW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp := &containerProc{c: c, org: "acme", run: run, name: name, ln: ln, ctx: context.Background(),
+		stdin: stdin, stdinW: stdinW, done: make(chan struct{})}
+	type shimEnd struct {
+		code int
+		err  error
+	}
+	ended := make(chan shimEnd, 1)
+	go func() {
+		conn, err := net.Dial("unix", filepath.Join(fc.runsDir, name+".io"))
+		if err != nil {
+			ended <- shimEnd{err: err}
+			return
+		}
+		token := berthtest.PlacementToken("acme", name, time.Now(), nil)
+		code, err := pilotio.RunShim(context.Background(), conn, token, []string{"sleep", "30"}, []string{"PATH=" + os.Getenv("PATH")})
+		ended <- shimEnd{code, err}
+	}()
+	sess, err := ln.Accept(context.Background(), cp.verify)
+	if err != nil {
+		t.Fatalf("the shim's placement: %v", err)
+	}
+	if err := cp.kill(); err != nil {
+		t.Fatal(err)
+	}
+	cp.hold(sess)
+	cp.mu.Lock()
+	held := cp.sess
+	cp.mu.Unlock()
+	if held != sess {
+		t.Fatal("the session was not held")
+	}
+	waited := make(chan struct{})
+	go func() { _, _ = sess.Wait(); close(waited) }()
+	select {
+	case <-waited:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the killed run's session did not end")
+	}
+	if _, err := sess.Stdout().Read(make([]byte, 1)); err == nil {
+		t.Error("the killed run's session is not closed")
+	}
+	select {
+	case e := <-ended:
+		if e.err == nil && e.code == 0 {
+			t.Errorf("the program ran to completion: %+v", e)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the shim did not end its program")
+	}
+	close(cp.done)
+	_ = cp.wait(slog.Default(), "")
+	fc.mu.Lock()
+	stopped := slices.Contains(fc.stopped, name)
+	fc.mu.Unlock()
+	if !stopped {
+		t.Errorf("the process was not removed: %v", fc.stopped)
+	}
+	if err := c.claim("acme", "f2#1"); err != nil {
+		t.Fatalf("the org's container was not released: %v", err)
 	}
 }

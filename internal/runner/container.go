@@ -249,14 +249,7 @@ func (cp *containerProc) serve(stdout io.Writer, pe *processExecution) {
 		cp.err = fmt.Errorf("runner: the Pilot's process did not prove its placement in org %s's container: %w", cp.org, err)
 		return
 	}
-	cp.mu.Lock()
-	cp.sess = sess
-	killed := cp.killed
-	cp.mu.Unlock()
-	if killed {
-		sess.Stop()
-		_ = sess.Close()
-	}
+	cp.hold(sess)
 	go func() {
 		_, _ = io.Copy(sess.Stdin(), cp.stdin)
 		_ = sess.Stdin().Close()
@@ -267,6 +260,19 @@ func (cp *containerProc) serve(stdout io.Writer, pe *processExecution) {
 	go func() { defer copies.Done(); _, _ = io.Copy(pe, sess.Stderr()) }()
 	copies.Wait()
 	cp.code, cp.err = sess.Wait()
+}
+
+// hold stores the session Accept returned, so kill reaches it; a run killed before then has it
+// stopped and closed at once.
+func (cp *containerProc) hold(sess *pilotio.Session) {
+	cp.mu.Lock()
+	cp.sess = sess
+	killed := cp.killed
+	cp.mu.Unlock()
+	if killed {
+		sess.Stop()
+		_ = sess.Close()
+	}
 }
 
 // verify checks the shim's placement token: signed by the provider, for this org's container as it
