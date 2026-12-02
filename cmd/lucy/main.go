@@ -36,6 +36,7 @@ Usage:
   lucy mcp
   lucy tui
   lucy devices ls | pair --name <n> | revoke <id>
+  lucy backup [ls | --to <dir>]
   lucy remote add <name> <url> --fingerprint <fp> --code <code> | ls
   lucy --remote <name> <command> ...
   lucy questions
@@ -140,6 +141,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runMCP(args[1:], stdout, stderr)
 	case "tui":
 		return runTUI(args[1:], stdout, stderr)
+	case "backup":
+		return runBackup(args[1:], stdout, stderr)
 	case "remote":
 		return runRemote(args[1:], stdout, stderr)
 	case "devices":

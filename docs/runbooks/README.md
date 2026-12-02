@@ -2,7 +2,7 @@
 id: runbooks
 title: Runbooks
 status: active
-version: 8
+version: 9
 owner: ar4mirez
 requirements: []
 ---
@@ -23,3 +23,4 @@ the result.
 | [supervisor.md](supervisor.md) | Turning on suggestions for Pilots' questions: rules, models, budgets |
 | [database.md](database.md) | Adding an event type or migration; upgrading, rolling back or inspecting the database |
 | [upgrade.md](upgrade.md) | Upgrading lucy in place while runs are live |
+| [backup.md](backup.md) | Checking, copying or restoring lucy's database backups; backing up the vault |
