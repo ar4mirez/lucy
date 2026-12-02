@@ -80,6 +80,18 @@ func Select(with []string) ([]Tool, error) {
 	return out, nil
 }
 
+// SelectInstalled returns the manifest rows a repair keeps up: every required one, and the
+// optional ones lucy's space already has some version of.
+func SelectInstalled(installed map[string][]string) []Tool {
+	var out []Tool
+	for _, t := range Manifest {
+		if !t.Optional || len(installed[t.Mise]) > 0 {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // Space is lucy's own mise space, under lucy's data directory: mise's data, config, cache and state
 // all live there, so lucy never reads or changes the user's mise config or shell files.
 type Space struct {
@@ -260,7 +272,7 @@ func Apply(ctx context.Context, m Mise, plan []Step, log string, now func() time
 		if err != nil {
 			res = fmt.Sprintf("failed: %v: %s", err, lastLine(out))
 		}
-		if lerr := appendLog(log, Installation{At: now().UTC(), Tool: s.Tool.Name, Mise: s.Tool.Mise, Version: s.Tool.Version, Result: res}); lerr != nil {
+		if lerr := appendJSON(log, Installation{At: now().UTC(), Tool: s.Tool.Name, Mise: s.Tool.Mise, Version: s.Tool.Version, Result: res}); lerr != nil {
 			return lerr
 		}
 		if err != nil {
@@ -305,7 +317,8 @@ func link(bin, name, target string) error {
 	return os.Symlink(target, p)
 }
 
-func appendLog(path string, rec Installation) error {
+// appendJSON appends one record, a JSON line, to lucy's preflight log (0600).
+func appendJSON(path string, rec any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}

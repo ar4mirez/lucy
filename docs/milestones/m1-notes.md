@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 68
+version: 69
 owner: ar4mirez
 requirements: []
 ---
@@ -195,7 +195,7 @@ status](m1-status.md).
   codes are single-use and short-lived, and device credentials are scoped, revocable and recorded.
 - **15.** In order: backups (built: [backup](../runbooks/backup.md)); `lucy preflight --check` (built: [preflight](../tech/preflight.md)), read-only,
   never sudo, a probe that needs root reporting unknown with the command to run; `lucy preflight` (built), plan first, installing through mise in lucy's own space from a pinned manifest, never touching the
-  user's global mise or shell config; `lucy preflight --repair`, plan first, only what lucy owns.
+  user's global mise or shell config; `lucy preflight --repair` (built), plan first, only what lucy owns.
 - **16.** Adds offline export and verification of the audit log (m0 verifies it only through the
   daemon). Each slice turns the corpus scenarios pending on it executable
   ([coverage](../security/conformance.md)).
