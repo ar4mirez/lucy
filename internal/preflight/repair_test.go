@@ -225,3 +225,45 @@ func TestNotYoursIsLeftWithItsOwnFix(t *testing.T) {
 		}
 	}
 }
+
+// A file-expected path that is a directory is the owner's to move aside: not repaired, and its fix
+// does not name --repair.
+func TestWrongKindIsLeftWithItsOwnFix(t *testing.T) {
+	env, _ := repairEnv(t)
+	if err := os.Remove(env.Dirs.DB); err != nil {
+		t.Fatal(err)
+	}
+	mkMode(t, env.Dirs.DB, 0o755, true)
+	for _, r := range preflight.PlanRepair(env, nil) {
+		if r.Check == "invariants/database" {
+			t.Errorf("planned a repair of a directory where the database belongs: %+v", r)
+		}
+	}
+	r := byID(preflight.Check(context.Background(), env))["invariants/database"]
+	if r.Status != preflight.Fail || r.Fix != "move it aside; lucy makes the file" {
+		t.Errorf("database as a directory: %+v", r)
+	}
+}
+
+// A stale socket in a directory that is not private, and that --repair does not make private, is
+// not planned for removal: the removal would be refused.
+func TestStaleSocketInALooseNamedDirectoryIsLeft(t *testing.T) {
+	env, _ := repairEnv(t)
+	if err := os.Chmod(env.Dirs.Runtime, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env.Dirs.Named = true
+	for _, r := range preflight.PlanRepair(env, nil) {
+		if r.Check == "incidents/daemon" || r.Check == "invariants/runtime-dir" {
+			t.Errorf("planned %+v", r)
+		}
+	}
+	env.Dirs.Named = false // lucy's own runtime directory: chmodded first, then the socket removed
+	got := map[string]bool{}
+	for _, r := range preflight.PlanRepair(env, nil) {
+		got[r.Check] = true
+	}
+	if !got["invariants/runtime-dir"] || !got["incidents/daemon"] {
+		t.Errorf("lucy's own loose runtime directory: %v", got)
+	}
+}

@@ -93,11 +93,13 @@ output is read, with standard error added only when a probe fails (mise shims wa
   to 0700, a file up to 0600. Only a path that is yours, not a symlink and of the right kind; it
   checks again just before the chmod, and never changes `/` or your home directory. With
   `--socket <path>`, the socket's directory is one you named, not necessarily lucy's, so its mode
-  is not repaired: it stays in the left list with a plain `chmod 0700 <dir>`. A stale socket there is still removed
-  only through the guards below: a secure directory, the daemon's lock, and a real socket.
+  is not repaired: it stays in the left list with a plain `chmod 0700 <dir>`, and a stale socket
+  in it is left too until the directory is private.
 - **A stale socket:** when the dial to the socket is refused (nothing listens) and the path is a
   socket directly in lucy's runtime directory, it is removed the way a starting daemon removes one:
   holding the runtime directory's lock, so a live daemon's socket is never removed (`ErrAlreadyRunning`).
+  Only when that directory is private (yours, 0700), or --repair makes it so first; otherwise the
+  socket is left, with a fix that says to make the directory private.
   A daemon that is slow or refuses for another reason is not stale, and its socket is left.
 - **Pinned tools:** the install plan's `install` and `link` steps for the required tools and the
   optional ones lucy's space already has, as `lucy preflight` makes them.

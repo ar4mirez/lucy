@@ -53,18 +53,19 @@ func privatePaths(env Env) []privatePath {
 
 // PlanRepair lists what lucy can repair on this machine; it changes nothing. A mode is repaired
 // only on a path that is the user's, not a symlink, and of the right kind, by taking away group
-// and other bits; a socket only when no daemon answers on it (the dial is refused); a tool only as
+// and other bits; a socket only when no daemon answers on it (the dial is refused) and its directory
+// is, or is being made, private; a tool only as
 // the install plan's install or link step. Everything else is left to the owner.
 func PlanRepair(env Env, tools []Step) []Repair {
 	var out []Repair
-	stale := false
+	remove := false
 	if s := env.Dirs.Socket; s != "" && env.Daemon == nil && errors.Is(env.DaemonErr, client.ErrNotRunning) {
 		if fi, err := env.Lstat(s); err == nil && fi.Mode()&os.ModeSocket != 0 {
-			stale = true
+			remove = socketDirReady(env)
 		}
 	}
 	for _, p := range privatePaths(env) {
-		if p.path == "" || (p.id == "socket" && stale) { // a stale socket is removed, not chmodded
+		if p.path == "" || (p.id == "socket" && remove) { // a stale socket is removed, not chmodded
 			continue
 		}
 		fi, err := env.Lstat(p.path)
@@ -84,7 +85,7 @@ func PlanRepair(env Env, tools []Step) []Repair {
 		out = append(out, Repair{Check: "invariants/" + p.id, Kind: "chmod", Path: p.path, Mode: mode,
 			Action: fmt.Sprintf("chmod %04o (was %04o)", mode, fi.Mode().Perm())})
 	}
-	if stale {
+	if remove {
 		out = append(out, Repair{Check: "incidents/daemon", Kind: "socket", Path: env.Dirs.Socket, Action: "remove the stale socket, holding the daemon's lock"})
 	}
 	for i := range tools {
@@ -97,6 +98,20 @@ func PlanRepair(env Env, tools []Step) []Repair {
 		}
 	}
 	return out
+}
+
+// socketDirReady reports whether a stale socket's directory is private by the time --repair removes
+// the socket: a real directory, the user's, and closed to group and others, or made so by a chmod
+// --repair plans (never for a directory named with --socket). Otherwise the removal would be refused.
+func socketDirReady(env Env) bool {
+	fi, err := env.Lstat(env.Dirs.Runtime)
+	if err != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		return false
+	}
+	if uid, ok := env.Owner(fi); !ok || uid != env.Euid {
+		return false
+	}
+	return fi.Mode().Perm()&0o077 == 0 || !env.Dirs.Named
 }
 
 // SocketGuard refuses a socket path lucy must never remove: the root, the home directory, or

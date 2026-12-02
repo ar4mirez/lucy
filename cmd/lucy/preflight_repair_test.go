@@ -119,11 +119,30 @@ func TestPreflightRepairLeavesANamedSocketsDirectory(t *testing.T) {
 	if err := os.Chmod(named, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	sock := filepath.Join(named, "x.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	ln.Close() // a dead daemon's socket, in a directory lucy may not change
 	oldIn, oldTerm := stdin, stdinIsTerminal
 	t.Cleanup(func() { stdin, stdinIsTerminal = oldIn, oldTerm })
 	stdin, stdinIsTerminal = strings.NewReader(""), func() bool { return false }
 
-	_, out := runCapture(t, "--repair", "--socket", filepath.Join(named, "x.sock"))
+	_, out := runCapture(t, "--repair", "--yes", "--socket", sock)
+	if strings.Contains(out, "incidents/daemon,remove") || !strings.Contains(out, "fix incidents/daemon: make "+named+" a private directory first") {
+		t.Errorf("planned a removal that the loose directory would refuse: %s", out)
+	}
+	if _, err := os.Lstat(sock); err != nil {
+		t.Errorf("the socket in the named directory was removed: %v", err)
+	}
+	space := preflight.SpaceIn(filepath.Join(dir, "data", "lucy"))
+	for _, bin := range []string{"berth", "claude"} {
+		if _, err := os.Readlink(filepath.Join(space.Bin, bin)); err != nil {
+			t.Errorf("the tool repairs did not run: bin/%s: %v\n%s", bin, err, out)
+		}
+	}
 	if strings.Contains(out, "invariants/runtime-dir,chmod") {
 		t.Errorf("planned a chmod of the named socket's directory: %s", out)
 	}
