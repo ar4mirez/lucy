@@ -29,6 +29,12 @@
           "maxLength": 512,
           "description": "The repository, for example owner/name on the forge."
         },
+        "fixtureRemote": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "A local fixture repository as an absolute path or a hostless file:// URL. Mutually exclusive with repository. The daemon checks the resolved path against its local fixture roots."
+        },
         "defaultBranch": {
           "type": "string",
           "maxLength": 255,
@@ -59,6 +65,7 @@
         }
       },
       "additionalProperties": false,
+      "not": { "required": ["repository", "fixtureRemote"] },
       "dependentRequired": {
         "autonomyPolicy": [
           "autonomyLevel"

@@ -57,11 +57,12 @@ const (
 	StateOutside    State = "outside"    // merged, but not by lucy, or by no one the forge can name
 	StateGrounded   State = "grounded"   // ended without a merge
 	StateReported   State = "reported"   // a research flight's Pilot reported its findings: the flight's delivery
+	StatePushed     State = "pushed"     // a fixture flight delivered its branch to the local repository
 )
 
 // Final reports whether no event can follow in this state.
 func (s State) Final() bool {
-	return s == StateTakeoff || s == StateOutside || s == StateGrounded || s == StateReported
+	return s == StateTakeoff || s == StateOutside || s == StateGrounded || s == StateReported || s == StatePushed
 }
 
 // Defaults for Config.
@@ -113,6 +114,7 @@ type Spec struct {
 	Delivery   string             // where the result goes: DeliveryPullRequest or DeliveryReport
 	Posture    policy.Posture     // the project's merge posture: how much the flight may do on its own
 	Acceptance string             // the acceptance test: what must hold for the flight to be done
+	Fixture    bool               // delivery ends at the branch in a local fixture
 	Exceptions []policy.Exception // fixed-list categories the change touches
 	Pipeline   *Pipeline          // how the flight is flown; nil flies it on the Tower's own defaults
 	Closes     []int              // the issues its pull request closes (LUCY-VAL-009); none when empty
@@ -354,7 +356,7 @@ func streamID(stream string) string {
 func (t *Tower) add(id string, d Dispatched) *flight {
 	f := &flight{
 		spec: Spec{ID: id, Org: d.Org, Project: d.Project, Goal: d.Goal, Base: d.Base, Posture: d.Posture,
-			Exceptions: d.Exceptions, Delivery: d.Delivery, Acceptance: d.Acceptance, Pipeline: d.Pipeline, Closes: d.Closes, Adopted: d.Adopted},
+			Exceptions: d.Exceptions, Delivery: d.Delivery, Acceptance: d.Acceptance, Fixture: d.Fixture, Pipeline: d.Pipeline, Closes: d.Closes, Adopted: d.Adopted},
 		stream: streamPrefix + d.Org + "/" + id,
 	}
 	t.flights[id] = f
@@ -400,7 +402,7 @@ func (t *Tower) dispatch(ctx context.Context, s Spec) error {
 		}
 	}
 	d := Dispatched{Org: s.Org, Project: s.Project, Goal: s.Goal, Base: s.Base, Posture: s.Posture, Exceptions: s.Exceptions,
-		Delivery: s.Delivery, Acceptance: capText(s.Acceptance), Pipeline: s.Pipeline, Closes: s.Closes, Adopted: s.Adopted}
+		Delivery: s.Delivery, Acceptance: capText(s.Acceptance), Fixture: s.Fixture, Pipeline: s.Pipeline, Closes: s.Closes, Adopted: s.Adopted}
 	evs, err := t.cfg.Store.Append(ctx, streamPrefix+s.Org+"/"+s.ID, eventstore.NoStream, ActorDaemon, d)
 	if err != nil {
 		return err
@@ -653,6 +655,15 @@ func (t *Tower) watchPilot(ctx context.Context, f *flight) error {
 	case PilotDone:
 		if f.spec.Delivery == DeliveryReport {
 			return t.reported(ctx, f, rep)
+		}
+		if f.spec.Fixture {
+			if rep.PR != 0 || rep.Branch == "" || rep.Commit == "" {
+				const reason = "the Pilot finished without a pushed fixture branch"
+				return t.record(ctx, f, ActorDaemon, exited(ExitFailed, 0, reason), Grounded{Reason: GroundPilotFailed, Detail: reason})
+			}
+			ev := exited(ExitDone, 0, "")
+			ev.Branch, ev.Commit = rep.Branch, rep.Commit
+			return t.record(ctx, f, ActorDaemon, ev)
 		}
 		if rep.PR <= 0 && rep.Branch != "" {
 			// lucy pushed the run's cleared commit: the Tower opens the pull request from its branch.
@@ -1163,6 +1174,10 @@ func (f *flight) apply(e eventstore.Event, p eventstore.Payload) {
 			f.pr, f.observedAt = p.PR, e.Time
 			if f.spec.Delivery == DeliveryReport {
 				break // its task.reported follows, in the same step
+			}
+			if f.spec.Fixture {
+				enter(StatePushed)
+				break
 			}
 			enter(StateReview)
 		case ExitLost:

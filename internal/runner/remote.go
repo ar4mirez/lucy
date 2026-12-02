@@ -74,7 +74,7 @@ func (r Remote) Lease(ctx context.Context, runner string, placement Placement, o
 		Task: Task{Run: l.Run, Org: l.Org, Project: l.Project, Flight: l.Flight, Generation: l.Generation,
 			Goal: l.Goal, Base: l.Base, Delivery: l.Delivery, Head: l.Head, PullRequest: l.PullRequest},
 		Runner: runner, Fence: l.Fence, Expires: l.ExpiresAt, Capability: l.Capability,
-		Worktree: l.Worktree, Branch: l.Branch, WorktreeState: l.WorktreeState, WorktreeError: l.WorktreeError,
+		Worktree: l.Worktree, Fixture: l.Fixture, Branch: l.Branch, WorktreeState: l.WorktreeState, WorktreeError: l.WorktreeError,
 		WorktreeDeadline: l.WorktreeDeadline,
 	}, true, nil
 }
@@ -133,7 +133,7 @@ func (r Remote) RequestPush(ctx context.Context, runner, run string, fence int64
 	if err := r.Client.Call(ctx, api.MethodPushReq, api.PushParams{Runner: runner, Run: run, Fence: fence, Commit: commit}, &d); err != nil {
 		return PushDecision{}, remoteError(err)
 	}
-	out := PushDecision{Cleared: d.Cleared, Branch: d.Branch, Commit: d.Commit, Reason: d.Reason}
+	out := PushDecision{Cleared: d.Cleared, Branch: d.Branch, Commit: d.Commit, Reason: d.Reason, FixtureRemote: d.FixtureRemote}
 	for _, g := range d.Gates {
 		if !g.Passed {
 			out.Failed = append(out.Failed, g.Name+": "+g.Why)

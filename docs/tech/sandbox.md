@@ -2,7 +2,7 @@
 id: tech-sandbox
 title: The org sandbox and the runtime seam
 status: active
-version: 16
+version: 17
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002, LUCY-SBX-003, LUCY-SPEC-016]
 ---
@@ -105,6 +105,13 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   questions and results. A prompted file tool's path is checked lexically under the Pilot's working
   directory in the container. An org's container holds one live run (below). A run with a
   checkout gets it through the run's git socket (below). The process is removed when the run ends.
+
+- **Local fixtures on the host.** Seed a local bare Git repository under lucy's data directory
+  or the system temporary directory and set the Runway's `spec.fixtureRemote` to that repository
+  as an absolute path or hostless `file://` URL. Use a host runner for the fixture workflow.
+  It stages and commits in the leased fixture checkout under recorded policy clearance. The
+  existing push gate controls delivery to the fixture's run branch. See the
+  [daemon runbook](../runbooks/daemon.md#fly-a-local-fixture) for setup.
 
 - **One live run per org container** (D17). The daemon enforces it at lease, across every runner
   process: while a run of an org leased to a runner placed in a container is live, `runner.lease`

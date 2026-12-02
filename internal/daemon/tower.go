@@ -32,8 +32,8 @@ import (
 // The daemon hosts the Tower (m1 slice 7a): it flies the flights in its log and, only when started
 // with --dispatch, dispatches the Ready Flights loaded from the config directory, starting their
 // Pilots through the runner protocol; its Pilots' questions reach the owner through lucy questions
-// and lucy answer. Until the validation slice connects a forge,
-// its forge is a stub that reads no pull request and merges nothing, so no flight lands anything.
+// and lucy answer. Fixture Flights finish at their local branch. The stub forge reads no
+// pull requests and merges nothing.
 
 // errNoForge is the stub forge's answer to every call.
 var errNoForge = errors.New("daemon: no forge is connected yet: lucy reads no pull request and merges nothing until the validation slice")
@@ -207,15 +207,26 @@ const (
 // takeoverGate refuses remote unless it is a file:// URL or an absolute path that, with symlinks
 // resolved, is under lucy's data directory or the system temp directory.
 func takeoverGate(remote string) error {
+	_, err := fixturePath(remote)
+	return err
+}
+
+// fixturePath returns the checked local path itself, so Git never receives the URL spelling or
+// a symlink from the Runway.
+func fixturePath(remote string) (string, error) {
 	p := remote
-	if u, err := url.Parse(remote); err == nil && u.Scheme == "file" && (u.Host == "" || u.Host == "localhost") {
-		p = u.Path
-	} else if !filepath.IsAbs(remote) {
-		return fmt.Errorf("%w: the remote %q is not a local fixture", ErrTakeoverGate, remote)
+	if strings.HasPrefix(remote, "file://") {
+		u, err := url.Parse(remote)
+		if err == nil && u.Host == "" && u.User == nil && !u.ForceQuery && u.RawQuery == "" && u.Fragment == "" {
+			p = u.Path
+		}
+	}
+	if !filepath.IsAbs(p) || strings.Contains(p, "::") {
+		return "", fmt.Errorf("%w: the remote %q is not a local fixture", ErrTakeoverGate, remote)
 	}
 	real, err := filepath.EvalSymlinks(p)
-	if err != nil || !filepath.IsAbs(real) {
-		return fmt.Errorf("%w: the remote %q is not a local fixture", ErrTakeoverGate, remote)
+	if err != nil || !filepath.IsAbs(real) || strings.Contains(real, "::") {
+		return "", fmt.Errorf("%w: the remote %q is not a local fixture", ErrTakeoverGate, remote)
 	}
 	roots := []string{os.TempDir()}
 	if data, err := eventstore.DataDir(); err == nil {
@@ -226,11 +237,11 @@ func takeoverGate(remote string) error {
 		if err != nil {
 			continue
 		}
-		if rel, err := filepath.Rel(r, real); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return nil
+		if rel, err := filepath.Rel(r, real); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return real, nil
 		}
 	}
-	return fmt.Errorf("%w: the remote %q is not under lucy's data directory or the system temp directory", ErrTakeoverGate, remote)
+	return "", fmt.Errorf("%w: the remote %q is not under lucy's data directory or the system temp directory", ErrTakeoverGate, remote)
 }
 
 // startTower opens the Tower on the daemon's store and broker, rebuilding every flight from the
@@ -264,10 +275,13 @@ func startTower(ctx context.Context, store *eventstore.Store, broker *runner.Bro
 func (h *hostedTower) dispatch(ctx context.Context, set *spec.Set, enabled bool, gate func(org, project string) error) {
 	pools := worktree.PoolErrors(set.Results)
 	bases := map[string]string{}
+	fixtures := map[string]bool{}
 	for _, r := range set.Admitted() {
 		if r.APIVersion == spec.LucyAPIVersion && r.Kind == "Runway" {
 			b, _ := r.Spec["defaultBranch"].(string)
-			bases[r.Metadata.Namespace+"/"+r.Metadata.Name] = b
+			key := r.Metadata.Namespace + "/" + r.Metadata.Name
+			bases[key] = b
+			_, fixtures[key] = r.Spec["fixtureRemote"]
 		}
 	}
 	h.mu.Lock()
@@ -312,7 +326,7 @@ func (h *hostedTower) dispatch(ctx context.Context, set *spec.Set, enabled bool,
 			continue
 		}
 		s := tower.Spec{ID: r.Metadata.Name, Org: org, Project: project, Goal: str("goal"),
-			Base: bases[org+"/"+project], Delivery: str("delivery"),
+			Base: bases[org+"/"+project], Delivery: str("delivery"), Fixture: fixtures[org+"/"+project],
 			Posture: policy.Posture(str("autonomy")), Acceptance: str("acceptance"), Closes: closes(r.Spec["closes"])}
 		shape := str("shape")
 		if shape == "" {
@@ -374,6 +388,9 @@ func (h *hostedTower) Adopt(ctx context.Context, org, runway string, pr int) (to
 	}
 	if rw == nil {
 		return tower.Status{}, api.NewError(api.CodeInvalidParams, fmt.Sprintf("no Runway %s/%s is admitted; lucy config shows the Runways", org, runway))
+	}
+	if _, fixture := rw.Spec["fixtureRemote"]; fixture {
+		return tower.Status{}, api.NewError(api.CodeInvalidParams, "a fixture Runway delivers a local branch and has no pull requests")
 	}
 	if h.gate != nil {
 		if err := h.gate(org, runway); err != nil {

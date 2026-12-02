@@ -33,7 +33,7 @@ type pushGate struct {
 }
 
 // Facts checks every push gate for ri's commit and returns the branch to push to and the facts.
-func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) (string, policy.Facts, error) {
+func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) (string, string, policy.Facts, error) {
 	gates := map[string]policy.Gate{}
 	set := func(name string, passed bool, why string) {
 		if passed {
@@ -41,18 +41,18 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 		}
 		gates[name] = policy.Gate{Name: name, Passed: passed, Why: why}
 	}
-	slot, defaultBranch, ok := g.worktrees.Slot(ctx, ri.Org, ri.Project, ri.Run)
+	slot, defaultBranch, remote, fixture, ok := g.worktrees.SlotRemote(ctx, ri.Org, ri.Project, ri.Run)
 	f := policy.Facts{HeadSHA: commit, BaseRef: ri.Base, DefaultBranch: defaultBranch}
 	if !ok {
 		for _, name := range policy.PushGates {
 			set(name, false, "the run holds no worktree checkout")
 		}
 		f.Gates = gateList(gates)
-		return "", f, nil
+		return "", "", f, nil
 	}
 	dir, err := filepath.EvalSymlinks(slot.Path)
 	if err != nil {
-		return "", policy.Facts{}, err
+		return "", "", policy.Facts{}, err
 	}
 	if f.BaseRef == "" {
 		f.BaseRef = slot.Base
@@ -93,7 +93,7 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 		}
 		kept, err := check.Lookup(ctx, g.store, ri.Org, keys)
 		if err != nil {
-			return "", policy.Facts{}, err
+			return "", "", policy.Facts{}, err
 		}
 		var missing []string
 		for _, s := range cfg.Stages {
@@ -150,7 +150,7 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 		c, done, err := review.Latest(ctx, g.store, ri.Org, ri.Run, full)
 		switch {
 		case err != nil:
-			return "", policy.Facts{}, err
+			return "", "", policy.Facts{}, err
 		case !done:
 			set(policy.GateReviewPassed, false, "no review of the commit is recorded")
 		case c.Error != "":
@@ -163,10 +163,7 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 	own := slot.Branch != "" && !strings.EqualFold(slot.Branch, f.BaseRef) && !strings.EqualFold(slot.Branch, defaultBranch)
 	set(policy.GateOwnBranch, own, "the run's branch is the base or the default branch")
 
-	remote, ok, err := g.worktrees.RemoteOf(ri.Org, ri.Project)
 	switch {
-	case err != nil || !ok:
-		set(policy.GateTakeover, false, "the Runway names no repository")
 	case takeoverGate(remote) != nil:
 		set(policy.GateTakeover, false, "the takeover gate is closed for the Runway's remote")
 	default:
@@ -179,7 +176,10 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 		set(policy.GateProofSignable, why == "", why)
 	}
 	f.Gates = gateList(gates)
-	return slot.Branch, f, nil
+	if fixture {
+		return slot.Branch, remote, f, nil
+	}
+	return slot.Branch, "", f, nil
 }
 
 func gateList(m map[string]policy.Gate) []policy.Gate {

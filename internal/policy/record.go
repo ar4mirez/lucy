@@ -49,6 +49,7 @@ type FactsRecord struct {
 	Home               string           `json:"home,omitempty"`
 	Roots              []pathguard.Root `json:"roots,omitempty"`
 	ResolvedPath       string           `json:"resolved_path,omitempty"`
+	FixtureGit         bool             `json:"fixture_git,omitempty"`
 	Approvals          []string         `json:"approvals,omitempty"` // decision ids of the approvals offered
 }
 
@@ -73,7 +74,7 @@ func NewRecord(req Request, facts Facts, d Decision) DecisionRecord {
 			UnintendedClosing: facts.UnintendedClosing, ClosingIssues: facts.ClosingIssues, Exceptions: facts.Exceptions,
 			HeadSHA: facts.HeadSHA, BaseRef: facts.BaseRef, BaseSHA: facts.BaseSHA,
 			CredentialScope: facts.CredentialScope, DefaultBranch: facts.DefaultBranch,
-			Home: facts.Home, Roots: facts.Roots, ResolvedPath: facts.ResolvedPath,
+			Home: facts.Home, Roots: facts.Roots, ResolvedPath: facts.ResolvedPath, FixtureGit: facts.FixtureGit,
 		},
 	}
 	for _, in := range req.Inputs {

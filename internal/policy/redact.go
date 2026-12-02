@@ -20,6 +20,10 @@ const Redacted = "<redacted>"
 // the same text can be matched across records without being stored. Every other kind's resource
 // is a name or a path and is recorded as it is. The engine always decides on the original.
 func RecordedResource(k Kind, resource string) string {
+	if k == KindFixtureGit && resource != "" {
+		sum := sha256.Sum256([]byte(resource))
+		return "fixture git request sha256:" + hex.EncodeToString(sum[:])
+	}
 	if k != KindExec && k != KindFetch || resource == "" {
 		return resource
 	}

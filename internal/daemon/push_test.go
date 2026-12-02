@@ -45,6 +45,8 @@ type pushFixture struct {
 	remote  string
 	fence   int64
 	branch  string
+	lease   runner.Lease
+	dir     string
 }
 
 func (f pushFixture) git(args ...string) string {
@@ -136,6 +138,10 @@ func failed(d api.PushDecision) []string {
 }
 
 func newPushFixture(t *testing.T, withChecks bool) pushFixture {
+	return startPushFixture(t, withChecks, false)
+}
+
+func startPushFixture(t *testing.T, withChecks, fixtureFlight bool) pushFixture {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
@@ -165,6 +171,18 @@ func newPushFixture(t *testing.T, withChecks bool) pushFixture {
 		"worker.yaml": "apiVersion: ai-sdlc.io/v1alpha1\nkind: AgentRole\nmetadata: { name: worker, namespace: acme }\n" +
 			"spec: { role: ship worker, goal: land changes, tools: [read, write], constraints: { blockedPaths: [\"**/secrets/**\"] } }\n",
 	}
+	run := "f1#1"
+	if fixtureFlight {
+		t.Setenv("TMPDIR", dir)
+		run = "fix-login#1"
+		o.Dispatch = true
+		o.TowerPollInterval = 20 * time.Millisecond
+		runwaySpec := fmt.Sprintf("spec: { fixtureRemote: %q, defaultBranch: main }", remote)
+		writeFlights(t, o, runwaySpec)
+		docs["runway.yaml"] = "apiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: { name: web, namespace: acme }\n" + runwaySpec + "\n"
+	} else {
+		o.WorktreeRemote = func(string) string { return remote }
+	}
 	if withChecks {
 		docs["checks.yaml"] = "apiVersion: ai-sdlc.io/v1alpha1\nkind: AdapterBinding\nmetadata: { name: web-checks, namespace: acme }\n" +
 			"spec:\n  interface: CodeAnalysis\n  type: lucy-check\n  version: 1.0.0\n  config:\n    runway: web\n    stages:\n      - { name: test, run: [sh, -c, 'test -f ok.txt'] }\n" +
@@ -179,7 +197,6 @@ func newPushFixture(t *testing.T, withChecks bool) pushFixture {
 		}
 	}
 	o.WorktreeRoot = filepath.Join(dir, "worktrees")
-	o.WorktreeRemote = func(string) string { return remote }
 	model := &fakeReviewModel{reply: `{"findings": []}`}
 	srv := httptest.NewServer(model)
 	t.Cleanup(srv.Close)
@@ -190,6 +207,33 @@ func newPushFixture(t *testing.T, withChecks bool) pushFixture {
 	var benchRuns *benches
 	o.onBenches = func(b *benches) { benchRuns = b }
 	ctx := context.Background()
+	if !fixtureFlight {
+		seedPushRun(t, ctx, o)
+	}
+	c := clientFor(t, startDaemon(t, o))
+	rm := runner.Remote{Client: c}
+	l, leased, err := rm.Lease(ctx, "acme-host-1", runner.PlacementHost, "acme", 0)
+	if err != nil || !leased || l.Run != run {
+		t.Fatalf("lease: %+v, %v", l, err)
+	}
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		beat, err := c.RunnerHeartbeat(ctx, api.HeartbeatParams{Runner: l.Runner, Run: run, Fence: l.Fence})
+		if err != nil || beat.WorktreeState == "failed" {
+			t.Fatalf("heartbeat: %+v, %v", beat, err)
+		}
+		if beat.WorktreeState == "ready" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the worktree is not ready: %+v", beat)
+		}
+	}
+	return pushFixture{proofs: prfs, benches: benchRuns, gw: startProofGateway(t, c, o.GatewayDir), model: model, t: t, c: c,
+		wt: l.Worktree, remote: remote, fence: l.Fence, branch: l.Branch, lease: l, dir: dir}
+}
+
+func seedPushRun(t *testing.T, ctx context.Context, o Options) {
+	t.Helper()
 	reg, err := Registry()
 	if err != nil {
 		t.Fatal(err)
@@ -204,24 +248,6 @@ func newPushFixture(t *testing.T, withChecks bool) pushFixture {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	c := clientFor(t, startDaemon(t, o))
-	l, err := c.RunnerLease(ctx, api.LeaseParams{Runner: "acme-host-1", Org: "acme"})
-	if err != nil || !l.Leased {
-		t.Fatalf("lease: %+v, %v", l, err)
-	}
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		beat, err := c.RunnerHeartbeat(ctx, api.HeartbeatParams{Runner: "acme-host-1", Run: "f1#1", Fence: l.Run.Fence})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if beat.WorktreeState == "ready" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the worktree is not ready: %+v", beat)
-		}
-	}
-	return pushFixture{proofs: prfs, benches: benchRuns, gw: startProofGateway(t, c, o.GatewayDir), model: model, t: t, c: c, wt: l.Run.Worktree, remote: remote, fence: l.Run.Fence, branch: l.Run.Branch}
 }
 
 func TestThePushGate(t *testing.T) {

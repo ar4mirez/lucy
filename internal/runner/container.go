@@ -166,7 +166,11 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 	}
 	session := harness.Session{Goal: l.Goal}
 	if p.Permitter != nil {
-		session.Permit = permitInContainer(pilotWork, p.Harness.Protected(), l, p.Permitter, log)
+		protected := p.Harness.Protected()
+		if l.Fixture {
+			protected = append(slices.Clip(protected), ".git")
+		}
+		session.Permit = permitInContainer(pilotWork, protected, l, p.Permitter, log)
 	}
 	var err error
 	if session.Role, err = skills.Instructions(string(l.Role())); err != nil {

@@ -2,7 +2,7 @@
 id: sast-baseline
 title: "SAST baseline: reviewed gosec suppressions"
 status: active
-version: 35
+version: 36
 owner: ar4mirez
 requirements: [LUCY-SEC-002]
 ---
@@ -56,6 +56,7 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 | `internal/review/pack.go` | G204 | Runs git with fixed subcommands (`diff`, `show`) in the run's worktree slot to build a review's context pack; the revisions, after `--end-of-options`, are full object ids the daemon resolved, and paths follow `--` or are read from the commit's own tree; a scrubbed environment, no shell |
 | `internal/runner/push.go` | G204 | Runs git in the run's work tree: `rev-parse HEAD` and `push origin <commit>:refs/heads/<branch>` after `--`, the branch the daemon's push gate cleared, never with `+` or `--force`, so only a fast-forward of the run's own branch; a scrubbed environment, no prompt, no shell |
 | `internal/runner/push.go` | G702 | The same git call, flagged by taint analysis because a container run's git socket and its work tree reach it from the run's lease: the directory is the run's own work tree or quarantine repository, and the commits are ones git itself resolved (`rev-parse --verify`) in lucy's repositories, passed after `--` or as a fixed subcommand's argument; a scrubbed environment, no prompt, no shell (slice 18, D16). |
+| `internal/runner/fixturegit.go` | G204 | Runs fixed Git subcommands for a fixture lease. Staging accepts a checked literal path after `--`. Commit messages are read from stdin. Push takes the commit, branch and resolved local destination the gate cleared, with only the file transport enabled. |
 | `internal/runner/registry.go` | G304 | A runner creates its own entry, `<runner id>.pid`, 0600 in the runner registry, a 0700 directory checked, with its parent, to be this user's own and not a symlink; the id is a checked runner id, so the name cannot leave the directory |
 | `internal/runner/registry.go` | G304 | Reads an entry listed in that registry (refused unless owned by this user), named by a checked runner id, only to see whether a live runner holds its lock and to read its pid and org |
 | `internal/runner/rootorg.go` | G304 | Reads the root's org marker, the constant name `.org` in the runner's own root, after an Lstat shows it is a plain file owned by this user; opened with `O_NOFOLLOW` and checked to be the same file, and read up to 256 bytes |

@@ -2,6 +2,7 @@ package worktree
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -28,6 +29,9 @@ type Source struct {
 	// Remote names the remote of a Runway's repository (owner/name on the forge):
 	// https://github.com/<owner>/<name>.git when nil.
 	Remote func(repository string) string
+	// ResolveFixture checks and canonicalizes an explicit local fixture remote. Without it no
+	// fixture remote can be opened.
+	ResolveFixture func(remote string) (string, error)
 	// Gate, when set, is applied to every remote before a slot of it is reserved: a remote it
 	// refuses gives the run no checkout, and nothing is reserved or cloned.
 	Gate func(remote string) error
@@ -43,8 +47,9 @@ type Source struct {
 }
 
 type runway struct {
-	repo string // owner/name
-	base string // the branch changes land on
+	repo    string // owner/name
+	fixture string // explicit local path or file URL
+	base    string // the branch changes land on
 }
 
 // SetRunways replaces the Runways the Source places runs by: every admitted lucy Runway with a
@@ -56,14 +61,15 @@ func (s *Source) SetRunways(rs []spec.Resource) {
 			continue
 		}
 		repo, _ := r.Spec["repository"].(string)
-		if repo == "" {
+		fixture, _ := r.Spec["fixtureRemote"].(string)
+		if repo == "" && fixture == "" {
 			continue
 		}
 		base, _ := r.Spec["defaultBranch"].(string)
 		if base == "" {
 			base = "main"
 		}
-		m[r.Metadata.Namespace+"/"+r.Metadata.Name] = runway{repo: repo, base: base}
+		m[r.Metadata.Namespace+"/"+r.Metadata.Name] = runway{repo: repo, fixture: fixture, base: base}
 	}
 	s.runways.Store(&m)
 }
@@ -90,6 +96,19 @@ func (s *Source) repo(org, project string) (Repo, runway, bool, error) {
 }
 
 func (s *Source) repoOf(org string, rw runway) (Repo, error) {
+	if rw.fixture != "" {
+		if rw.repo != "" || s.ResolveFixture == nil {
+			return Repo{}, fmt.Errorf("%w: a fixture must be configured separately and have its path checked", ErrInvalid)
+		}
+		remote, err := s.ResolveFixture(rw.fixture)
+		if err != nil {
+			return Repo{}, err
+		}
+		// Bind a fixture's pool to its checked destination. A changed path cannot reuse a
+		// lease or a clone of the previous fixture, even under the same Runway name.
+		sum := sha256.Sum256([]byte(remote))
+		return Repo{Org: org, Name: fmt.Sprintf("fixture-%x", sum[:27]), Remote: remote, Fixture: true}, nil
+	}
 	owner, name, ok := strings.Cut(rw.repo, "/")
 	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
 		return Repo{}, fmt.Errorf("%w: the repository %q is not owner/name", ErrInvalid, rw.repo)
@@ -104,15 +123,21 @@ func (s *Source) repoOf(org string, rw runway) (Repo, error) {
 // Slot returns the slot run holds of org's project, with its base and branch, and the branch the
 // project's Runway lands changes on (its default branch), and whether there is one.
 func (s *Source) Slot(ctx context.Context, org, project, run string) (slot SlotInfo, defaultBranch string, ok bool) {
+	slot, defaultBranch, _, _, ok = s.SlotRemote(ctx, org, project, run)
+	return slot, defaultBranch, ok
+}
+
+// SlotRemote resolves the held slot and its destination from the same Runway snapshot.
+func (s *Source) SlotRemote(ctx context.Context, org, project, run string) (slot SlotInfo, defaultBranch, remote string, fixture, ok bool) {
 	repo, rw, ok, err := s.repo(org, project)
 	if !ok || err != nil {
-		return SlotInfo{}, "", false
+		return SlotInfo{}, "", "", false, false
 	}
 	slot, err = s.Pool.Held(ctx, repo, run)
 	if err != nil {
-		return SlotInfo{}, "", false
+		return SlotInfo{}, "", "", false, false
 	}
-	return slot, rw.base, true
+	return slot, rw.base, repo.Remote, repo.Fixture, true
 }
 
 // RemoteOf returns the remote a run of org's project fetches, as Acquire resolves it, and
@@ -125,7 +150,7 @@ func (s *Source) RemoteOf(org, project string) (remote string, ok bool, err erro
 // RepositoryOf returns the configured forge repository (owner/name) of org's Runway.
 func (s *Source) RepositoryOf(org, project string) (string, bool) {
 	rw, ok := s.runwayMap()[org+"/"+project]
-	return rw.repo, ok
+	return rw.repo, ok && rw.fixture == "" && rw.repo != ""
 }
 
 // repoNamed is org's pool repository name, from the org's Runways, and whether one names it.
@@ -163,6 +188,7 @@ func (s *Source) Acquire(ctx context.Context, org, project, run, base, head stri
 	if l, err = s.Pool.ReserveAt(ctx, repo, run, base, head, pr); err != nil {
 		return Lease{}, true, err
 	}
+	l.Fixture = repo.Fixture
 	l.Deadline = time.Now().Add(s.timeout())
 	slot := l.Slot
 	s.spawn("prepare", run, func(ctx context.Context) error {

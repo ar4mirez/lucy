@@ -2,7 +2,7 @@
 id: tech-spec
 title: "lucy: the spec model and audit log"
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: [LUCY-SPEC-001, LUCY-SPEC-002, LUCY-SPEC-003, LUCY-SPEC-004, LUCY-SPEC-005, LUCY-SPEC-007, LUCY-SPEC-009, LUCY-SPEC-017]
 ---
@@ -55,3 +55,30 @@ Built in `internal/spec`, `internal/jcs` and `internal/audit` ([D3b](../decision
 - **QualityGate overrides** (LUCY-SPEC-010). A gate's `override.requiredRole`, or a visual rule's
   `override.approvers`, naming anyone but `owner` is accepted, as the spec writes it, and marked with
   the condition `Override` (`OverrideIsOwner`): lucy lets only the owner override a gate.
+
+## Local fixture Runway
+
+Set `spec.fixtureRemote` to the absolute path of a local fixture repository or a hostless
+`file://` URL. Use it by itself for the repository source. `spec.repository` names a forge
+repository as `owner/name`, and the schema refuses a Runway that sets both fields.
+
+```yaml
+apiVersion: lucy/v1alpha1
+kind: Runway
+metadata: { name: fixture, namespace: demo }
+spec:
+  fixtureRemote: "<absolute fixture repository path>"
+  defaultBranch: main
+```
+
+1. Create the bare repository in a private directory under lucy's data directory or the daemon's
+   system temporary directory. Seed the Runway's `defaultBranch`. The daemon resolves symlinks
+   before checking the destination against those roots.
+2. Configure the Runway's checks and review and start the Airspace's gateway with proof signing,
+   as required by the [push gate](check.md#push).
+3. Add a Ready ship Flight with `delivery: pull-request` and the fixture Runway. Start
+   `lucy daemon --dispatch` and `lucy runner --org <airspace> --placement host --harness claude-code`.
+4. Claude requests `git add -- <one relative file>` and `git commit -m '<message>'` as separate
+   Bash tool calls. The runner performs the operations and reports the result in the tool
+   response. After the checks, review and push gate pass, the Flight reaches `pushed`. Use
+   `lucy events --run <airspace>/<run>` to find the branch in the fixture.

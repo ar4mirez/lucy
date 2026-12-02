@@ -53,6 +53,7 @@ const (
 	KindHistoryRewrite Kind = "history_rewrite" // rebase, amend or filter published history
 	KindCredentialUse  Kind = "credential_use"  // #nosec G101 -- use a stored credential; this is the kind's name, not a credential
 	KindExec           Kind = "exec"            // run a shell command in a project's worktree
+	KindFixtureGit     Kind = "fixture_git"     // runner-mediated stage or commit in a host fixture checkout
 	KindFetch          Kind = "fetch"           // fetch a URL or search the network
 	KindContainer      Kind = "container"       // start, restart or stop an org's container: its resource is the operation
 	KindPush           Kind = "push"            // push a run's commit to the run's own branch, as a fast-forward (LUCY-VAL-005)
@@ -191,6 +192,7 @@ type Facts struct {
 	LiveSessions    []string         `json:"live_sessions,omitempty"`    // the runs live in the org's container, sorted
 	BlockedPaths    []string         `json:"blocked_paths,omitempty"`    // the actor role's AgentRole blockedPaths globs (LUCY-SPEC-015)
 	WorkRoot        string           `json:"work_root,omitempty"`        // the checkout blocked paths are relative to
+	FixtureGit      bool             `json:"fixture_git,omitempty"`      // the runner holds a ready host fixture checkout
 	Research        bool             `json:"research,omitempty"`         // the run is a research flight's, which delivers a report (LUCY-SPEC-012)
 	Adopted         bool             `json:"adopted,omitempty"`          // the pull request is a holder flight's: a bot's, adopted by the owner (D15)
 	Validation      bool             `json:"validation,omitempty"`       // the run is a validation-only run of a holder flight's head: it never pushes (D15)

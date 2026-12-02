@@ -33,7 +33,7 @@ func (s *Server) pushRequest(ctx context.Context, p *api.PushParams) (api.PushDe
 		Inputs: []policy.Input{{Source: policy.SourceConfig, Ref: "runway/" + ri.Org + "/" + ri.Project}, {Source: policy.SourceTask, Ref: "run/" + ri.Run}}}
 	var facts policy.Facts
 	var d policy.Decision
-	branch := ""
+	var branch, fixtureRemote string
 	switch {
 	case ri.Validation():
 		facts.Validation = true // a validation run proves a head and never pushes (push.delivery)
@@ -44,7 +44,7 @@ func (s *Server) pushRequest(ctx context.Context, p *api.PushParams) (api.PushDe
 	case s.opts.PushFacts == nil:
 		d = policy.Refuse(req, "this daemon gathers no push facts")
 	default:
-		if branch, facts, err = s.opts.PushFacts(ctx, ri, p.Commit); err != nil {
+		if branch, fixtureRemote, facts, err = s.opts.PushFacts(ctx, ri, p.Commit); err != nil {
 			s.opts.Log.Warn("push facts unavailable; denying", "run", ri.Run, "err", err)
 			facts, d = policy.Facts{}, policy.Refuse(req, "the daemon could not gather the push facts")
 		}
@@ -84,6 +84,7 @@ func (s *Server) pushRequest(ctx context.Context, p *api.PushParams) (api.PushDe
 		return api.PushDecision{}, err
 	}
 	out.Cleared, out.Branch, out.Commit = true, branch, facts.HeadSHA
+	out.FixtureRemote = fixtureRemote
 	return out, nil
 }
 
@@ -115,7 +116,7 @@ func (s *Server) proofRequest(ctx context.Context, p *api.ProofReqParams) (api.P
 	var d policy.Decision
 	if s.opts.PushFacts == nil {
 		d = policy.Refuse(req, "this daemon gathers no gate facts")
-	} else if _, facts, err = s.opts.PushFacts(ctx, ri, p.Commit); err != nil {
+	} else if _, _, facts, err = s.opts.PushFacts(ctx, ri, p.Commit); err != nil {
 		s.opts.Log.Warn("proof facts unavailable; denying", "run", ri.Run, "err", err)
 		facts, d = policy.Facts{}, policy.Refuse(req, "the daemon could not gather the gate facts")
 	}

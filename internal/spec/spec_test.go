@@ -92,6 +92,15 @@ spec:
 	}
 }
 
+func TestFixtureRemoteIsSeparateFromRepository(t *testing.T) {
+	const runway = "apiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: { name: web, namespace: acme }\n"
+	wantReason(t, admitYAML(t, runway+"spec: { fixtureRemote: /fixture.git }\n"), ReasonAdmitted)
+	result := admitYAML(t, runway+"spec: { repository: acme/web, fixtureRemote: /fixture.git }\n")
+	if result.Valid() {
+		t.Fatal("a Runway with both repository sources was admitted")
+	}
+}
+
 func TestAdmitRefusals(t *testing.T) {
 	cases := []struct {
 		name, doc, reason string

@@ -100,7 +100,8 @@ const Version = 1
 // Revision 50 added the container_busy error: runner.lease refuses a runner with container
 // placement while a run of its org leased to any such runner is live.
 // Revision 51 added daemon-only gateway routes and forge write decision metadata.
-const SchemaRevision = 51
+// Revision 52 added fixture Git requests, fixture leases and the local destination of a fixture push.
+const SchemaRevision = 52
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

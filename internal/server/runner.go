@@ -107,6 +107,7 @@ func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.Lease
 			res.Run.Capability = ""
 		case ok:
 			res.Run.Worktree, res.Run.Branch, res.Run.WorktreeState = wt.Path, wt.Branch, worktree.PrepPreparing
+			res.Run.Fixture = wt.Fixture
 			res.Run.WorktreeDeadline = wt.Deadline.UTC()
 		}
 	}
