@@ -1,0 +1,106 @@
+package check
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// CheckoutDir is the name of a check's checkout inside the check's own directory in the container.
+// The runner names the directory as a check's (checkoutName) and has the checkout made in it, so
+// the check's fresh home, temporary and cache directories sit beside its work tree, never in it,
+// and are removed with it.
+const CheckoutDir = "src"
+
+// FreshFlag is the flag the runner gives `lucy check-stages` (StagesCommand) after its root. A lucy
+// that gives a check no fresh directories takes --root only, so it refuses the call and runs
+// nothing, rather than run the stages in the container's own home, temporary directory and caches.
+const FreshFlag = "--fresh"
+
+// The check's fresh directories, beside its checkout in its own directory.
+const (
+	freshHome  = "home"
+	freshTmp   = "tmp"
+	freshCache = "cache"
+)
+
+// CheckDir is the check's own directory that holds dir, the checkout `lucy check-stages` works in:
+// dir must be an absolute path named CheckoutDir, in a directory named as the runner names a
+// check's. It reads nothing on disk.
+func CheckDir(dir string) (string, error) {
+	if !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("check: the checkout %q is not an absolute path", dir)
+	}
+	dir = filepath.Clean(dir)
+	if filepath.Base(dir) != CheckoutDir {
+		return "", fmt.Errorf("check: %s is not a check's checkout: it is not named %s", dir, CheckoutDir)
+	}
+	own := filepath.Dir(dir)
+	if !checkoutName.MatchString(filepath.Base(own)) {
+		return "", fmt.Errorf("check: %s is not in a directory named as a check's", dir)
+	}
+	return own, nil
+}
+
+// FreshEnv makes the check's own home, temporary and cache directories in own, the check's own
+// directory, each new and empty: one that is already there, a directory, a file or a symlink, is an
+// error, so nothing planted there before the check started is used. It returns env with HOME,
+// TMPDIR, the XDG base directories and the Go, npm and pip caches pointing into them, in place of
+// any value env had for them. So a check reads no file another process of its container left in
+// its own home, temporary or cache directories, and its caches start empty.
+func FreshEnv(own string, env []string) ([]string, error) {
+	if !filepath.IsAbs(own) || filepath.Clean(own) != own {
+		return nil, fmt.Errorf("check: the check's directory %q is not an absolute, clean path", own)
+	}
+	home, tmp, cache := filepath.Join(own, freshHome), filepath.Join(own, freshTmp), filepath.Join(own, freshCache)
+	for _, d := range []string{home, tmp, cache} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			return nil, fmt.Errorf("check: the check's fresh directory could not be made: %w", err)
+		}
+	}
+	fresh := []string{
+		"HOME=" + home,
+		"TMPDIR=" + tmp,
+		"XDG_CONFIG_HOME=" + filepath.Join(home, ".config"),
+		"XDG_DATA_HOME=" + filepath.Join(home, ".local", "share"),
+		"XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"),
+		"XDG_CACHE_HOME=" + cache,
+		"GOPATH=" + filepath.Join(cache, "go"),
+		"GOMODCACHE=" + filepath.Join(cache, "go", "pkg", "mod"),
+		"GOCACHE=" + filepath.Join(cache, "go-build"),
+		"npm_config_cache=" + filepath.Join(cache, "npm"),
+		"PIP_CACHE_DIR=" + filepath.Join(cache, "pip"),
+	}
+	set := make([]string, len(fresh))
+	for i, kv := range fresh {
+		set[i], _, _ = strings.Cut(kv, "=")
+	}
+	out := make([]string, 0, len(env)+len(fresh))
+	for _, kv := range env {
+		if k, _, _ := strings.Cut(kv, "="); !slices.Contains(set, k) {
+			out = append(out, kv)
+		}
+	}
+	return append(out, fresh...), nil
+}
+
+// ServeCheck is `lucy check-stages`, run in dir, a check's checkout in its own directory under
+// root (CheckDir). It makes the check's fresh directories (FreshEnv over env), reads the stages
+// from in, runs them in dir and writes their results to out (ServeStages), then removes the check's
+// directory (RemoveCheckout), whether or not the stages ran. err says why the stages did not run;
+// kept says why the check's directory stays, which leaves the stages' results as they are. A dir
+// that is not a check's checkout runs nothing and removes nothing.
+func ServeCheck(ctx context.Context, root, dir string, env []string, in io.Reader, out io.Writer) (err, kept error) {
+	own, err := CheckDir(dir)
+	if err != nil {
+		return err, err
+	}
+	if env, err = FreshEnv(own, env); err == nil {
+		err = ServeStages(ctx, dir, env, in, out)
+	}
+	return err, RemoveCheckout(root, own)
+}

@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 117
+version: 118
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -15,6 +15,17 @@ Changes since the last release. When a version is cut, its section moves to
 ## Unreleased
 
 ### Changed
+
+- Each check process in an org's container (`lucy check-stages`) runs with a `HOME`, `TMPDIR`,
+  XDG base directories and Go build and module, npm and pip caches of its own, new and empty, so
+  files a Pilot left earlier in the container's home, temporary directory or caches cannot change
+  a check's result ([D17](docs/decisions/D17-takeover-by-task-class.md)). The runner now makes the
+  check's checkout as `src` in the check's own directory, `<process>-c<n>`, and the fresh
+  directories sit beside it; a check finds one already there and runs nothing. The check's whole
+  directory is removed by the existing guarded removal, which now also removes read-only
+  directories such as Go's module cache. The runner starts it as `lucy check-stages --root <dir>
+  --fresh`, which an older `lucy` in the container refuses, so the checks fail to run rather than
+  run without fresh directories: update the container's `lucy` with the runner's.
 
 - The daemon enforces one live run per org container at lease time, across every runner process
   and daemon restarts ([D17](docs/decisions/D17-takeover-by-task-class.md)). While a run of an org
