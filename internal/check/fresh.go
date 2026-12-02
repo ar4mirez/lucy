@@ -49,11 +49,11 @@ func CheckDir(dir string) (string, error) {
 
 // FreshEnv makes the check's own home, temporary and cache directories in own, the check's own
 // directory, each new and empty. ServeCheck calls it only once the check's directory holds nothing
-// but its checkout (onlyCheckout); still, one that is already there, a directory, a file or a symlink, is an
-// error, so nothing planted there before the check started is used. It returns env with HOME,
-// TMPDIR, the XDG base directories and the Go, npm and pip caches pointing into them, in place of
-// any value env had for them. So a check reads no file another process of its container left in
-// its own home, temporary or cache directories, and its caches start empty.
+// but its checkout (onlyCheckout); still, one that is already there, a directory, a file or a
+// symlink, is an error, so nothing planted there before the check started is used. It returns env
+// with HOME, TMPDIR, the XDG base directories and the Go, npm and pip caches pointing into them, in
+// place of any value env had for them. So a check reads no file another process of its container
+// left in its own home, temporary or cache directories, and its caches start empty.
 func FreshEnv(own string, env []string) ([]string, error) {
 	if !filepath.IsAbs(own) || filepath.Clean(own) != own {
 		return nil, fmt.Errorf("check: the check's directory %q is not an absolute, clean path", own)
@@ -90,14 +90,14 @@ func FreshEnv(own string, env []string) ([]string, error) {
 	return append(out, fresh...), nil
 }
 
-// ServeCheck is `lucy check-stages`, run in dir, a check's checkout in its own directory under
-// root (CheckDir). It runs nothing unless the check's directory is a real directory, not a
-// symlink, that holds only its checkout, itself a real directory (onlyCheckout), so nothing planted
-// beside the checkout before the check started is used. It makes the check's fresh directories (FreshEnv over env), reads the stages
-// from in, runs them in dir and writes their results to out (ServeStages), then removes the check's
-// directory (RemoveCheckout), whether or not the stages ran. err says why the stages did not run;
-// kept says why the check's directory stays, which leaves the stages' results as they are. A dir
-// that is not a check's checkout runs nothing and removes nothing.
+// ServeCheck is `lucy check-stages`, run in dir, a check's checkout in its own directory under root
+// (CheckDir). It runs nothing unless the check's directory is a real directory, not a symlink, that
+// holds only its checkout, itself a real directory (onlyCheckout), so nothing planted beside the
+// checkout before the check started is used. It makes the check's fresh directories (FreshEnv over
+// env), reads the stages from in, runs them in dir and writes their results to out (ServeStages),
+// then removes the check's directory (RemoveCheckout), whether or not the stages ran. err says why
+// the stages did not run; kept says why the check's directory stays, which leaves the stages'
+// results as they are. A dir that is not a check's checkout runs nothing and removes nothing.
 func ServeCheck(ctx context.Context, root, dir string, env []string, in io.Reader, out io.Writer) (err, kept error) {
 	own, err := CheckDir(dir)
 	if err != nil {

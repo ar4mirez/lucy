@@ -205,21 +205,21 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   (`gitsock.PrepareExport`), which serves fetch of that commit only, refuses every push, and is
   served only once the process's placement is proven. `lucy check-stages` makes the check's own
   `home`, `tmp` and `cache` beside `src`, each new and empty, and refuses to run anything when the
-  check's directory is not a real directory holding only `src`, a directory, or when one of them
-  is already there (`check.ServeCheck`, `check.FreshEnv`). A `lucy` that does not make them takes `--root` alone and
-  refuses the call, so its results never come back. It reads the stages as JSON on stdin, runs
-  them with a scrubbed environment whose `HOME`, `TMPDIR`, XDG base directories and Go, npm and
-  pip caches point into those, and writes their results as JSON. Then it removes the check's
-  directory `<process>-c<n>`, checkout and fresh directories with it, only a real directory
+  check's directory is not a real directory holding only `src`, a directory, or when one of them is
+  already there (`check.ServeCheck`, `check.FreshEnv`). A `lucy` that does not make them takes
+  `--root` alone and refuses the call, so its results never come back. It reads the stages as JSON
+  on stdin, runs them with a scrubbed environment whose `HOME`, `TMPDIR`, XDG base directories and
+  Go, npm and pip caches point into those, and writes their results as JSON. Then it removes the
+  check's directory `<process>-c<n>`, checkout and fresh directories with it, only a real directory
   strictly inside `--root` (symlinks resolved), named `lucy-<hex>-c<n>` and holding neither / nor
   the home directory, never following a symlink in it, and first giving its owner access to
   directories that lack it, as Go's module cache leaves them; otherwise it keeps it and says why on
   stderr, with the results and exit status unchanged. The runner removes the call's export
   repository on the host once its git socket has ended. From them the runner takes each stage's
   outcome, exit status, output tail and duration only. It keys and keeps them from its own hash of
-  the work tree. A result for another stage, or with an
-  unknown outcome, is an error result, and a count that does not match fails the check. A
-  validation run holds its org's container while it runs, as a Pilot run does.
+  the work tree. A result for another stage, or with an unknown outcome, is an error result, and a
+  count that does not match fails the check. A validation run holds its org's container while it
+  runs, as a Pilot run does.
 
 - **What the container protects** (slice 18). What holds, what is left and what CI's
   `pilot-isolation` job proves are in [SECURITY.md](../../SECURITY.md#pilot-isolation).
