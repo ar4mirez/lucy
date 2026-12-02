@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -102,7 +103,9 @@ func TestDaemonKilledMidRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The runner streams one event per heartbeat while the daemon is killed under it.
+	// The runner streams one event per heartbeat while the daemon is killed under it, publishing
+	// the last event the daemon acknowledged.
+	var acked atomic.Int64
 	stream := func(c *client.Client, from, to int64) (int64, error) {
 		accepted := int64(0)
 		for seq := from; seq <= to; seq++ {
@@ -112,6 +115,7 @@ func TestDaemonKilledMidRun(t *testing.T) {
 				return accepted, err
 			}
 			accepted = r.Accepted
+			acked.Store(accepted)
 		}
 		return accepted, nil
 	}
@@ -126,7 +130,11 @@ func TestDaemonKilledMidRun(t *testing.T) {
 		a, _ := stream(c, 41, 10000)
 		killed <- a
 	}()
-	time.Sleep(50 * time.Millisecond)
+	for deadline := time.Now().Add(30 * time.Second); acked.Load() <= 40; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no event past the first 40 was acknowledged in 30s")
+		}
+	}
 	if err := first.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}

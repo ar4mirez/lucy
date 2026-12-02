@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/ar4mirez/lucy/internal/harness"
@@ -34,7 +35,8 @@ func TestHarnessUpgradedMidFlight(t *testing.T) {
 		unpinned bool // a version that reads, but is not the pin; else one that does not read at all
 	}{{"2.1.999", true}, {"3.0.0", true}, {claudecode.Pinned + "-beta", false}} {
 		_, err := pf.ex.Start(context.Background(), gen(2, c.version))
-		if err == nil || c.unpinned && !errors.Is(err, harness.ErrUnpinned) {
+		unpinned := errors.Is(err, harness.ErrUnpinned)
+		if err == nil || unpinned != c.unpinned || !c.unpinned && !strings.Contains(err.Error(), "cannot read a version") {
 			t.Fatalf("generation 2 on harness %s: %v, want it refused (unpinned %v)", c.version, err, c.unpinned)
 		}
 		if left := scratchLeft(t, pf.root); len(left) != 0 {
