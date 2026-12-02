@@ -57,7 +57,7 @@ type flightRecorder struct {
 // newRecorder opens run's recording in dir, 0600 in 0700 directories, after pruning recordings
 // older than RecorderKeep through a path guard with dir as its only root; a pruning error is logged
 // and the recording still opened. It refuses an org or run that is not a plain name. A recording
-// that is already there is appended to, within the same RecorderMax.
+// that is already there is appended to, within the same RecorderMax, unless it was truncated.
 func newRecorder(dir, home, org, run string, now func() time.Time, log *slog.Logger) (*flightRecorder, error) {
 	if !validName(org) || !validName(run) {
 		return nil, fmt.Errorf("runner: recorder: %q/%q is not a run's name", org, run)
@@ -68,7 +68,7 @@ func newRecorder(dir, home, org, run string, now func() time.Time, log *slog.Log
 	if err := pruneRecordings(dir, home, now()); err != nil {
 		log.Warn("runner: could not prune old flight recordings", "dir", dir, "err", err)
 	}
-	f, err := os.OpenFile(RecordingPath(dir, org, run), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600) // #nosec G304 -- the run's own recording, in the recorder directory, named from checked names
+	f, err := os.OpenFile(RecordingPath(dir, org, run), os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600) // #nosec G304 -- the run's own recording, in the recorder directory, named from checked names
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +77,18 @@ func newRecorder(dir, home, org, run string, now func() time.Time, log *slog.Log
 		_ = f.Close() // never written
 		return nil, err
 	}
-	return &flightRecorder{f: f, written: fi.Size(), now: now}, nil
+	return &flightRecorder{f: f, written: fi.Size(), truncated: endsTruncated(f, fi.Size()), now: now}, nil
+}
+
+// endsTruncated reports whether the recording f, size bytes long, ends with the truncation marker.
+func endsTruncated(f *os.File, size int64) bool {
+	tail := make([]byte, min(size, 512))
+	if _, err := f.ReadAt(tail, size-int64(len(tail))); err != nil {
+		return false
+	}
+	tail = bytes.TrimRight(tail, "\n")
+	var last Record
+	return json.Unmarshal(tail[bytes.LastIndexByte(tail, '\n')+1:], &last) == nil && last.Truncated
 }
 
 func validName(s string) bool {

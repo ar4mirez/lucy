@@ -150,6 +150,35 @@ func TestARecordingStartedAgainKeepsOneCap(t *testing.T) {
 	}
 }
 
+func TestATruncatedRecordingTakesNoMoreLines(t *testing.T) {
+	old := recorderMax
+	recorderMax = 200
+	t.Cleanup(func() { recorderMax = old })
+	dir := t.TempDir()
+	path := RecordingPath(dir, "acme", "f1#1")
+	r, err := newRecorder(dir, t.TempDir(), "acme", "f1#1", time.Now, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.record("out", strings.Repeat("x", 100))
+	r.record("out", strings.Repeat("y", 100))
+	r.close()
+	before := records(t, path)
+	if len(before) != 2 || !before[1].Truncated {
+		t.Fatalf("the first session: %+v", before)
+	}
+	r, err = newRecorder(dir, t.TempDir(), "acme", "f1#1", time.Now, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.record("out", "short")
+	r.record("out", strings.Repeat("z", 300))
+	r.close()
+	if after := records(t, path); len(after) != len(before) {
+		t.Fatalf("the second session added %+v", after[len(before):])
+	}
+}
+
 func TestAPruningErrorStillRecords(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads any directory")

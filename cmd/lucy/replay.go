@@ -22,7 +22,8 @@ const replayUsage = `Usage:
 
 Shows a run's session as its flight recorder kept it (LUCY-OPS-004): every line its program
 wrote, its harness's protocol included, redacted as it was recorded, each with the time since
-the first line and whether it came on standard output or standard error. It reads the recording
+the first line and whether it came on standard output or standard error (a program run without a
+harness writes both to one pipe, so all its lines are out). It reads the recording
 on this machine only (recorder/<org>/<run>.jsonl in lucy's state directory, or --recorder-dir),
 never through the daemon or --remote, and changes nothing. A recording is kept 14 days and holds
 at most 16 MiB of a run; past that it says the recording was truncated.
