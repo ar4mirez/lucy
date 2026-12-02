@@ -62,6 +62,10 @@ func (stubForge) ClosedIssues(context.Context, string, int) ([]int, error) { ret
 
 func (stubForge) ReopenIssue(context.Context, string, int) error { return errNoForge }
 
+func (stubForge) UpdateBranch(context.Context, string, int, string) (string, error) {
+	return "", errNoForge
+}
+
 type wallClock struct{}
 
 func (wallClock) Now() time.Time { return time.Now() }

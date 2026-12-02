@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 78
+version: 79
 owner: ar4mirez
 requirements: []
 ---
@@ -208,5 +208,6 @@ status](m1-status.md).
   are researchers', never checked, reviewed or pushed, and `push.delivery` refuses their push); a
   holder flight that adopts a bot's pull request (built: `lucy flights adopt`, the owner's word only,
   flight `adopt-<org>-<runway>-<pr>`, a bot the Runway's `bots` names, onto its base; no Pilot, held
-  on `merge.proof` until a bot's head is proven); updating that pull request's branch; a proof for
+  on `merge.proof` until a bot's head is proven); updating that pull request's branch (built: `update_branch`, cleared by `update_branch.adopted`
+  for a holder flight's pull request at the head lucy saw, once per head and base); a proof for
   a bot's head.

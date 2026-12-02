@@ -2,7 +2,7 @@
 id: tech-merge
 title: The merge function
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-VAL-009]
 ---
@@ -35,3 +35,14 @@ only on a cleared policy decision it recorded. Nothing else can merge.
 
 TODO(LUCY-VAL-009): the real GitHub client (m1's forge slice); the daemon's forge is still a stub,
 so the hosted Tower merges nothing yet.
+
+## Holder flights
+
+A holder flight (`lucy flights adopt`) holds a pull request a bot opened, which lucy did not; it
+merges through this same function, on a cleared decision of its exact head, lucy's proof included.
+When the pull request falls behind its base, the Tower updates it with the base, the forge's
+update-branch with the head it observed as the expected head, so a head that moved is refused.
+Each update is a policy request of kind `update_branch`, cleared by `update_branch.adopted` only
+for the daemon, only for a holder flight's pull request and only at a known head, whatever the
+posture. It is recorded (`task.branch_updated`, with its decision) and asked once per head and
+base. The updated head is not lucy's, so the merge still needs lucy's proof of it.

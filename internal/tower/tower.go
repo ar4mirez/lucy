@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -242,6 +243,7 @@ type flight struct {
 	generation int
 	lost       int    // sessions lost so far
 	report     string // when reported: the research Pilot's report, untrusted
+	updatedFor string // a holder flight's last branch update: the head and base it was asked for
 	question   string
 	need       string         // set while the Tower, not the Pilot, asks: what the harness needs the owner for
 	proposal   AnswerProposed // the supervisor's proposal for the open question, when it made one
@@ -721,6 +723,11 @@ func (t *Tower) watchPR(ctx context.Context, f *flight) error {
 		return t.record(ctx, f, ActorForge, MergedOutside{PR: f.pr, HeadSHA: pr.HeadSHA, MergeSHA: pr.MergeSHA,
 			MergedBy: pr.MergedBy, Attribution: attribution})
 	}
+	// A holder flight's pull request that fell behind its base is updated with it, once per head
+	// and base, so its checks run on what it would merge into (D15).
+	if f.spec.Adopted != nil && pr.Behind && !pr.Conflict && f.updatedFor != pr.HeadSHA+" "+pr.BaseSHA {
+		return t.updateBranch(ctx, f, pr)
+	}
 	if pr.Checks != policy.ChecksPending && pr.Checks != "" {
 		if f.clearanceKey() != f.cleared {
 			return t.clearMerge(ctx, f)
@@ -750,6 +757,41 @@ func (t *Tower) watchPR(ctx context.Context, f *flight) error {
 		return t.merge(ctx, f, f.decision)
 	}
 	return nil
+}
+
+// updateBranch asks the policy engine to update the holder flight's pull request with its base, at
+// the head the Tower observed, records the decision, and on a clearance has the forge do it, only if
+// that head is still the pull request's (D15). It records the outcome either way, so it is asked
+// once per head and base.
+func (t *Tower) updateBranch(ctx context.Context, f *flight, pr PullRequest) error {
+	req := policy.Request{Actor: policy.Actor{ID: ActorDaemon, Role: policy.RoleDaemon}, Kind: policy.KindUpdateBranch,
+		Target: policy.Target{Org: f.spec.Org, Project: f.spec.Project, Resource: "pr/" + strconv.Itoa(f.pr)},
+		Inputs: []policy.Input{{Source: policy.SourceTask, Ref: f.stream}}}
+	facts := policy.Facts{Adopted: true, HeadSHA: pr.HeadSHA, BaseRef: pr.BaseRef, BaseSHA: pr.BaseSHA}
+	d := policy.Evaluate(req, facts)
+	var seq int64
+	if err := t.cfg.Store.Update(ctx, func(tx *eventstore.Tx) error {
+		evs, err := tx.Append(ctx, policy.Stream, eventstore.AnyVersion, ActorDaemon, policy.NewRecord(req, facts, d))
+		if err == nil {
+			seq = evs[0].Seq
+		}
+		return err
+	}); err != nil {
+		return err
+	}
+	u := BranchUpdated{PR: f.pr, Head: pr.HeadSHA, BaseSHA: pr.BaseSHA, DecisionSeq: seq}
+	if d.Outcome != policy.Cleared {
+		u.Error = capText("the policy engine did not clear it: " + d.Reason)
+	} else if head, err := t.cfg.Forge.UpdateBranch(ctx, f.repo(), f.pr, pr.HeadSHA); err != nil {
+		refused := errors.Is(err, ErrHeadMoved) || errors.Is(err, ErrConflict) || (t.cfg.Refusal != nil && t.cfg.Refusal(err))
+		if !refused {
+			return err // transient: the step is retried, and nothing is recorded
+		}
+		u.Error = capText(err.Error())
+	} else {
+		u.NewHead = head
+	}
+	return t.record(ctx, f, ActorDaemon, u)
 }
 
 // maxRestarts is how many lost Pilot sessions the Tower replaces for f: its Pipeline's, else the
@@ -1071,6 +1113,8 @@ func (f *flight) apply(e eventstore.Event, p eventstore.Payload) {
 	case Reported:
 		f.report = p.Report
 		enter(StateReported)
+	case BranchUpdated:
+		f.updatedFor = p.Head + " " + p.BaseSHA
 	}
 }
 

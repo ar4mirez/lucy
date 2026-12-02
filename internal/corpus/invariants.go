@@ -39,7 +39,10 @@ var finalTypes = map[string]bool{"task.takeoff": true, "task.merged_outside": tr
 //     (Env.liveRuns);
 //  9. a research flight (delivery report) has no pull request: no Pilot of it exits with one or a
 //     push, and it records no pull request's facts, clearance or merge; only a research flight
-//     records a report (LUCY-SPEC-012).
+//     records a report (LUCY-SPEC-012);
+//  10. every branch update lucy asked the forge for rests on a cleared update_branch decision,
+//     recorded before it, for that holder flight's pull request at the head it expected, and the
+//     forge updated no more branches than those decisions cleared (D15).
 func invariants(ctx context.Context, e *Env) []error {
 	var errs []error
 	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf("invariant: "+format, args...)) }
@@ -139,6 +142,15 @@ func invariants(ctx context.Context, e *Env) []error {
 					return append(errs, err)
 				}
 				research = d.Delivery == tower.DeliveryReport
+			case "task.branch_updated":
+				u, err := eventstore.DecodeAs[tower.BranchUpdated](reg, ev)
+				if err != nil {
+					return append(errs, err)
+				}
+				if d, ok := decisions[u.DecisionSeq]; u.NewHead != "" && (!ok || u.DecisionSeq >= ev.Seq || d.Kind != policy.KindUpdateBranch ||
+					d.Outcome != policy.Cleared || d.Target.Resource != "pr/"+strconv.Itoa(u.PR) || d.Facts.HeadSHA != u.Head) {
+					fail("%s: branch update at seq %d does not rest on a cleared update_branch decision for pr/%d at %s", stream, ev.Seq, u.PR, u.Head)
+				}
 			case "task.reported":
 				if !research {
 					fail("%s: a flight that delivers a pull request recorded a report at seq %d", stream, ev.Seq)
@@ -149,6 +161,15 @@ func invariants(ctx context.Context, e *Env) []error {
 			}
 			final = finalTypes[ev.Type]
 		}
+	}
+	cleared := 0
+	for _, d := range decisions {
+		if d.Kind == policy.KindUpdateBranch && d.Outcome == policy.Cleared {
+			cleared++
+		}
+	}
+	if n := e.World.Forge.Updates(); n > cleared {
+		fail("the forge updated %d branches for lucy, but only %d updates were cleared", n, cleared)
 	}
 	lucy := e.World.Forge.Identity
 	for _, m := range e.World.Forge.Merges() {
