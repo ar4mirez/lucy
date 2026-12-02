@@ -1,10 +1,14 @@
 package check_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -518,5 +522,115 @@ func TestASubmoduleOutOfTheIndexBypassesTheCache(t *testing.T) {
 	_, _ = r.Run(ctx, dir, cfg)
 	if rs, err := r.Run(ctx, dir, cfg); err != nil || !rs[0].Cached || cache.records != 1 {
 		t.Fatalf("a clean submodule named with a space did not reuse: %+v, %v", rs, err)
+	}
+}
+
+// elsewhere is a StageRunner that answers what a test says, and records what it was asked.
+type elsewhere struct {
+	asked  [][]string
+	answer func([]check.Stage) []check.Result
+}
+
+func (e *elsewhere) RunStages(_ context.Context, stages []check.Stage) ([]check.Result, error) {
+	var names []string
+	for _, s := range stages {
+		names = append(names, s.Name)
+	}
+	e.asked = append(e.asked, names)
+	return e.answer(stages), nil
+}
+
+// With a StageRunner (an org's container, D16), the stages run there and nothing runs here: only the
+// stages the cache does not answer are sent, and Run keys and keeps each result from its own hash
+// of the work tree. It takes from the other side only a stage's outcome, exit, tail and duration:
+// a tree, key or enforcement it claims is ignored, a result for another stage or with an unknown
+// outcome is an error, and a count that does not match fails the run.
+func TestStagesRunElsewhereAreKeyedHere(t *testing.T) {
+	dir := repo(t)
+	cache := &memCache{kept: map[string]check.Result{}}
+	counter := filepath.Join(t.TempDir(), "here")
+	cfg := check.Config{Org: "acme", Runway: "web", Stages: []check.Stage{
+		sh("build", "echo ran >> "+counter, check.Hard),
+		sh("test", "echo ran >> "+counter, check.Hard),
+		sh("lint", "echo ran >> "+counter, check.Soft),
+	}}
+	forged := func(stages []check.Stage) []check.Result {
+		return []check.Result{
+			{Stage: "build", Outcome: check.Pass, Tree: "forged", Key: "forged", Enforcement: check.Soft, Duration: time.Second},
+			{Stage: "test", Outcome: check.Fail, Exit: 3, Tail: "TestLogin failed"},
+			{Stage: "lint", Outcome: "skipped"},
+		}[:len(stages)]
+	}
+	e := &elsewhere{answer: forged}
+	r := &check.Runner{Cache: cache, Stages: e}
+	rs, err := r.Run(ctx, dir, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(counter); err == nil {
+		t.Fatal("a stage ran here")
+	}
+	if rs[0].Outcome != check.Pass || rs[0].Tree == "forged" || rs[0].Key != cfg.Stages[0].Key(rs[0].Tree) || rs[0].Enforcement != check.Hard {
+		t.Fatalf("the build's result %+v", rs[0])
+	}
+	if rs[1].Outcome != check.Fail || rs[1].Exit != 3 || rs[1].Tail != "TestLogin failed" || !rs[1].Failed() {
+		t.Fatalf("the test's result %+v", rs[1])
+	}
+	if rs[2].Outcome != check.Error || !strings.Contains(rs[2].Tail, "no outcome lucy knows") {
+		t.Fatalf("the lint's result %+v", rs[2])
+	}
+	// The kept pass and fail are reused: only the stage whose result was an error is sent again.
+	if _, err := r.Run(ctx, dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.asked) != 2 || !slices.Equal(e.asked[0], []string{"build", "test", "lint"}) || !slices.Equal(e.asked[1], []string{"lint"}) {
+		t.Fatalf("asked %q", e.asked)
+	}
+	e.answer = func([]check.Stage) []check.Result { return []check.Result{{Stage: "test", Outcome: check.Pass}} }
+	write(t, dir, "b.txt", "two\n")
+	if rs, err := r.Run(ctx, dir, cfg); err == nil {
+		t.Fatalf("a short answer was taken: %+v", rs)
+	}
+	e.answer = func(stages []check.Stage) []check.Result {
+		out := make([]check.Result, len(stages))
+		for i := range out {
+			out[i] = check.Result{Stage: "another", Outcome: check.Pass}
+		}
+		return out
+	}
+	if rs, err := r.Run(ctx, dir, cfg); err != nil || rs[0].Outcome != check.Error || !strings.Contains(rs[0].Tail, "named another stage") {
+		t.Fatalf("a result for another stage: %+v, %v", rs, err)
+	}
+}
+
+// ServeStages, `lucy check-stages` in the container, runs the stages it reads where it is and
+// writes their results; it refuses input it cannot take.
+func TestServeStages(t *testing.T) {
+	dir := t.TempDir()
+	in, err := json.Marshal([]check.Stage{sh("where", "pwd -P", check.Hard), sh("fails", "echo broken; exit 4", check.Hard)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := check.ServeStages(ctx, dir, check.Scrubbed(os.Environ()), bytes.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	var rs []check.Result
+	if err := json.Unmarshal(out.Bytes(), &rs); err != nil {
+		t.Fatal(err)
+	}
+	if len(rs) != 2 || rs[0].Outcome != check.Pass || rs[1].Outcome != check.Fail || rs[1].Exit != 4 || rs[1].Tail != "broken" {
+		t.Fatalf("results %+v", rs)
+	}
+	for name, input := range map[string]string{
+		"not JSON":      "stages",
+		"no command":    `[{"name":"x","run":[],"timeout":1000000000}]`,
+		"no timeout":    `[{"name":"x","run":["true"]}]`,
+		"too many":      "[" + strings.Repeat(`{"name":"x","run":["true"],"timeout":1000000000},`, check.MaxStages) + `{"name":"x","run":["true"],"timeout":1000000000}]`,
+		"over its size": strings.Repeat(" ", check.MaxStagesInput+1),
+	} {
+		if err := check.ServeStages(ctx, dir, nil, strings.NewReader(input), io.Discard); err == nil {
+			t.Errorf("%s was taken", name)
+		}
 	}
 }

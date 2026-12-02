@@ -60,6 +60,12 @@ type ContainerPlacement struct {
 	live map[string]string // org -> the run living in its container
 }
 
+// valid reports whether the placement names its provider, its runs directory and where that is
+// mounted in the container.
+func (c *ContainerPlacement) valid() bool {
+	return c.Provider != nil && c.RunsDir != "" && path.IsAbs(c.MountDir)
+}
+
 // ErrContainerBusy refuses a second live run in an org's container.
 var ErrContainerBusy = errors.New("runner: a run already lives in this org's container")
 
@@ -112,9 +118,9 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 	case l.Worktree != "" && l.Branch == "":
 		pe.cleanup()
 		return nil, errors.New("runner: a run's checkout in its org's container needs the run's branch")
-	case c.Provider == nil || c.RunsDir == "" || !path.IsAbs(c.MountDir):
+	case !c.valid():
 		pe.cleanup()
-		return nil, errors.New("runner: container placement needs its provider, its runs directory and where that is mounted")
+		return nil, errNoContainerChecks
 	}
 	if err := c.claim(l.Org, l.Run); err != nil {
 		pe.cleanup()
@@ -200,6 +206,11 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 		pe.reviewer, pe.reviewWait = p.Reviewer, p.ReviewWait
 		pe.leased, pe.contained = true, true
 		pe.sync = func() string { return g.take(pe) }
+		// Its checks run in the org's container, in a checkout of the commit taken.
+		pe.stages = &containerChecks{c: c, org: l.Org, run: l.Run, work: work, env: slices.Clone(env), dir: pe.dir, grace: p.StopGrace,
+			onRefuse: func(service, why string) {
+				pe.note(fmt.Sprintf("lucy: a check's git socket refused %s: %s", cmp.Or(service, "a connection"), why))
+			}}
 	}
 	var stdout io.Writer = pe.proto
 	if p.RecorderDir != "" {
@@ -282,11 +293,7 @@ type containerProc struct {
 // program exits.
 func (cp *containerProc) serve(stdout io.Writer, pe *processExecution) {
 	defer close(cp.done)
-	wait := cp.c.Accept
-	if wait <= 0 {
-		wait = time.Minute
-	}
-	ctx, cancel := context.WithTimeout(cp.ctx, wait)
+	ctx, cancel := context.WithTimeout(cp.ctx, cp.c.accept())
 	sess, err := cp.ln.Accept(ctx, cp.verify)
 	cancel()
 	if err != nil {
@@ -327,19 +334,7 @@ func (cp *containerProc) hold(sess *pilotio.Session) bool {
 // verify checks the shim's placement token: signed by the provider, for this org's container as it
 // runs now, and for this run's process.
 func (cp *containerProc) verify(token string) error {
-	keys, err := cp.c.Provider.PlacementKeys(cp.ctx)
-	if err != nil {
-		return fmt.Errorf("the placement keys could not be read: %w", err)
-	}
-	claims, err := sandbox.VerifyPlacement(token, keys, time.Now())
-	if err != nil {
-		return err
-	}
-	st, err := cp.c.Provider.Status(cp.ctx, cp.org)
-	if err != nil {
-		return fmt.Errorf("the org's container could not be read: %w", err)
-	}
-	return sandbox.CheckPlacement(claims, cp.org, cp.name, st)
+	return cp.c.verifier(cp.ctx, cp.org, cp.name)(token)
 }
 
 func (cp *containerProc) wait(log *slog.Logger, _ string) error {

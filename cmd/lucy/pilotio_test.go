@@ -169,3 +169,13 @@ func TestPilotCheckoutArguments(t *testing.T) {
 		t.Errorf("help: exit %d, %q", code, out)
 	}
 }
+
+// lucy check-stages takes its stages on stdin only.
+func TestCheckStagesArguments(t *testing.T) {
+	if code, _, _ := lucy("check-stages", "extra"); code != 2 {
+		t.Errorf("an argument: exit %d, want 2", code)
+	}
+	if code, out, _ := lucy("check-stages", "--help"); code != 0 || !strings.Contains(out, "lucy check-stages") {
+		t.Errorf("help: exit %d, %q", code, out)
+	}
+}

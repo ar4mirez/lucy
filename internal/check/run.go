@@ -3,8 +3,10 @@ package check
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -60,6 +62,16 @@ type Runner struct {
 	Cache Cache // nil: nothing is reused or kept
 	// Env is the environment each stage gets; Scrubbed(os.Environ()) when nil.
 	Env []string
+	// Stages, when set, runs the stages the cache does not answer somewhere else, in a checkout of
+	// the same commit (in an org's container, D16), instead of here. Run still hashes the work tree
+	// here, keys and keeps the results, and takes from Stages only each stage's outcome, exit
+	// status, output tail and duration.
+	Stages StageRunner
+}
+
+// StageRunner runs stages somewhere else and returns each one's result, in order.
+type StageRunner interface {
+	RunStages(ctx context.Context, stages []Stage) ([]Result, error)
 }
 
 // Run hashes the work tree at dir, then runs each stage in order, reusing a result kept for the
@@ -94,6 +106,29 @@ func (r *Runner) Run(ctx context.Context, dir string, c Config) ([]Result, error
 	if env == nil {
 		env = Scrubbed(os.Environ())
 	}
+	var elsewhere map[int]Result
+	if r.Stages != nil {
+		var pending []Stage
+		var at []int
+		for i, s := range c.Stages {
+			if res, ok := cached[keys[i]]; !ok || (res.Outcome != Pass && res.Outcome != Fail) {
+				pending, at = append(pending, s), append(at, i)
+			}
+		}
+		if len(pending) > 0 {
+			rs, err := r.Stages.RunStages(ctx, pending)
+			if err != nil {
+				return nil, err
+			}
+			if len(rs) != len(pending) {
+				return nil, fmt.Errorf("check: %d stages were run elsewhere, and %d results came back", len(pending), len(rs))
+			}
+			elsewhere = map[int]Result{}
+			for j, i := range at {
+				elsewhere[i] = fromElsewhere(c.Stages[i], rs[j])
+			}
+		}
+	}
 	out := make([]Result, 0, len(c.Stages))
 	var fresh []Result
 	for i, s := range c.Stages {
@@ -102,7 +137,12 @@ func (r *Runner) Run(ctx context.Context, dir string, c Config) ([]Result, error
 			out = append(out, res)
 			continue
 		}
-		res := runStage(ctx, dir, env, s)
+		var res Result
+		if r.Stages != nil {
+			res = elsewhere[i]
+		} else {
+			res = runStage(ctx, dir, env, s)
+		}
 		res.Tree, res.Config, res.Key, res.CacheBypassed = tree, s.ConfigHash(), keys[i], bypassed
 		out = append(out, res)
 		if res.Outcome == Pass || res.Outcome == Fail {
@@ -128,6 +168,72 @@ func Passed(rs []Result) bool {
 		}
 	}
 	return true
+}
+
+// fromElsewhere is a stage's result as a StageRunner returned it, kept only as far as Run takes it:
+// a result for another stage, or with an outcome lucy does not know, is an error; the tail is capped
+// as a failure shows it.
+func fromElsewhere(s Stage, got Result) Result {
+	res := Result{Stage: s.Name, Enforcement: s.Enforcement, Exit: -1, Duration: max(got.Duration, 0)}
+	switch {
+	case got.Stage != s.Name:
+		res.Outcome, res.Tail = Error, fmt.Sprintf("lucy check: the result for %s named another stage", s.Name)
+	case got.Outcome == Pass:
+		res.Outcome, res.Exit = Pass, 0
+	case got.Outcome == Fail || got.Outcome == Timeout || got.Outcome == Error:
+		res.Outcome, res.Tail = got.Outcome, Tail([]byte(got.Tail))
+		if got.Outcome == Fail {
+			res.Exit = got.Exit
+		}
+	default:
+		res.Outcome, res.Tail = Error, fmt.Sprintf("lucy check: the result for %s has no outcome lucy knows", s.Name)
+	}
+	return res
+}
+
+// RunHere runs stages in dir with env, one after another, and returns each one's result as a
+// StageRunner does: the side of RunStages that runs where the checkout is (`lucy check-stages`).
+func RunHere(ctx context.Context, dir string, env []string, stages []Stage) []Result {
+	out := make([]Result, 0, len(stages))
+	for _, s := range stages {
+		out = append(out, runStage(ctx, dir, env, s))
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return out
+}
+
+// StagesCommand is `lucy check-stages`: in an org's container, it reads a run's check stages as
+// JSON on stdin, runs them in its working directory and writes their results as JSON (ServeStages).
+const StagesCommand = "check-stages"
+
+// MaxStagesInput bounds the stages `lucy check-stages` reads.
+const MaxStagesInput = 1 << 20
+
+// ServeStages is `lucy check-stages`: it reads the stages to run as JSON from in, runs them in dir
+// with env (RunHere) and writes their results as JSON to out.
+func ServeStages(ctx context.Context, dir string, env []string, in io.Reader, out io.Writer) error {
+	b, err := io.ReadAll(io.LimitReader(in, MaxStagesInput+1))
+	if err != nil {
+		return err
+	}
+	if len(b) > MaxStagesInput {
+		return fmt.Errorf("check: the stages are over %d bytes", MaxStagesInput)
+	}
+	var stages []Stage
+	if err := json.Unmarshal(b, &stages); err != nil {
+		return fmt.Errorf("check: the stages are not JSON: %w", err)
+	}
+	if len(stages) > MaxStages {
+		return fmt.Errorf("check: %d stages, past the %d a Runway may have", len(stages), MaxStages)
+	}
+	for _, s := range stages {
+		if len(s.Run) == 0 || s.Run[0] == "" || s.Timeout <= 0 || s.Timeout > MaxTimeout {
+			return fmt.Errorf("check: stage %q has no command or no timeout lucy takes", s.Name)
+		}
+	}
+	return json.NewEncoder(out).Encode(RunHere(ctx, dir, env, stages))
 }
 
 func runStage(ctx context.Context, dir string, env []string, s Stage) Result {

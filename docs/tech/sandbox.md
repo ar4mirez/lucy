@@ -2,7 +2,7 @@
 id: tech-sandbox
 title: The org sandbox and the runtime seam
 status: active
-version: 9
+version: 10
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002, LUCY-SBX-003, LUCY-SPEC-016]
 ---
@@ -140,12 +140,25 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   allows, checked before anything is fetched, then fetched by its id with every object checked. A
   commit it refuses stops the run for the owner (push held). Review and the push gate then run in
   that work tree as for a run on the host. The repository's instructions come from it too.
-  No check stage runs on the host, where it would run the Pilot's code as the daemon's user: a
-  Runway that binds checks stops the run for the owner (checks unavailable), with nothing pushed. A
-  validation run for real work, on a runner that places real work in containers, stops the same
-  way before any stage runs, with no proof asked. Both wait for the next slice 18 PR, which runs
-  their checks in the org's container. The git socket's refusals are the run's events. The
+  No check stage runs on the host, where it would run the Pilot's code as the daemon's user. The
+  run's checks run in the org's container (below). The git socket's refusals are the run's events. The
   socket is closed, and every git it served has ended, before the run's scratch directory goes.
+
+- **A contained run's checks** (slice 18). A container run's checks, and a validation run's on a
+  runner that places real work in containers (a bot's head), run in the org's container, never on
+  the host. `check.Runner` hashes the work tree on the host and asks the daemon's cache, as for a
+  run on the host. Only the stages the cache does not answer go to a `check.StageRunner`, the
+  runner's `containerChecks`. Each time, it starts a supervised process of its own there, named
+  `<process>-c<n>` and placed and verified as the Pilot's is:
+  `lucy pilot-io -- lucy pilot-checkout --git <socket> --dir <work>/<process>-c<n> -- lucy check-stages`.
+  Its checkout is of the work tree's HEAD on the host. It comes from a git socket of its own
+  (`gitsock.PrepareExport`), which serves fetch of that commit only, refuses every push, and is
+  served only once the process's placement is proven. `lucy check-stages` reads the stages as
+  JSON on stdin, runs them with a scrubbed environment and writes their results as JSON. From
+  them the runner takes each stage's outcome, exit status, output tail and duration only. It keys
+  and keeps them from its own hash of the work tree. A result for another stage, or with an
+  unknown outcome, is an error result, and a count that does not match fails the check. A
+  validation run holds its org's container while it runs, as a Pilot run does.
 
 - **The owner's confirmation.** The `sandbox_held` projection keeps, per org and operation, the
   latest request that waits on the owner: the decision, its outcome (holding, or denied when an

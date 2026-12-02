@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/converge"
 	"github.com/ar4mirez/lucy/internal/harness"
 	"github.com/ar4mirez/lucy/internal/pathguard"
@@ -350,10 +352,11 @@ type processExecution struct {
 	reviewWait   time.Duration
 	runner, run  string
 	fence        int64
-	pushedCommit string        // what the run pushed, as the push gate cleared it
-	research     bool          // a research run: it reports, and is never checked, reviewed or pushed
-	contained    bool          // the run's code is a Pilot's in a container, or a bot's: no check stage of it runs on the host
-	sync         func() string // a container run: takes the Pilot's pushed commit into work, or says why not
+	pushedCommit string            // what the run pushed, as the push gate cleared it
+	research     bool              // a research run: it reports, and is never checked, reviewed or pushed
+	contained    bool              // the run's code is a Pilot's in a container, or a bot's: no check stage of it runs on the host
+	stages       check.StageRunner // where a contained run's check stages run: its org's container
+	sync         func() string     // a container run: takes the Pilot's pushed commit into work, or says why not
 	pushedBranch string
 	asked        bool // the last event buffered was the open question
 	stopped      bool
@@ -873,11 +876,30 @@ func (p *ProcessExecutor) startValidation(pe *processExecution, l Lease, work st
 	}
 	pe.checks, pe.backoff, pe.org, pe.project, pe.work, pe.env = p.Checks, p.CheckBackoff, l.Org, l.Project, work, slices.Clone(env)
 	pe.runner, pe.run, pe.fence, pe.leased = l.Runner, l.Run, l.Fence, true
-	pe.contained = p.Container != nil // a runner that places real work in containers: the head is a bot's
 	pe.reviewer, pe.reviewWait = p.Reviewer, p.ReviewWait
 	pe.rounds = MaxFixRounds // a failing stage or a blocking finding ends it: there is no session to fix in
+	if c := p.Container; c != nil {
+		// A runner that places real work in containers: the head is a bot's, and its check stages
+		// run in the org's container, which holds this run alone while it does.
+		if !c.valid() {
+			pe.cleanup()
+			return nil, errNoContainerChecks
+		}
+		if err := c.claim(l.Org, l.Run); err != nil {
+			pe.cleanup()
+			return nil, err
+		}
+		pe.contained = true
+		pe.stages = &containerChecks{c: c, org: l.Org, run: l.Run, work: work, env: slices.Clone(env), dir: pe.dir, grace: p.StopGrace,
+			onRefuse: func(service, why string) {
+				pe.note(fmt.Sprintf("lucy: a check's git socket refused %s: %s", cmp.Or(service, "a connection"), why))
+			}}
+	}
 	pe.ctx, pe.cancel = context.WithCancel(context.Background())
 	go func() {
+		if c := p.Container; c != nil {
+			defer c.release(l.Org, l.Run)
+		}
 		res := pe.validation(l.Head, p.Prover)
 		pe.cleanup()
 		pe.mu.Lock()
