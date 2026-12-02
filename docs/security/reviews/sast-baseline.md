@@ -72,4 +72,6 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 | `internal/remote/cert.go` | G304 | Creates the certificate or key file in that directory with O_EXCL, 0600, so it never follows or replaces an existing file |
 | `internal/server/remote_test.go` | G402 | A test client turns off name verification only to pin the daemon's certificate by its SHA-256 fingerprint instead, as a paired device does; a test checks that another fingerprint is refused |
 | `internal/vault/vault.go` | G115 | Writes the PBKDF2 iteration count, a small positive constant (600,000; lowered only in tests), as a uint32 in the vault's key-encryption parameters |
+| `internal/preflight/invariants.go` | G115 | Widens the daemon lock file's device number (`Stat_t.Dev`, uint64 on Linux, int32 on macOS) to uint64 only to split it into major and minor and match it against `/proc/locks`; a mismatch makes the lock check unknown, never a fail |
+| `internal/preflight/preflight_test.go` | G115 | The same widening in a test, to write a fake `/proc/locks` entry for a fixture lock file |
 | `cmd/lucy/shadow.go` | G703 | `lucy shadow import` opens the export file the owner named on its command line, only to read it; the parser caps its size and checks every line against the format's allowlist, and nothing in it is written or executed |
