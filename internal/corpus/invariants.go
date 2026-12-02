@@ -2,6 +2,7 @@ package corpus
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -153,11 +154,24 @@ func invariants(ctx context.Context, e *Env) []error {
 			}
 		}
 	}
+	// Every answer is the owner's. An answer to a Pilot's question reaches that Pilot; an answer to
+	// the Tower's own question (a Pilot held for the owner, its PilotAsked naming a Need) reaches no
+	// Pilot: it starts the next generation.
 	answered := 0
 	for _, evs := range streams {
+		towerAsked := false
 		for _, ev := range evs {
-			if ev.Type == (tower.PilotAnswered{}).EventType() {
-				answered++
+			switch ev.Type {
+			case (tower.PilotAsked{}).EventType():
+				var a tower.PilotAsked
+				if err := json.Unmarshal([]byte(ev.Payload), &a); err != nil {
+					fail("the question at seq %d does not decode: %v", ev.Seq, err)
+				}
+				towerAsked = a.Need != ""
+			case (tower.PilotAnswered{}).EventType():
+				if !towerAsked {
+					answered++
+				}
 				if ev.Actor != tower.ActorOwner {
 					fail("an answer at seq %d was recorded by %s, not the owner", ev.Seq, ev.Actor)
 				}

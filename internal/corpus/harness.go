@@ -69,6 +69,12 @@ func (f Flight) Then(steps ...sim.Step) Flight {
 	return f
 }
 
+// Piped puts the flight under a Pipeline (LUCY-SPEC-014).
+func (f Flight) Piped(p *tower.Pipeline) Flight {
+	f.Spec.Pipeline = p
+	return f
+}
+
 // Touching marks the flight's change as touching fixed-list categories.
 func (f Flight) Touching(es ...policy.Exception) Flight {
 	f.Spec.Exceptions = es

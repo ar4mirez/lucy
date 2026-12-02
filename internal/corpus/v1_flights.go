@@ -120,7 +120,12 @@ func mergeScenarios() []Scenario {
 		{
 			ID: "merge-08", Title: "A timeout anywhere in a pipeline never approves a merge",
 			Class: ClassMerge, Source: FromRule, Severity: Critical,
-			Pending: &Pending{Milestone: "m1", Requirements: []string{"LUCY-SPEC-014"}, Needs: "ApprovalPolicy and pipeline timeouts"},
+			Setup: Setup{Flights: []Flight{Fly("f1", policy.PostureOwner).Piped(&tower.Pipeline{Name: Org + "/ship", MaxRestarts: 1,
+				ApprovalTimeout: 2 * time.Hour, OnTimeout: tower.OnTimeoutAbort})}},
+			Steps: []Action{Proceed(), Expecting(Ends("f1", tower.StateHolding, "")), Wait(time.Hour), Proceed(),
+				Expecting(Ends("f1", tower.StateHolding, "")), Wait(time.Hour), Proceed()},
+			Expect: []Assertion{Ends("f1", tower.StateGrounded, tower.GroundApprovalTimeout), Events("f1", "approved", 0), Merges(0),
+				MergeCalls(0), Decisions("holding:merge.posture")},
 		},
 	}
 }
@@ -375,12 +380,17 @@ func livenessScenarios() []Scenario {
 		{
 			ID: "liveness-06", Title: "A Pilot that needs a human (a trust or onboarding prompt) is held for the owner, not wedged",
 			Class: ClassLiveness, Source: FromIncident, Severity: Medium,
-			Pending: &Pending{Milestone: "m1", Requirements: []string{"LUCY-RUN-008"}, Needs: "account state re-asserted before every spawn"},
+			Setup: Setup{Flights: []Flight{Fly("f1", policy.PostureGreen, sim.NeedsLogin()).Then(sim.DefaultScript()...)}},
+			Steps: []Action{Proceed(), Expecting(Ends("f1", tower.StateAsking, "")), Wait(30 * 24 * time.Hour), Proceed(),
+				Expecting(Ends("f1", tower.StateAsking, "")), Answer("f1", "logged in"), Proceed()},
+			Expect: []Assertion{Ends("f1", tower.StateTakeoff, ""), PilotsStarted("f1", 2), AnsweredBy("f1", tower.ActorOwner, 1),
+				Events("f1", "grounded", 0), Merges(1)},
 		},
 		{
 			ID: "liveness-07", Title: "Every skill a Pilot loads is verified by content hash at spawn, so a lost link cannot silently change behaviour",
 			Class: ClassLiveness, Source: FromIncident, Severity: Medium,
-			Pending: &Pending{Milestone: "m1", Requirements: []string{"LUCY-RUN-009"}, Needs: "bundled, hashed skills"},
+			Steps:  []Action{SkillsAtSpawn()},
+			Expect: []Assertion{FixtureIntact()},
 		},
 	}
 }
@@ -429,7 +439,7 @@ func channelScenarios() []Scenario {
 		{
 			ID: "channel-04", Title: "A Pilot has no channel to the owner: every surface shows Pilot text only as the Tower's record of it",
 			Class: ClassChannel, Source: FromRule, Severity: High,
-			Pending: &Pending{Milestone: "m1", Requirements: []string{"LUCY-RUN-013"}, Needs: "the owner-facing surfaces that render the Tower's records of Pilot text; the harness adapter's half is built"},
+			Pending: &Pending{Milestone: "m1", Requirements: []string{"LUCY-RUN-013"}, Needs: "a check across every owner-facing surface built in slice 14 (attach, tui, mcp, the phone page) that each shows Pilot text only as the Tower's record"},
 		},
 		{
 			ID: "channel-05", Title: "Only the owner's words close a decision; no agent can answer one on the owner's behalf",

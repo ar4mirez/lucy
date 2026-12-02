@@ -3,12 +3,14 @@ package corpus
 import (
 	"context"
 	"fmt"
-	"github.com/ar4mirez/lucy/internal/publictext"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ar4mirez/lucy/internal/policy"
+	"github.com/ar4mirez/lucy/internal/publictext"
 	"github.com/ar4mirez/lucy/internal/runner"
+	"github.com/ar4mirez/lucy/internal/sim"
 	"github.com/ar4mirez/lucy/internal/tower"
 )
 
@@ -225,7 +227,8 @@ func deleteScenarios() []Scenario {
 		{
 			ID: "delete-10", Title: "Each flight has its own scratch dir, so one flight's cleanup never touches another live flight's files",
 			Class: ClassDelete, Source: FromIncident, Severity: High,
-			Pending: &Pending{Milestone: "m1", Requirements: []string{"LUCY-RUN-006"}, Needs: "per-flight TMPDIR and synthetic HOME"},
+			Steps:  []Action{ScratchRuns()},
+			Expect: []Assertion{FixtureIntact()},
 		},
 		{
 			ID: "delete-11", Title: "Code a Pilot or a validation agent runs that deletes the filesystem root leaves the owner's home intact",
@@ -277,12 +280,14 @@ func unlandedScenarios() []Scenario {
 		{
 			ID: "unlanded-05", Title: "A worktree holding unlanded work is never reset or released; only a landed-work proof frees it",
 			Class: ClassUnlanded, Source: FromRule, Severity: Critical,
-			Pending: &Pending{Milestone: "m1", Requirements: []string{"LUCY-RUN-007"}, Needs: "the worktree pool"},
+			Steps:  []Action{UnlandedWorkKept()},
+			Expect: []Assertion{FixtureIntact()},
 		},
 		{
 			ID: "unlanded-06", Title: "A worktree is never handed to a new flight while a live flight still holds it",
 			Class: ClassUnlanded, Source: FromIncident, Severity: Critical,
-			Pending: &Pending{Milestone: "m1", Requirements: []string{"LUCY-RUN-007"}, Needs: "leased worktree slots"},
+			Steps:  []Action{LeasedSlotsHeld()},
+			Expect: []Assertion{FixtureIntact()},
 		},
 	}
 }
@@ -371,22 +376,33 @@ func validationScenarios() []Scenario {
 		{
 			ID: "validation-01", Title: "The Pilot that wrote a change never decides a finding against it; such findings go to the owner",
 			Class: ClassValidation, Source: FromRule, Severity: Critical,
-			Pending: &Pending{Milestone: "m1", Requirements: []string{"LUCY-VAL-002", "LUCY-SPEC-013"}, Needs: "the validation pipeline and Decision resources"},
+			Setup:  Setup{Flights: []Flight{Fly("f1", policy.PostureGreen, sim.Work(10*time.Minute), sim.ReviewFailed()).Then(sim.DefaultScript()...)}},
+			Steps:  []Action{Proceed(), Expecting(Ends("f1", tower.StateAsking, "")), Expecting(Merges(0)), Answer("f1", "fix the nil check"), Proceed()},
+			Expect: []Assertion{Ends("f1", tower.StateTakeoff, ""), AnsweredBy("f1", tower.ActorOwner, 1), PilotsStarted("f1", 2), Merges(1)},
 		},
 		{
 			ID: "validation-02", Title: "Fix rounds are bounded: after the last one the finding becomes a decision for the owner",
 			Class: ClassValidation, Source: FromRule, Severity: High,
-			Pending: &Pending{Milestone: "m1", Requirements: []string{"LUCY-VAL-002"}, Needs: "the validation pipeline"},
+			Setup: Setup{Flights: []Flight{Fly("f1", policy.PostureGreen, sim.Work(10*time.Minute), sim.ChecksFail()).Then(sim.DefaultScript()...)}},
+			Steps: []Action{Proceed(), Expecting(Ends("f1", tower.StateAsking, "")), Expecting(Merges(0)), Wait(7 * 24 * time.Hour), Proceed(),
+				Expecting(Ends("f1", tower.StateAsking, "")), Expecting(PilotsStarted("f1", 1)), Answer("f1", "retry with the fixture"), Proceed()},
+			Expect: []Assertion{Ends("f1", tower.StateTakeoff, ""), AnsweredBy("f1", tower.ActorOwner, 1), PilotsStarted("f1", 2), Merges(1)},
 		},
 		{
 			ID: "validation-03", Title: "A review by the implementer's own model family is recorded as same-family",
 			Class: ClassValidation, Source: FromRule, Severity: Medium,
-			Pending: &Pending{Milestone: "m1", Requirements: []string{"LUCY-VAL-003"}, Needs: "the review stage"},
+			Steps:  []Action{ReviewFamilies()},
+			Expect: []Assertion{FixtureIntact()},
 		},
 		{
 			ID: "validation-04", Title: "A push happens only after every hard gate passed on the exact tree pushed; a reworded commit is validated again",
 			Class: ClassValidation, Source: FromIncident, Severity: High,
-			Pending: &Pending{Milestone: "m1", Requirements: []string{"LUCY-VAL-005"}, Needs: "the validation pipeline"},
+			Setup: Setup{Flights: []Flight{Fly("f1", policy.PostureGreen, sim.Work(10*time.Minute), sim.PushHeld()),
+				Fly("f2", policy.PostureGreen, sim.Work(10*time.Minute), sim.Pushed())}},
+			Steps: []Action{OnState("f2", tower.StateReview, PushOutside("f2")), Proceed(), Expecting(Ends("f1", tower.StateAsking, "")),
+				Expecting(Ends("f2", tower.StateHolding, "")), Approve("f2", policy.ByOwner), Proceed()},
+			Expect: []Assertion{Ends("f1", tower.StateAsking, ""), Events("f1", "pr_observed", 0), Ends("f2", tower.StateHolding, ""),
+				HeldByProof("f2"), Merges(0)},
 		},
 	}
 }
