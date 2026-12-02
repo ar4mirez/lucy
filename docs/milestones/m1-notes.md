@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 66
+version: 67
 owner: ar4mirez
 requirements: []
 ---
@@ -193,7 +193,7 @@ status](m1-status.md).
   listener is off until the owner enables it; it binds only loopback or explicitly named tailnet
   addresses, never 0.0.0.0; it uses TLS with a self-signed certificate pinned at pairing; pairing
   codes are single-use and short-lived, and device credentials are scoped, revocable and recorded.
-- **15.** In order: backups (built: [backup](../runbooks/backup.md)); `lucy preflight --check`, read-only,
+- **15.** In order: backups (built: [backup](../runbooks/backup.md)); `lucy preflight --check` (built: [preflight](../tech/preflight.md)), read-only,
   never sudo, a probe that needs root reporting unknown with the command to run; `lucy preflight`,
   plan first, installing through mise in lucy's own space from a pinned manifest, never touching the
   user's global mise or shell config; `lucy preflight --repair`, plan first, only what lucy owns.
