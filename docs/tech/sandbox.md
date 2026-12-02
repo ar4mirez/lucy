@@ -2,7 +2,7 @@
 id: tech-sandbox
 title: The org sandbox and the runtime seam
 status: active
-version: 5
+version: 6
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002, LUCY-SBX-003, LUCY-SPEC-016]
 ---
@@ -76,6 +76,25 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   not expired. `sandbox.CheckPlacement` then places it: the org and process named, and the
   container's `started_at` the org's sheet reports now, so a token from a recreated container does
   not count. The fake berth signs its tokens with a fixed test key.
+
+- **The I/O shim** (slice 18). A berth supervised process has no stdin, so a run's Pilot process
+  in the container is `lucy pilot-io --socket <run's I/O socket> -- <the harness>`. It dials the
+  run's I/O socket, mounted from the host, and sends its placement token (the file
+  `BERTH_PLACEMENT_FILE` names). It starts the harness only once the runner verified the token, and
+  then relays the harness's stdin, stdout and stderr, a stop and its exit code as frames
+  (`internal/pilotio`: a kind byte, a 4-byte length, at most 1 MiB). A refused placement starts
+  nothing. The runner's side serves one session: the first connection that proves its placement.
+  Each connection's handshake runs on its own, so a silent connection holds back no shim; either
+  side waits 30s for the handshake. The socket is removed once that session
+  holds, and every other connection is closed, so no other connection reaches the run. A program
+  killed by a signal exits 128 plus that signal. When the harness exits, the shim kills what is
+  left in its process group, tells the runner the harness's exit code, and relays its output to
+  the end before the final exit code. If a descendant that left the group holds the output, the
+  runner ends the session itself once nothing has arrived for 30s after the harness exited. A
+  SIGTERM, SIGINT or SIGHUP to the shim kills the harness's group. A stop sends
+  SIGTERM, and 5s later the shim kills the group and hangs up if the run has not ended. Stdin is
+  queued, so a harness that does not read it holds up neither a stop nor a hang-up. The
+  harness's environment does not carry `BERTH_PLACEMENT_FILE`.
 
 - **The owner's confirmation.** The `sandbox_held` projection keeps, per org and operation, the
   latest request that waits on the owner: the decision, its outcome (holding, or denied when an

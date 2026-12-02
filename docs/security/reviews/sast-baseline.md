@@ -2,7 +2,7 @@
 id: sast-baseline
 title: "SAST baseline: reviewed gosec suppressions"
 status: active
-version: 32
+version: 33
 owner: ar4mirez
 requirements: [LUCY-SEC-002]
 ---
@@ -88,3 +88,9 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 | `internal/preflight/invariants.go` | G115 | Widens the daemon lock file's device number (`Stat_t.Dev`, uint64 on Linux, int32 on macOS) to uint64 only to split it into major and minor and match it against `/proc/locks`; a mismatch makes the lock check unknown, never a fail |
 | `internal/preflight/preflight_test.go` | G115 | The same widening in a test, to write a fake `/proc/locks` entry for a fixture lock file |
 | `cmd/lucy/shadow.go` | G703 | `lucy shadow import` opens the export file the owner named on its command line, only to read it; the parser caps its size and checks every line against the format's allowlist, and nothing in it is written or executed |
+| `cmd/lucy/pilotio.go` | G304 | Reads the placement token from the file `BERTH_PLACEMENT_FILE` names, inside an org's container where berth starts the Pilot process: berth writes that file and names it; lucy only reads its text, trims it and sends it to the runner, which verifies it before any I/O (slice 18, D16). |
+| `cmd/lucy/pilotio.go` | G703 | The same read, for the same path: the placement token's file that berth writes and names in `BERTH_PLACEMENT_FILE`; only read, trimmed and sent to the runner to verify (slice 18, D16). |
+| `internal/pilotio/pilotio.go` | G115 | Writes a frame's payload length as its 4-byte header; the payload is at most `MaxFrame` (1 MiB), checked just before, so it fits a uint32 (slice 18, D16). |
+| `internal/pilotio/pilotio.go` | G115 | Reads the leader's exit code from a LeaderExited frame: the shim sends an int32 exit code as its 4 bytes, and this turns the bits back into it (slice 18, D16). |
+| `internal/pilotio/pilotio.go` | G115 | Reads the program's exit code from an Exit frame the same way: the shim's int32 code, sent as its 4 bytes (slice 18, D16). |
+| `internal/pilotio/pilotio.go` | G204 | Starts the Pilot's program in the container with the argv the runner gave berth for the run's process, never a shell string, and only after the runner verified the process's placement token (slice 18, D16). |
