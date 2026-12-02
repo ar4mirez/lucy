@@ -348,7 +348,7 @@ func lookPathIn(path, name string) (string, error) {
 	}
 	for _, dir := range filepath.SplitList(path) {
 		p := filepath.Join(dir, name)
-		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 { // #nosec G703 -- a program lookup in the PATH lucy builds; only stat, nothing opened
 			return p, nil
 		}
 	}

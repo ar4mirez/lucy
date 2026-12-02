@@ -239,7 +239,7 @@ func Apply(ctx context.Context, m Mise, plan []Step, log string, now func() time
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
 		}
-		if err := os.Chmod(d, 0o700); err != nil {
+		if err := os.Chmod(d, 0o700); err != nil { // #nosec G302 -- lucy's own directories: 0700 is owner-only, and a directory needs x to be used
 			return err
 		}
 	}
