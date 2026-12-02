@@ -146,3 +146,19 @@ func (s *Server) flightsMerge(ctx context.Context, p *api.MergeParams) (api.Merg
 	}
 	return api.MergeResult{Flight: st.ID, State: string(st.State), Outcome: string(st.Outcome), Rule: st.Rule, Reason: st.Why}, nil
 }
+
+// flightsAdopt adopts, as the owner, a pull request lucy did not open as a holder flight (D15).
+func (s *Server) flightsAdopt(ctx context.Context, p *api.AdoptParams) (api.AdoptResult, error) {
+	if s.opts.Adopt == nil {
+		return api.AdoptResult{}, api.NewError(api.CodeUnavailable, "this daemon hosts no Tower")
+	}
+	st, err := s.opts.Adopt(ctx, p.Org, p.Runway, p.PR)
+	if err != nil {
+		return api.AdoptResult{}, err
+	}
+	out := api.AdoptResult{Flight: st.ID, State: string(st.State), PR: st.PR}
+	if st.Adopted != nil {
+		out.Author, out.Head = st.Adopted.Author, st.Adopted.Head
+	}
+	return out, nil
+}

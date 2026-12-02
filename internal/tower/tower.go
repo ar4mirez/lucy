@@ -115,6 +115,7 @@ type Spec struct {
 	Exceptions []policy.Exception // fixed-list categories the change touches
 	Pipeline   *Pipeline          // how the flight is flown; nil flies it on the Tower's own defaults
 	Closes     []int              // the issues its pull request closes (LUCY-VAL-009); none when empty
+	Adopted    *Adoption          // a holder flight's pull request, set by Adopt only
 }
 
 // strictness orders the postures: a stricter one needs more human word before a merge.
@@ -214,6 +215,7 @@ type Status struct {
 	Observed   PullRequest // the pull request's last recorded facts
 	Reason     string      // when grounded; when holding after its merges failed, the last merge error, or its merge gates unavailable, why; when outside, the attribution
 	Report     string      // when reported: the research Pilot's report, untrusted, at most MaxReportBytes
+	Adopted    *Adoption   // a holder flight's adopted pull request; nil for a flight lucy's Pilot works
 	Since      time.Time   // when the flight entered its state
 	StepError  string      // why its last step failed; empty after a clean step
 
@@ -340,7 +342,7 @@ func streamID(stream string) string {
 func (t *Tower) add(id string, d Dispatched) *flight {
 	f := &flight{
 		spec: Spec{ID: id, Org: d.Org, Project: d.Project, Goal: d.Goal, Base: d.Base, Posture: d.Posture,
-			Exceptions: d.Exceptions, Delivery: d.Delivery, Acceptance: d.Acceptance, Pipeline: d.Pipeline, Closes: d.Closes},
+			Exceptions: d.Exceptions, Delivery: d.Delivery, Acceptance: d.Acceptance, Pipeline: d.Pipeline, Closes: d.Closes, Adopted: d.Adopted},
 		stream: streamPrefix + d.Org + "/" + id,
 	}
 	t.flights[id] = f
@@ -351,6 +353,13 @@ func (t *Tower) add(id string, d Dispatched) *flight {
 
 // Dispatch starts a flight. Its Pilot starts on the next Step.
 func (t *Tower) Dispatch(ctx context.Context, s Spec) error {
+	if s.Adopted != nil {
+		return errors.New("tower: a holder flight is dispatched by Adopt only")
+	}
+	return t.dispatch(ctx, s)
+}
+
+func (t *Tower) dispatch(ctx context.Context, s Spec) error {
 	if s.ID == "" || s.Org == "" {
 		return errors.New("tower: a flight needs an id and an org")
 	}
@@ -379,7 +388,7 @@ func (t *Tower) Dispatch(ctx context.Context, s Spec) error {
 		}
 	}
 	d := Dispatched{Org: s.Org, Project: s.Project, Goal: s.Goal, Base: s.Base, Posture: s.Posture, Exceptions: s.Exceptions,
-		Delivery: s.Delivery, Acceptance: capText(s.Acceptance), Pipeline: s.Pipeline, Closes: s.Closes}
+		Delivery: s.Delivery, Acceptance: capText(s.Acceptance), Pipeline: s.Pipeline, Closes: s.Closes, Adopted: s.Adopted}
 	evs, err := t.cfg.Store.Append(ctx, streamPrefix+s.Org+"/"+s.ID, eventstore.NoStream, ActorDaemon, d)
 	if err != nil {
 		return err
@@ -388,6 +397,63 @@ func (t *Tower) Dispatch(ctx context.Context, s Spec) error {
 	f.version = evs[0].StreamVersion
 	f.apply(evs[0], d)
 	return nil
+}
+
+// ErrNotAdoptable refuses to adopt a pull request: one the forge cannot show, already merged, opened
+// by an author its Runway does not allow, onto another branch than the Runway's base, or held by
+// another flight, or whose holder flight's id is already taken.
+var ErrNotAdoptable = errors.New("tower: the pull request cannot be adopted")
+
+// Adopt dispatches a holder flight for pull request pr of the flight's runway: one lucy did not
+// open, by the owner's word only, never on its own (D15). The forge must show it open onto s.Base
+// and opened by one of authors, the Runway's allowed bots (exact account names, ignoring case),
+// and no other flight may hold it. The flight has no Pilot: the Tower watches the pull request as
+// its own, and it merges only as any flight's does, on a cleared merge decision of its exact head.
+// s.Goal and s.Acceptance default to the holder's; nothing is recorded on a refusal.
+func (t *Tower) Adopt(ctx context.Context, s Spec, pr int, authors []string) error {
+	if pr <= 0 {
+		return fmt.Errorf("%w: a pull request number is positive", ErrNotAdoptable)
+	}
+	if f, ok := t.flights[s.ID]; ok {
+		return fmt.Errorf("%w: flight %s exists, %s", ErrNotAdoptable, s.ID, f.state)
+	}
+	repo := s.Org + "/" + s.Project
+	for _, f := range t.flights {
+		if !f.state.Final() && f.repo() == repo && f.pr == pr {
+			return fmt.Errorf("%w: flight %s holds %s#%d", ErrNotAdoptable, f.spec.ID, repo, pr)
+		}
+	}
+	facts, err := t.cfg.Forge.PullRequest(ctx, repo, pr)
+	if err != nil {
+		return fmt.Errorf("%w: the forge did not show %s#%d: %w", ErrNotAdoptable, repo, pr, err)
+	}
+	base := s.Base
+	if base == "" {
+		base = "main"
+	}
+	allowed := false
+	for _, a := range authors {
+		allowed = allowed || (facts.Author != "" && strings.EqualFold(a, facts.Author))
+	}
+	switch {
+	case facts.Merged:
+		return fmt.Errorf("%w: %s#%d is merged", ErrNotAdoptable, repo, pr)
+	case !allowed:
+		return fmt.Errorf("%w: %s#%d was opened by %q, not by an author runway %s allows", ErrNotAdoptable, repo, pr, oneLine(capText(facts.Author)), s.Project)
+	case facts.BaseRef != base:
+		return fmt.Errorf("%w: %s#%d targets %q, not the runway's base %q", ErrNotAdoptable, repo, pr, oneLine(capText(facts.BaseRef)), base)
+	case facts.HeadSHA == "":
+		return fmt.Errorf("%w: the forge shows no head for %s#%d", ErrNotAdoptable, repo, pr)
+	}
+	if strings.TrimSpace(s.Goal) == "" {
+		s.Goal = fmt.Sprintf("hold %s's pull request #%d until it merges", facts.Author, pr)
+	}
+	if strings.TrimSpace(s.Acceptance) == "" {
+		s.Acceptance = "its checks pass on its head, and lucy's proof of that head verifies"
+	}
+	s.Delivery, s.Base = DeliveryPullRequest, base
+	s.Adopted = &Adoption{PR: pr, Author: facts.Author, Head: facts.HeadSHA}
+	return t.dispatch(ctx, s)
 }
 
 // Flight returns a flight's status.
@@ -411,7 +477,7 @@ func (t *Tower) Flights() []Status {
 func (f *flight) status(b converge.Options) Status {
 	s := Status{Acceptance: f.spec.Acceptance, Closes: f.spec.Closes, ID: f.spec.ID, Org: f.spec.Org, Project: f.spec.Project, Posture: f.spec.Posture, State: f.state, Session: f.session, Generation: f.generation, Question: f.question,
 		PR: f.pr, Observed: f.observed, Reason: f.reason, Since: f.since, Failures: f.failures, RetryAt: f.stepAt, IssuesPending: f.issuesPending(),
-		Outcome: f.decision.Outcome, Rule: f.decision.Rule, Why: f.decision.Reason, Report: f.report}
+		Outcome: f.decision.Outcome, Rule: f.decision.Rule, Why: f.decision.Reason, Report: f.report, Adopted: f.spec.Adopted}
 	if f.stepErr != nil {
 		s.StepError = f.stepErr.Error()
 	}
@@ -905,6 +971,11 @@ func (f *flight) apply(e eventstore.Event, p eventstore.Payload) {
 	f.unmerged = false
 	switch p := p.(type) {
 	case Dispatched:
+		if p.Adopted != nil { // a holder flight: no Pilot, the pull request is watched from the start
+			f.pr, f.observedAt = p.Adopted.PR, e.Time
+			enter(StateReview)
+			break
+		}
 		enter(StateDispatched)
 	case PilotStartFailed:
 		f.startFails, f.startErr, f.startAt = f.startFails+1, p.Error, e.Time

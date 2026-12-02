@@ -514,3 +514,37 @@ func WaitUntil(t time.Time) Action {
 		return nil
 	}}
 }
+
+// BotOpens is author, a bot, opening a pull request of branch onto base outside lucy, with one
+// check that passes in five minutes; Adopt names it by its branch.
+func BotOpens(author, branch, base string) Action {
+	return Action{"bot " + author + " opens " + branch, func(_ context.Context, e *Env) error {
+		e.World.Forge.OpenPRBy(Repo, author, branch, base, []sim.Check{sim.Passing("ci", 5*time.Minute)}, e.World.Clock.True())
+		return nil
+	}}
+}
+
+// Adopt is the owner adopting the pull request of branch as holder flight id, under posture, its
+// Runway allowing bots (D15). With refused, the Tower must refuse it and record nothing.
+func Adopt(id, branch string, posture policy.Posture, refused bool, bots ...string) Action {
+	return Action{"adopt " + branch + " as " + id, func(ctx context.Context, e *Env) error {
+		n, ok := e.World.Forge.PRByBranch(Repo, branch)
+		if !ok {
+			return fmt.Errorf("no pull request of %s", branch)
+		}
+		err := e.World.Tower.Adopt(ctx, tower.Spec{ID: id, Org: Org, Project: Project, Posture: posture}, n, bots)
+		switch {
+		case refused && errors.Is(err, tower.ErrNotAdoptable):
+			if _, ok := e.World.Tower.Flight(id); ok {
+				return fmt.Errorf("a refused adoption recorded flight %s", id)
+			}
+			return nil
+		case refused:
+			return fmt.Errorf("adopting %s as %s: %v, want a refusal", branch, id, err)
+		case err != nil:
+			return err
+		}
+		e.streams[id] = "task/" + Org + "/" + id
+		return nil
+	}}
+}

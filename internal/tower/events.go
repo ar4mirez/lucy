@@ -24,6 +24,17 @@ type Dispatched struct {
 	Pipeline *Pipeline `json:"pipeline,omitempty"`
 	// Closes are the issues the flight's pull request closes (LUCY-VAL-009).
 	Closes []int `json:"closes,omitempty"`
+	// Adopted is a holder flight's pull request: one lucy did not open, adopted by the owner's
+	// word. The flight has no Pilot; the Tower watches the pull request as its own.
+	Adopted *Adoption `json:"adopted,omitempty"`
+}
+
+// Adoption is the pull request a holder flight holds: opened by an author its Runway allows (a bot),
+// onto the Runway's base, and not lucy's own.
+type Adoption struct {
+	PR     int    `json:"pr"`
+	Author string `json:"author"` // the forge account that opened it
+	Head   string `json:"head"`   // its head when it was adopted
 }
 
 // Pipeline is what the Tower takes from a flight's ai-sdlc Pipeline (LUCY-SPEC-014).

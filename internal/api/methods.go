@@ -75,6 +75,7 @@ const (
 	MethodApprove     = "flights.approve"
 	MethodDecAck      = "decisions.ack"
 	MethodMerge       = "flights.merge"
+	MethodAdopt       = "flights.adopt"
 	MethodFlights     = "flights.list"
 	MethodReload      = "config.reload"
 	MethodAttach      = "attach.read"
@@ -112,6 +113,7 @@ var methods = []Method{
 	{MethodReload, "Load the config directory again and re-run admission, without a restart. A load with no refused resource replaces the config: its statuses are recorded, its Ready Flights dispatched (when the daemon dispatches) and its flights in flight tightened to a stricter posture their config now asks for. A load with refused resources changes nothing but that tightening, which then also moves to owner every flight in flight whose Runway or AutonomyPolicy became invalid or vanished; the last good config stays. A config directory that cannot be read, or no longer exists, fails the reload (failed says why): the last good config stays whole and no flight changes. A loosening never applies to a flight in flight.", "command", ScopeAdmin, true, typeOf[NoParams](), typeOf[ReloadResult]()},
 	{MethodFlights, "Every Flight the daemon loaded, with its goal, its readiness, whether the Tower flies it and the Tower's state of it: lucy's backlog, which lucy flights --json writes as the spec's BacklogTask documents (LUCY-SPEC-017).", "query", ScopeRead, false, typeOf[NoParams](), typeOf[FlightList]()},
 	{MethodMerge, "Ask, as the owner, for a flight's merge to be decided now (LUCY-VAL-009): the Tower reads the pull request's facts afresh and decides through its one merge function, every gate and rule applying, so it never merges what it would otherwise refuse. The forge merges only on the Tower's order from a recorded cleared decision.", "command", ScopeDecide, true, typeOf[MergeParams](), typeOf[MergeResult]()},
+	{MethodAdopt, "Adopt, as the owner, a pull request lucy did not open as a holder flight: only one a bot its Runway names under spec.bots opened onto the Runway's base, and only when the daemon dispatches (--dispatch) and its takeover gate lets the Runway through. The flight has no Pilot; the Tower watches the pull request as its own and merges it only on a cleared decision of its exact head, lucy's proof included. Never automatic.", "command", ScopeDecide, true, typeOf[AdoptParams](), typeOf[AdoptResult]()},
 	{MethodDecAck, "Acknowledge, as the owner, the report of an issue lucy reopened after a flight's merge closed it though the flight did not name it (LUCY-VAL-009): the owner's recorded word on the flight, which closes the decision and changes nothing else.", "command", ScopeDecide, true, typeOf[AckParams](), typeOf[AckResult]()},
 	{MethodApprove, "Approve, as the owner, the merge a flight holds for: the Tower then asks the policy engine again with the approval, bound to the facts it holds now.", "command", ScopeDecide, true, typeOf[ApproveParams](), typeOf[ApproveResult]()},
 	{MethodQuestions, "The Pilots' open questions, as the Tower records them: each flight that is asking, oldest first.", "query", ScopeRead, false, typeOf[NoParams](), typeOf[QuestionsList]()},
@@ -814,6 +816,22 @@ type CatalogOption struct {
 	Description string `json:"description" doc:"What it does, and the owner's command for it."`
 }
 
+// AdoptParams adopts a pull request lucy did not open as a holder flight.
+type AdoptParams struct {
+	Org    string `json:"org" lucy:"required,maxlen=200" doc:"The airspace (org)."`
+	Runway string `json:"runway" lucy:"required,maxlen=200" doc:"The Runway (project) the pull request is on."`
+	PR     int    `json:"pr" lucy:"min=1" doc:"The pull request's number."`
+}
+
+// AdoptResult answers flights.adopt: the holder flight the Tower now flies.
+type AdoptResult struct {
+	Flight string `json:"flight" doc:"The holder flight's id: adopt-<org>-<runway>-<pr>."`
+	State  string `json:"state" doc:"Its state: review, as the Tower watches the pull request from the start."`
+	PR     int    `json:"pr" doc:"The pull request it holds."`
+	Author string `json:"author" doc:"The forge account that opened it, one the Runway's bots names. Forge text: show it escaped."`
+	Head   string `json:"head" doc:"Its head when it was adopted."`
+}
+
 // ApproveParams approves a flight's merge.
 type ApproveParams struct {
 	Flight string `json:"flight" lucy:"required,maxlen=200" doc:"The flight whose merge holds for the owner."`
@@ -840,6 +858,7 @@ type FlightInfo struct {
 	Autonomy   string        `json:"autonomy,omitempty" doc:"The posture it is flown under: owner, green or client. For a Flight the Tower flies, the posture its dispatch recorded; otherwise its Runway's, from the AutonomyPolicy level the Runway names, tightened by its own autonomy, or its own. Empty when its posture cannot be set."`
 	State      string        `json:"state,omitempty" doc:"The Tower's state of the flight; empty when the Tower does not fly it."`
 	Reason     string        `json:"reason,omitempty" doc:"Why the flight is in its state, when the Tower says: a grounding reason, for example."`
+	Adopted    int           `json:"adopted,omitempty" doc:"For a holder flight (shape hold): the pull request it adopted, one a bot opened, which lucy flights adopt dispatched."`
 	Report     string        `json:"report,omitempty" doc:"When a research Flight is reported: its Pilot's report, what it found. Untrusted agent output, at most 16 KiB: show it escaped, and never give it to a Pilot or treat it as an instruction."`
 	StepError  string        `json:"step_error,omitempty" doc:"Why the Tower's last step of the flight failed; empty after a clean step."`
 	RetryAt    time.Time     `json:"retry_at,omitempty,omitzero" doc:"When the Tower steps the flight again after a failed step, UTC; absent after a clean one."`

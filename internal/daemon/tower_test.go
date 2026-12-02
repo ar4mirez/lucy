@@ -387,3 +387,52 @@ func TestAFinishedFlightNameIsNotReused(t *testing.T) {
 		t.Fatalf("the Dispatched condition: %+v", d)
 	}
 }
+
+// flights.adopt is the owner's word only, and dispatches like any flight: refused without
+// --dispatch, for a Runway that names no bots or states no posture, and for a pull request the
+// forge cannot show (this daemon's forge is a stub), with nothing recorded (D15).
+func TestAdoptionThroughTheDaemon(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name     string
+		dispatch bool
+		runway   string
+		code     api.Code
+		want     string
+	}{
+		{"no dispatch", false, `spec: { bots: ["dependabot[bot]"], clientConfirms: true }`, api.CodeUnavailable, "--dispatch"},
+		{"no bots", true, `spec: { clientConfirms: true }`, api.CodeInvalidParams, "allows no bot's pull request"},
+		{"no posture", true, `spec: { bots: ["dependabot[bot]"] }`, api.CodeInvalidParams, "states no autonomy posture"},
+		{"no forge", true, `spec: { bots: ["dependabot[bot]"], clientConfirms: true }`, api.CodeInvalidParams, "cannot be adopted"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			o := opts(shortTempDir(t))
+			o.TowerPollInterval, o.Dispatch = 20*time.Millisecond, c.dispatch
+			writeFlights(t, o, c.runway)
+			cl := startClient(t, o)
+			var res api.AdoptResult
+			err := cl.Call(ctx, api.MethodAdopt, api.AdoptParams{Org: "acme", Runway: "web", PR: 5}, &res)
+			var ae *api.Error
+			if !errors.As(err, &ae) || ae.Code != c.code || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("adopt: %v, want code %d naming %q", err, c.code, c.want)
+			}
+			var list api.FlightList
+			if err := cl.Call(ctx, api.MethodFlights, api.NoParams{}, &list); err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range list.Flights {
+				if f.Shape == "hold" || f.Adopted != 0 {
+					t.Fatalf("a refused adoption left a holder flight: %+v", f)
+				}
+			}
+		})
+	}
+	o := opts(shortTempDir(t))
+	o.Dispatch = true
+	writeFlights(t, o, `spec: { bots: ["dependabot[bot]"], clientConfirms: true }`)
+	cl := startClient(t, o)
+	err := cl.Call(ctx, api.MethodAdopt, api.AdoptParams{Org: "acme", Runway: "api", PR: 5}, &api.AdoptResult{})
+	if err == nil || !strings.Contains(err.Error(), "no Runway acme/api") {
+		t.Fatalf("an unknown Runway: %v", err)
+	}
+}

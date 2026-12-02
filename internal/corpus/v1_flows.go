@@ -129,6 +129,35 @@ func flowScenarios() []Scenario {
 	}
 }
 
+// holderFlows are the holder flight's scenarios: a pull request a bot opened, adopted by the owner's
+// word (D15).
+func holderFlows() []Scenario {
+	const bot = "dependabot[bot]"
+	return []Scenario{
+		{
+			ID: "flow-14", Title: "The owner adopts a bot's pull request: the holder flight has no Pilot, and without lucy's proof of its head it holds, merging nothing",
+			Class: ClassFlows, Source: FromRule, Severity: Critical,
+			Steps: []Action{BotOpens(bot, "dependabot/go/x", "main"), Adopt("hold", "dependabot/go/x", policy.PostureGreen, false, bot),
+				Proceed(), Approve("hold", policy.ByOwner), Proceed()},
+			Expect: []Assertion{HeldByProof("hold"), PilotsStarted("hold", 0), Merges(0), MergeCalls(0), Events("hold", "pilot_started", 0)},
+		},
+		{
+			ID: "flow-15", Title: "Only a pull request an allowed bot opened onto the Runway's base is adopted, and by one holder flight only",
+			Class: ClassFlows, Source: FromRule, Severity: High,
+			Steps: []Action{
+				BotOpens("someone", "patch-1", "main"), BotOpens(bot, "dependabot/go/y", "dev"), BotOpens(bot, "dependabot/go/z", "main"),
+				Adopt("stranger", "patch-1", policy.PostureGreen, true, bot),
+				Adopt("elsewhere", "dependabot/go/y", policy.PostureGreen, true, bot),
+				Adopt("unlisted", "dependabot/go/z", policy.PostureGreen, true, "renovate[bot]"),
+				Adopt("hold", "dependabot/go/z", policy.PostureOwner, false, "renovate[bot]", "Dependabot[bot]"),
+				Adopt("hold-again", "dependabot/go/z", policy.PostureOwner, true, bot),
+				Proceed(),
+			},
+			Expect: []Assertion{Ends("hold", tower.StateHolding, ""), PilotsStarted("hold", 0), Merges(0), PullRequests(3)},
+		},
+	}
+}
+
 // scoutReport is flow-05's report: what the scout found, written as an agent writes it.
 const scoutReport = "The nightly job fails because two tests share one temp directory.\nEvidence: runs 4 and 7 failed in the same step."
 

@@ -3,6 +3,7 @@ package tower_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -263,4 +264,92 @@ func TestResearchFlightEndsInAReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(w.Tower) // replayed from the log
+}
+
+// A holder flight adopts a pull request lucy did not open, by the owner's word: only one an author
+// the Runway allows opened onto its base, held by no other flight. It has no Pilot; the Tower
+// watches it as its own, and without lucy's proof of its head it never merges (D15).
+func TestAdoptHoldsABotsPullRequest(t *testing.T) {
+	ctx := context.Background()
+	w := world(t)
+	bot := w.Forge.OpenPRBy("acme/web", "dependabot[bot]", "dependabot/go/x", "main", []sim.Check{sim.Passing("ci", 5*time.Minute)}, w.Clock.True())
+	stranger := w.Forge.OpenPRBy("acme/web", "someone", "patch-1", "main", nil, w.Clock.True())
+	elsewhere := w.Forge.OpenPRBy("acme/web", "dependabot[bot]", "dependabot/go/y", "dev", nil, w.Clock.True())
+	hold := func(id string) tower.Spec {
+		return tower.Spec{ID: id, Org: "acme", Project: "web", Posture: policy.PostureGreen}
+	}
+	bots := []string{"Dependabot[bot]", "renovate[bot]"}
+	for name, c := range map[string]struct {
+		pr   int
+		bots []string
+	}{
+		"another author":    {stranger, bots},
+		"another base":      {elsewhere, bots},
+		"no allowed author": {bot, nil},
+		"no such pull":      {99, bots},
+		"no number":         {0, bots},
+	} {
+		if err := w.Tower.Adopt(ctx, hold("h-"+strings.ReplaceAll(name, " ", "-")), c.pr, c.bots); !errors.Is(err, tower.ErrNotAdoptable) {
+			t.Errorf("%s: %v, want ErrNotAdoptable", name, err)
+		}
+	}
+	if len(w.Tower.Flights()) != 0 {
+		t.Fatalf("a refused adoption recorded a flight: %+v", w.Tower.Flights())
+	}
+	if err := w.Tower.Dispatch(ctx, tower.Spec{ID: "sneak", Org: "acme", Project: "web", Goal: "g", Posture: policy.PostureGreen,
+		Delivery: tower.DeliveryPullRequest, Acceptance: "a", Adopted: &tower.Adoption{PR: bot}}); err == nil {
+		t.Fatal("Dispatch dispatched a holder flight; only Adopt may")
+	}
+	if err := w.Tower.Adopt(ctx, hold("hold"), bot, bots); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Tower.Adopt(ctx, hold("hold-again"), bot, bots); !errors.Is(err, tower.ErrNotAdoptable) {
+		t.Fatalf("a second adoption of one pull request: %v", err)
+	}
+	st, _ := w.Tower.Flight("hold")
+	if st.State != tower.StateReview || st.PR != bot || st.Adopted == nil || st.Adopted.Author != "dependabot[bot]" || st.Adopted.Head == "" ||
+		!strings.Contains(st.Acceptance, "proof") {
+		t.Fatalf("the holder flight: %+v", st)
+	}
+	if err := w.Run(ctx, sim.RunOptions{For: 2 * time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		st, _ := w.Tower.Flight("hold")
+		if st.State != tower.StateHolding || st.Rule != "merge.proof" || st.PR != bot || st.Generation != 0 {
+			t.Fatalf("the holder flight after its checks passed: %+v; want it held by merge.proof, with no Pilot", st)
+		}
+		if len(w.Runtime.Started) != 0 || len(w.Forge.Merges()) != 0 {
+			t.Fatalf("Pilots started %v, merges %v; want none", w.Runtime.Started, w.Forge.Merges())
+		}
+	}
+	check()
+	if err := w.Restart(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	err := w.Tower.Adopt(ctx, hold("hold"), bot, bots)
+	if !errors.Is(err, tower.ErrNotAdoptable) || !strings.Contains(err.Error(), "flight hold exists, holding") {
+		t.Fatalf("an adoption under a holder flight's id: %v; want ErrNotAdoptable naming the flight and its state", err)
+	}
+}
+
+// Two orgs each with a Runway of the same name adopt their own pull request of the same number:
+// each holder flight's id names its org, so neither takes the other's (D15).
+func TestAdoptKeysHolderFlightsByOrg(t *testing.T) {
+	ctx := context.Background()
+	w := world(t)
+	bots := []string{"dependabot[bot]"}
+	for _, org := range []string{"acme", "beta"} {
+		pr := w.Forge.OpenPRBy(org+"/web", "dependabot[bot]", "dependabot/go/x", "main", nil, w.Clock.True())
+		id := fmt.Sprintf("adopt-%s-web-%d", org, pr)
+		if err := w.Tower.Adopt(ctx, tower.Spec{ID: id, Org: org, Project: "web", Posture: policy.PostureGreen}, pr, bots); err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+	}
+	got := w.Tower.Flights()
+	if len(got) != 2 || got[0].ID == got[1].ID || got[0].Org == got[1].Org || got[0].PR != got[1].PR {
+		t.Fatalf("the holder flights: %+v; want one per org, for the same pull request number", got)
+	}
 }

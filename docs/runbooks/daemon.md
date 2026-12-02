@@ -2,7 +2,7 @@
 id: runbook-daemon
 title: The daemon and its API
 status: active
-version: 43
+version: 44
 owner: ar4mirez
 requirements: [LUCY-RUN-001, LUCY-RUN-005, LUCY-OPS-005, LUCY-API-001, LUCY-API-003, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-002, LUCY-POL-003, LUCY-SPEC-003, LUCY-SPEC-007, LUCY-SPEC-009]
 ---
@@ -226,7 +226,9 @@ and the Tower's state of it (the API's `flights.list` adds a failing flight's st
 `lucy flights --json` writes each as the spec's `BacklogTask` document, one per line, for a tool
 that reads the spec's backlog. A research Flight (shape research, delivery report: a scout) ends
 `reported`, with no branch, pull request or merge; read what its Pilot found with
-`lucy flights report <org>/<flight>`. It is untrusted text, printed escaped.
+`lucy flights report <org>/<flight>`. It is untrusted text, printed escaped. To hold a bot's pull
+request, name the bot under the Runway's `bots` and run `lucy flights adopt <org>/<runway> <pr>`;
+the holder flight is `adopt-<org>-<runway>-<pr>`.
 
 A Pilot whose harness has no login in its org's synthetic home is not started; the Tower asks you
 instead, in its own words: which runner's machine, what to run there (for Claude Code, `claude`

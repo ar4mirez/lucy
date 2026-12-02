@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/ar4mirez/lucy/internal/api"
@@ -17,6 +18,7 @@ import (
 const flightsUsage = `Usage:
   lucy flights [--socket <path>] [--json]
   lucy flights report [--socket <path>] <org>/<flight>
+  lucy flights adopt [--socket <path>] <org>/<runway> <pull-request>
 
 Lists every Flight the daemon loaded, by org and name: its shape, whether it is ready, whether the
 Tower flies it and the Tower's state of it. runs is how many runs, one per Pilot generation, the
@@ -30,11 +32,21 @@ report prints a reported research Flight's report: what its Pilot found. It is u
 agent wrote, at most 16 KiB, printed line by line with every control or invisible character
 escaped (\uXXXX) and a backslash doubled, so it can neither move the cursor nor pass for lucy's
 own output. Exits 1 when the Flight has no report.
+
+adopt makes a pull request lucy did not open a holder flight, adopt-<org>-<runway>-<pull-request>: only
+one a bot the Runway names under spec.bots opened onto the Runway's default branch, and only when
+the daemon dispatches (--dispatch) and its takeover gate lets the Runway through. The flight has no
+Pilot. The Tower watches the pull request as its own, under the Runway's posture, and merges it
+only on a cleared decision of its exact head, lucy's proof included. lucy never adopts one on its
+own. lucy flights lists it with shape hold.
 `
 
 func runFlights(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "report" {
 		return runFlightsReport(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "adopt" {
+		return runFlightsAdopt(args[1:], stdout, stderr)
 	}
 	fs := flag.NewFlagSet("flights", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -151,4 +163,42 @@ func writeReport(stdout io.Writer, f api.FlightInfo) {
 	for _, line := range strings.Split(strings.TrimRight(f.Report, "\n"), "\n") {
 		fmt.Fprintf(stdout, "  %s\n", escaped(line))
 	}
+}
+
+// runFlightsAdopt adopts, as the owner, a bot's pull request as a holder flight (D15).
+func runFlightsAdopt(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("flights adopt", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	sock := fs.String("socket", "", "")
+	if code, ok := parseFlagsAllowingArgs(fs, args, flightsUsage, "lucy flights --help", stdout, stderr); !ok {
+		return code
+	}
+	rest := fs.Args()
+	var org, runway string
+	ok := len(rest) == 2
+	if ok {
+		org, runway, ok = strings.Cut(rest[0], "/")
+	}
+	pr, err := 0, error(nil)
+	if ok {
+		pr, err = strconv.Atoi(rest[1])
+	}
+	if !ok || org == "" || runway == "" || err != nil || pr <= 0 {
+		fmt.Fprint(stderr, "error: lucy flights adopt needs a Runway, as <org>/<runway>, and a pull request number\nhelp: run `lucy flights --help`\n")
+		return 2
+	}
+	c, code := dial(*sock, stderr)
+	if c == nil {
+		return code
+	}
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), client.DefaultTimeout)
+	defer cancel()
+	var res api.AdoptResult
+	if err := c.Call(ctx, api.MethodAdopt, api.AdoptParams{Org: org, Runway: runway, PR: pr}, &res); err != nil {
+		return callFailed(err, c, stderr)
+	}
+	fmt.Fprintf(stdout, "adopted: %s/%s#%d\nflight: %s\nstate: %s\nauthor: %s\nhead: %s\n", untrusted(org), untrusted(runway), res.PR,
+		untrusted(res.Flight), untrusted(res.State), untrusted(res.Author), untrusted(res.Head))
+	return 0
 }
