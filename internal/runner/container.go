@@ -20,6 +20,7 @@ import (
 
 	"github.com/ar4mirez/lucy/internal/gitsock"
 	"github.com/ar4mirez/lucy/internal/harness"
+	"github.com/ar4mirez/lucy/internal/peerns"
 	"github.com/ar4mirez/lucy/internal/pilotio"
 	"github.com/ar4mirez/lucy/internal/sandbox"
 	"github.com/ar4mirez/lucy/internal/skills"
@@ -116,6 +117,9 @@ func ProcessName(run string) string {
 func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work string, env []string, home string, log *slog.Logger) (Execution, error) {
 	c := p.Container
 	switch {
+	case !peerns.Supported:
+		pe.cleanup()
+		return nil, ErrContainerUnsupported
 	case p.Harness == nil:
 		pe.cleanup()
 		return nil, errors.New("runner: a run in its org's container is a harness's")
@@ -146,9 +150,13 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 			return nil, err
 		}
 	}
+	var gw *containerGateway
 	fail := func(err error) (Execution, error) {
 		if g != nil {
 			g.close()
+		}
+		if gw != nil {
+			gw.close()
 		}
 		c.release(l.Org, l.Run)
 		pe.cleanup()
@@ -181,6 +189,19 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 		if k, v, ok := strings.Cut(kv, "="); ok {
 			penv[k] = v
 		}
+	}
+	if p.GatewayDir != "" {
+		// The run's gateway: its socket in the runs directory, named to the Pilot by its path in
+		// the container. Its capability comes from the Pilot's placement, renewed by heartbeats.
+		token := func() string {
+			pe.mu.Lock()
+			defer pe.mu.Unlock()
+			return cmp.Or(pe.capability, l.Capability)
+		}
+		if gw, err = newContainerGateway(c.RunsDir, name, filepath.Join(p.GatewayDir, l.Org+".sock"), token, log); err != nil {
+			return fail(err)
+		}
+		penv["LUCY_RUN_GATEWAY"] = path.Join(c.MountDir, name+".gw")
 	}
 	sock := filepath.Join(c.RunsDir, name+".io")
 	ln, err := pilotio.Listen(sock)
@@ -228,13 +249,14 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 	pe.ctx, pe.cancel = context.WithCancel(context.Background())
 	shim := append(append([]string{}, orDefault(c.Shim, "lucy")...), "pilot-io", "--socket", path.Join(c.MountDir, name+".io"), "--")
 	spec := sandbox.ProcessSpec{Argv: append(shim, argv...), Cwd: cwd, Env: penv, Placement: true, StopGrace: p.StopGrace}
-	cp := &containerProc{c: c, lease: leaseOf(l), org: l.Org, run: l.Run, name: name, ln: ln, git: g, ctx: pe.ctx, stdin: stdin, stdinW: stdinW,
+	cp := &containerProc{c: c, lease: leaseOf(l), org: l.Org, run: l.Run, name: name, ln: ln, git: g, gw: gw, ctx: pe.ctx, stdin: stdin, stdinW: stdinW,
 		done: make(chan struct{}), placed: func(container, capability string) {
 			pe.note("lucy: the run's Pilot is placed in its org's container " + container)
 			pe.mu.Lock()
 			pe.capability = cmp.Or(capability, pe.capability)
 			pe.mu.Unlock()
 		}}
+	cp.onGatewayRefuse = func(_, why string) { pe.note("lucy: the run's gateway socket refused a connection: " + why) }
 	if g != nil {
 		cp.onRefuse = func(service, why string) {
 			pe.note(fmt.Sprintf("lucy: the run's git socket refused %s: %s", cmp.Or(service, "a connection"), why))
@@ -284,21 +306,23 @@ func permitInContainer(work string, protected []string, l Lease, pm Permitter, l
 
 // containerProc is a run's Pilot in its org's container, reached through the run's I/O socket.
 type containerProc struct {
-	c              *ContainerPlacement
-	lease          placedRun
-	placed         func(container, capability string) // told once the Pilot's placement is proven
-	org, run, name string
-	ln             *pilotio.Listener
-	git            *containerGit // the run's git socket, when it has a checkout
-	onRefuse       func(service, why string)
-	ctx            context.Context
-	stdin, stdinW  *os.File // the harness's input: it writes to stdinW, the session relays stdin
-	mu             sync.Mutex
-	sess           *pilotio.Session
-	killed         bool
-	done           chan struct{} // closed when the session ended, or never held
-	err            error         // why, when it did not end with a code
-	code           int
+	c               *ContainerPlacement
+	lease           placedRun
+	placed          func(container, capability string) // told once the Pilot's placement is proven
+	org, run, name  string
+	ln              *pilotio.Listener
+	git             *containerGit     // the run's git socket, when it has a checkout
+	gw              *containerGateway // the run's gateway socket, when the runner has a gateway
+	onRefuse        func(service, why string)
+	onGatewayRefuse func(service, why string)
+	ctx             context.Context
+	stdin, stdinW   *os.File // the harness's input: it writes to stdinW, the session relays stdin
+	mu              sync.Mutex
+	sess            *pilotio.Session
+	killed          bool
+	done            chan struct{} // closed when the session ended, or never held
+	err             error         // why, when it did not end with a code
+	code            int
 }
 
 // serve waits for the shim to prove its placement, then relays the harness's streams until the
@@ -313,9 +337,24 @@ func (cp *containerProc) serve(stdout io.Writer, pe *processExecution) {
 		cp.err = fmt.Errorf("runner: the Pilot's process did not prove its placement in org %s's container: %w", cp.org, err)
 		return
 	}
-	if cp.hold(sess) && cp.git != nil {
-		// Only now, with the placement proven, is the run's git served.
-		cp.git.serve(cp.ctx, cp.c.Lucy, cp.onRefuse)
+	if !cp.hold(sess) {
+		return
+	}
+	ns, err := sess.PeerMountNS()
+	if err != nil {
+		sess.Stop()
+		_ = sess.Close()
+		cp.err = fmt.Errorf("runner: the Pilot's mount namespace could not be read: %w", err)
+		return
+	}
+	// Only now, with the placement proven, are the run's git and gateway served, and only to the
+	// shim's own namespace, the org's container: not to other host processes that connect by
+	// accident or naively (internal/peerns says what the check does not stop).
+	if cp.git != nil {
+		cp.git.serve(cp.ctx, peerChecked(cp.git.ln, ns, cp.onRefuse), cp.c.Lucy, cp.onRefuse)
+	}
+	if cp.gw != nil {
+		cp.gw.serve(peerChecked(cp.gw.ln, ns, cp.onGatewayRefuse))
 	}
 	go func() {
 		_, _ = io.Copy(sess.Stdin(), cp.stdin)
@@ -354,6 +393,9 @@ func (cp *containerProc) wait(log *slog.Logger, _ string) error {
 	cp.closeStdin()
 	if cp.git != nil {
 		cp.git.close() // before the scratch directory, which holds its repositories, is removed
+	}
+	if cp.gw != nil {
+		cp.gw.close()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -445,13 +487,22 @@ func (c *ContainerPlacement) prepareGit(pe *processExecution, l Lease, work stri
 }
 
 // serve serves the run's git until close.
-func (g *containerGit) serve(ctx context.Context, lucy string, onRefuse func(service, why string)) {
+func (g *containerGit) serve(ctx context.Context, ln net.Listener, lucy string, onRefuse func(service, why string)) {
 	ctx, g.cancel = context.WithCancel(ctx)
 	g.done = make(chan struct{})
 	go func() {
 		defer close(g.done)
-		_ = gitsock.Serve(ctx, g.ln, g.repos, gitsock.Options{OnRefuse: onRefuse, Lucy: lucy})
+		_ = gitsock.Serve(ctx, ln, g.repos, gitsock.Options{OnRefuse: onRefuse, Lucy: lucy})
 	}()
+}
+
+// peerChecked admits to ln only peers in mount namespace ns, telling onRefuse of the others.
+func peerChecked(ln net.Listener, ns string, onRefuse func(service, why string)) net.Listener {
+	return &peerns.Listener{Listener: ln, NS: ns, OnRefuse: func(err error) {
+		if onRefuse != nil {
+			onRefuse("", err.Error())
+		}
+	}}
 }
 
 // close ends the socket, which removes its file, and waits for every git it served.

@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 111
+version: 112
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,14 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Changed
 
+- `lucy runner --placement container` runs each run's Pilot in its org's berth container, on
+  Linux: through berth's API on `--berth-socket`, with its sockets in `--runs-dir`, which the
+  owner mounts into the container. A container run's gateway socket and git sockets are served
+  only once the Pilot's placement is proven, and only to peers in its own mount namespace. That
+  keeps out other host processes that connect by accident or naively; it does not stop a process
+  of the daemon's uid acting deliberately (entering a rootless container's namespaces, ptrace, or
+  pid reuse on kernels before 6.5), nor the Pilot, which is contained by what is mounted.
+  Elsewhere than Linux, container placement is refused.
 - A run placed in its org's container is placed by the daemon: each of its processes there proves
   its placement with the new `runner.placed`, which the daemon verifies against the org's Sandbox
   binding and records (`run.placed`). The run gets its gateway capability only once its Pilot is

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ar4mirez/lucy/internal/peerns"
 	"github.com/ar4mirez/lucy/internal/tower"
 )
 
@@ -178,8 +179,12 @@ func TestAValidationRunWithAnIncompletePlacementIsRefused(t *testing.T) {
 	pf.ex.Checks, pf.ex.Prover = &fakeChecks{counter: counter, passAfter: 1}, &fakeProver{cleared: true}
 	l := procLease("validate")
 	l.Delivery, l.Head, l.PullRequest, l.Worktree = tower.DeliveryValidate, strings.Repeat("a", 40), 7, t.TempDir()
-	if _, err := pf.ex.Start(context.Background(), l); !errors.Is(err, errNoContainerChecks) {
-		t.Fatalf("a validation run with an incomplete placement: %v", err)
+	want := errNoContainerChecks
+	if !peerns.Supported {
+		want = ErrContainerUnsupported // where container placement is refused outright
+	}
+	if _, err := pf.ex.Start(context.Background(), l); !errors.Is(err, want) {
+		t.Fatalf("a validation run with an incomplete placement: %v, want %v", err, want)
 	}
 	if runs(t, counter) != 0 {
 		t.Fatal("a check stage ran on the host")

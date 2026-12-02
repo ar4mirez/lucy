@@ -2,7 +2,7 @@
 id: tech-gateway
 title: The credential gateway
 status: active
-version: 11
+version: 12
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-004, LUCY-CRED-005, LUCY-SPEC-016, LUCY-VAL-007, LUCY-VAL-009]
 ---
@@ -113,9 +113,9 @@ their names or values reaches the Pilot (LUCY-CRED-005).
 
 - TODO(LUCY-CRED-003): the worker's tools pointed at the run's gateway socket, which adds the run's
   capability token ([capabilities](capability.md)).
-- TODO(LUCY-CRED-001): the gateway's socket reachable from the org's container and nowhere else,
-  which needs berth to mount it there (berth#216), and the worker's tools (git, the forge CLI, the
-  harness) pointed at it.
+- TODO(LUCY-CRED-001): the worker's tools (git, the forge CLI, the harness) in the org's container
+  pointed at the run's gateway socket, which a container run now gets, peer-checked
+  ([sandbox](sandbox.md)).
 - TODO(LUCY-CRED-005): `lucy preflight --check` scans containers' environments and mounts for
   tokens (slice 15).
 - **No merge.** The gateway refuses every request that asks the forge to merge, whatever the

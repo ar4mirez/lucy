@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -22,14 +23,19 @@ import (
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/harness"
 	"github.com/ar4mirez/lucy/internal/harness/claudecode"
+	"github.com/ar4mirez/lucy/internal/peerns"
 	"github.com/ar4mirez/lucy/internal/preflight"
 	"github.com/ar4mirez/lucy/internal/runner"
+	"github.com/ar4mirez/lucy/internal/sandbox/berth"
 )
 
 const runnerUsage = `Usage:
   lucy runner --org <org> [--socket <path>] [--id <name>] [--root <dir>]
               [--placement host|container] [--ttl <seconds>] [--gateway-dir <dir>]
               [--recorder-dir <dir>] -- <command> [<args>...]
+  lucy runner --org <org> --placement container --harness claude-code --berth-socket <path>
+              --runs-dir <dir> [--mount-dir <dir>] [--container-work <dir>] [flags as above]
+              [-- <harness program in the container> [<args>...]]
   lucy runner [flags as above] --harness claude-code [-- <harness program> [<args>...]]
   lucy runner host-org [--socket <path>] <org>
   lucy runner drain [--org <org>] [--id <name>] [--no-wait]
@@ -42,8 +48,17 @@ needs --org, which every runner does, and is leased only that org's runs. Every 
 host runs as one uid and can reach the others' sockets, so the daemon serves one host org: the
 first host lease sets it, and a runner for any other org is refused (host_org) and exits. lucy
 runner host-org <org> changes the host org, recorded, and is refused while any host run is live.
---placement container is refused: a placement a runner declares is never trusted, and container
-placement needs a placement proof berth cannot issue yet (berth#216). --id defaults to one
+With --placement container (D16) the runner stays on the host and runs each run's Pilot in its
+org's berth container: lucy pilot-io there as a supervised process, started through berth's API on
+--berth-socket, with a placement token the daemon verifies (runner.placed) before anything else.
+The run's I/O, git and gateway sockets are made in --runs-dir, a host directory the owner mounted
+into the org's container at --mount-dir (/run/berth-mounts/lucy by default), and served only to
+peers in the Pilot's own mount namespace, the org's container. That keeps out other host
+processes that connect by accident or naively; a deliberate process of the daemon's own uid is not
+stopped by it, and is inside the trust boundary already. The Pilot works in a checkout under --container-work (/workspace by default) in the
+container. lucy is pinned in the container as an org tool, and the harness program there is claude
+unless one follows --. It needs --harness and Linux, where a socket peer's mount namespace can be
+read; elsewhere it refuses to start. --id defaults to one
 unique to the process, built from the org, the host name and the pid. Each run gets a fresh directory under --root ($XDG_DATA_HOME/lucy/runner/<org> by default) as its
 working directory and TMPDIR, as HOME the org's own home, home/ under --root (0700, kept and
 shared by the org's runs, never your home), and an environment of only PATH, HOME, TMPDIR and
@@ -190,6 +205,10 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 	harnessName := fs.String("harness", "", "")
 	gatewayDir := fs.String("gateway-dir", "", "")
 	recorderDir := fs.String("recorder-dir", "", "")
+	berthSocket := fs.String("berth-socket", "", "")
+	runsDir := fs.String("runs-dir", "", "")
+	mountDir := fs.String("mount-dir", "/run/berth-mounts/lucy", "")
+	containerWork := fs.String("container-work", "/workspace", "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, runnerUsage)
@@ -218,9 +237,19 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: --placement must be host or container, not %q\nhelp: run `lucy runner --help`\n", *placement)
 		return 2
 	}
-	if runner.Placement(*placement) == runner.PlacementContainer {
-		fmt.Fprint(stderr, "error: container placement needs berth#216 placement proof\nhelp: run `lucy runner --help`; a runner placed on the host serves the host org\n")
-		return 2
+	contained := runner.Placement(*placement) == runner.PlacementContainer
+	if contained {
+		switch {
+		case !peerns.Supported:
+			fmt.Fprintf(stderr, "error: %v\nhelp: run `lucy runner --help`; a runner placed on the host serves the host org\n", runner.ErrContainerUnsupported)
+			return 2
+		case adapter == nil:
+			fmt.Fprint(stderr, "error: --placement container needs --harness: a container run's Pilot is a harness's\nhelp: run `lucy runner --help`\n")
+			return 2
+		case !filepath.IsAbs(*berthSocket) || !filepath.IsAbs(*runsDir) || !path.IsAbs(*mountDir) || !path.IsAbs(*containerWork):
+			fmt.Fprint(stderr, "error: --placement container needs --berth-socket and --runs-dir, and --mount-dir and --container-work, as absolute paths\nhelp: run `lucy runner --help`\n")
+			return 2
+		}
 	}
 	if *org == "" {
 		fmt.Fprint(stderr, "error: lucy runner needs --org: a runner leases the runs of one org\nhelp: run `lucy runner --help`\n")
@@ -281,17 +310,38 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
+	var placed *runner.ContainerPlacement
+	if contained {
+		bc, err := berth.New(berth.Options{Socket: filepath.Clean(*berthSocket)})
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\nhelp: run `lucy runner --help`\n", err)
+			return 2
+		}
+		if err := os.MkdirAll(*runsDir, 0o700); err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+		var inContainer []string
+		if len(fs.Args()) > 0 {
+			inContainer = fs.Args() // the harness program in the container
+		}
+		placed = &runner.ContainerPlacement{Provider: bc, RunsDir: filepath.Clean(*runsDir), MountDir: path.Clean(*mountDir),
+			Work: path.Clean(*containerWork), Command: inContainer}
+	}
 	c, code := dial(*sock, stderr)
 	if c == nil {
 		return code
 	}
 	defer c.Close()
+	if placed != nil {
+		placed.Placer = runner.Remote{Client: c}
+	}
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	r, err := runner.New(runner.Config{
 		ID: *id, Placement: runner.Placement(*placement), Org: *org, Protocol: runner.Remote{Client: c},
 		Executor: &runner.ProcessExecutor{Root: dir, Command: command, Harness: adapter, Permitter: runner.Remote{Client: c}, Log: log,
 			GatewayDir: gwDir, Checks: apiChecks{c: c}, Pusher: runner.Remote{Client: c}, Prover: runner.Remote{Client: c}, Reviewer: runner.Remote{Client: c},
-			RecorderDir: recDir},
+			RecorderDir: recDir, Container: placed},
 		TTL: time.Duration(*ttl) * time.Second, Log: log,
 	})
 	if err != nil {

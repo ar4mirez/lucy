@@ -109,12 +109,18 @@ func (cc *containerChecks) RunStages(ctx context.Context, stages []check.Stage) 
 	}
 	defer sess.Close()
 	defer context.AfterFunc(ctx, sess.Stop)()
-	// Only now, with the placement proven, is the commit served.
+	ns, err := sess.PeerMountNS()
+	if err != nil {
+		sess.Stop()
+		return nil, fmt.Errorf("runner: the run's check process's mount namespace could not be read: %w", err)
+	}
+	// Only now, with the placement proven, is the commit served, and only to the process's own
+	// namespace, the org's container.
 	gctx, gcancel := context.WithCancel(ctx)
 	gdone := make(chan struct{})
 	go func() {
 		defer close(gdone)
-		_ = gitsock.Serve(gctx, gln, repos, gitsock.Options{OnRefuse: cc.onRefuse, Lucy: c.Lucy})
+		_ = gitsock.Serve(gctx, peerChecked(gln, ns, cc.onRefuse), repos, gitsock.Options{OnRefuse: cc.onRefuse, Lucy: c.Lucy})
 	}()
 	defer func() { gcancel(); <-gdone }()
 	go func() {

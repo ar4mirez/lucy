@@ -43,6 +43,27 @@ func helper(goal string) int {
 		// a harness that exits as soon as it reports its first result, as one that crashes
 		return fakeHarness(rest, exitAfterResult{os.Stdout})
 	}
+	if rest, ok := strings.CutPrefix(goal, "harness-gw "); ok {
+		// a Pilot that calls its gateway first, as LUCY_RUN_GATEWAY names it, sending a capability
+		// of its own, and keeps what came back in LUCY_TEST_GW_OUT
+		if os.Args[len(os.Args)-1] != "--version" {
+			sock := os.Getenv("LUCY_RUN_GATEWAY")
+			c := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "unix", sock)
+			}}}
+			req, _ := http.NewRequest(http.MethodGet, "http://gateway/github/repos/acme/web", nil)
+			req.Header.Set("X-Lucy-Capability", "lcap_forged")
+			got := "error"
+			if resp, err := c.Do(req); err == nil {
+				b, _ := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				got = fmt.Sprintf("%d %s", resp.StatusCode, b)
+			}
+			_ = os.WriteFile(os.Getenv("LUCY_TEST_GW_OUT"), []byte(got), 0o600)
+		}
+		return fakeHarness(rest, os.Stdout)
+	}
 	if rest, ok := strings.CutPrefix(goal, "harness-on "); ok {
 		// a harness that carries on after its input closes, as Claude Code finishes a queued turn
 		code := fakeHarness(rest, os.Stdout)

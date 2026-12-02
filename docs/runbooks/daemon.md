@@ -2,7 +2,7 @@
 id: runbook-daemon
 title: The daemon and its API
 status: active
-version: 44
+version: 45
 owner: ar4mirez
 requirements: [LUCY-RUN-001, LUCY-RUN-005, LUCY-OPS-005, LUCY-API-001, LUCY-API-003, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-002, LUCY-POL-003, LUCY-SPEC-003, LUCY-SPEC-007, LUCY-SPEC-009]
 ---
@@ -111,8 +111,9 @@ Every runner needs `--org` (it refuses to start without one; the daemon refuses 
 Every process on the host runs as one uid and can reach the others' sockets, so the daemon serves
 one host org: the first run leased on the host sets it, and a runner on the host for another org
 is refused (`host_org`) and exits. The owner switches the host org with
-`lucy runner host-org <org>` once no host run is live. `--placement container` is refused until
-berth can prove a runner's placement (berth#216). `--id` defaults to the org, the host name and
+`lucy runner host-org <org>` once no host run is live. `--placement container` runs each Pilot in
+its org's berth container, on Linux only; its flags and peer check are in
+[sandbox](../tech/sandbox.md). `--id` defaults to the org, the host name and
 the pid, so two runners never share an id. Each run gets a fresh directory under `--root` (default
 `$XDG_DATA_HOME/lucy/runner/<org>`, created 0700; the runner refuses a root, symlinks resolved,
 too long for a run's gateway socket and names the longest it takes),

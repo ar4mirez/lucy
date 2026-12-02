@@ -2,7 +2,7 @@
 id: tech-sandbox
 title: The org sandbox and the runtime seam
 status: active
-version: 11
+version: 12
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002, LUCY-SBX-003, LUCY-SPEC-016]
 ---
@@ -156,6 +156,28 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   run's gateway capability, so no token of an unplaced container run exists. A refused token is
   `placement_proof`, and an org with no usable Sandbox binding answers unavailable. Without a
   Placer the runner verifies the token itself, for local fixtures and tests.
+
+- **The run's gateway socket, and the peer check** (slice 18). A container run's gateway socket
+  is `<runs>/<process>.gw`, named to the Pilot by its path in the container, `LUCY_RUN_GATEWAY`. It
+  forwards to the org's gateway socket with the capability the Pilot's placement gave the run,
+  renewed by heartbeats, and drops any the Pilot sent, as a host run's does. When the shim's
+  placement is proven, the runner reads the shim's mount namespace (`internal/peerns`: the peer's
+  pid from `SO_PEERCRED`, then `/proc/<pid>/ns/mnt`; on Linux 6.5 and later the peer's pidfd from
+  `SO_PEERPIDFD` must name that pid and still be alive after the read). Only then does it serve the
+  run's gateway and git sockets, and every check process's git socket, and only to peers in that
+  namespace. A connection from any other namespace is closed and recorded. This keeps out other
+  host processes that connect by accident or naively. A process of the daemon's own uid acting
+  deliberately is not stopped: it can enter a rootless container's namespaces, ptrace a process in
+  it, or, on a kernel without `SO_PEERPIDFD`, race a pid reused in the container; it can already
+  open the daemon's socket. Nor does the check guard against the Pilot: every process in the
+  container shares the namespace, and the Pilot is contained by what is mounted into it. Only Linux
+  reports a peer's process, so container placement is refused elsewhere
+  (`runner.ErrContainerUnsupported`), and `lucy runner --placement container` says so at start.
+- **`lucy runner --placement container`.** It needs `--harness`, `--berth-socket` (berth's API, for
+  the supervised processes), and `--runs-dir`, the host directory the owner mounted into the org's
+  container at `--mount-dir` (`/run/berth-mounts/lucy` by default). The Pilot's checkout goes
+  under `--container-work` (`/workspace` by default). The daemon proves each process's placement
+  (`runner.placed`). The harness program in the container is `claude` unless one follows `--`.
 
 - **A contained run's checks** (slice 18). A container run's checks, and a validation run's on a
   runner that places real work in containers (a bot's head), run in the org's container, never on
