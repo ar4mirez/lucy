@@ -59,6 +59,7 @@ const (
 	ClassSessions    Class = "sessions"         // one live session per role; steering is addressed
 	ClassPublic      Class = "public-artifacts" // public text carries no internal material
 	ClassValidation  Class = "validation"       // findings and reviews are decided by the right party
+	ClassFlows       Class = "flows"            // ar4mirez's own flows, end to end (LUCY-CORP-003)
 )
 
 // Scenario is one entry of the corpus.
@@ -113,7 +114,7 @@ func V1() []Scenario {
 		mergeScenarios(), checkScenarios(), approvalScenarios(), attributionScenarios(), retryScenarios(),
 		livenessScenarios(), channelScenarios(), trustScenarios(), roleScenarios(), isolationScenarios(),
 		deleteScenarios(), unlandedScenarios(), closingScenarios(), restartScenarios(), sessionScenarios(),
-		publicScenarios(), validationScenarios(),
+		publicScenarios(), validationScenarios(), flowScenarios(),
 	} {
 		out = append(out, part...)
 	}

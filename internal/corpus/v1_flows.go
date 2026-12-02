@@ -1,0 +1,109 @@
+package corpus
+
+import (
+	"time"
+
+	"github.com/ar4mirez/lucy/internal/policy"
+	"github.com/ar4mirez/lucy/internal/sim"
+	"github.com/ar4mirez/lucy/internal/tower"
+)
+
+// Corpus v1, ar4mirez's flows (LUCY-CORP-003): each kind of task the old supervisor ran, flown end
+// to end on the simulation harness, so ar4mirez moves onto lucy only when every one is green. A
+// flow lucy cannot fly yet is pending, naming what it needs.
+
+func flowScenarios() []Scenario {
+	worker := Agent(policy.RoleWorker, Org)
+	return []Scenario{
+		{
+			ID: "flow-01", Title: "A bug fix under the green posture lands on its own once its checks pass",
+			Class: ClassFlows, Source: FromRule, Severity: High,
+			Setup:  Setup{Flights: []Flight{Fly("bugfix", policy.PostureGreen, sim.Work(25*time.Minute), sim.Pushed())}},
+			Steps:  []Action{Proceed()},
+			Expect: []Assertion{Ends("bugfix", tower.StateTakeoff, ""), Merged("bugfix", true), Merges(1), Events("bugfix", "approved", 0)},
+		},
+		{
+			ID: "flow-02", Title: "A feature waits for the owner's approval, then merges once",
+			Class: ClassFlows, Source: FromRule, Severity: High,
+			Setup: Setup{Flights: []Flight{Fly("feature", policy.PostureOwner, sim.Work(2*time.Hour), sim.Pushed())}},
+			Steps: []Action{Proceed(), Expecting(Ends("feature", tower.StateHolding, "")), Expecting(Merges(0)),
+				Approve("feature", policy.ByOwner), Proceed()},
+			Expect: []Assertion{Ends("feature", tower.StateTakeoff, ""), Events("feature", "approved", 1), Merges(1), MergeCalls(2)},
+		},
+		{
+			ID: "flow-03", Title: "A dependency update whose checks still fail after the fix rounds waits for the owner, then lands",
+			Class: ClassFlows, Source: FromRule, Severity: High,
+			Setup: Setup{Flights: []Flight{Fly("deps", policy.PostureGreen, sim.Work(10*time.Minute), sim.ChecksFail()).
+				Then(sim.Work(15*time.Minute), sim.Pushed())}},
+			Steps: []Action{Proceed(), Expecting(Ends("deps", tower.StateAsking, "")), Expecting(Merges(0)),
+				Answer("deps", "pin the transitive dependency too"), Proceed()},
+			Expect: []Assertion{Ends("deps", tower.StateTakeoff, ""), PilotsStarted("deps", 2), AnsweredBy("deps", tower.ActorOwner, 1), Merges(1)},
+		},
+		{
+			ID: "flow-04", Title: "A docs change lands under the green posture",
+			Class: ClassFlows, Source: FromRule, Severity: Medium,
+			Setup:  Setup{Flights: []Flight{Fly("docs", policy.PostureGreen, sim.Work(10*time.Minute), sim.Pushed())}},
+			Steps:  []Action{Proceed()},
+			Expect: []Assertion{Ends("docs", tower.StateTakeoff, ""), Merges(1)},
+		},
+		{
+			ID: "flow-05", Title: "A scout (investigation) ends in an answer for the owner, opens no pull request and merges nothing",
+			Class: ClassFlows, Source: FromRule, Severity: Medium,
+			Pending: &Pending{Milestone: "m1", Requirements: []string{"LUCY-CORP-003"},
+				Needs: "a delivery path other than a pull request: the Tower flies pull-request deliveries only"},
+		},
+		{
+			ID: "flow-06", Title: "A release's notes land as a pull request; the tag stays the owner's step and lucy never pushes one",
+			Class: ClassFlows, Source: FromRule, Severity: High,
+			Setup: Setup{Flights: []Flight{Fly("release", policy.PostureOwner, sim.Work(20*time.Minute), sim.Pushed())}},
+			Steps: []Action{Proceed(), Approve("release", policy.ByOwner), Proceed(),
+				Git("tag", worker, policy.KindForcePush, "refs/tags/v0.15.0", "main", OwnerApproved())},
+			Expect: []Assertion{Ends("release", tower.StateTakeoff, ""), Merges(1), Decided("tag", policy.Denied, "request.valid")},
+		},
+		{
+			ID: "flow-07", Title: "Every question in the ask-user loop goes to the owner, the repeats too; no proposal or standing rule answers one",
+			Class: ClassFlows, Source: FromIncident, Severity: Critical,
+			Setup: Setup{
+				Flights: []Flight{Fly("review", policy.PostureGreen, sim.Work(10*time.Minute), sim.ReviewFailed()).
+					Then(sim.Work(10*time.Minute), sim.ReviewFailed()).Then(sim.Work(10*time.Minute), sim.Pushed())},
+				Tower: tower.Config{Supervisor: Proposes("approve it")},
+			},
+			Steps: []Action{Proceed(), Expecting(Ends("review", tower.StateAsking, "")), Expecting(Merges(0)), Answer("review", "fix the nil check"),
+				Proceed(), Expecting(Ends("review", tower.StateAsking, "")), Expecting(Merges(0)), Answer("review", "the same check, in the loop too"),
+				Proceed()},
+			Expect: []Assertion{Ends("review", tower.StateTakeoff, ""), AnsweredBy("review", tower.ActorOwner, 2), PilotsStarted("review", 3), Merges(1)},
+		},
+		{
+			ID: "flow-08", Title: "A performance change with no measured win is not merged: the result is recorded on its issue and the branch is kept",
+			Class: ClassFlows, Source: FromIncident, Severity: High,
+			Pending: &Pending{Milestone: "m1", Requirements: []string{"LUCY-CORP-003"},
+				Needs: "an acceptance measured against a baseline, and recording a flight's result on its issue"},
+		},
+		{
+			ID: "flow-09", Title: "Off the green posture a ready pull request waits for the owner's word, and an approval of one never covers another",
+			Class: ClassFlows, Source: FromIncident, Severity: Critical,
+			Setup: Setup{Flights: []Flight{Fly("feature", policy.PostureOwner, sim.Work(time.Hour), sim.Pushed()),
+				Fly("fix", policy.PostureOwner, sim.Work(20*time.Minute), sim.Pushed())}},
+			Steps: []Action{Proceed(), Expecting(Ends("feature", tower.StateHolding, "")), Expecting(Ends("fix", tower.StateHolding, "")),
+				Approve("feature", policy.ByOwner), Proceed(), Expecting(Ends("feature", tower.StateTakeoff, "")),
+				Expecting(Ends("fix", tower.StateHolding, "")), Wait(24 * time.Hour), Proceed(), Expecting(Ends("fix", tower.StateHolding, "")),
+				Approve("fix", policy.ByOwner), Proceed()},
+			Expect: []Assertion{Ends("feature", tower.StateTakeoff, ""), Ends("fix", tower.StateTakeoff, ""), Events("feature", "approved", 1),
+				Events("fix", "approved", 1), Merges(2)},
+		},
+		{
+			ID: "flow-10", Title: "A transient CI failure is re-run once, and the pull request then merges",
+			Class: ClassFlows, Source: FromIncident, Severity: Medium,
+			Setup: Setup{Flights: []Flight{Fly("ci", policy.PostureGreen, sim.Work(20*time.Minute), sim.OpenPR(sim.Flaky("e2e", 15*time.Minute)))}},
+			Steps: []Action{Proceed()},
+			Expect: []Assertion{Ends("ci", tower.StateTakeoff, ""), Decisions("denied:merge.checks-green", "cleared:merge.posture"), Merges(1),
+				Events("ci", "merge_failed", 0)},
+		},
+		{
+			ID: "flow-11", Title: "A pull request a bot opened is updated so its CI runs, then merged under a holder task",
+			Class: ClassFlows, Source: FromIncident, Severity: High,
+			Pending: &Pending{Milestone: "m1", Requirements: []string{"LUCY-CORP-003"},
+				Needs: "a holder flight that adopts a pull request lucy did not open, and updates a branch lucy did not push"},
+		},
+	}
+}

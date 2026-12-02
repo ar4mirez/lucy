@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 95
+version: 96
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -35,6 +35,12 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Changed
 
+- The conformance corpus gains ar4mirez's flows, each flown end to end: a bug fix, a feature that
+  waits for approval, a dependency update held for the owner after its fix rounds, a docs change,
+  release notes with the tag left to the owner, the ask-user loop, approvals that cover one pull
+  request only, and a transient CI failure re-run once. A scout's answer, a perf change with no
+  measured win, and a bot's pull request under a holder task are recorded as pending, each naming
+  what it needs.
 - The chaos suite runs real processes too: the daemon killed with SIGKILL while a runner streams
   a run's events keeps every event it acknowledged, once each, with the run's lease and its audit
   chain; a Claude Code upgraded mid-flight is refused at the next spawn, leaving nothing behind,

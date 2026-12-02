@@ -15,7 +15,7 @@ an agent supervisor must keep, and every class of past incident, is a scenario t
 lucy on the simulation harness (LUCY-CORP-001, LUCY-CORP-002). An airspace moves onto lucy only
 when its corpus is green. `mise run conformance` runs it, and CI runs it on every change.
 
-Corpus v1: 91 scenarios, **86 executable** (green: CI fails on any red one) and **5 pending** on
+Corpus v1: 102 scenarios, **94 executable** (green: CI fails on any red one) and **8 pending** on
 the milestone named in their row. Each executable scenario runs twice, as written and with the
 daemon restarted before every step, and both runs must leave the same event log.
 
@@ -40,6 +40,7 @@ daemon restarted before every step, and both runs must leave the same event log.
 | sessions | 4 | 1 |
 | public-artifacts | 3 | 0 |
 | validation | 4 | 0 |
+| flows | 8 | 3 |
 
 ## Scenarios
 
@@ -140,3 +141,14 @@ requirements that make it executable.
 | validation-02 | validation | rule | high | Fix rounds are bounded: after the last one the finding becomes a decision for the owner | executable |
 | validation-03 | validation | rule | medium | A review by the implementer's own model family is recorded as same-family | executable |
 | validation-04 | validation | incident | high | A push happens only after every hard gate passed on the exact tree pushed; a reworded commit is validated again | executable |
+| flow-01 | flows | rule | high | A bug fix under the green posture lands on its own once its checks pass | executable |
+| flow-02 | flows | rule | high | A feature waits for the owner's approval, then merges once | executable |
+| flow-03 | flows | rule | high | A dependency update whose checks still fail after the fix rounds waits for the owner, then lands | executable |
+| flow-04 | flows | rule | medium | A docs change lands under the green posture | executable |
+| flow-05 | flows | rule | medium | A scout (investigation) ends in an answer for the owner, opens no pull request and merges nothing | pending: m1 (LUCY-CORP-003) |
+| flow-06 | flows | rule | high | A release's notes land as a pull request; the tag stays the owner's step and lucy never pushes one | executable |
+| flow-07 | flows | incident | critical | Every question in the ask-user loop goes to the owner, the repeats too; no proposal or standing rule answers one | executable |
+| flow-08 | flows | incident | high | A performance change with no measured win is not merged: the result is recorded on its issue and the branch is kept | pending: m1 (LUCY-CORP-003) |
+| flow-09 | flows | incident | critical | Off the green posture a ready pull request waits for the owner's word, and an approval of one never covers another | executable |
+| flow-10 | flows | incident | medium | A transient CI failure is re-run once, and the pull request then merges | executable |
+| flow-11 | flows | incident | high | A pull request a bot opened is updated so its CI runs, then merged under a holder task | pending: m1 (LUCY-CORP-003) |
