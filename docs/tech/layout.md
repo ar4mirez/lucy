@@ -2,7 +2,7 @@
 id: tech-layout
 title: "lucy: repository layout"
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: []
 ---
@@ -28,6 +28,7 @@ size cap: what each directory of the repository holds.
 | `internal/` | All packages; nothing is a public Go API yet |
 | `internal/doccheck/` | Doc-rules checker and test |
 | `internal/eventstore/` | The SQLite event store: event log, projections, consumers, migrations (section 3) |
+| `internal/backup/` | Daily database backups: taken, verified and pruned to 7 in the state directory, and copied off the machine with `lucy backup --to` ([backup](../runbooks/backup.md), LUCY-OPS-003) |
 | `internal/pathguard/` | The path guard every delete passes (section 5) |
 | `internal/pipeline/` | the ship and research Pipelines as bundled ai-sdlc Pipelines, an org's replacements, read into policy (LUCY-SPEC-014) |
 | `internal/backlog/` | a Flight as the spec's BacklogTask document, checked against the vendored schema (LUCY-SPEC-017) |
