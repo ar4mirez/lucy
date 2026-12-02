@@ -2,12 +2,15 @@ package gitsock
 
 import (
 	"context"
+	"crypto/rand"
+	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The test binary is also the ext:: transport's command: `<test binary> relay <socket> <service>`.
@@ -50,46 +53,122 @@ func commit(t *testing.T, dir, name, msg string) string {
 	return must(t, dir, "rev-parse", "HEAD")
 }
 
-// A container Pilot's git over the run's socket (D16): it clones the run's base and nothing else,
-// fetches no other commit, and its push lands in the quarantine on the run's branch only, never in
-// the real repository; any other service, ref or a delete is refused.
-func TestTheGitSocketServesTheBaseAndQuarantinesPushes(t *testing.T) {
+// commitRandom commits n bytes of random data, which no pack compresses.
+func commitRandom(t *testing.T, dir, name string, n int) string {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), randomBytes(t, n), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	must(t, dir, "add", "-A")
+	must(t, dir, "commit", "--quiet", "-m", name)
+	return must(t, dir, "rev-parse", "HEAD")
+}
+
+func randomBytes(t *testing.T, n int) []byte {
+	t.Helper()
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+var ext = []string{"-c", "protocol.ext.allow=always"}
+
+// newRun makes a source repository with its base commit, and the run's repositories prepared from it.
+func newRun(t *testing.T) (dir, src, baseCommit string, r Repos) {
+	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
-	ctx := context.Background()
-	base := t.TempDir()
-	src := filepath.Join(base, "src")
-	must(t, base, "init", "--quiet", "--initial-branch=main", src)
-	baseCommit := commit(t, src, "a.txt", "the base")
-	later := commit(t, src, "b.txt", "a later commit on main")
-	must(t, src, "checkout", "--quiet", "-b", "other")
-	secret := commit(t, src, "secret.txt", "another branch")
-	must(t, src, "checkout", "--quiet", "main")
-
-	r, err := Prepare(ctx, filepath.Join(base, "run"), src, baseCommit, "lucy/f1-1")
+	dir = t.TempDir()
+	src = filepath.Join(dir, "src")
+	must(t, dir, "init", "--quiet", "--initial-branch=main", src)
+	baseCommit = commit(t, src, "a.txt", "the base")
+	r, err := Prepare(context.Background(), filepath.Join(dir, "run"), src, baseCommit, "lucy/f1-1")
 	if err != nil {
 		t.Fatal(err)
 	}
+	return dir, src, baseCommit, r
+}
+
+type refusal struct{ service, why string }
+
+// served is a run's socket being served.
+type served struct {
+	sock, url string
+	l         net.Listener
+	cancel    context.CancelFunc
+	done      chan error
+	refusals  chan refusal
+}
+
+func serve(t *testing.T, r Repos, lim limits) *served {
+	t.Helper()
 	sockDir, err := os.MkdirTemp("", "gs") // short: a Unix socket's path is limited
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(sockDir) }) // a temp dir this test made
-	sock := filepath.Join(sockDir, "run.git")
-	l, err := net.Listen("unix", sock)
-	if err != nil {
+	s := &served{sock: filepath.Join(sockDir, "run.git"), done: make(chan error, 1), refusals: make(chan refusal, 16)}
+	if s.l, err = net.Listen("unix", s.sock); err != nil {
 		t.Fatal(err)
 	}
-	sctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go func() { _ = Serve(sctx, l, r) }()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	url := "ext::" + exe + " relay " + sock + " %S"
-	ext := []string{"-c", "protocol.ext.allow=always"}
+	s.url = "ext::" + exe + " relay " + s.sock + " %S"
+	ctx, cancel := context.WithCancel(context.Background())
+	s.cancel = cancel
+	o := Options{OnRefuse: func(service, why string) { s.refusals <- refusal{service, why} }, lim: lim}
+	go func() { s.done <- Serve(ctx, s.l, r, o) }()
+	t.Cleanup(func() {
+		cancel()
+		<-s.done
+	})
+	return s
+}
+
+// refusal waits for the next refusal recorded.
+func (s *served) refusal(t *testing.T) refusal {
+	t.Helper()
+	select {
+	case r := <-s.refusals:
+		return r
+	case <-time.After(10 * time.Second):
+		t.Fatal("no refusal was recorded")
+		return refusal{}
+	}
+}
+
+func dial(t *testing.T, sock, line string) net.Conn {
+	t.Helper()
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	if line != "" {
+		if _, err := io.WriteString(c, line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return c
+}
+
+// A container Pilot's git over the run's socket (D16): it clones the run's base and nothing else,
+// fetches no other commit, and its push lands in the quarantine on the run's branch only, never in
+// the real repository; any other service, ref or a delete is refused.
+func TestTheGitSocketServesTheBaseAndQuarantinesPushes(t *testing.T) {
+	ctx := context.Background()
+	base, src, baseCommit, r := newRun(t)
+	later := commit(t, src, "b.txt", "a later commit on main")
+	must(t, src, "checkout", "--quiet", "-b", "other")
+	secret := commit(t, src, "secret.txt", "another branch")
+	must(t, src, "checkout", "--quiet", "main")
+	s := serve(t, r, limits{})
+	url, sock := s.url, s.sock
 
 	work := filepath.Join(base, "work")
 	must(t, base, append(ext, "clone", "--quiet", url, work)...)
@@ -128,21 +207,135 @@ func TestTheGitSocketServesTheBaseAndQuarantinesPushes(t *testing.T) {
 	if got, _ := r.Pushed(ctx); got != work2 {
 		t.Fatalf("the run's branch moved to %s after refused pushes", got)
 	}
-	c, err := net.Dial("unix", sock)
-	if err != nil {
-		t.Fatal(err)
+	b, _ := io.ReadAll(dial(t, sock, "git-upload-archive\n"))
+	if !strings.Contains(string(b), "only git-upload-pack and git-receive-pack are served") {
+		t.Fatalf("another service: %q", b)
 	}
-	defer c.Close()
-	if _, err := c.Write([]byte("git-upload-archive\n")); err != nil {
-		t.Fatal(err)
-	}
-	b := make([]byte, 200)
-	n, _ := c.Read(b)
-	if !strings.Contains(string(b[:n]), "only git-upload-pack and git-receive-pack are served") {
-		t.Fatalf("another service: %q", b[:n])
+	if got := s.refusal(t); got.service != "git-upload-archive" {
+		t.Fatalf("the refusal recorded is %+v", got)
 	}
 	if err := Relay(sock, "git-upload-archive", strings.NewReader(""), new(strings.Builder)); err == nil {
 		t.Fatal("the relay asked for another service")
+	}
+}
+
+// A push is not capped by how the service is named: 2 MiB of new objects land in the quarantine.
+func TestALargePushLands(t *testing.T) {
+	base, _, _, r := newRun(t)
+	s := serve(t, r, limits{})
+	work := filepath.Join(base, "work")
+	must(t, base, append(ext, "clone", "--quiet", s.url, work)...)
+	pushed := commitRandom(t, work, "big.bin", 2<<20)
+	must(t, work, append(ext, "push", "--quiet", "origin", "HEAD:refs/heads/lucy/f1-1")...)
+	if got, err := r.Pushed(context.Background()); err != nil || got != pushed {
+		t.Fatalf("the quarantine holds %q (%v), want %s", got, err, pushed)
+	}
+}
+
+// A push larger than its bound, or than the quarantine's room left, is refused and the run's
+// branch does not move; a full quarantine refuses the next push at once, and records it.
+func TestPushesAreBounded(t *testing.T) {
+	ctx := context.Background()
+	base, _, _, r := newRun(t)
+	s := serve(t, r, limits{push: 16 << 10})
+	work := filepath.Join(base, "work")
+	must(t, base, append(ext, "clone", "--quiet", s.url, work)...)
+	small := commit(t, work, "c.txt", "a small change")
+	must(t, work, append(ext, "push", "--quiet", "origin", "HEAD:refs/heads/lucy/f1-1")...)
+	commitRandom(t, work, "big.bin", 64<<10)
+	if out, err := run(t, work, append(ext, "push", "origin", "HEAD:refs/heads/lucy/f1-1")...); err == nil {
+		t.Fatalf("a push over its bound was accepted: %s", out)
+	}
+	if got, _ := r.Pushed(ctx); got != small {
+		t.Fatalf("the run's branch is at %q after a refused push, want %s", got, small)
+	}
+
+	used, err := dirSize(filepath.Join(r.Quarantine, "objects"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	roomy := serve(t, r, limits{quarantine: used + 16<<10})
+	if out, err := run(t, work, append(ext, "push", roomy.url, "HEAD:refs/heads/lucy/f1-1")...); err == nil {
+		t.Fatalf("a push past the quarantine's room was accepted: %s", out)
+	}
+	full := serve(t, r, limits{quarantine: used})
+	if out, err := run(t, work, append(ext, "push", full.url, "HEAD:refs/heads/lucy/f1-1")...); err == nil {
+		t.Fatalf("a push into a full quarantine was accepted: %s", out)
+	}
+	if got := full.refusal(t); got.service != ReceivePack || !strings.Contains(got.why, "quarantine is full") {
+		t.Fatalf("the refusal recorded is %+v", got)
+	}
+	if got, _ := r.Pushed(ctx); got != small {
+		t.Fatalf("the run's branch is at %q after refused pushes, want %s", got, small)
+	}
+}
+
+// A fifth connection at once is refused at once, and recorded.
+func TestTooManyConnectionsAreRefused(t *testing.T) {
+	_, _, _, r := newRun(t)
+	s := serve(t, r, limits{})
+	for range MaxConns {
+		dial(t, s.sock, "")
+	}
+	c := dial(t, s.sock, "")
+	_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	b, _ := io.ReadAll(c)
+	if !strings.Contains(string(b), "at most 4 connections") {
+		t.Fatalf("a fifth connection: %q", b)
+	}
+	if got := s.refusal(t); got.service != "" || !strings.Contains(got.why, "at most 4 connections") {
+		t.Fatalf("the refusal recorded is %+v", got)
+	}
+}
+
+// A served git past its time bound is killed and its connection closed, and that is recorded.
+func TestAServicePastItsBoundIsEnded(t *testing.T) {
+	_, _, _, r := newRun(t)
+	s := serve(t, r, limits{service: 300 * time.Millisecond})
+	c := dial(t, s.sock, UploadPack+"\n")
+	_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if _, err := io.ReadAll(c); err != nil {
+		t.Fatalf("the connection was not closed: %v", err)
+	}
+	if got := s.refusal(t); got.service != UploadPack || !strings.Contains(got.why, "ended after") {
+		t.Fatalf("the refusal recorded is %+v", got)
+	}
+}
+
+// Serve returns only once its connections have ended, and a connection that never closes its write
+// side does not keep it from returning once its context ends.
+func TestServeWaitsForItsConnections(t *testing.T) {
+	_, _, _, r := newRun(t)
+	s := serve(t, r, limits{})
+	c := dial(t, s.sock, UploadPack+"\n")
+	if _, err := c.Read(make([]byte, 1)); err != nil { // git is serving it
+		t.Fatal(err)
+	}
+	_ = s.l.Close()
+	select {
+	case err := <-s.done:
+		t.Fatalf("Serve returned (%v) while a connection was served", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	_ = c.Close()
+	select {
+	case <-s.done:
+		s.done <- nil // for the cleanup
+	case <-time.After(10 * time.Second):
+		t.Fatal("Serve did not return once its connection ended")
+	}
+
+	s = serve(t, r, limits{})
+	c = dial(t, s.sock, ReceivePack+"\n")
+	if _, err := c.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	s.cancel()
+	select {
+	case <-s.done:
+		s.done <- nil
+	case <-time.After(10 * time.Second):
+		t.Fatal("Serve did not return once its context ended")
 	}
 }
 

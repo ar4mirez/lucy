@@ -41,5 +41,6 @@ Changes since the last release. When a version is cut, its section moves to
 - The run's git socket, for a Pilot in its org's container: it serves the run's base and nothing else
   (`git-upload-pack` of an export repository holding only the base), and a push lands in the run's
   quarantine on the run's branch only, never in the real repository (`git-receive-pack`, every
-  object checked, no delete). Every other service is refused. `lucy git-relay` is git's `ext::`
+  object checked, no delete). Every other service is refused. A push is bounded to 256 MiB and the
+  quarantine to 1 GiB, with 4 connections at once and 10 minutes per service. `lucy git-relay` is git's `ext::`
   transport to it in the container. The runner does not use it yet.

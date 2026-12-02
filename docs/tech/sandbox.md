@@ -115,7 +115,10 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   quarantine repository borrows the export's objects and checks every object it receives. Its
   pre-receive hook accepts the run's own branch only and never a delete. `gitsock.Serve` takes one
   service per connection: `git-upload-pack` of the export, `git-receive-pack` into the quarantine,
-  and nothing else. In the container, git reaches it through its `ext::` transport,
+  and nothing else. It bounds what the Pilot can make the host store or run: a push of at most
+  256 MiB, a quarantine of at most 1 GiB across pushes, 4 connections at once, and 10 minutes per
+  served git. Every refusal goes to its `OnRefuse` callback. It returns only once its connections
+  have ended. In the container, git reaches it through its `ext::` transport,
   `ext::lucy git-relay <socket> %S` with `protocol.ext.allow=always`. A pushed commit becomes the
   run's branch only when lucy's push gate clears it, from the host.
 

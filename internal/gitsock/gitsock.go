@@ -12,16 +12,20 @@ package gitsock
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -112,8 +116,57 @@ func (r Repos) Pushed(ctx context.Context) (string, error) {
 	return out, err
 }
 
-// Serve serves the run's git on l until ctx ends or l is closed: one service per connection.
-func Serve(ctx context.Context, l net.Listener, r Repos) error {
+// The bounds on what a run's Pilot can make the host store or run through its socket.
+const (
+	MaxPush       = 256 << 20        // bytes in one push's pack: a larger push is refused
+	MaxQuarantine = 1 << 30          // bytes in the quarantine's own objects, across pushes
+	MaxConns      = 4                // connections served at once: another is refused
+	MaxService    = 10 * time.Minute // one served git process: it is killed after that
+)
+
+// waitDelay bounds how long a served git's I/O may outlast it.
+const waitDelay = 5 * time.Second
+
+// Options are Serve's: OnRefuse, when set, is called with every refusal, the service named ("" when
+// none was read yet) and why.
+type Options struct {
+	OnRefuse func(service, why string)
+	lim      limits // zero fields are the Max constants; tests set smaller ones
+}
+
+type limits struct {
+	push, quarantine int64
+	conns            int
+	service          time.Duration
+}
+
+type server struct {
+	r     Repos
+	o     Options
+	lim   limits
+	slots chan struct{}
+	push  sync.Mutex // one receive-pack at a time, so each sees the quarantine's room left
+}
+
+// Serve serves the run's git on l until ctx ends or l is closed: one service per connection, at
+// most MaxConns at once. It returns once every connection it took has ended.
+func Serve(ctx context.Context, l net.Listener, r Repos, o Options) error {
+	lim := o.lim
+	if lim.push == 0 {
+		lim.push = MaxPush
+	}
+	if lim.quarantine == 0 {
+		lim.quarantine = MaxQuarantine
+	}
+	if lim.conns == 0 {
+		lim.conns = MaxConns
+	}
+	if lim.service == 0 {
+		lim.service = MaxService
+	}
+	s := &server{r: r, o: o, lim: lim, slots: make(chan struct{}, lim.conns)}
+	var wg sync.WaitGroup
+	defer wg.Wait()
 	stop := context.AfterFunc(ctx, func() { _ = l.Close() })
 	defer stop()
 	for {
@@ -124,33 +177,104 @@ func Serve(ctx context.Context, l net.Listener, r Repos) error {
 			}
 			return err
 		}
-		go serveConn(ctx, c, r)
+		select {
+		case s.slots <- struct{}{}:
+			wg.Go(func() {
+				defer func() { <-s.slots }()
+				s.serveConn(ctx, c)
+			})
+		default:
+			wg.Go(func() {
+				defer c.Close()
+				s.refuse(c, "", fmt.Sprintf("at most %d connections are served at once", lim.conns))
+			})
+		}
 	}
 }
 
-func serveConn(ctx context.Context, c net.Conn, r Repos) {
+// refuse tells the connection why it is refused, and records it.
+func (s *server) refuse(c net.Conn, service, why string) {
+	_ = c.SetWriteDeadline(time.Now().Add(requestTimeout))
+	_, _ = fmt.Fprintf(c, "lucy: %s\n", why)
+	s.refused(service, why)
+}
+
+func (s *server) refused(service, why string) {
+	if s.o.OnRefuse != nil {
+		s.o.OnRefuse(service, why)
+	}
+}
+
+func (s *server) serveConn(ctx context.Context, c net.Conn) {
 	defer c.Close()
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stop()
 	_ = c.SetReadDeadline(time.Now().Add(requestTimeout))
-	br := bufio.NewReader(io.LimitReader(c, 1<<20))
-	line, err := br.ReadString('\n')
+	br := bufio.NewReader(c)
+	line, err := br.ReadSlice('\n') // at most the reader's buffer
 	_ = c.SetReadDeadline(time.Time{})
 	if err != nil {
 		return
 	}
+	service := strings.TrimSpace(string(line))
 	var args []string
-	switch strings.TrimSpace(line) {
+	switch service {
 	case UploadPack:
-		args = []string{"upload-pack", "--strict", "--timeout=300", r.Export}
+		args = []string{"upload-pack", "--strict", "--timeout=300", s.r.Export}
 	case ReceivePack:
-		args = []string{"receive-pack", r.Quarantine}
+		s.push.Lock()
+		defer s.push.Unlock()
+		used, err := dirSize(filepath.Join(s.r.Quarantine, "objects"))
+		if err != nil {
+			s.refuse(c, service, "the quarantine cannot be measured")
+			return
+		}
+		if used >= s.lim.quarantine {
+			s.refuse(c, service, fmt.Sprintf("the quarantine is full: %d of %d bytes", used, s.lim.quarantine))
+			return
+		}
+		args = []string{"-c", "receive.maxInputSize=" + strconv.FormatInt(min(s.lim.push, s.lim.quarantine-used), 10),
+			"receive-pack", s.r.Quarantine}
 	default:
-		_, _ = fmt.Fprintf(c, "lucy: only %s and %s are served\n", UploadPack, ReceivePack)
+		s.refuse(c, service, fmt.Sprintf("only %s and %s are served", UploadPack, ReceivePack))
 		return
 	}
-	cmd := exec.CommandContext(ctx, "git", args...) // #nosec G204 -- fixed git services on the run's own repositories
-	cmd.Stdin, cmd.Stdout = br, c
+	rest, _ := br.Peek(br.Buffered())
+	sctx, cancel := context.WithTimeout(ctx, s.lim.service)
+	defer cancel()
+	stopService := context.AfterFunc(sctx, func() { _ = c.Close() })
+	defer stopService()
+	cmd := exec.CommandContext(sctx, "git", args...) // #nosec G204 -- fixed git services on the run's own repositories
+	cmd.Stdin, cmd.Stdout = io.MultiReader(bytes.NewReader(rest), c), c
 	cmd.Env = append(gitEnv(), "GIT_PROTOCOL=")
+	cmd.WaitDelay = waitDelay
 	_ = cmd.Run()
+	if ctx.Err() == nil && errors.Is(sctx.Err(), context.DeadlineExceeded) {
+		s.refused(service, fmt.Sprintf("ended after %s", s.lim.service))
+	}
+}
+
+// dirSize is the bytes in dir's regular files; a file gone while it is walked counts for nothing.
+func dirSize(dir string) (int64, error) {
+	var n int64
+	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		info, err := d.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		n += info.Size()
+		return nil
+	})
+	return n, err
 }
 
 // Relay is `lucy git-relay`: the ext:: transport's command in the container. It dials the run's
