@@ -2,7 +2,7 @@
 id: m1-status
 title: "m1: requirement status"
 status: active
-version: 17
+version: 18
 owner: ar4mirez
 requirements: []
 ---
@@ -75,9 +75,18 @@ No corpus scenario became executable with slice 1: those that name runner leases
 session ownership (slice 5) or converge loops (slice 7b). Slice 7b made `retry-05` executable.
 Slice 2 made trust-04 executable: a Pilot's tool request enters through `runner.permit`, and the
 broker tags its inputs (the run's task, the Pilot's output as agent) from that channel, whatever its
-text claims. channel-04 still waits on the remaining owner-facing surfaces (slice 14). Slice 5 made sessions-03 and
+text claims. channel-04 still waits on a check across the owner-facing surfaces slice 14 built. Slice 5 made sessions-03 and
 sessions-04 executable: the corpus flies their Pilots through the runner protocol, through a long
 daemon outage and a runner cut off past its lease. No scenario became
 executable with slice 3 so far: delete-11, the one that names the sandbox, also needs the chaos
 suite (LUCY-SIM-003) and a real container. Slice 6 made delete-09 executable: the corpus runs the
 path guard's delete executor on the fixture's symlinks and on a path outside every root.
+Slice 16 made ten scenarios executable whose slices had built what they check: merge-08 (a
+Pipeline's approval timeout grounds, never approves), liveness-06 (a Pilot with no login is held
+for the owner), liveness-07 (skills re-verified at every spawn, a symlinked skills directory
+refused), delete-10 (two live runs on the runner's process executor, one cleaned up), unlanded-05
+and unlanded-06 (the worktree pool over a real git remote), and validation-01 to validation-04
+(review and check failures held for the owner, the reviewer's family recorded, a push gate that
+did not clear and a head moved outside lucy's gate). The corpus invariant that every recorded
+answer reaches a Pilot now leaves out answers to the Tower's own questions, which start the next
+generation instead. sessions-05 still waits on a steer command.

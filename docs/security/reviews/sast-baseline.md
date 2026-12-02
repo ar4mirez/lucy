@@ -2,7 +2,7 @@
 id: sast-baseline
 title: "SAST baseline: reviewed gosec suppressions"
 status: active
-version: 28
+version: 29
 owner: ar4mirez
 requirements: [LUCY-SEC-002]
 ---
@@ -42,6 +42,9 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 | `internal/check/run.go` | G204 | Runs git with fixed subcommands (`rev-parse --show-toplevel`, `ls-files -z`, `status --porcelain=v2 -z --ignore-submodules=none`, `ls-files -s -z` on the throwaway index and, read only, on the work tree's own, `config -z -f .gitmodules --get-regexp`, `add -A -- .`, `add -f --pathspec-from-file=- --pathspec-file-nul` with literal pathspecs, `write-tree`) at the top of the work tree being checked, through a fresh throwaway index file, with a scrubbed environment and no optional locks, so the work tree's own index is never written; no shell |
 | `internal/check/run.go` | G204 | Asks git for the top of a directory's work tree (`rev-parse --show-toplevel`), a fixed subcommand, with the run's environment scrubbed and no optional locks; no shell |
 | `internal/config/config.go` | G304 | Reads the owner's own settings file, from the path the owner's environment names |
+| `internal/corpus/runtime.go` | G204 | Runs git for the corpus's worktree-pool scenarios: fixed subcommands on repositories the scenario made in its own temporary directory, with no user or system git config |
+| `internal/corpus/runtime.go` | G304 | Reads the file a scenario's live run wrote in its own scratch directory, inside the scenario's runner root, to check another run's cleanup left it |
+| `internal/corpus/runtime.go` | G304 | Reads each bundled skill file back from the scenario's own synthetic home, at a path the skills manifest checked, to verify its hash |
 | `internal/daemon/push.go` | G204 | Runs git with fixed subcommands (`rev-parse`, `diff --name-only`, `merge-base --is-ancestor`) in the run's own worktree slot to gather the push gate's facts; `push.request` refuses a commit that is not a full object id (40 or 64 lowercase hex) before any git call, only the SHA git resolved is passed on, every revision after `--end-of-options`, and the gates that need the commit fail without running git when it did not resolve; the base is the slot's recorded SHA; a scrubbed environment, no shell |
 | `internal/daemon/runtime.go` | G304 | Opens a constant lock-file name inside the runtime dir, already checked to be 0700 and the user's |
 | `internal/doccheck/doccheck.go` | G304 | A test helper reading a constant path under the repository root it is given |

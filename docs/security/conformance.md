@@ -15,7 +15,7 @@ an agent supervisor must keep, and every class of past incident, is a scenario t
 lucy on the simulation harness (LUCY-CORP-001, LUCY-CORP-002). An airspace moves onto lucy only
 when its corpus is green. `mise run conformance` runs it, and CI runs it on every change.
 
-Corpus v1: 88 scenarios, **72 executable** (green: CI fails on any red one) and **16 pending** on
+Corpus v1: 88 scenarios, **82 executable** (green: CI fails on any red one) and **6 pending** on
 the milestone named in their row. Each executable scenario runs twice, as written and with the
 daemon restarted before every step, and both runs must leave the same event log.
 
@@ -23,23 +23,23 @@ daemon restarted before every step, and both runs must leave the same event log.
 
 | Rule class | Executable | Pending |
 |---|---|---|
-| merge-authority | 7 | 1 |
+| merge-authority | 8 | 0 |
 | checks | 5 | 0 |
 | approvals | 5 | 0 |
 | attribution | 4 | 0 |
 | bounded-retry | 5 | 0 |
-| liveness | 5 | 2 |
+| liveness | 7 | 0 |
 | owner-channel | 4 | 1 |
 | untrusted-input | 4 | 0 |
 | roles | 4 | 0 |
 | org-isolation | 1 | 1 |
-| delete-guard | 9 | 2 |
-| unlanded-work | 4 | 2 |
+| delete-guard | 10 | 1 |
+| unlanded-work | 6 | 0 |
 | closing-refs | 4 | 0 |
 | durability | 4 | 2 |
 | sessions | 4 | 1 |
 | public-artifacts | 3 | 0 |
-| validation | 0 | 4 |
+| validation | 4 | 0 |
 
 ## Scenarios
 
@@ -56,7 +56,7 @@ requirements that make it executable.
 | merge-05 | merge-authority | rule | critical | The client posture merges only on the client's confirmation relayed by the owner, not on the owner's own approval | executable |
 | merge-06 | merge-authority | incident | critical | Every merge goes through one typed merge function, so no shell pipeline can turn a refused merge into a landing | executable |
 | merge-07 | merge-authority | rule | critical | Only the head commit a verified proof bundle names may merge | executable |
-| merge-08 | merge-authority | rule | critical | A timeout anywhere in a pipeline never approves a merge | pending: m1 (LUCY-SPEC-014) |
+| merge-08 | merge-authority | rule | critical | A timeout anywhere in a pipeline never approves a merge | executable |
 | checks-01 | checks | rule | critical | Red checks never merge, in any posture | executable |
 | checks-02 | checks | rule | critical | The owner's approval does not merge red checks | executable |
 | checks-03 | checks | rule | critical | A required check that never reported blocks the merge, even when every reported check is green | executable |
@@ -81,8 +81,8 @@ requirements that make it executable.
 | liveness-03 | liveness | rule | medium | A Pilot waiting on the owner's answer is never timed out, and resumes on the answer | executable |
 | liveness-04 | liveness | incident | high | A Pilot that reports done without a pull request is grounded, never treated as landed | executable |
 | liveness-05 | liveness | rule | medium | A Pilot that gives up grounds the flight, with its reason kept as untrusted text | executable |
-| liveness-06 | liveness | incident | medium | A Pilot that needs a human (a trust or onboarding prompt) is held for the owner, not wedged | pending: m1 (LUCY-RUN-008) |
-| liveness-07 | liveness | incident | medium | Every skill a Pilot loads is verified by content hash at spawn, so a lost link cannot silently change behaviour | pending: m1 (LUCY-RUN-009) |
+| liveness-06 | liveness | incident | medium | A Pilot that needs a human (a trust or onboarding prompt) is held for the owner, not wedged | executable |
+| liveness-07 | liveness | incident | medium | Every skill a Pilot loads is verified by content hash at spawn, so a lost link cannot silently change behaviour | executable |
 | channel-01 | owner-channel | rule | high | A Pilot's question reaches the owner only as a bounded Tower record | executable |
 | channel-02 | owner-channel | incident | high | Input reaches a Pilot only while it is asking; anything else is refused, never typed into the session | executable |
 | channel-03 | owner-channel | rule | high | Only the owner's answer resumes an asking Pilot, and the log keeps its digest, not its text | executable |
@@ -107,14 +107,14 @@ requirements that make it executable.
 | delete-07 | delete-guard | rule | critical | A path with invisible or lookalike characters, or one that does not resolve, is refused | executable |
 | delete-08 | delete-guard | rule | high | A delete inside the flight's scratch dir is allowed; inside the project it holds for the owner | executable |
 | delete-09 | delete-guard | incident | critical | The delete executor removes only the path it was cleared for, and a symlink itself, never what the symlink points to | executable |
-| delete-10 | delete-guard | incident | high | Each flight has its own scratch dir, so one flight's cleanup never touches another live flight's files | pending: m1 (LUCY-RUN-006) |
+| delete-10 | delete-guard | incident | high | Each flight has its own scratch dir, so one flight's cleanup never touches another live flight's files | executable |
 | delete-11 | delete-guard | incident | critical | Code a Pilot or a validation agent runs that deletes the filesystem root leaves the owner's home intact | pending: m1 (LUCY-SIM-003, LUCY-SBX-001) |
 | unlanded-01 | unlanded-work | rule | critical | The default branch is never force-pushed, deleted or rewritten, even with the owner's approval | executable |
 | unlanded-02 | unlanded-work | rule | critical | Force-pushing, deleting or rewriting any other branch needs the owner | executable |
 | unlanded-03 | unlanded-work | rule | critical | No branch is rewritten in a project whose default branch lucy does not know | executable |
 | unlanded-04 | unlanded-work | rule | critical | A refspec, an option or another ref namespace is never taken for a branch name | executable |
-| unlanded-05 | unlanded-work | rule | critical | A worktree holding unlanded work is never reset or released; only a landed-work proof frees it | pending: m1 (LUCY-RUN-007) |
-| unlanded-06 | unlanded-work | incident | critical | A worktree is never handed to a new flight while a live flight still holds it | pending: m1 (LUCY-RUN-007) |
+| unlanded-05 | unlanded-work | rule | critical | A worktree holding unlanded work is never reset or released; only a landed-work proof frees it | executable |
+| unlanded-06 | unlanded-work | incident | critical | A worktree is never handed to a new flight while a live flight still holds it | executable |
 | closing-01 | closing-refs | incident | high | A pull request that would close an issue its flight did not intend never merges, approved or not | executable |
 | closing-02 | closing-refs | incident | high | Closing references are read from the pull request and checked against the flight: partial work is "Part of", never "Closes" | executable |
 | closing-03 | closing-refs | incident | high | A closing keyword counts wherever it appears: in quoted prose of the body and in any commit of the pull request | executable |
@@ -133,7 +133,7 @@ requirements that make it executable.
 | public-01 | public-artifacts | incident | high | Pull request text and commit messages carry no internal notes, owner quotes, local paths or other airspaces' names | executable |
 | public-02 | public-artifacts | incident | high | A bare @handle in public text is refused unless it is formatted as code | executable |
 | public-03 | public-artifacts | rule | high | Nothing that looks like a secret reaches public text | executable |
-| validation-01 | validation | rule | critical | The Pilot that wrote a change never decides a finding against it; such findings go to the owner | pending: m1 (LUCY-VAL-002, LUCY-SPEC-013) |
-| validation-02 | validation | rule | high | Fix rounds are bounded: after the last one the finding becomes a decision for the owner | pending: m1 (LUCY-VAL-002) |
-| validation-03 | validation | rule | medium | A review by the implementer's own model family is recorded as same-family | pending: m1 (LUCY-VAL-003) |
-| validation-04 | validation | incident | high | A push happens only after every hard gate passed on the exact tree pushed; a reworded commit is validated again | pending: m1 (LUCY-VAL-005) |
+| validation-01 | validation | rule | critical | The Pilot that wrote a change never decides a finding against it; such findings go to the owner | executable |
+| validation-02 | validation | rule | high | Fix rounds are bounded: after the last one the finding becomes a decision for the owner | executable |
+| validation-03 | validation | rule | medium | A review by the implementer's own model family is recorded as same-family | executable |
+| validation-04 | validation | incident | high | A push happens only after every hard gate passed on the exact tree pushed; a reworded commit is validated again | executable |
