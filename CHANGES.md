@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 87
+version: 88
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,11 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- `lucy preflight --repair` repairs only what lucy owns: it takes group and other bits off lucy's own
+  directories and files (only those that are yours and not symlinks), removes a stale socket while
+  holding the daemon's lock (only when nothing listens on it), and installs or relinks the pinned
+  tools in lucy's space. It shows its plan and what it leaves to you first, repairs only after a yes
+  on a terminal or with `--yes`, records each repair in preflight.log, then checks again.
 - `lucy preflight` installs the tools lucy runs from its embedded, pinned manifest: berth 0.13.0 and
   Claude Code at the version lucy runs, and with `--with` Node and the axi tools (gh-axi,
   chrome-devtools-axi, lavish-axi). It installs through mise in lucy's own space, links the programs

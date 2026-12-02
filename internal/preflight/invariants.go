@@ -109,6 +109,7 @@ func private(env Env, id, path string, dir bool, loose Status) Result {
 		r.Status, r.Detail = Unknown, err.Error()
 		return r
 	}
+	uid, known := env.Owner(fi)
 	want := "0600"
 	if dir {
 		want = "0700"
@@ -118,15 +119,18 @@ func private(env Env, id, path string, dir bool, loose Status) Result {
 		r.Status, r.Detail, r.Fix = Fail, path+" is a symlink", "replace it with a real "+map[bool]string{true: "directory", false: "file"}[dir]
 	case dir && !fi.IsDir():
 		r.Status, r.Detail, r.Fix = Fail, path+" is not a directory", "move it aside; lucy makes the directory"
+	case !dir && fi.IsDir():
+		r.Status, r.Detail, r.Fix = Fail, path+" is a directory", "move it aside; lucy makes the file"
+	case known && uid != env.Euid:
+		r.Status, r.Detail, r.Fix = Fail, fmt.Sprintf("%s is owned by uid %d, not %d", path, uid, env.Euid), "it must belong to the user lucy runs as"
 	case fi.Mode().Perm()&0o077 != 0 && loose == Warn:
 		r.Status, r.Detail, r.Fix = Warn, fmt.Sprintf("%s has mode %04o", path, fi.Mode().Perm()), fmt.Sprintf("chmod %s %s", want[1:], path)
 	case fi.Mode().Perm()&0o077 != 0:
-		r.Status, r.Detail, r.Fix = Fail, fmt.Sprintf("%s has mode %04o", path, fi.Mode().Perm()), fmt.Sprintf("chmod %s %s (lucy preflight --repair does it)", want, path)
-	default:
-		if uid, ok := env.Owner(fi); ok && uid != env.Euid {
-			r.Status, r.Detail, r.Fix = Fail, fmt.Sprintf("%s is owned by uid %d, not %d", path, uid, env.Euid), "it must belong to the user lucy runs as"
-			return r
+		r.Status, r.Detail, r.Fix = Fail, fmt.Sprintf("%s has mode %04o", path, fi.Mode().Perm()), fmt.Sprintf("chmod %s %s", want, path)
+		if known && (id != "runtime-dir" || !env.Dirs.Named) && (id != "socket" || !staleSocket(env)) {
+			r.Fix += " (lucy preflight --repair does it)"
 		}
+	default:
 		r.Status, r.Detail = Pass, fmt.Sprintf("%s %04o, yours", path, fi.Mode().Perm())
 	}
 	return r
@@ -139,6 +143,9 @@ func incidents(ctx context.Context, env Env) []Result {
 		if errors.Is(env.DaemonErr, client.ErrNotRunning) {
 			dm.Status, dm.Detail, dm.Fix = Fail, "a socket is at "+env.Dirs.Socket+" but no daemon answers on it: a stale socket",
 				"start lucy daemon, which replaces a stale socket, or run lucy preflight --repair"
+			if !socketDirReady(env) {
+				dm.Fix = "make " + env.Dirs.Runtime + " a private directory first (yours, 0700), then start lucy daemon, which replaces a stale socket"
+			}
 		} else if env.DaemonErr != nil {
 			dm.Detail, dm.Fix = "status.get on "+env.Dirs.Socket+" failed: "+env.DaemonErr.Error(), "check the daemon's log, then check again"
 		}

@@ -2,7 +2,7 @@
 id: tech-preflight
 title: "lucy: preflight"
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: [LUCY-OPS-001, LUCY-OPS-002, LUCY-SEC-007]
 ---
@@ -11,8 +11,8 @@ requirements: [LUCY-OPS-001, LUCY-OPS-002, LUCY-SEC-007]
 
 `lucy preflight` sets up and checks what lucy needs ([D8](../decisions/D8-built-in-vs-external.md)).
 This page covers `lucy preflight`, which installs lucy's pinned tools (LUCY-OPS-001), and
-`lucy preflight --check` (LUCY-OPS-002, LUCY-SEC-007); `--repair` is the next step of slice 15. The
-code is `internal/preflight`.
+`lucy preflight --check` (LUCY-OPS-002, LUCY-SEC-007) and `lucy preflight --repair` (LUCY-OPS-002).
+The code is `internal/preflight`.
 
 ## What lucy preflight installs
 
@@ -82,3 +82,30 @@ The host baseline (LUCY-SEC-007, checklist 4.7) is advice: a baseline not met is
 fail, because lucy still runs; it is the machine that is weaker. Probes run with no shell, a
 scrubbed environment (`PATH`, `HOME`, `LANG=C`, `LC_ALL=C`) and a 10-second timeout; their standard
 output is read, with standard error added only when a probe fails (mise shims warn on stderr).
+
+## What --repair repairs
+
+`lucy preflight --repair` repairs only what lucy owns, and nothing else:
+
+- **Modes:** each of lucy's own directories and files that `--check` looks at (the data, state,
+  runtime, vault, backups, remotes, tools, bin and config directories, the database, the socket,
+  and each `remotes/*.json`) loses its group and other bits: a directory keeps its owner's bits up
+  to 0700, a file up to 0600. Only a path that is yours, not a symlink and of the right kind; it
+  checks again just before the chmod, and never changes `/` or your home directory. With
+  `--socket <path>`, the socket's directory is one you named, not necessarily lucy's, so its mode
+  is not repaired: it stays in the left list with a plain `chmod 0700 <dir>`, and a stale socket
+  in it is left too until the directory is private.
+- **A stale socket:** when the dial to the socket is refused (nothing listens) and the path is a
+  socket directly in lucy's runtime directory, it is removed the way a starting daemon removes one:
+  holding the runtime directory's lock, so a live daemon's socket is never removed (`ErrAlreadyRunning`).
+  Only when that directory is private (yours, 0700), or --repair makes it so first; otherwise the
+  socket is left, with a fix that says to make the directory private.
+  A daemon that is slow or refuses for another reason is not stale, and its socket is left.
+- **Pinned tools:** the install plan's `install` and `link` steps for the required tools and the
+  optional ones lucy's space already has, as `lucy preflight` makes them.
+
+Everything else is listed as left to you, with its fix: a path that is not yours or is a symlink,
+the OS prerequisites, the audit chain, duplicate runs, expired leases, backups and the host
+baseline. It shows its plan first and repairs only after a yes on a terminal, or with `--yes`;
+each repair is appended to `preflight.log`, and the first failure stops it. It then checks again,
+prints the summary, and exits 1 when any check still fails.

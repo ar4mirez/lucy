@@ -110,3 +110,23 @@ func removeStaleSocket(path string) error {
 	}
 	return os.Remove(path)
 }
+
+// ClearStaleSocket removes a socket left by a daemon that died, the way a starting daemon does: it
+// refuses an insecure runtime directory, takes the directory's lock (refusing with
+// ErrAlreadyRunning while a daemon holds it), removes sock only if it is a socket, and releases the
+// lock. lucy preflight --repair uses it.
+func ClearStaleSocket(sock string) error {
+	dir := filepath.Dir(sock)
+	if _, err := os.Lstat(dir); err != nil {
+		return err
+	}
+	if err := prepareRuntimeDir(dir); err != nil {
+		return err
+	}
+	lk, err := lock(dir)
+	if err != nil {
+		return err
+	}
+	defer lk.Close() //nolint:errcheck // closing releases the lock
+	return removeStaleSocket(sock)
+}

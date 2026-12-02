@@ -29,6 +29,7 @@ import (
 const preflightUsage = `Usage:
   lucy preflight [--with <tool,...>] [--yes]
   lucy preflight --check [--json] [--socket <path>]
+  lucy preflight --repair [--yes] [--socket <path>]
 
 lucy preflight installs the tools lucy runs (LUCY-OPS-001) from its embedded, pinned manifest,
 through mise, in lucy's own space: mise's data, config, cache and state under lucy's data directory,
@@ -60,6 +61,13 @@ container (tools are checked by their binaries).
 Each check is pass, warn, fail or unknown, with what to do. unknown means it could not be checked
 without root or a running daemon; the fix names the command to run by hand. lucy preflight --check
 exits 1 when any check fails.
+
+lucy preflight --repair repairs only what lucy owns: the modes of lucy's own directories and files
+(taking away group and other bits, on paths that are yours and not symlinks), a stale socket (removed
+while holding the daemon's lock, only when no daemon answers on it), and the pinned tools in lucy's
+space (installed or relinked). It shows its plan first, with what it leaves to you, and repairs only
+after a yes on a terminal, or with --yes; each repair is recorded in preflight.log. It then checks
+again and exits 1 when any check still fails.
 `
 
 func runPreflight(args []string, stdout, stderr io.Writer) int {
@@ -70,8 +78,16 @@ func runPreflight(args []string, stdout, stderr io.Writer) int {
 	sock := fs.String("socket", "", "")
 	with := fs.String("with", "", "")
 	yes := fs.Bool("yes", false, "")
+	repair := fs.Bool("repair", false, "")
 	if code, ok := parseFlags(fs, args, preflightUsage, "lucy preflight --help", stdout, stderr); !ok {
 		return code
+	}
+	if *repair {
+		if *check || *with != "" || *asJSON {
+			fmt.Fprint(stderr, "error: --repair takes only --yes and --socket\nhelp: run `lucy preflight --help`\n")
+			return 2
+		}
+		return runPreflightRepair(*sock, *yes, stdout, stderr)
 	}
 	if !*check {
 		if *asJSON || *sock != "" {
@@ -168,28 +184,9 @@ func runPreflightInstall(with string, yes bool, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, "nothing to install: lucy's space has every pinned tool, linked in its bin directory\nhelp: run `lucy preflight --check`\n")
 		return 0
 	}
-	if !yes {
-		if !stdinIsTerminal() {
-			fmt.Fprint(stdout, "nothing installed\nhelp: run `lucy preflight --yes` to install the tools above; it never changes your mise config, shell files or PATH\n")
-			return 0
-		}
-		fmt.Fprintf(stdout, "install %d tools and relink %d in lucy's space? [y/N] ", installs, links)
-		answer, in := make(chan string, 1), bufio.NewReader(stdin)
-		go func() {
-			line, _ := in.ReadString('\n')
-			answer <- line
-		}()
-		var line string
-		select {
-		case line = <-answer:
-		case <-ctx.Done():
-			fmt.Fprint(stdout, "\nnothing installed: interrupted\n")
-			return 130
-		}
-		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
-			fmt.Fprint(stdout, "nothing installed\nhelp: run `lucy preflight --yes` to install without asking\n")
-			return 0
-		}
+	if ok, code := confirm(ctx, yes, fmt.Sprintf("install %d tools and relink %d in lucy's space?", installs, links), "nothing installed",
+		"run `lucy preflight --yes` to install the tools above; it never changes your mise config, shell files or PATH", stdout); !ok {
+		return code
 	}
 	logPath := filepath.Join(state, "preflight.log")
 	if err := preflight.Apply(ctx, m, plan, logPath, time.Now); err != nil {
@@ -197,6 +194,120 @@ func runPreflightInstall(with string, yes bool, stdout, stderr io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(stdout, "installed %d tools, relinked %d\nhelp: lucy runs its programs from %s and never adds it to your PATH; run `lucy preflight --check`\n", installs, links, untrusted(space.Bin))
+	return 0
+}
+
+// confirm asks question on a terminal, unless yes. When it is not to go ahead it has said so, with
+// nothing and hint, and code is the exit code: 0, or 130 when interrupted.
+func confirm(ctx context.Context, yes bool, question, nothing, hint string, stdout io.Writer) (bool, int) {
+	if yes {
+		return true, 0
+	}
+	if !stdinIsTerminal() {
+		fmt.Fprintf(stdout, "%s\nhelp: %s\n", nothing, hint)
+		return false, 0
+	}
+	fmt.Fprintf(stdout, "%s [y/N] ", question)
+	answer, in := make(chan string, 1), bufio.NewReader(stdin)
+	go func() {
+		line, _ := in.ReadString('\n')
+		answer <- line
+	}()
+	var line string
+	select {
+	case line = <-answer:
+	case <-ctx.Done():
+		fmt.Fprintf(stdout, "\n%s: interrupted\n", nothing)
+		return false, 130
+	}
+	if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+		fmt.Fprintf(stdout, "%s\nhelp: %s\n", nothing, hint)
+		return false, 0
+	}
+	return true, 0
+}
+
+// runPreflightRepair plans, asks, and repairs what lucy owns, then checks again.
+func runPreflightRepair(sock string, yes bool, stdout, stderr io.Writer) int {
+	state, err := eventstore.StateDir()
+	if err != nil {
+		fmt.Fprintf(stderr, "error: lucy's state directory: %v\nhelp: set HOME or XDG_STATE_HOME\n", err)
+		return 1
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	env, closeEnv := realPreflightEnv(sock)
+	results := preflight.Check(ctx, env)
+	closeEnv()
+	// The tools: lucy's installed and required ones, through the install plan, when mise is there.
+	var m preflight.Mise
+	var plan []preflight.Step
+	if misePath, err := exec.LookPath("mise"); err == nil && env.Dirs.Space != "" {
+		m = preflight.Mise{Space: preflight.Space{Home: env.Dirs.Space, Bin: env.Dirs.Bin}, Run: miseRunner(misePath, 15*time.Minute),
+			Path: os.Getenv("PATH"), Home: os.Getenv("HOME")}
+		if installed, err := m.Installed(ctx); err == nil {
+			plan, err = preflight.Plan(ctx, m, preflight.SelectInstalled(installed))
+			if err != nil {
+				plan = nil
+			}
+		}
+	}
+	repairs := preflight.PlanRepair(env, plan)
+	covered := map[string]bool{}
+	fmt.Fprintf(stdout, "repairs[%d]{check,action,path}:\n", len(repairs))
+	for _, r := range repairs {
+		covered[r.Check] = true
+		if r.Kind == "socket" {
+			covered["invariants/socket"] = true // removed, so its mode does not matter
+		}
+		fmt.Fprintf(stdout, "  %s,%s,%s\n", r.Check, r.Action, untrusted(r.Path))
+	}
+	var left []preflight.Result
+	for _, r := range results {
+		if (r.Status == preflight.Fail || r.Status == preflight.Warn) && !covered[r.Area+"/"+r.ID] {
+			left = append(left, r)
+		}
+	}
+	if len(left) > 0 {
+		fmt.Fprintf(stdout, "left[%d]{check,status,detail}: (not lucy's to repair)\n", len(left))
+		for _, r := range left {
+			fmt.Fprintf(stdout, "  %s/%s,%s,%s\n", r.Area, r.ID, r.Status, untrusted(r.Detail))
+		}
+		for _, r := range left {
+			if r.Fix != "" {
+				fmt.Fprintf(stdout, "fix %s/%s: %s\n", r.Area, r.ID, r.Fix) // lucy's own text
+			}
+		}
+	}
+	if len(repairs) == 0 {
+		fmt.Fprint(stdout, "nothing lucy can repair\n")
+		if preflight.Failed(results) {
+			return 1
+		}
+		return 0
+	}
+	if ok, code := confirm(ctx, yes, fmt.Sprintf("make these %d repairs?", len(repairs)), "nothing repaired",
+		"run `lucy preflight --repair --yes` to make the repairs above; they touch only lucy's own paths and space", stdout); !ok {
+		return code
+	}
+	logPath := filepath.Join(state, "preflight.log")
+	if err := preflight.ApplyRepairs(ctx, env, m, repairs, plan, daemon.ClearStaleSocket, os.Getenv("HOME"), logPath, time.Now); err != nil {
+		fmt.Fprintf(stderr, "error: %v\nhelp: each repair is recorded in %s; run `lucy preflight --check`\n", err, logPath)
+		return 1
+	}
+	env, closeEnv = realPreflightEnv(sock)
+	defer closeEnv()
+	after := preflight.Check(ctx, env)
+	counts := map[preflight.Status]int{}
+	for _, r := range after {
+		counts[r.Status]++
+	}
+	fmt.Fprintf(stdout, "repaired %d\nsummary: %d pass, %d warn, %d fail, %d unknown\n", len(repairs), counts[preflight.Pass], counts[preflight.Warn],
+		counts[preflight.Fail], counts[preflight.Unknown])
+	if preflight.Failed(after) {
+		fmt.Fprint(stdout, "help: run `lucy preflight --check` for what is left\n")
+		return 1
+	}
 	return 0
 }
 
@@ -268,6 +379,7 @@ func realPreflightEnv(sock string) (preflight.Env, func()) {
 		return probe(ctx, name, args...)
 	}
 	state, _ := eventstore.StateDir()
+	named := sock != ""
 	if sock == "" {
 		sock, _ = daemon.DefaultSocketPath()
 	}
@@ -291,7 +403,7 @@ func realPreflightEnv(sock string) (preflight.Env, func()) {
 	}
 	remotes, _ := config.RemotesDir()
 	env.Dirs = preflight.Dirs{Data: data, State: state, Config: cfgDir, Runtime: runtimeDir, Socket: sock, DB: db, Vault: vaultDir, Backups: backups,
-		Remotes: remotes, Lock: lockPath, Space: space.Home, Bin: space.Bin}
+		Remotes: remotes, Lock: lockPath, Space: space.Home, Bin: space.Bin, Named: named}
 	cfg, err := config.LoadDefault()
 	env.RemoteErr = err
 	env.RemoteListen = cfg.Remote.Listen

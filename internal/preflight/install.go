@@ -80,6 +80,18 @@ func Select(with []string) ([]Tool, error) {
 	return out, nil
 }
 
+// SelectInstalled returns the manifest rows a repair keeps up: every required one, and the
+// optional ones lucy's space already has some version of.
+func SelectInstalled(installed map[string][]string) []Tool {
+	var out []Tool
+	for _, t := range Manifest {
+		if !t.Optional || len(installed[t.Mise]) > 0 {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // Space is lucy's own mise space, under lucy's data directory: mise's data, config, cache and state
 // all live there, so lucy never reads or changes the user's mise config or shell files.
 type Space struct {
@@ -231,6 +243,17 @@ type Installation struct {
 	Result  string    `json:"result"` // "installed", or why not
 }
 
+// StepError is Apply's failure at one tool's step: its install, or linking its programs. Done
+// lists the tools whose step Apply finished in that phase before it: installed, or linked.
+type StepError struct {
+	Tool string
+	Done []string
+	Err  error
+}
+
+func (e *StepError) Error() string { return e.Err.Error() }
+func (e *StepError) Unwrap() error { return e.Err }
+
 // Apply carries out a plan: it writes lucy's mise config with the plan's pins, installs each tool
 // the plan marks, in order, appending each outcome to log, and links the programs of each tool it
 // installed or the plan marks "link" into the space's bin directory. It stops at the first failure.
@@ -251,6 +274,7 @@ func Apply(ctx context.Context, m Mise, plan []Step, log string, now func() time
 	if err := os.WriteFile(m.Space.ConfigFile(), []byte(b.String()), 0o600); err != nil {
 		return err
 	}
+	var done []string
 	for _, s := range plan {
 		if s.Action != "install" {
 			continue
@@ -260,13 +284,15 @@ func Apply(ctx context.Context, m Mise, plan []Step, log string, now func() time
 		if err != nil {
 			res = fmt.Sprintf("failed: %v: %s", err, lastLine(out))
 		}
-		if lerr := appendLog(log, Installation{At: now().UTC(), Tool: s.Tool.Name, Mise: s.Tool.Mise, Version: s.Tool.Version, Result: res}); lerr != nil {
+		if lerr := appendJSON(log, Installation{At: now().UTC(), Tool: s.Tool.Name, Mise: s.Tool.Mise, Version: s.Tool.Version, Result: res}); lerr != nil {
 			return lerr
 		}
 		if err != nil {
-			return fmt.Errorf("installing %s %s: %w: %s", s.Tool.Name, s.Tool.Version, err, lastLine(out))
+			return &StepError{Tool: s.Tool.Name, Done: done, Err: fmt.Errorf("installing %s %s: %w: %s", s.Tool.Name, s.Tool.Version, err, lastLine(out))}
 		}
+		done = append(done, s.Tool.Name)
 	}
+	done = nil
 	for _, s := range plan {
 		if s.Action == "present" {
 			continue
@@ -274,12 +300,13 @@ func Apply(ctx context.Context, m Mise, plan []Step, log string, now func() time
 		for _, bin := range s.Tool.Bins {
 			target, err := m.which(ctx, s.Tool, bin)
 			if err != nil {
-				return err
+				return &StepError{Tool: s.Tool.Name, Done: done, Err: err}
 			}
 			if err := link(m.Space.Bin, bin, target); err != nil {
-				return err
+				return &StepError{Tool: s.Tool.Name, Done: done, Err: err}
 			}
 		}
+		done = append(done, s.Tool.Name)
 	}
 	return nil
 }
@@ -305,7 +332,8 @@ func link(bin, name, target string) error {
 	return os.Symlink(target, p)
 }
 
-func appendLog(path string, rec Installation) error {
+// appendJSON appends one record, a JSON line, to lucy's preflight log (0600).
+func appendJSON(path string, rec any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
