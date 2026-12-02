@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 16
+version: 17
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007, LUCY-VAL-011]
 ---
@@ -59,7 +59,9 @@ resources at start and on each applied reload, and shown by `lucy config status`
 Each stage runs in the work tree, in its own process group, stopped with all its processes when
 its timeout runs out. It gets only `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `LC_CTYPE`,
 `TERM`, `TZ` and `TMPDIR` from its caller's environment: no token, no gateway socket, no SSH agent,
-no cloud or forge setting. Every stage runs, so one check shows every failure. Only failures are
+no cloud or forge setting. A check in an org's container gets, in place of the container's, a
+`HOME`, `TMPDIR` and caches of its own, new and empty, removed with its checkout
+([sandbox](sandbox.md)). Every stage runs, so one check shows every failure. Only failures are
 shown: the stage, its exit status (or that it timed out or could not start) and the end of its
 output, at most 40 lines and 4096 bytes of valid UTF-8. `lucy check` exits 1 when a hard stage
 failed, and also when the daemon refuses to keep the results, after showing the failures. An

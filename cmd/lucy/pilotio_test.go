@@ -170,14 +170,16 @@ func TestPilotCheckoutArguments(t *testing.T) {
 	}
 }
 
-// lucy check-stages takes its stages on stdin and --root only.
+// lucy check-stages takes its stages on stdin and --root and --fresh only: without --fresh, as an
+// older runner would start it, it runs nothing.
 func TestCheckStagesArguments(t *testing.T) {
-	for _, args := range [][]string{{}, {"extra"}, {"--root"}, {"--root", "/workspace", "extra"}} {
+	for _, args := range [][]string{{}, {"extra"}, {"--root"}, {"--root", "/workspace"}, {"--root", "/workspace", "extra"},
+		{"--fresh", "--root", "/workspace"}, {"--root", "/workspace", "--fresh", "extra"}} {
 		if code, _, _ := lucy(append([]string{"check-stages"}, args...)...); code != 2 {
 			t.Errorf("%q: exit %d, want 2", args, code)
 		}
 	}
-	if code, out, _ := lucy("check-stages", "--help"); code != 0 || !strings.Contains(out, "lucy check-stages --root") {
+	if code, out, _ := lucy("check-stages", "--help"); code != 0 || !strings.Contains(out, "lucy check-stages --root <dir> --fresh") {
 		t.Errorf("help: exit %d, %q", code, out)
 	}
 }

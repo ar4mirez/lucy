@@ -390,19 +390,20 @@ func containerHelper() bool {
 		}
 		os.Exit(0)
 	case check.StagesCommand:
-		if len(os.Args) != 4 || os.Args[2] != "--root" {
+		if len(os.Args) != 5 || os.Args[2] != "--root" || os.Args[4] != check.FreshFlag {
 			os.Exit(2)
 		}
 		dir, err := os.Getwd()
 		if err != nil {
 			os.Exit(1)
 		}
-		if err := check.ServeStages(context.Background(), dir, check.Scrubbed(os.Environ()), os.Stdin, os.Stdout); err != nil {
+		err, kept := check.ServeCheck(context.Background(), os.Args[3], dir, check.Scrubbed(os.Environ()), os.Stdin, os.Stdout)
+		if kept != nil {
+			os.Stderr.WriteString(kept.Error() + "\n")
+		}
+		if err != nil {
 			os.Stderr.WriteString(err.Error() + "\n")
 			os.Exit(1)
-		}
-		if err := check.RemoveCheckout(os.Args[3], dir); err != nil {
-			os.Stderr.WriteString(err.Error() + "\n")
 		}
 		os.Exit(0)
 	case gitsock.CheckoutCommand:
@@ -436,10 +437,21 @@ func containerHelper() bool {
 // pilotWork is the Pilot's work in its checkout, as a test names it: "" none, "push" a commit
 // pushed to the run's branch, "big:<n>" a commit with an n-byte file pushed, "gone:<n>" a commit
 // with an n-byte file and a later one that deletes it, both pushed, "orphan" a commit with no
-// parent, not on the base, pushed to the run's branch.
+// parent, not on the base, pushed to the run's branch, "plant" as "push" after planting files in
+// the container's home, temporary directory and caches (plantedFiles).
 func pilotWork(dir, work string) error {
 	if work == "" {
 		return nil
+	}
+	if work == "plant" {
+		for _, f := range plantedFiles(os.Getenv("HOME"), os.Getenv("TMPDIR")) {
+			if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
+				return err
+			}
+			if err := os.WriteFile(f, []byte("GOFLAGS=-toolexec=/bin/false\n"), 0o600); err != nil {
+				return err
+			}
+		}
 	}
 	git := func(args ...string) error {
 		cmd := exec.Command("git", args...)
@@ -487,6 +499,19 @@ func pilotWork(dir, work string) error {
 	return git("push", "--quiet", "origin", "HEAD:refs/heads/lucy/f1-2")
 }
 
+// plantedFiles are the files a Pilot plants, with "plant" work, in its container's home and temporary
+// directory tmp, and in the caches under its home: among them a Go environment file that would
+// change how every go command builds.
+func plantedFiles(home, tmp string) []string {
+	return []string{
+		filepath.Join(home, "planted"),
+		filepath.Join(home, ".config", "go", "env"),
+		filepath.Join(home, ".cache", "go-build", "planted"),
+		filepath.Join(home, "go", "pkg", "mod", "planted"),
+		filepath.Join(tmp, "planted"),
+	}
+}
+
 // containerCheckoutRun runs a harness run with a checkout in a fake org container: its work tree on
 // the host is a repository at the base on the run's branch, with a bare remote; the Pilot's work is
 // as pilotWork says; the Runway's checks are checks, and the push gate clears what it is asked.
@@ -494,6 +519,7 @@ type checkoutRun struct {
 	res                         Result
 	lines                       []string
 	slot, base, remote, workdir string
+	home, tmp                   string // the container's, with "plant" work
 	fc                          *fakeContainer
 	pusher                      *fakePusher
 }
@@ -535,6 +561,10 @@ func containerCheckoutRun(t *testing.T, work string, maxBlob int64, checks *fake
 	c.Shim, c.Work, c.Lucy, c.maxBlob = []string{exe}, r.workdir, exe, maxBlob
 	fc.env = map[string]string{"GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "pilot", "GIT_AUTHOR_EMAIL": "pilot@localhost",
 		"GIT_COMMITTER_NAME": "pilot", "GIT_COMMITTER_EMAIL": "pilot@localhost", "LUCY_TEST_PILOT_WORK": work}
+	if work == "plant" { // the container's own home and temporary directory, every process's
+		r.home, r.tmp = t.TempDir(), t.TempDir()
+		fc.env["HOME"], fc.env["TMPDIR"] = r.home, r.tmp
+	}
 	tp, err := filepath.Abs(filepath.Join("testdata", "fix-once.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -666,8 +696,8 @@ func TestAContainerRunsChecksRunInItsContainer(t *testing.T) {
 		t.Fatalf("the check stage ran %d times: %+v", len(runs), runs)
 	}
 	for i, run := range runs {
-		if run.dir != want[i] {
-			t.Fatalf("the check stage ran in %q, want %q (never the host's work tree %s)", run.dir, want[i], r.slot)
+		if co := filepath.Join(want[i], check.CheckoutDir); run.dir != co {
+			t.Fatalf("the check stage ran in %q, want %q (never the host's work tree %s)", run.dir, co, r.slot)
 		}
 		if run.commit != r.res.Commit {
 			t.Fatalf("the check's checkout %s is at %s, want the Pilot's commit %s", run.dir, run.commit, r.res.Commit)
@@ -695,6 +725,53 @@ func TestAContainerRunsChecksRunInItsContainer(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(r.fc.runsDir); len(left) != 0 {
 		t.Fatalf("the runs directory holds %v after the run", left)
+	}
+}
+
+// freshScript writes, on a line of its own each time, the check's home, and fails when anything is
+// in the check's home, temporary directory or caches when it starts, or when one of them is not in
+// the check's own directory. Then it leaves files in its home and temporary directory, and fails the
+// first time.
+const freshScript = `echo "$HOME" >> "$1"; own=$(dirname "$(pwd -P)"); ` +
+	`for d in "$HOME" "$TMPDIR" "$XDG_CACHE_HOME" "$GOCACHE" "$GOMODCACHE" "$XDG_CONFIG_HOME"; do ` +
+	`case "$d" in "$own"/*) ;; *) echo "$d is not the check's own"; exit 1;; esac; done; ` +
+	`for d in "$HOME" "$TMPDIR" "$XDG_CACHE_HOME"; do [ -z "$(ls -A "$d")" ] || { echo "$d holds $(ls -A "$d")"; exit 1; }; done; ` +
+	`for d in "$GOCACHE" "$GOMODCACHE" "$XDG_CONFIG_HOME"; do [ ! -e "$d" ] || { echo "$d is there"; exit 1; }; done; ` +
+	`touch "$HOME/left" "$TMPDIR/left"; [ "$(wc -l < "$1")" -ge 2 ]`
+
+// A container run's checks never read what its Pilot planted in the container's home, temporary
+// directory or caches, or what an earlier check left: each check process gets its own, new and
+// empty, in its own directory beside its checkout, removed with it.
+func TestAContainerRunsChecksGetFreshDirectories(t *testing.T) {
+	checks := &fakeChecks{counter: filepath.Join(t.TempDir(), "homes"), script: freshScript}
+	r := containerCheckoutRun(t, "plant", 0, checks)
+	if r.res.Outcome != OutcomeDone || r.res.Commit == "" {
+		t.Fatalf("result %+v; events %q", r.res, r.lines)
+	}
+	workdir, err := filepath.EvalSymlinks(r.workdir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := ProcessName("f1#2")
+	want := []string{filepath.Join(workdir, name+"-c1"), filepath.Join(workdir, name+"-c2")}
+	b, err := os.ReadFile(checks.counter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	homes := strings.Fields(string(b))
+	if len(homes) != len(want) {
+		t.Fatalf("the check stage ran with homes %q", homes)
+	}
+	for i, home := range homes {
+		if home != filepath.Join(want[i], "home") {
+			t.Fatalf("a check's home is %q, want %q", home, filepath.Join(want[i], "home"))
+		}
+	}
+	gone(t, want...)
+	for _, f := range plantedFiles(r.home, r.tmp) {
+		if _, err := os.Stat(f); err != nil {
+			t.Fatalf("the Pilot's planted %s is not there to be ignored: %v", f, err)
+		}
 	}
 }
 
@@ -743,8 +820,8 @@ func TestAContainerValidationRunsChecksInItsContainer(t *testing.T) {
 		t.Fatalf("result %+v, proofs asked %v; events %q", res, prover.asked, lines)
 	}
 	want := filepath.Join(workdir, ProcessName("f1#2")+"-c1")
-	if runs := ranIn(t, checks); len(runs) != 1 || runs[0].dir != want || runs[0].commit != head {
-		t.Fatalf("the check stage ran %+v, want once in %q at %s", runs, want, head)
+	if runs := ranIn(t, checks); len(runs) != 1 || runs[0].dir != filepath.Join(want, check.CheckoutDir) || runs[0].commit != head {
+		t.Fatalf("the check stage ran %+v, want once in %q at %s", runs, filepath.Join(want, check.CheckoutDir), head)
 	}
 	gone(t, want)
 	if err := c.claim("acme", "f9#1"); err != nil {

@@ -25,9 +25,11 @@ const maxStageResults = 4 << 20
 // containerChecks runs a run's check stages in its org's container (D16), never on the host, where
 // they would run the Pilot's or a bot's code as the daemon's user. Each time, the runner starts a
 // supervised process there, placed and verified as the Pilot's is:
-// `lucy pilot-io -- lucy pilot-checkout --git <its socket> --dir <fresh> -- lucy check-stages --root
-// <work>`, which removes that checkout once its results are written. Its checkout is of the work
-// tree's HEAD on the host, served by a git socket of its own that serves fetch only, and only once
+// `lucy pilot-io -- lucy pilot-checkout --git <its socket> --dir <work>/<name>/src -- lucy
+// check-stages --root <work> --fresh`, which an older lucy, without fresh directories, refuses. The
+// check's own directory <work>/<name> holds its checkout and the fresh home, temporary and cache
+// directories check-stages makes for its stages, and check-stages removes it once their results
+// are written. Its checkout is of the work tree's HEAD on the host, served by a git socket of its own that serves fetch only, and only once
 // its placement is proven. lucy on the host hashes the work tree, keys and keeps the results
 // (check.Runner); the container gives back each stage's outcome only.
 type containerChecks struct {
@@ -89,8 +91,8 @@ func (cc *containerChecks) RunStages(ctx context.Context, stages []check.Stage) 
 	shim := orDefault(c.Shim, "lucy")
 	argv := append(append([]string{}, shim...), "pilot-io", "--socket", path.Join(c.MountDir, name+".io"), "--")
 	argv = append(append(argv, shim...), gitsock.CheckoutCommand, "--git", path.Join(c.MountDir, name+".git"),
-		"--dir", path.Join(cwd, name), "--")
-	argv = append(append(argv, shim...), check.StagesCommand, "--root", cwd)
+		"--dir", path.Join(cwd, name, check.CheckoutDir), "--")
+	argv = append(append(argv, shim...), check.StagesCommand, "--root", cwd, check.FreshFlag)
 	spec := sandbox.ProcessSpec{Argv: argv, Cwd: cwd, Env: map[string]string{"LUCY_RUN": cc.run, "LUCY_RUN_ORG": cc.org},
 		Placement: true, StopGrace: cc.grace}
 	if _, err := c.Provider.StartProcess(ctx, cc.org, name, spec); err != nil {

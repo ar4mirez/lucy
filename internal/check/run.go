@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -206,8 +207,9 @@ func RunHere(ctx context.Context, dir string, env []string, stages []Stage) []Re
 }
 
 // StagesCommand is `lucy check-stages`: in an org's container, it reads a run's check stages as
-// JSON on stdin, runs them in its working directory and writes their results as JSON (ServeStages),
-// then removes that checkout (RemoveCheckout).
+// JSON on stdin, runs them in its working directory, the checkout in the check's own directory,
+// with a fresh home, temporary and cache directories of the check's own, and writes their results
+// as JSON (ServeCheck); then it removes the check's directory (RemoveCheckout).
 const StagesCommand = "check-stages"
 
 // MaxStagesInput bounds the stages `lucy check-stages` reads.
@@ -238,14 +240,17 @@ func ServeStages(ctx context.Context, dir string, env []string, in io.Reader, ou
 	return json.NewEncoder(out).Encode(RunHere(ctx, dir, env, stages))
 }
 
-// checkoutName is the name the runner gives a check's checkout in the container: its process's.
+// checkoutName is the name the runner gives a check's own directory in the container, which holds
+// its checkout: its process's.
 var checkoutName = regexp.MustCompile(`^lucy-[0-9a-f]{12}-c[0-9]+$`)
 
-// RemoveCheckout removes dir, the checkout `lucy check-stages` ran a check's stages in, once their
-// results are written. It removes only a real directory strictly inside root, both compared with
-// their symlinks resolved, named as the runner names a check's checkout, and neither / nor the home
-// directory nor an ancestor of either; otherwise it removes nothing and says why. The removal
-// deletes a symlink in the checkout as a link and never follows it.
+// RemoveCheckout removes dir, the check's own directory that holds the checkout `lucy check-stages`
+// ran a check's stages in and the check's fresh directories (CheckDir), once their results are
+// written. It removes only a real directory strictly inside root, both compared with their symlinks
+// resolved, named as the runner names a check's directory, and neither / nor the home directory nor
+// an ancestor of either; otherwise it removes nothing and says why. The removal deletes a symlink in
+// the directory as a link and never follows it, and it first gives the owner access to a directory
+// in it that lacks it, as Go's module cache leaves its own.
 func RemoveCheckout(root, dir string) error {
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root {
 		return fmt.Errorf("check: the root %q is not an absolute, clean path", root)
@@ -287,7 +292,32 @@ func RemoveCheckout(root, dir string) error {
 	if !fi.IsDir() {
 		return fmt.Errorf("check: %s is not a directory (it is %v)", resolved, fi.Mode())
 	}
-	return os.RemoveAll(resolved)
+	return removeAll(resolved)
+}
+
+// removeAll removes dir and everything in it. When that fails it gives the owner read, write and
+// search access to every directory in dir that lacks it, as Go's module cache leaves its own
+// read-only, and tries once more. It walks and changes modes through an os.Root at dir, so a
+// symlink in dir, even one swapped in while it walks, never leads it outside.
+func removeAll(dir string) error {
+	if err := os.RemoveAll(dir); err == nil {
+		return nil
+	}
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	_ = fs.WalkDir(r.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil
+		}
+		if fi, err := d.Info(); err == nil && fi.Mode().Perm()&0o700 != 0o700 {
+			_ = r.Chmod(p, fi.Mode().Perm()|0o700)
+		}
+		return nil
+	})
+	_ = r.Close()
+	return os.RemoveAll(dir)
 }
 
 func runStage(ctx context.Context, dir string, env []string, s Stage) Result {

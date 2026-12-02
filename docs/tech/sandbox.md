@@ -2,7 +2,7 @@
 id: tech-sandbox
 title: The org sandbox and the runtime seam
 status: active
-version: 15
+version: 16
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002, LUCY-SBX-003, LUCY-SPEC-016]
 ---
@@ -200,19 +200,26 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   run on the host. Only the stages the cache does not answer go to a `check.StageRunner`, the
   runner's `containerChecks`. Each time, it starts a supervised process of its own there, named
   `<process>-c<n>` and placed and verified as the Pilot's is:
-  `lucy pilot-io -- lucy pilot-checkout --git <socket> --dir <work>/<process>-c<n> -- lucy check-stages --root <work>`.
+  `lucy pilot-io -- lucy pilot-checkout --git <socket> --dir <work>/<process>-c<n>/src -- lucy check-stages --root <work> --fresh`.
   Its checkout is of the work tree's HEAD on the host. It comes from a git socket of its own
   (`gitsock.PrepareExport`), which serves fetch of that commit only, refuses every push, and is
-  served only once the process's placement is proven. `lucy check-stages` reads the stages as
-  JSON on stdin, runs them with a scrubbed environment and writes their results as JSON. Then it
-  removes its checkout, only a real directory strictly inside `--root` (symlinks resolved), named
-  `lucy-<hex>-c<n>` and holding neither / nor the home directory, never following a symlink in it;
-  otherwise it keeps it and says why on stderr, with the results and exit status unchanged. The
-  runner removes the call's export repository on the host once its git socket has ended. From
-  them the runner takes each stage's outcome, exit status, output tail and duration only. It keys
-  and keeps them from its own hash of the work tree. A result for another stage, or with an
-  unknown outcome, is an error result, and a count that does not match fails the check. A
-  validation run holds its org's container while it runs, as a Pilot run does.
+  served only once the process's placement is proven. `lucy check-stages` makes the check's own
+  `home`, `tmp` and `cache` beside `src`, each new and empty, and refuses to run anything when the
+  check's directory is not a real directory holding only `src`, a directory, or when one of them is
+  already there (`check.ServeCheck`, `check.FreshEnv`). A `lucy` that does not make them takes
+  `--root` alone and refuses the call, so its results never come back. It reads the stages as JSON
+  on stdin, runs them with a scrubbed environment whose `HOME`, `TMPDIR`, XDG base directories and
+  Go, npm and pip caches point into those, and writes their results as JSON. Then it removes the
+  check's directory `<process>-c<n>`, checkout and fresh directories with it, only a real directory
+  strictly inside `--root` (symlinks resolved), named `lucy-<hex>-c<n>` and holding neither / nor
+  the home directory, never following a symlink in it, and first giving its owner access to
+  directories that lack it, as Go's module cache leaves them; otherwise it keeps it and says why on
+  stderr, with the results and exit status unchanged. The runner removes the call's export
+  repository on the host once its git socket has ended. From them the runner takes each stage's
+  outcome, exit status, output tail and duration only. It keys and keeps them from its own hash of
+  the work tree. A result for another stage, or with an unknown outcome, is an error result, and a
+  count that does not match fails the check. A validation run holds its org's container while it
+  runs, as a Pilot run does.
 
 - **What the container protects** (slice 18). What holds, what is left and what CI's
   `pilot-isolation` job proves are in [SECURITY.md](../../SECURITY.md#pilot-isolation).
