@@ -78,8 +78,9 @@ func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.Lease
 		Base: l.Base, Delivery: l.Delivery, Fence: l.Fence, ExpiresAt: l.Expires,
 	}}
 	if s.opts.Capabilities != nil {
-		// The run's token for its org's gateway, for the org's routes, bound to this lease. If it
-		// cannot be issued the lease is not handed out; it expires unrenewed.
+		// The run's token for its org's gateway, for the org's routes, bound to this lease; a
+		// research run's only reads (GET, HEAD) through them. If it cannot be issued the lease is
+		// not handed out; it expires unrenewed.
 		var routes []string
 		if s.opts.Gateways != nil {
 			rs, _ := s.opts.Gateways.Routes(l.Org)
@@ -87,7 +88,7 @@ func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.Lease
 				routes = append(routes, r.Name)
 			}
 		}
-		tok, _, err := s.opts.Capabilities.Issue(ctx, l.Org, l.Run, l.Fence, routes, 0)
+		tok, _, err := s.opts.Capabilities.Issue(ctx, l.Org, l.Run, l.Fence, routes, l.Research(), 0)
 		if err != nil {
 			return api.LeaseResult{}, err
 		}

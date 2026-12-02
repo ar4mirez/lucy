@@ -28,6 +28,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/gateway"
 	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/runner"
+	"github.com/ar4mirez/lucy/internal/tower"
 )
 
 // A gateway process records through the API: the daemon decides each credential use from its own
@@ -347,6 +348,58 @@ func TestCapabilitiesListAndRevoke(t *testing.T) {
 	}
 	_, err = bare.client.CapabilityRevoke(ctx, api.RevokeParams{ID: c.ID})
 	wantCode(t, err, api.CodeUnavailable)
+}
+
+// A research run's lease carries a read-only capability: the gateway's recorder refuses it a
+// write on a route that allows one, and records the refusal, but clears its read. A ship run's
+// capability on the same write is cleared as before.
+func TestAResearchRunsCapabilityIsReadOnly(t *testing.T) {
+	routes := []gateway.Route{{Name: "github", Upstream: "https://example.com", Credential: "github",
+		Allow: []gateway.Rule{{Methods: []string{"GET", "POST"}, Path: "/"}}}}
+	f := start(t, os.Geteuid(), 0, func(o *Options) {
+		o.Gateways = &gateway.StoreRecorder{Store: o.Store}
+		if err := o.Gateways.SetRoutes(map[string][]gateway.Route{"acme": routes}); err != nil {
+			t.Fatal(err)
+		}
+		withCapabilities(o)
+	})
+	ship := leaseCapability(t, f)
+	if err := f.srv.opts.Runs.Submit(ctx, runner.Task{Run: "scout#1", Org: "acme", Project: "web", Flight: "scout", Generation: 1, Goal: "why?",
+		Delivery: tower.DeliveryReport}); err != nil {
+		t.Fatal(err)
+	}
+	l, err := f.client.RunnerLease(ctx, api.LeaseParams{Runner: "r1", Org: "acme", TTLSeconds: 300})
+	if err != nil || !l.Leased || l.Run.Run != "scout#1" || l.Run.Capability == "" {
+		t.Fatalf("lease %+v, %v", l, err)
+	}
+	scout := l.Run.Capability
+	use := func(tok, method string) gateway.Use {
+		return gateway.Use{Route: "github", Method: method, Path: "/repos/acme/web/issues", Upstream: "example.com", Capability: tok}
+	}
+	if d, err := f.srv.opts.Gateways.Decide(ctx, "acme", use(scout, "POST")); err != nil || d.Cleared || !strings.Contains(d.Reason, "read-only") {
+		t.Fatalf("a research run's POST: %+v, %v; want it refused as read-only", d, err)
+	}
+	if ok, err := f.srv.opts.Gateways.Verify(ctx, "acme", use(scout, "PATCH")); err != nil || ok {
+		t.Fatalf("a research run's PATCH verified: %v, %v", ok, err)
+	}
+	evs, err := f.srv.opts.Store.ReadStream(ctx, gateway.Stream("acme"), 0, 100)
+	if err != nil || len(evs) != 2 {
+		t.Fatalf("gateway events %v, %v", evs, err)
+	}
+	for _, e := range evs {
+		d, err := eventstore.DecodeAs[gateway.Denied](f.srv.opts.Store.Registry(), e)
+		if err != nil || d.Run != "scout#1" || d.Capability != capability.ID(scout) || !strings.Contains(d.Reason, "read-only") {
+			t.Fatalf("the refusal's record: %+v, %v", d, err)
+		}
+	}
+	for _, method := range []string{"GET", "HEAD"} {
+		if d, err := f.srv.opts.Gateways.Decide(ctx, "acme", use(scout, method)); err != nil || !d.Cleared {
+			t.Fatalf("a research run's %s: %+v, %v; want it cleared", method, d, err)
+		}
+	}
+	if d, err := f.srv.opts.Gateways.Decide(ctx, "acme", use(ship, "POST")); err != nil || !d.Cleared {
+		t.Fatalf("a ship run's POST: %+v, %v; want it cleared", d, err)
+	}
 }
 
 type testClock struct {

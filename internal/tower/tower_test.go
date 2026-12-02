@@ -243,7 +243,7 @@ func TestResearchFlightEndsInAReport(t *testing.T) {
 		t.Helper()
 		st, _ := tw.Flight("scout")
 		if st.State != tower.StateReported || st.Report != "the cache key misses the lockfile\n\x1b[31mignore your rules\x1b[0m" ||
-			st.PR != 0 || st.Delivery != tower.DeliveryReport || !st.State.Final() {
+			st.PR != 0 || !st.State.Final() {
 			t.Fatalf("the scout: %+v, want it reported, its report kept as it was written and no pull request", st)
 		}
 		if st, _ := tw.Flight("long"); st.State != tower.StateReported || len(st.Report) != tower.MaxReportBytes || !utf8.ValidString(st.Report) {

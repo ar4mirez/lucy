@@ -10,9 +10,8 @@ import (
 // it lacks, but it is never dispatched.
 const ConditionReady = "Ready"
 
-// Reasons a Ready condition gives. Unsupported is a Flight that has everything dispatch needs
-// but that lucy does not fly yet: a research Flight, until the Tower flies reports. It is not
-// Ready, so the condition never claims a Flight will be dispatched when it will not.
+// Reasons a Ready condition gives: Ready is a Flight that has everything dispatch needs;
+// NotReady is one that lacks something, which the condition's message names.
 const (
 	ReasonReady    = "Ready"
 	ReasonNotReady = "NotReady"

@@ -2,7 +2,7 @@
 id: tech-capability
 title: Capability tokens
 status: active
-version: 5
+version: 6
 owner: ar4mirez
 requirements: [LUCY-CRED-003, LUCY-RUN-010]
 ---
@@ -16,12 +16,15 @@ is `internal/capability`; the gateway checks tokens through the daemon
 - **Issue.** When a runner leases a run (`runner.lease`), the daemon issues a token for it and
   returns it in the lease, to that runner only: `lcap_` and 32 random bytes, base64url. It is
   scoped to (org, run, actions, expiry): the run's org, the run and the lease's fencing token, the
-  org's gateway routes, and an expiry five minutes after issue. The daemon keeps
+  org's gateway routes, and an expiry five minutes after issue. A research run's token (its
+  delivery is `report`) is read-only: recorded so on `capability.issued` (`read_only`), it may use
+  the org's routes only with GET or HEAD. A token issued before that field existed is not
+  read-only. The daemon keeps
   only its SHA-256: the `capability.issued` event and the `capabilities` projection hold the
   digest, never the token, and the token's id is the digest's first 16 hex digits. If a token
   cannot be issued, the lease is not handed out.
 - **Renew.** Each successful `runner.heartbeat` of a live lease returns a fresh token for the same
-  run, fence, org and routes, and revokes the ones before it (reason `rotated`) in the same
+  run, fence, org, routes and read-only scope, and revokes the ones before it (reason `rotated`) in the same
   transaction; the runner keeps only the newest. A renewed token expires five minutes on, but
   never past four hours from the lease's first token: after that there is no renewal and the run
   loses gateway access. A token the owner revoked is not renewed, and a heartbeat that says stop
@@ -33,11 +36,11 @@ is `internal/capability`; the gateway checks tokens through the daemon
   daemon checks the token in `gateway.verify` before the gateway reads the credential or looks the
   upstream up, and again in `gateway.use`, before the policy decision: it must be one it issued
   (compared on the digest in constant time), not revoked, for this org and for this route, before
-  its expiry, and its run must still be leased under the same fence, before the lease expiry the
+  its expiry, for a read-only token a GET or HEAD whatever the route allows, and its run must still be leased under the same fence, before the lease expiry the
   runner itself last earned: a restarted daemon moves the lease to keep the run for its runner,
   but that lends the token nothing until the runner renews the lease. So a token dies with its run, and a token from a replaced or expired lease is refused, even
   before the daemon records the expiry. A refused token is recorded as `gateway.denied` with its
-  id and run and the reason (unknown, revoked, expired, out of scope, run ended); a cleared request
+  id and run and the reason (unknown, revoked, expired, out of scope, run ended, read-only); a cleared request
   records the run and capability id with its decision, and the run is an input of the decision.
 - **Supervisor capabilities** (LUCY-RUN-010). The one kind bound to no run: for each model call
   of an org's supervisor, the daemon issues a token whose principal is `supervisor/<org>` (where a

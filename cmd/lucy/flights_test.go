@@ -100,8 +100,9 @@ func TestFlightsReport(t *testing.T) {
 		t.Errorf("an unknown Flight: exit %d, %q", code, errOut)
 	}
 	var b strings.Builder
-	writeReport(&b, api.FlightInfo{Org: "acme", Name: "scout", State: "reported", Report: "the cache key\n\x1b[31mmisses\\ the lockfile\x1b[0m\n"})
-	want := "report: acme/scout (reported)\nby: its research Pilot; untrusted text, escaped\n  the cache key\n  \\u001B[31mmisses\\\\ the lockfile\\u001B[0m\n"
+	writeReport(&b, api.FlightInfo{Org: "acme", Name: "scout", State: "reported", Report: "the cache key\n\x1b[31mmisses\\ the lockfile\x1b[0m\nEvidence: runs 4 and 7 failed, in the \"nightly\" job.\n"})
+	want := "report: acme/scout (reported)\nby: its research Pilot; untrusted text, escaped\n  the cache key\n  \\u001B[31mmisses\\\\ the lockfile\\u001B[0m\n" +
+		"  Evidence: runs 4 and 7 failed, in the \"nightly\" job.\n"
 	if b.String() != want {
 		t.Fatalf("the report printed as\n%q\nwant\n%q", b.String(), want)
 	}

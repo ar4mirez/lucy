@@ -213,7 +213,6 @@ type Status struct {
 	PR         int
 	Observed   PullRequest // the pull request's last recorded facts
 	Reason     string      // when grounded; when holding after its merges failed, the last merge error, or its merge gates unavailable, why; when outside, the attribution
-	Delivery   string      // its delivery path: DeliveryPullRequest or DeliveryReport
 	Report     string      // when reported: the research Pilot's report, untrusted, at most MaxReportBytes
 	Since      time.Time   // when the flight entered its state
 	StepError  string      // why its last step failed; empty after a clean step
@@ -412,7 +411,7 @@ func (t *Tower) Flights() []Status {
 func (f *flight) status(b converge.Options) Status {
 	s := Status{Acceptance: f.spec.Acceptance, Closes: f.spec.Closes, ID: f.spec.ID, Org: f.spec.Org, Project: f.spec.Project, Posture: f.spec.Posture, State: f.state, Session: f.session, Generation: f.generation, Question: f.question,
 		PR: f.pr, Observed: f.observed, Reason: f.reason, Since: f.since, Failures: f.failures, RetryAt: f.stepAt, IssuesPending: f.issuesPending(),
-		Outcome: f.decision.Outcome, Rule: f.decision.Rule, Why: f.decision.Reason, Delivery: f.spec.Delivery, Report: f.report}
+		Outcome: f.decision.Outcome, Rule: f.decision.Rule, Why: f.decision.Reason, Report: f.report}
 	if f.stepErr != nil {
 		s.StepError = f.stepErr.Error()
 	}

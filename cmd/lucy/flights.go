@@ -149,6 +149,6 @@ func runFlightsReport(args []string, stdout, stderr io.Writer) int {
 func writeReport(stdout io.Writer, f api.FlightInfo) {
 	fmt.Fprintf(stdout, "report: %s/%s (%s)\nby: its research Pilot; untrusted text, escaped\n", untrusted(f.Org), untrusted(f.Name), untrusted(f.State))
 	for _, line := range strings.Split(strings.TrimRight(f.Report, "\n"), "\n") {
-		fmt.Fprintf(stdout, "  %s\n", untrusted(line))
+		fmt.Fprintf(stdout, "  %s\n", escaped(line))
 	}
 }
