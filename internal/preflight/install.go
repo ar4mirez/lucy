@@ -168,18 +168,33 @@ func Plan(ctx context.Context, m Mise, tools []Tool) ([]Step, error) {
 	for _, t := range tools {
 		s := Step{Tool: t, Action: "install", Have: installed[t.Mise]}
 		if slices.Contains(s.Have, t.Version) {
-			s.Action = "present"
-			for _, bin := range t.Bins {
-				target, err := m.which(ctx, t, bin)
-				if have, lerr := os.Readlink(filepath.Join(m.Space.Bin, bin)); err != nil || lerr != nil || have != target {
-					s.Action = "link"
-					break
-				}
+			s.Action = "link"
+			if m.Linked(ctx, t) {
+				s.Action = "present"
 			}
 		}
 		out = append(out, s)
 	}
 	return out, nil
+}
+
+// Linked reports whether each of t's programs in bin is lucy's link to that program in t's pinned
+// version, and runs: the rule lucy preflight plans by and lucy preflight --check checks by.
+func (m Mise) Linked(ctx context.Context, t Tool) bool {
+	for _, bin := range t.Bins {
+		target, err := m.which(ctx, t, bin)
+		if err != nil {
+			return false
+		}
+		p, ok := m.Space.Program(bin)
+		if !ok {
+			return false
+		}
+		if have, err := os.Readlink(p); err != nil || have != target {
+			return false
+		}
+	}
+	return true
 }
 
 // which is the path of bin in the pinned version of t in lucy's space.

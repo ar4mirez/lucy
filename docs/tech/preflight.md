@@ -48,8 +48,9 @@ in lucy's state directory; the first failure stops the run, with mise's reason.
 
 It only reads. It never runs sudo, never installs or changes anything, and never starts, stops or
 inspects berth or any container: a container runtime is found by its binary on `PATH`, and berth's
-pin is read from what mise lists in lucy's space, with a 10-second timeout (pinned there and linked
-in `bin/` passes; pinned but not linked, or a berth only on `PATH`, is a warning); neither is run.
+pin is read from what mise lists in lucy's space, with a 10-second timeout (pinned there, with `bin/berth`
+lucy's link to that version's program, the same rule the plan uses, passes; pinned but not so
+linked, or a berth only on `PATH`, is a warning); neither is run.
 Programs are looked for as lucy launches them: lucy's link in `bin/` first, then on `PATH`. Each check is **pass**, **warn**, **fail** or **unknown**, with what to do;
 **unknown** means it could not be checked without root or a running daemon, and its fix names the
 command to run by hand. `lucy preflight --check` exits 1 when any check fails; `--json` prints the

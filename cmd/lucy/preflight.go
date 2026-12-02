@@ -251,7 +251,7 @@ func realPreflightEnv(sock string) (preflight.Env, func()) {
 		space = preflight.SpaceIn(data)
 		if misePath, err := exec.LookPath("mise"); err == nil {
 			m := preflight.Mise{Space: space, Run: miseRunner(misePath, 10*time.Second), Path: os.Getenv("PATH"), Home: os.Getenv("HOME")}
-			env.Tools = m.Installed
+			env.Tools, env.Linked = m.Installed, m.Linked
 		}
 	}
 	env.LookPath = func(name string) (string, error) { // lucy's own link first, as lucy launches it

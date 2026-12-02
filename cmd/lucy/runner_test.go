@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ar4mirez/lucy/internal/harness"
 	"github.com/ar4mirez/lucy/internal/harness/claudecode"
 	"github.com/ar4mirez/lucy/internal/preflight"
 	"github.com/ar4mirez/lucy/internal/runner"
@@ -220,54 +220,78 @@ func (noExecutor) Start(context.Context, runner.Lease) (runner.Execution, error)
 	return nil, errors.New("no work in this test")
 }
 
-// lucy launches the harness it installed: the default claude is lucy's link in its bin directory
-// when there is one, over another claude on PATH, and the version check runs that same program.
+// lucy launches the harness it installed: lucy runner's default claude is lucy's link in its bin
+// directory when there is one, over another claude on PATH, and the runner's version check and
+// launch run that same program; with no link, claude on PATH as before.
 func TestRunnerHarnessProgramPrefersLucysLink(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "data"))
-	onPath := filepath.Join(dir, "path")
-	installs := filepath.Join(dir, "installs")
+	onPath, installs := filepath.Join(dir, "path"), filepath.Join(dir, "installs")
 	for _, d := range []string{onPath, installs} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	script := func(p, v string) {
-		if err := os.WriteFile(p, []byte("#!/bin/sh\necho \""+v+" (Claude Code)\"\n"), 0o700); err != nil {
+	// A claude reports its version, and records that it was launched for a session.
+	claude := func(p, v string) {
+		script := "#!/bin/sh\ncase \"$*\" in *--version*) echo \"" + v + " (Claude Code)\" ;; *) echo " + p + " >> " + filepath.Join(dir, "launched") + " ;; esac\n"
+		if err := os.WriteFile(p, []byte(script), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	script(filepath.Join(onPath, "claude"), "0.0.1")
+	claude(filepath.Join(onPath, "claude"), "0.0.1")
 	t.Setenv("PATH", onPath+string(os.PathListSeparator)+"/usr/bin"+string(os.PathListSeparator)+"/bin")
-	// No link: claude, found on PATH as before.
-	if got := harnessProgram("claude"); got != "claude" {
-		t.Fatalf("no link: %q", got)
+	start := func() error {
+		t.Helper()
+		adapter, command, ok := runnerHarness(claudecode.Name, nil)
+		if !ok {
+			t.Fatal("claude-code is not a harness")
+		}
+		root := filepath.Join(t.TempDir(), "runner")
+		if err := os.MkdirAll(filepath.Join(root, "home"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "home", ".claude.json"), []byte(`{"oauthAccount": {"emailAddress": "pilot@example.test"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ex := &runner.ProcessExecutor{Root: root, Home: t.TempDir(), Command: command, Harness: adapter, StopGrace: time.Second}
+		x, err := ex.Start(context.Background(), runner.Lease{Task: runner.Task{Run: "f1#1", Org: "acme", Project: "web", Flight: "f1", Generation: 1, Goal: "work", Base: "main"},
+			Runner: "r1", Fence: 1})
+		if err != nil {
+			return err
+		}
+		for deadline := time.Now().Add(20 * time.Second); x.Poll().Result == nil; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("the session did not end")
+			}
+		}
+		return nil
+	}
+	// No link: claude on PATH, checked and refused for its version.
+	if err := start(); !errors.Is(err, harness.ErrUnpinned) {
+		t.Fatalf("no link: %v, want the PATH claude refused", err)
 	}
 	space := preflight.SpaceIn(filepath.Join(dir, "data", "lucy"))
 	if err := os.MkdirAll(space.Bin, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// A regular file in bin is not lucy's link.
-	script(filepath.Join(space.Bin, "claude"), claudecode.Pinned)
-	if got := harnessProgram("claude"); got != "claude" {
-		t.Fatalf("a file in bin: %q", got)
+	// A regular file in bin is not lucy's link: PATH still.
+	claude(filepath.Join(space.Bin, "claude"), claudecode.Pinned)
+	if err := start(); !errors.Is(err, harness.ErrUnpinned) {
+		t.Fatalf("a file in bin: %v, want the PATH claude refused", err)
 	}
 	if err := os.Remove(filepath.Join(space.Bin, "claude")); err != nil {
 		t.Fatal(err)
 	}
-	script(filepath.Join(installs, "claude"), claudecode.Pinned)
-	if err := os.Symlink(filepath.Join(installs, "claude"), filepath.Join(space.Bin, "claude")); err != nil {
+	linked := filepath.Join(installs, "claude")
+	claude(linked, claudecode.Pinned)
+	if err := os.Symlink(linked, filepath.Join(space.Bin, "claude")); err != nil {
 		t.Fatal(err)
 	}
-	got := harnessProgram("claude")
-	if got != filepath.Join(space.Bin, "claude") {
-		t.Fatalf("with lucy's link: %q", got)
+	if err := start(); err != nil {
+		t.Fatalf("with lucy's link: %v", err)
 	}
-	out, err := exec.Command(got, claudecode.Adapter{}.VersionArgs()...).Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := (claudecode.Adapter{}).CheckVersion(out); err != nil {
-		t.Fatalf("the resolved claude fails the check: %v", err)
+	if b, err := os.ReadFile(filepath.Join(dir, "launched")); err != nil || strings.TrimSpace(string(b)) != linked {
+		t.Fatalf("launched %q %v, want lucy's link to %s", b, err, linked)
 	}
 }

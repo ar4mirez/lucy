@@ -192,16 +192,8 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: %v\nhelp: run `lucy runner --help`\n", err)
 		return 2
 	}
-	command := fs.Args()
-	var adapter harness.Adapter
-	switch *harnessName {
-	case "":
-	case claudecode.Name:
-		adapter = claudecode.Adapter{}
-		if len(command) == 0 {
-			command = []string{harnessProgram("claude")}
-		}
-	default:
+	adapter, command, ok := runnerHarness(*harnessName, fs.Args())
+	if !ok {
 		fmt.Fprintf(stderr, "error: --harness %q is not a harness lucy supports\nhelp: run `lucy runner --help`; the supported harness is %s\n", *harnessName, claudecode.Name)
 		return 2
 	}
@@ -429,6 +421,21 @@ var (
 	drainSignal = func(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) }
 	drainPoll   = 500 * time.Millisecond
 )
+
+// runnerHarness is lucy runner's harness and the command it runs: with claude-code and no command,
+// the claude lucy launches (harnessProgram). ok is false for a harness lucy does not support.
+func runnerHarness(name string, command []string) (harness.Adapter, []string, bool) {
+	switch name {
+	case "":
+		return nil, command, true
+	case claudecode.Name:
+		if len(command) == 0 {
+			command = []string{harnessProgram("claude")}
+		}
+		return claudecode.Adapter{}, command, true
+	}
+	return nil, command, false
+}
 
 // harnessProgram is the program lucy launches for a default harness command: lucy's own link in its
 // bin directory (lucy preflight), else name, found on PATH as before.

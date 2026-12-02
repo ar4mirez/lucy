@@ -61,6 +61,9 @@ type Env struct {
 	// Tools lists what lucy's own mise space has installed, by mise name (Mise.Installed); nil when
 	// mise is not there to ask.
 	Tools func(ctx context.Context) (map[string][]string, error)
+	// Linked reports whether lucy's bin directory links a tool's programs in its pinned version
+	// (Mise.Linked); nil when mise is not there to ask.
+	Linked func(ctx context.Context, t Tool) bool
 }
 
 // Dirs are lucy's own directories and files.

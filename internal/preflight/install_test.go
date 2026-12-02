@@ -111,7 +111,11 @@ func (f *fakeMise) run(_ context.Context, env []string, dir string, args ...stri
 		if len(args) != 4 || args[1] != "--tool" || !strings.Contains(args[2], "@") {
 			f.t.Errorf("mise which without the pinned tool: %v", args)
 		}
-		return filepath.Join(dir, "data", "installs", args[3]) + "\n", nil
+		p := filepath.Join(dir, "data", "installs", args[3])
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			return "", err
+		}
+		return p + "\n", os.WriteFile(p, []byte("#!/bin/sh\n"), 0o700)
 	}
 	return "", errors.New("unexpected")
 }
@@ -257,10 +261,6 @@ func TestApplyStopsAtTheFirstFailure(t *testing.T) {
 }
 
 func TestBerthCheck(t *testing.T) {
-	bin := t.TempDir()
-	if err := os.Symlink("/lucy/data/mise/installs/berth", filepath.Join(bin, "berth")); err != nil {
-		t.Fatal(err)
-	}
 	space := func(m map[string][]string, err error) func(context.Context) (map[string][]string, error) {
 		return func(context.Context) (map[string][]string, error) { return m, err }
 	}
@@ -279,21 +279,61 @@ func TestBerthCheck(t *testing.T) {
 	} {
 		env := fakeEnv(t, "linux", c.path, nil)
 		env.Tools = c.tools
-		env.Dirs.Bin = bin
+		env.Linked = func(context.Context, preflight.Tool) bool { return true }
 		r := byID(preflight.Check(context.Background(), env))["inventory/berth"]
 		if r.Status != c.want || (r.Status != preflight.Pass && !strings.Contains(r.Fix, "lucy preflight")) {
 			t.Errorf("%s: %+v", c.name, r)
 		}
 	}
-	// Pinned in the space but not linked in lucy's bin directory: a warning, fixed by lucy preflight.
-	env := fakeEnv(t, "linux", nil, nil)
-	env.Tools = space(map[string][]string{"github:ar4mirez/berth": {"0.13.0"}}, nil)
-	env.Dirs.Bin = t.TempDir()
-	if r := byID(preflight.Check(context.Background(), env))["inventory/berth"]; r.Status != preflight.Warn || !strings.Contains(r.Fix, "run lucy preflight") {
-		t.Errorf("pinned, not linked: %+v", r)
+	// Pinned in the space but bin/berth is not lucy's link to it: a warning, fixed by lucy preflight,
+	// whose plan relinks it. The space holds 0.12.5 and 0.13.0, and bin/berth points at 0.12.5, or
+	// at a removed install, or is missing.
+	data := t.TempDir()
+	f := &fakeMise{t: t, installed: map[string][]string{}}
+	m := preflight.Mise{Space: preflight.SpaceIn(data), Run: f.run, Path: "/usr/bin", Home: data}
+	tools, _ := preflight.Select(nil)
+	plan, _ := preflight.Plan(context.Background(), m, tools)
+	if err := preflight.Apply(context.Background(), m, plan, filepath.Join(data, "preflight.log"), time.Now); err != nil {
+		t.Fatal(err)
+	}
+	f.installed["github:ar4mirez/berth"] = append(f.installed["github:ar4mirez/berth"], "0.12.5")
+	old := filepath.Join(data, "berth-0.12.5")
+	if err := os.WriteFile(old, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(m.Space.Bin, "berth")
+	checkBerth := func(want preflight.Status, action string) {
+		t.Helper()
+		env := fakeEnv(t, "linux", nil, nil)
+		env.Tools, env.Linked = m.Installed, m.Linked
+		if r := byID(preflight.Check(context.Background(), env))["inventory/berth"]; r.Status != want ||
+			(want != preflight.Pass && !strings.Contains(r.Fix, "run lucy preflight")) {
+			t.Errorf("check: %+v, want %s", r, want)
+		}
+		plan, err := preflight.Plan(context.Background(), m, tools)
+		if err != nil || plan[0].Action != action {
+			t.Errorf("plan: %+v %v, want %s", plan, err, action)
+		}
+	}
+	checkBerth(preflight.Pass, "present")
+	for _, target := range []string{old, filepath.Join(data, "removed", "berth"), ""} {
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+		if target != "" {
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+		}
+		checkBerth(preflight.Warn, "link")
+		plan, _ := preflight.Plan(context.Background(), m, tools)
+		if err := preflight.Apply(context.Background(), m, plan, filepath.Join(data, "preflight.log"), time.Now); err != nil {
+			t.Fatal(err)
+		}
+		checkBerth(preflight.Pass, "present")
 	}
 	// berth is never run: its version comes from mise, not from berth.
-	env = fakeEnv(t, "linux", map[string]string{"berth": ""}, nil)
+	env := fakeEnv(t, "linux", map[string]string{"berth": ""}, nil)
 	ran := false
 	run := env.Run
 	env.Run = func(ctx context.Context, name string, args ...string) (string, error) {
