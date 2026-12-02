@@ -2,7 +2,7 @@
 id: tech-telemetry
 title: "lucy: traces"
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-OPS-004]
 ---
@@ -27,7 +27,7 @@ and a daemon restart loses none.
 
 | Span | From | Until | Attributes |
 |---|---|---|---|
-| `flight` (the root) | `task.dispatched` | `task.takeoff`, `task.grounded` or `task.merged_outside` | org, flight, outcome, the Tower's fixed grounding reason |
+| `flight` (the root) | `task.dispatched` | `task.takeoff`, `task.reported`, `task.grounded` or `task.merged_outside` | org, flight, outcome, the Tower's fixed grounding reason |
 | `pilot session` | `task.pilot_started` | `task.pilot_exited` | session, generation, exit |
 | `run` | `run.queued` | `run.finished` | run, generation, outcome, pushed |
 | `check <stage>` | its recorded duration | `check.stage_ran` | runway, stage, enforcement, outcome |
