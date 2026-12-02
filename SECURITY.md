@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 29
+version: 30
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -124,11 +124,15 @@ recorded clearance with the same org, Runway repository, operation and target. T
 check also binds merge and branch updates to the expected head. The gateway only allows
 this decision-bound REST merge, and GraphQL accepts queries only.
 
-The forge route uses a static vault secret until rotation in m2. A compromised daemon can mint a
-forge capability. Its writes are constrained by the recorded clearances while the policy stream
-remains trusted. At merge, the forge enforces its ruleset again for an identity without bypass
-permission. Pull-request creation checks the daemon's observed head and sends a branch ref to
-the upstream, so the branch can move after the observation.
+The planned GitHub App authentication keeps the private key only in lucy's encrypted vault. The
+gateway uses it to sign a short-lived JWT and exchanges that JWT for an installation token scoped
+to the target repository. The token lives for at most one hour and the gateway stops reusing it
+before expiry. It never appears in logs, run tokens or Pilot processes.
+
+A compromised daemon can mint a forge capability. Its writes are constrained by the recorded
+clearances while the policy stream remains trusted. At merge, GitHub enforces its ruleset again
+for an App without bypass permission. Pull-request creation checks the daemon's observed head and
+sends a branch ref to the upstream, so the branch can move after the observation.
 
 ## Pilot isolation
 

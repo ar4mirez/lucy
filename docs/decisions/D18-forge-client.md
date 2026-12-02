@@ -2,7 +2,7 @@
 id: D18
 title: "D18: the daemon reaches the forge through the org's gateway, with its own capability, and every write rests on a cleared decision"
 status: accepted
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-003, LUCY-VAL-009]
 decided: 2026-12-02
@@ -30,34 +30,52 @@ the forge. When this was designed:
 
 ## Decision
 
-1. **The daemon uses a `forge/<org>` capability it mints in-process.** It is bound to the org's
+1. **lucy authenticates to GitHub as a GitHub App** installed only on the repositories it serves.
+2. **GitHub attributes lucy's merges to the App's bot identity.** A person's account is never
+   used to merge on lucy's behalf.
+3. **The daemon uses a `forge/<org>` capability it mints in-process.** It is bound to the org's
    forge route, lives 2 minutes and is reused per org until 30 seconds before it expires. It is
    recorded and revocable, never returned over the API and never given to a runner.
-2. **The gateway's merge refusal is lifted only for `forge/<org>` carrying a matching cleared merge
+4. **The gateway's merge refusal is lifted only for `forge/<org>` carrying a matching cleared merge
    decision**, named in `X-Lucy-Decision`. Every other caller is refused a merge as before.
-3. **The forge route is daemon-only.** A run's token never covers it: it is left out when the token
+5. **The forge route is daemon-only.** A run's token never covers it: it is left out when the token
    is issued, and refused again when a token is checked. A Pilot that later needs forge reads gets
    its own read-only route with its own read-only credential.
-4. **Required checks come only from repository rulesets, each pinned to an app.** Classic branch
+6. **Required checks come only from repository rulesets, each pinned to an app.** Classic branch
    protection is refused at takeover, and so is a required check with no pinned source. Reading
    classic protection needs administration access, and a check known by name only can be satisfied
    by a status from any workflow.
-5. **The merge method is the Runway's `mergeMethod`, default `squash`.** `rebase` is refused,
+7. **The merge method is the Runway's `mergeMethod`, default `squash`.** `rebase` is refused,
    because it rewrites the proven commits.
-6. **The cleared push to a real remote is part of slice 11c**, its fifth pull request (11c.5).
-7. **One opt-in live test against GitHub**, behind a build tag, run by the owner by hand against a
+8. **The cleared push to a real remote is part of slice 11c** (11c.5).
+9. **One opt-in live test against GitHub**, behind a build tag, run by the owner by hand against a
    throwaway repository. It never runs in CI.
 
-## Open
-
-Neither of these is decided. **Slice 11c is built against the fake forge until both are.**
-
-| Question | Recommendation, not yet accepted |
-|---|---|
-| Which credential the forge route holds | A fine-grained token of a dedicated machine account, with write access to the taken-over repositories and never admin |
-| Which account lucy merges as | A dedicated account, never the owner's: a merge by that identity is read as lucy's, and an admin account can bypass rulesets |
-
 ## Design
+
+### GitHub App authentication (11c.6)
+
+The App's private key is stored only in lucy's encrypted vault. The gateway reads it to sign a
+short-lived JWT, then exchanges the JWT for a GitHub App installation token scoped to the target
+repository. Installation tokens live for at most one hour. The gateway caches each token for its
+repository and stops reusing it before expiry. It refuses the request if it cannot obtain a valid
+token. Installation tokens are never logged, included in a run token, or placed in a Pilot's
+process.
+
+The App must have only these repository permissions (LUCY-CRED-001):
+
+| Permission | Access |
+|---|---|
+| Contents | Write |
+| Pull requests | Write |
+| Issues | Write |
+| Workflows | Write |
+| Checks | Read |
+| Commit statuses | Read |
+| Metadata | Read |
+
+A flight whose change touches `.github/workflows` is held for explicit owner approval in every
+merge posture. This prevents lucy from merging changes to its own CI unattended.
 
 ### Requests and decisions
 
@@ -86,9 +104,9 @@ limit is spent is refused until the reset.
 The client speaks REST and GraphQL over the org's gateway socket and accepts only remotes of the
 form `https://github.com/<owner>/<name>.git`; the route's allow rules pin the same repository
 paths. A list too long to read whole is an error, so nothing is decided on part of it. The org's
-binding names the forge route, the identity and the merge method. At start the daemon checks the
-identity through the route, and a mismatch fails closed for that org. An org with no forge route
-keeps the stub forge.
+binding names the forge route, the expected App bot identity and the merge method. At start the
+daemon checks the identity through the route, and a mismatch fails closed for that org. An org
+with no forge route keeps the stub forge.
 
 ### The cleared push (11c.5)
 
@@ -102,19 +120,17 @@ that old commit to that new one, and no delete.
 
 One contract suite runs against the simulation's forge and the GitHub client. The client is tested
 against a fake GitHub that replays recorded answers, behind a real gateway, so each test passes
-through the capability, the decision check, credential injection and scrubbing. The live test's
-answers become the recorded fixtures, and its steps are a runbook.
+through the capability, the decision check, credential injection and scrubbing. The fake forge
+also exercises App authentication, repository scoping, cache reuse before expiry and refusal on
+failure. The live test's answers become the recorded fixtures, and its steps are a runbook.
 
 ## Consequences
 
-- Slice 11c is 5 pull requests, all security-sensitive, the top of D17's 3 to 5; the
+- Slice 11c has six security-sensitive pull requests, including GitHub App authentication. The
   [plan](../milestones/m1.md#slice-11cs-pull-requests) lists them and restates the totals.
-- D17's open design point is settled. The two questions above stay open, and the live test and any
-  real repository wait for them.
 - The merge refusal and the push refusal each gain one narrow exception. The pull requests that
   build them update the gateway and capability docs and SECURITY.md.
-- Risks SECURITY.md must state when the code lands: the forge credential is a static secret in the
-  vault until rotation (m2); a compromised daemon can mint `forge/<org>`, and the decision check
-  limits it to writes the policy log shows as cleared; the forge enforces a ruleset again at merge
-  only while lucy's account cannot bypass it.
+- A compromised daemon can mint `forge/<org>`. The decision check limits it to writes the policy
+  log shows as cleared while that log remains trusted. GitHub enforces the ruleset at merge when
+  the App has no bypass permission.
 - Nothing here opens the takeover gate. No real repository is touched before step 13.
