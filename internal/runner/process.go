@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -44,6 +45,10 @@ type ProcessExecutor struct {
 	// StopGrace is how long a stopped program's output may stay open after it is killed;
 	// 2 s when zero.
 	StopGrace time.Duration
+	// RecorderDir, when set, keeps each run's flight recorder there (LUCY-OPS-004): every line the
+	// program writes, redacted, in <org>/<run>.jsonl, 0600, at most RecorderMax bytes, kept
+	// RecorderKeep. A recording that cannot be opened is logged; the run goes on without one.
+	RecorderDir string
 	// Harness, when set, is the structured protocol the program speaks. Command is then the
 	// harness program; the adapter's arguments follow Command's own and its variables join the
 	// environment. Before each run the program must report the adapter's pinned version, or the
@@ -267,6 +272,19 @@ func (p *ProcessExecutor) Start(_ context.Context, l Lease) (Execution, error) {
 		pe.proto = &protocolLines{pe: pe}
 		cmd.Stdout = pe.proto
 	}
+	if p.RecorderDir != "" {
+		rec, err := newRecorder(p.RecorderDir, home, l.Org, l.Run, time.Now, log)
+		switch {
+		case err != nil:
+			log.Warn("runner: the run's flight recorder is off", "run", l.Run, "err", err)
+		case pe.proto != nil:
+			pe.rec, pe.recStream, pe.recOut = rec, "err", rec.writer("out")
+			cmd.Stdout = io.MultiWriter(pe.proto, pe.recOut)
+		default:
+			// a plain program's stdout and stderr stay one pipe, so they are recorded as one stream
+			pe.rec, pe.recStream = rec, "out"
+		}
+	}
 	ownProcessGroup(cmd)
 	cmd.WaitDelay = p.StopGrace
 	if cmd.WaitDelay <= 0 {
@@ -286,9 +304,13 @@ type processExecution struct {
 	dir   string
 	log   *slog.Logger
 	cmd   *exec.Cmd
-	gw    *runGateway    // the run's gateway socket, when it has one
-	conn  harness.Conn   // with a harness: the session's protocol
-	proto *protocolLines // with a harness: its standard output, split into messages
+	gw    *runGateway     // the run's gateway socket, when it has one
+	conn  harness.Conn    // with a harness: the session's protocol
+	proto *protocolLines  // with a harness: its standard output, split into messages
+	rec   *flightRecorder // the run's flight recorder, when it has one
+
+	recStream string       // the stream pe's own lines are recorded as
+	recOut    *recordLines // with a harness and a recorder: its standard output, recorded
 
 	mu      sync.Mutex
 	partial []byte
@@ -502,6 +524,9 @@ func (pe *processExecution) Write(b []byte) (int, error) {
 // line takes one line of output; pe.mu is held.
 func (pe *processExecution) line(s string) {
 	s = strings.TrimSuffix(s, "\r")
+	if pe.rec != nil {
+		pe.rec.record(pe.recStream, s)
+	}
 	if v, ok := strings.CutPrefix(s, prDirective); ok {
 		pe.ignoredPR(v)
 		return
@@ -525,6 +550,9 @@ func (pe *processExecution) wait() {
 	}
 	if pe.proto != nil {
 		pe.proto.flush()
+	}
+	if pe.recOut != nil {
+		pe.recOut.flush()
 	}
 	pe.mu.Lock()
 	if len(pe.partial) > 0 {
@@ -573,6 +601,9 @@ func (pe *processExecution) Renew(capability string) {
 func (pe *processExecution) cleanup() {
 	if pe.cancel != nil {
 		pe.cancel()
+	}
+	if pe.rec != nil {
+		pe.rec.close()
 	}
 	if pe.gw != nil {
 		pe.gw.close()

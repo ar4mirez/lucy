@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 74
+version: 75
 owner: ar4mirez
 requirements: []
 ---
@@ -201,5 +201,5 @@ status](m1-status.md).
   a full disk, a skewed clock, kills mid-merge, a kill chain, a run wiping its HOME), then the daemon
   process killed mid-run and a harness upgraded mid-flight (built), fake berth and forge only; offline export and verification
   of the audit log, signed with lucy's proof key (built: [audit](../runbooks/audit.md); m0 verifies it only through the daemon);
-  OpenTelemetry traces from lucy's own exporter (built: [traces](../tech/telemetry.md)), a flight recorder per session and `lucy replay`;
+  OpenTelemetry traces from lucy's own exporter (built: [traces](../tech/telemetry.md)), a flight recorder per session and `lucy replay` (built: [recorder](../tech/recorder.md));
   then corpus growth B, one scenario per ar4mirez flow.

@@ -38,6 +38,7 @@ Usage:
   lucy devices ls | pair --name <n> | revoke <id>
   lucy backup [ls | --to <dir>]
   lucy preflight --check [--json] [--socket <path>]
+  lucy replay <org>/<run> [--recorder-dir <dir>] [--json]
   lucy remote add <name> <url> --fingerprint <fp> --code <code> | ls
   lucy --remote <name> <command> ...
   lucy questions
@@ -144,6 +145,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runTUI(args[1:], stdout, stderr)
 	case "preflight":
 		return runPreflight(args[1:], stdout, stderr)
+	case "replay":
+		return runReplay(args[1:], stdout, stderr)
 	case "backup":
 		return runBackup(args[1:], stdout, stderr)
 	case "remote":
