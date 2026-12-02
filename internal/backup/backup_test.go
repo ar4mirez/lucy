@@ -35,6 +35,17 @@ func dir700(t *testing.T) string {
 	return d
 }
 
+// resolved is p with its symlinks resolved: CopyTo reports the copy under the destination's real
+// path, and a temporary directory can be reached through a link (on macOS, /var is /private/var).
+func resolved(t *testing.T, p string) string {
+	t.Helper()
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
 func openStore(t *testing.T) *eventstore.Store {
 	t.Helper()
 	reg, err := eventstore.NewRegistry(append(backup.Payloads(), note{})...)
@@ -57,7 +68,13 @@ func TestTakeVerifyAndKeepSeven(t *testing.T) {
 	if _, err := s.Append(ctx, "notes", eventstore.AnyVersion, "test", note{"one"}, note{"two"}); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(dir700(t), "backups")
+	// The backups directory is reached through a symlink, as a temporary or state directory can be
+	// (on macOS, /var is /private/var): pruning still removes the old ones through the path guard.
+	link := filepath.Join(dir700(t), "state")
+	if err := os.Symlink(dir700(t), link); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(link, "backups")
 	now := time.Date(2026, 12, 2, 3, 0, 0, 0, time.UTC)
 	b, err := backup.Take(ctx, s, dir, "daemon", now)
 	if err != nil {
@@ -141,7 +158,7 @@ func TestCopyToADirectoryTheOwnerNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	fi, err := os.Stat(got)
-	if err != nil || fi.Mode().Perm() != 0o600 || filepath.Dir(got) != dest {
+	if err != nil || fi.Mode().Perm() != 0o600 || filepath.Dir(got) != resolved(t, dest) {
 		t.Fatalf("copy %s %v %v", got, fi, err)
 	}
 	// Copying it again does not replace it: it is a refused destination, saying so.
@@ -220,7 +237,7 @@ func TestCopyWhereLinksAreUnsupported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fi, err := os.Stat(got); err != nil || fi.Mode().Perm() != 0o600 || got != filepath.Join(dest, b.Name) {
+	if fi, err := os.Stat(got); err != nil || fi.Mode().Perm() != 0o600 || got != filepath.Join(resolved(t, dest), b.Name) {
 		t.Fatalf("copy %s %v %v", got, fi, err)
 	}
 	if err := backup.Verify(ctx, got, b.Seq); err != nil {
@@ -349,7 +366,7 @@ func TestCopyToADestinationNamedWithURICharacters(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if got != filepath.Join(dest, b.Name) {
+		if got != filepath.Join(resolved(t, dest), b.Name) {
 			t.Fatalf("%s: copied to %s", name, got)
 		}
 		if err := backup.Verify(ctx, got, b.Seq); err != nil {

@@ -76,8 +76,14 @@ func TestBackups(t *testing.T) {
 	if err := os.Mkdir(dest, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// The copy is reported under the destination's real path; a temporary directory can be reached
+	// through a link (on macOS, /var is /private/var).
+	realDest, err := filepath.EvalSymlinks(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
 	code, out, errOut = lucy("backup", "--socket", sock, "--to", dest)
-	if code != 0 || !strings.Contains(out, "to: "+dest+"/lucy-") {
+	if code != 0 || !strings.Contains(out, "to: "+realDest+"/lucy-") {
 		t.Fatalf("--to: %d %q %q", code, out, errOut)
 	}
 	entries, err := os.ReadDir(dest)
@@ -89,7 +95,7 @@ func TestBackups(t *testing.T) {
 	}
 	// The same backup again is refused clearly, and the copy there is left as it was.
 	code, _, errOut = lucy("backup", "--socket", sock, "--to", dest)
-	if code == 0 || !strings.Contains(errOut, "this backup is already at "+filepath.Join(dest, entries[0].Name())) {
+	if code == 0 || !strings.Contains(errOut, "this backup is already at "+filepath.Join(realDest, entries[0].Name())) {
 		t.Fatalf("a second --to: %d %q", code, errOut)
 	}
 }

@@ -167,16 +167,22 @@ func Prune(dir string, keep int) error {
 	if err != nil || len(all) <= keep {
 		return err
 	}
+	// The guard holds its root symlink-resolved and refuses a path spelled through a link to it
+	// (on macOS, /var is /private/var), so the backups are named through the resolved directory.
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
-	g, err := pathguard.New(home, pathguard.Root{Kind: pathguard.Scratch, Path: dir})
+	g, err := pathguard.New(home, pathguard.Root{Kind: pathguard.Scratch, Path: real})
 	if err != nil {
 		return err
 	}
 	for _, b := range all[keep:] {
-		if err := g.RemoveAll(b.Path); err != nil {
+		if err := g.RemoveAll(filepath.Join(real, b.Name)); err != nil {
 			return err
 		}
 	}
