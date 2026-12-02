@@ -38,8 +38,11 @@ more than a day old, and then whenever one falls due.
 3. **Copy one off the machine:** `lucy backup --to /mnt/offsite/lucy`. The directory must exist, be
    given as an absolute path (the CLI makes a relative one absolute), be writable only by its
    owner, and lie outside lucy's own directories (its data, state, config and runtime directories),
-   where a copy would not survive losing them. lucy copies the newest backup there as a new 0600
-   file, checks it has the same SHA-256, verifies it again there, and records `backup.copied`.
+   where a copy would not survive losing them; nor may it be `/`, your home
+   directory or a directory above it.
+   lucy copies the newest backup there as a new 0600 file, checks it has the same SHA-256, verifies
+   it again there, and only then gives it the backup's name, so a failed copy leaves nothing under
+   that name; a copy already there is refused, never replaced. It records `backup.copied`.
    lucy writes only to paths: to send a copy elsewhere, mount it (a disk, a share) or copy the file
    on yourself.
    The files lucy writes there must stay private: owned by you, with no group or other access
