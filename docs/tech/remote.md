@@ -11,8 +11,8 @@ requirements: [LUCY-VIEW-006, LUCY-SEC-006]
 
 The same API as the unix socket, over HTTPS, for the owner's other devices: a phone, another
 machine, Claude desktop (LUCY-VIEW-006). The code is `internal/remote` and the server's
-`RemoteListener`; the phone-first page that uses it is the next step of slice 14
-([viewers](viewers.md)).
+`RemoteListener`; the phone-first page it serves is in
+[viewers](viewers.md#the-phone-page).
 
 ## Off until the owner turns it on
 
