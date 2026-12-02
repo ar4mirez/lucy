@@ -331,7 +331,7 @@ func (r *Runner) take(ctx context.Context) error {
 		return err
 	}
 	l, ok, err := r.cfg.Protocol.Lease(ctx, r.cfg.ID, r.cfg.Placement, r.cfg.Org, r.cfg.TTL)
-	if errors.Is(err, ErrSandboxBusy) {
+	if errors.Is(err, ErrSandboxBusy) || errors.Is(err, ErrContainerBusy) {
 		return nil // the next Step leases again
 	}
 	if err != nil || !ok {

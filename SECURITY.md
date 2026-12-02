@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 26
+version: 27
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -149,6 +149,12 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
 - **The peer check.** The gateway and git sockets are then served only to peers in the mount
   namespace of the process that proved its placement, which only Linux reports
   (`internal/peerns`). macOS refuses container placement.
+- **One live run per org container.** The daemon leases a run of an org to a runner placed in a
+  container only while no run of that org leased to any such runner is live, in the transaction
+  that leases it; a refusal is recorded (`container.lease_refused`) and answered `container_busy`.
+  It holds across runner processes and daemon restarts, since the live runs are rebuilt from the
+  log, and a run that ends in any way frees the container. Validation runs count. Each runner also
+  refuses a second live run itself. So a Pilot finds no other run's socket in its namespace.
 - **One org on the host.** The first run leased to a runner on the host sets the host org,
   recorded as `runner.host_org_set`; a host lease for any other org is refused (`host_org`). Only
   the owner changes it (`lucy runner host-org <org>`, recorded), and not while any host run is
@@ -172,9 +178,6 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
   as its user: their results are not proof against a Pilot that tampers with its container. A
   Pilot's checkout stays there after its run
   ([#129](https://github.com/ar4mirez/lucy/issues/129)), for a later run of the org to read.
-- **One run per container is the runner's rule.** A runner refuses a second live run in its org's
-  container; the daemon does not enforce this across runner processes, so run one container runner
-  per org.
 - **Host placement is no boundary.** Socket modes keep out other users only. The fixture rule and
   the one host org are what limit it.
 

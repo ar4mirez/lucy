@@ -2,10 +2,13 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/ar4mirez/lucy/internal/harness"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +16,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/audit"
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/policy"
+	"github.com/ar4mirez/lucy/internal/tower"
 )
 
 // clock is a settable clock for the broker and the store.
@@ -664,6 +668,162 @@ func TestAContainerRunsPlacementIsRecordedPerProcess(t *testing.T) {
 	}
 	if _, err := f.b.Placed(ctx, "r1", hl.Run, hl.Fence, ProcessName(hl.Run), "c1", "2026-12-02T10:00:00Z"); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("a host run placed: %v, want ErrInvalid", err)
+	}
+}
+
+// refusals returns the container lease refusals recorded for org, oldest first.
+func (f *fixture) refusals(org string) []ContainerLeaseRefused {
+	f.t.Helper()
+	evs, err := f.store.ReadStream(context.Background(), ContainerStream(org), 0, 1000)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var out []ContainerLeaseRefused
+	for _, e := range evs {
+		if e.Type != (ContainerLeaseRefused{}).EventType() {
+			continue
+		}
+		var r ContainerLeaseRefused
+		if err := json.Unmarshal(e.Payload, &r); err != nil {
+			f.t.Fatal(err)
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// An org's container holds one live run, whichever runner process leased it (D16): two runners
+// placed in acme's container ask for acme's runs, and only one is leased one. The other is
+// refused, recorded, and not counted acme's runs while that run lives, including after a daemon
+// restart; another org's container, and a host runner, are not affected. A validation run counts
+// as much as a Pilot's.
+func TestAnOrgsContainerHoldsOneLiveRun(t *testing.T) {
+	ctx := context.Background()
+	f := open(t)
+	f.submit("a#1", "a#2")
+	if err := f.b.Submit(ctx, Task{Run: "b#1", Org: "beta", Project: "web", Flight: "b", Generation: 1, Goal: "g"}); err != nil {
+		t.Fatal(err)
+	}
+	l, ok, err := f.b.Lease(ctx, "box1", PlacementContainer, "acme", 0)
+	if err != nil || !ok || l.Run != "a#1" {
+		t.Fatalf("the first container lease: %+v, %v, %v", l, ok, err)
+	}
+	refused := func(runner string) {
+		t.Helper()
+		if l, ok, err := f.b.Lease(ctx, runner, PlacementContainer, "acme", 0); !errors.Is(err, ErrContainerBusy) || ok {
+			t.Fatalf("%s's container lease while a#1 lives: %+v, %v, %v; want ErrContainerBusy", runner, l, ok, err)
+		}
+		if n, err := f.b.Queued(ctx, PlacementContainer, "acme"); err != nil || n != 0 {
+			t.Fatalf("acme's runs counted for a container runner while a#1 lives: %d, %v", n, err)
+		}
+		if ri := f.run("a#2"); ri.State != StateQueued {
+			t.Fatalf("a#2 left the queue: %+v", ri)
+		}
+	}
+	refused("box2")
+	refused("box1") // the runner holding a#1 gets no second run there either
+	want := []ContainerLeaseRefused{
+		{Org: "acme", Runner: "box2", Run: "a#1", Holder: "box1"},
+		{Org: "acme", Runner: "box1", Run: "a#1", Holder: "box1"},
+	}
+	if got := f.refusals("acme"); !slices.Equal(got, want) {
+		t.Fatalf("recorded refusals %+v, want %+v", got, want)
+	}
+	if l, ok, err := f.b.Lease(ctx, "box3", PlacementContainer, "beta", 0); err != nil || !ok || l.Run != "b#1" {
+		t.Fatalf("beta's container lease: %+v, %v, %v", l, ok, err)
+	}
+	if n, err := f.b.Queued(ctx, PlacementHost, "acme"); err != nil || n != 1 {
+		t.Fatalf("acme's runs counted for a host runner: %d, %v; want 1", n, err)
+	}
+
+	f.reopen()
+	refused("box2")
+	if err := f.b.Finish(ctx, "box1", "a#1", l.Fence, Result{Outcome: OutcomeDone}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := f.b.Queued(ctx, PlacementContainer, "acme"); err != nil || n != 1 {
+		t.Fatalf("acme's runs counted once a#1 ended: %d, %v; want 1", n, err)
+	}
+	if l, ok, err := f.b.Lease(ctx, "box2", PlacementContainer, "acme", 0); err != nil || !ok || l.Run != "a#2" {
+		t.Fatalf("box2's container lease once a#1 ended: %+v, %v, %v", l, ok, err)
+	}
+
+	head := strings.Repeat("a", 40)
+	if err := f.b.Submit(ctx, Task{Run: "v#1", Org: "beta", Project: "web", Flight: "v", Generation: 1, Goal: "g",
+		Delivery: tower.DeliveryValidate, Head: head, PullRequest: 7}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.b.Submit(ctx, Task{Run: "b#2", Org: "beta", Project: "web", Flight: "b2", Generation: 1, Goal: "g"}); err != nil {
+		t.Fatal(err)
+	}
+	bl := f.run("b#1")
+	if err := f.b.Finish(ctx, "box3", "b#1", bl.Fence, Result{Outcome: OutcomeDone}); err != nil {
+		t.Fatal(err)
+	}
+	if l, ok, err := f.b.Lease(ctx, "box3", PlacementContainer, "beta", 0); err != nil || !ok || l.Run != "v#1" {
+		t.Fatalf("beta's validation run: %+v, %v, %v", l, ok, err)
+	}
+	if _, _, err := f.b.Lease(ctx, "box4", PlacementContainer, "beta", 0); !errors.Is(err, ErrContainerBusy) {
+		t.Fatalf("a lease while beta's validation run lives: %v, want ErrContainerBusy", err)
+	}
+}
+
+// However a container run ends, its org's container is free for the next lease: finished by its
+// runner, its lease expired, or fenced by a newer generation of its flight.
+func TestAnEndedContainerRunFreesItsOrg(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		end  func(f *fixture, l Lease)
+		next string
+	}{
+		"done": {func(f *fixture, l Lease) {
+			if err := f.b.Finish(ctx, "box1", l.Run, l.Fence, Result{Outcome: OutcomeDone}); err != nil {
+				t.Fatal(err)
+			}
+		}, "a#2"},
+		"failed": {func(f *fixture, l Lease) {
+			if err := f.b.Finish(ctx, "box1", l.Run, l.Fence, Result{Outcome: OutcomeFailed, Reason: "no"}); err != nil {
+				t.Fatal(err)
+			}
+		}, "a#2"},
+		"stopped": {func(f *fixture, l Lease) {
+			if err := f.b.Stop(ctx, l.Run); err != nil {
+				t.Fatal(err)
+			}
+			if f.run(l.Run).State != StateLeased {
+				t.Fatal("a stop request ended the run before its runner did")
+			}
+			if err := f.b.Finish(ctx, "box1", l.Run, l.Fence, Result{Outcome: OutcomeStopped}); err != nil {
+				t.Fatal(err)
+			}
+		}, "a#2"},
+		"expired": {func(f *fixture, _ Lease) {
+			f.clock.Advance(MaxTTL)
+			if n, err := f.b.Expire(ctx); err != nil || n != 1 {
+				t.Fatalf("expired %d, %v", n, err)
+			}
+		}, "a#2"},
+		"replaced": {func(f *fixture, l Lease) {
+			if err := f.b.Submit(ctx, Task{Run: "a#1b", Org: "acme", Project: "web", Flight: l.Flight, Generation: 2, Goal: "g"}); err != nil {
+				t.Fatal(err)
+			}
+		}, "a#2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := open(t)
+			f.submit("a#1", "a#2")
+			l, ok, err := f.b.Lease(ctx, "box1", PlacementContainer, "acme", 0)
+			if err != nil || !ok || l.Run != "a#1" {
+				t.Fatalf("the first container lease: %+v, %v, %v", l, ok, err)
+			}
+			if _, _, err := f.b.Lease(ctx, "box2", PlacementContainer, "acme", 0); !errors.Is(err, ErrContainerBusy) {
+				t.Fatalf("a second container lease: %v, want ErrContainerBusy", err)
+			}
+			c.end(f, l)
+			if l, ok, err := f.b.Lease(ctx, "box2", PlacementContainer, "acme", 0); err != nil || !ok || l.Run != c.next {
+				t.Fatalf("the lease once a#1 ended: %+v, %v, %v; want %s", l, ok, err, c.next)
+			}
+		})
 	}
 }
 

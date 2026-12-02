@@ -41,6 +41,8 @@ func runnerError(err error) error {
 		return api.FieldError(api.CodeHostOrg, "org", "host placement serves one org at a time; the owner changes it with `lucy runner host-org <org>` once no host run is live")
 	case errors.Is(err, runner.ErrSandboxBusy):
 		return api.NewError(api.CodeSandboxBusy, "every queued run's org container is being restarted or stopped; lease again later")
+	case errors.Is(err, runner.ErrContainerBusy):
+		return api.NewError(api.CodeContainerBusy, "a run of the org is live in its container, leased to this or another runner; lease again once it ends")
 	case errors.Is(err, runner.ErrInvalid), errors.Is(err, runner.ErrExists):
 		return api.NewError(api.CodeInvalidParams, "check the runner id, placement, org, event kinds and outcome")
 	}

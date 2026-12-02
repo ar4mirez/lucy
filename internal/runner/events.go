@@ -150,6 +150,18 @@ type ContainerReleased struct {
 	Org string `json:"org"`
 }
 
+// ContainerLeaseRefused records that the daemon refused Runner, placed in a container, a lease of
+// a run of Org because Run, leased to Holder, is live in Org's container: an org's container
+// holds one live run, across every runner process (D16). It is on the stream "container/<org>".
+// A runner that polls runner.queued first is not counted the org's runs while one is live, so it
+// is refused only when another runner leased one between its poll and its lease.
+type ContainerLeaseRefused struct {
+	Org    string `json:"org"`
+	Runner string `json:"runner"`
+	Run    string `json:"run"`    // the live run
+	Holder string `json:"holder"` // the runner that holds it
+}
+
 // HostOrgSet records the one org whose runs runners placed on the host lease: set by the first
 // host lease, and changed only by the owner while no host run is live. It is on HostOrgStream.
 type HostOrgSet struct {
@@ -175,9 +187,10 @@ func (Expired) EventType() string       { return "run.expired" }
 func (Placed) EventType() string        { return "run.placed" }
 func (Placed) EventVersion() int        { return 1 }
 
-func (ContainerHeld) EventType() string     { return "container.held" }
-func (ContainerReleased) EventType() string { return "container.released" }
-func (HostOrgSet) EventType() string        { return "runner.host_org_set" }
+func (ContainerHeld) EventType() string         { return "container.held" }
+func (ContainerReleased) EventType() string     { return "container.released" }
+func (ContainerLeaseRefused) EventType() string { return "container.lease_refused" }
+func (HostOrgSet) EventType() string            { return "runner.host_org_set" }
 
 func (Queued) EventVersion() int        { return 1 }
 func (Leased) EventVersion() int        { return 1 }
@@ -190,14 +203,15 @@ func (Finished) EventVersion() int      { return 1 }
 func (Replaced) EventVersion() int      { return 1 }
 func (Expired) EventVersion() int       { return 1 }
 
-func (ContainerHeld) EventVersion() int     { return 1 }
-func (ContainerReleased) EventVersion() int { return 1 }
-func (HostOrgSet) EventVersion() int        { return 1 }
+func (ContainerHeld) EventVersion() int         { return 1 }
+func (ContainerReleased) EventVersion() int     { return 1 }
+func (ContainerLeaseRefused) EventVersion() int { return 1 }
+func (HostOrgSet) EventVersion() int            { return 1 }
 
-// Payloads returns the run, container hold and host org events, for the store's registry.
+// Payloads returns the run, container hold and refusal, and host org events, for the store's registry.
 func Payloads() []eventstore.Payload {
 	return []eventstore.Payload{Queued{}, Leased{}, Renewed{}, Resumed{}, Streamed{}, StopRequested{}, Answered{}, Finished{}, Expired{}, Replaced{},
-		ContainerHeld{}, ContainerReleased{}, HostOrgSet{}, PushCleared{}, ProofCleared{}, Placed{}}
+		ContainerHeld{}, ContainerReleased{}, ContainerLeaseRefused{}, HostOrgSet{}, PushCleared{}, ProofCleared{}, Placed{}}
 }
 
 // StreamPrefix starts every run stream.

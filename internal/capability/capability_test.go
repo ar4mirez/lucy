@@ -61,13 +61,14 @@ func open(t *testing.T) *fixture {
 
 var ctx = context.Background()
 
-// lease queues and leases a run of org, and issues its token for routes.
+// lease queues and leases a run of org, and issues its token for routes. It leases on the host,
+// where several runs of the org may be live at once (an org's container holds one).
 func (f *fixture) lease(org, flight string, routes ...string) (runner.Lease, string, capability.Capability) {
 	f.t.Helper()
 	if err := f.b.Submit(ctx, runner.Task{Run: runner.RunID(flight, 1), Org: org, Project: "web", Flight: flight, Generation: 1, Goal: "g"}); err != nil {
 		f.t.Fatal(err)
 	}
-	l, ok, err := f.b.Lease(ctx, "r1", runner.PlacementContainer, org, time.Minute)
+	l, ok, err := f.b.Lease(ctx, "r1", runner.PlacementHost, org, time.Minute)
 	if err != nil || !ok {
 		f.t.Fatalf("lease: %v %v", ok, err)
 	}
@@ -286,7 +287,7 @@ func TestAReadOnlyTokenStaysReadOnly(t *testing.T) {
 		Delivery: tower.DeliveryReport}); err != nil {
 		t.Fatal(err)
 	}
-	l, ok, err := f.b.Lease(ctx, "r1", runner.PlacementContainer, "acme", time.Minute)
+	l, ok, err := f.b.Lease(ctx, "r1", runner.PlacementHost, "acme", time.Minute)
 	if err != nil || !ok || !l.Research() {
 		t.Fatalf("lease %+v: %v %v", l, ok, err)
 	}
