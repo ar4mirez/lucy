@@ -548,3 +548,28 @@ func Adopt(id, branch string, posture policy.Posture, refused bool, bots ...stri
 		return nil
 	}}
 }
+
+// ValidationFails makes every validation-only run of flight's heads fail, as lucy check or the
+// review failing on a bot's head would: nothing proves them (D15).
+func ValidationFails(flight string) Action {
+	return Action{"validation of " + flight + " fails", func(_ context.Context, e *Env) error {
+		e.World.Runtime.RefuteValidation(flight)
+		return nil
+	}}
+}
+
+// Validations asserts how many validation-only runs flight had.
+func Validations(flight string, n int) Assertion {
+	return Assertion{fmt.Sprintf("%s had %d validation runs", flight, n), func(_ context.Context, e *Env) error {
+		c := 0
+		for _, r := range e.World.Runtime.Validations {
+			if r.Flight == flight {
+				c++
+			}
+		}
+		if c != n {
+			return fmt.Errorf("%d validation runs", c)
+		}
+		return nil
+	}}
+}

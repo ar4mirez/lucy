@@ -2,7 +2,7 @@
 id: tech-merge
 title: The merge function
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-VAL-009]
 ---
@@ -46,3 +46,8 @@ Each update is a policy request of kind `update_branch`, cleared by `update_bran
 for the daemon, only for a holder flight's pull request and only at a known head, whatever the
 posture. It is recorded (`task.branch_updated`, with its decision) and asked once per head and
 base. The updated head is not lucy's, so the merge still needs lucy's proof of it.
+
+A holder flight's head that holds only for want of lucy's proof is validated once: the Tower starts
+a validation-only run of it (delivery `validate`: lucy check and the review on that head, then lucy's
+proof when they pass; no Pilot works in it and nothing is pushed). Proven, the merge is decided
+again; otherwise it keeps holding for the owner, and that head is not validated again.

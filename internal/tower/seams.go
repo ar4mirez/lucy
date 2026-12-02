@@ -43,8 +43,12 @@ type PilotRequest struct {
 	Base       string // the branch the pull request targets
 	Generation int    // 1 for the first session of a flight, +1 for each restart
 	// Delivery is the flight's delivery path: DeliveryReport runs a researcher, which reports and
-	// is never cleared to push; anything else a ship worker.
+	// is never cleared to push; DeliveryValidate a validation-only run of Head; anything else a
+	// ship worker.
 	Delivery string
+	// Head, for a validation-only run: the commit, a holder flight's pull request's head, that lucy
+	// checks, reviews and, when they pass, proves, with no Pilot and no push (D15).
+	Head string
 }
 
 // PilotReport is a Pilot session's state, as the runtime last saw it.

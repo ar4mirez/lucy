@@ -25,6 +25,7 @@ const (
 	stepChecksUnavailable
 	stepOpenPR
 	stepReport
+	stepValidate
 )
 
 // Step is one thing a scripted Pilot does. A script runs its steps in order.
@@ -100,9 +101,12 @@ type Runtime struct {
 	sessions map[string]*session
 	next     int
 
-	Started  []tower.PilotRequest // every Start that started a session, in order
-	Attempts []time.Time          // when every Start was called, failed ones included
-	Stopped  []string             // every Stop, in order
+	Started []tower.PilotRequest // every Start that started a Pilot's session, in order
+	// Validations is every validation-only run started (D15), in order: no Pilot works in one.
+	Validations []tower.PilotRequest
+	refuted     map[string]bool // flights whose heads fail validation
+	Attempts    []time.Time     // when every Start was called, failed ones included
+	Stopped     []string        // every Stop, in order
 
 	failStarts int // the next Starts that fail with startErr
 	startErr   error
@@ -143,6 +147,15 @@ func (r *Runtime) script(flight string, gen int) []Step {
 	return s[gen-1]
 }
 
+// RefuteValidation makes every validation-only run of flight's heads fail, as lucy check or the
+// review failing would: nothing is proven.
+func (r *Runtime) RefuteValidation(flight string) {
+	if r.refuted == nil {
+		r.refuted = map[string]bool{}
+	}
+	r.refuted[flight] = true
+}
+
 // FailStarts makes the next times Starts fail with err: an outage of the runtime, or a refusal when
 // err wraps tower.ErrStartRefused.
 func (r *Runtime) FailStarts(times int, err error) { r.failStarts, r.startErr = times, err }
@@ -156,6 +169,10 @@ func (r *Runtime) Start(_ context.Context, req tower.PilotRequest) (string, erro
 	}
 	r.next++
 	s := &session{id: fmt.Sprintf("sim-%d", r.next), req: req, steps: r.script(req.Flight, req.Generation), at: r.clock.Now()}
+	if req.Delivery == tower.DeliveryValidate {
+		// lucy check and the review on the head, then its proof, unless the flight's heads fail
+		s.steps = []Step{Work(10 * time.Minute), {kind: stepValidate}}
+	}
 	for _, st := range s.steps {
 		var j time.Duration
 		if st.kind == stepWork && st.d >= 4 {
@@ -165,7 +182,11 @@ func (r *Runtime) Start(_ context.Context, req tower.PilotRequest) (string, erro
 	}
 	s.report.State = tower.PilotRunning
 	r.sessions[s.id] = s
-	r.Started = append(r.Started, req)
+	if req.Delivery == tower.DeliveryValidate {
+		r.Validations = append(r.Validations, req)
+	} else {
+		r.Started = append(r.Started, req)
+	}
 	return s.id, nil
 }
 
@@ -199,6 +220,14 @@ func (r *Runtime) advance(s *session) {
 			s.answered = false
 		case stepFail:
 			s.report, s.final = tower.PilotReport{State: tower.PilotFailed, Reason: st.text}, true
+			return
+		case stepValidate:
+			if r.refuted[s.req.Flight] {
+				s.report, s.final = tower.PilotReport{State: tower.PilotFailed, Reason: "lucy check failed on the head"}, true
+				return
+			}
+			r.forge.proofs.Prove(s.req.Head)
+			s.report, s.final = tower.PilotReport{State: tower.PilotDone, Commit: s.req.Head}, true
 			return
 		case stepReport:
 			s.report, s.final = tower.PilotReport{State: tower.PilotDone, Report: st.text}, true

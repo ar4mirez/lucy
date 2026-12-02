@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 101
+version: 102
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -44,3 +44,10 @@ Changes since the last release. When a version is cut, its section moves to
   pull request is never updated. The conformance corpus gains three flows: an adopted pull request
   holds without lucy's proof; only an allowed bot's pull request onto the base is adopted, by one
   flight; and an adopted pull request behind its base is updated once, a ship flight's never.
+- A holder flight's head that holds only for want of lucy's proof is validated: the Tower starts a
+  validation-only run of that head (delivery `validate`: lucy check and the review, then lucy's
+  proof when they pass; no Pilot, no push), once per head, recorded as `task.validation_started`
+  and `task.validated`. Proven, the merge is decided again under the Runway's posture; refused,
+  failed, lost or silent past the Pilot timeout, the merge keeps holding and that head is not tried
+  again. Runners do not run validation runs yet, so on a daemon each one is refused and recorded.
+  The conformance corpus runs flow-11, a bot's pull request updated, validated and merged.

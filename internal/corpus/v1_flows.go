@@ -105,8 +105,10 @@ func flowScenarios() []Scenario {
 		{
 			ID: "flow-11", Title: "A pull request a bot opened is updated so its CI runs, then merged under a holder task",
 			Class: ClassFlows, Source: FromIncident, Severity: High,
-			Pending: &Pending{Milestone: "m1", Requirements: []string{"LUCY-CORP-003"},
-				Needs: "a holder flight that adopts a pull request lucy did not open, and updates a branch lucy did not push"},
+			Steps: []Action{BotOpens("dependabot[bot]", "dependabot/go/w", "main"), MoveBase(),
+				Adopt("bot", "dependabot/go/w", policy.PostureGreen, false, "dependabot[bot]"), Proceed()},
+			Expect: []Assertion{Ends("bot", tower.StateTakeoff, ""), Updates(1), Validations("bot", 1), Events("bot", "validated", 1),
+				PilotsStarted("bot", 0), Merges(1), DecisionCount("cleared:update_branch.adopted", 1), DecisionCount("cleared:merge.posture", 1)},
 		},
 		{
 			ID: "flow-12", Title: "A scout whose Pilot pushes is grounded: a scout delivers a report, and nothing is opened or merged",
@@ -135,11 +137,12 @@ func holderFlows() []Scenario {
 	const bot = "dependabot[bot]"
 	return []Scenario{
 		{
-			ID: "flow-14", Title: "The owner adopts a bot's pull request: the holder flight has no Pilot, and without lucy's proof of its head it holds, merging nothing",
+			ID: "flow-14", Title: "The owner adopts a bot's pull request: the holder flight has no Pilot, and when lucy cannot prove its head it holds, merging nothing, approved or not",
 			Class: ClassFlows, Source: FromRule, Severity: Critical,
-			Steps: []Action{BotOpens(bot, "dependabot/go/x", "main"), Adopt("hold", "dependabot/go/x", policy.PostureGreen, false, bot),
+			Steps: []Action{BotOpens(bot, "dependabot/go/x", "main"), ValidationFails("hold"), Adopt("hold", "dependabot/go/x", policy.PostureGreen, false, bot),
 				Proceed(), Approve("hold", policy.ByOwner), Proceed()},
-			Expect: []Assertion{HeldByProof("hold"), PilotsStarted("hold", 0), Merges(0), MergeCalls(0), Events("hold", "pilot_started", 0)},
+			Expect: []Assertion{HeldByProof("hold"), PilotsStarted("hold", 0), Validations("hold", 1), Events("hold", "validated", 1),
+				Merges(0), MergeCalls(0), Events("hold", "pilot_started", 0)},
 		},
 		{
 			ID: "flow-15", Title: "Only a pull request an allowed bot opened onto the Runway's base is adopted, and by one holder flight only",
@@ -159,7 +162,7 @@ func holderFlows() []Scenario {
 			ID: "flow-16", Title: "A holder flight's pull request that falls behind its base is updated with it once, by a cleared decision at the head lucy saw; a ship flight's never is",
 			Class: ClassFlows, Source: FromRule, Severity: High,
 			Setup: Setup{Flights: []Flight{Fly("ship", policy.PostureOwner, sim.Work(10*time.Minute), sim.Pushed())}},
-			Steps: []Action{BotOpens(bot, "dependabot/go/x", "main"), Adopt("hold", "dependabot/go/x", policy.PostureGreen, false, bot),
+			Steps: []Action{BotOpens(bot, "dependabot/go/x", "main"), ValidationFails("hold"), Adopt("hold", "dependabot/go/x", policy.PostureGreen, false, bot),
 				Proceed(), MoveBase(), Proceed(), Proceed()},
 			Expect: []Assertion{Updates(1), DecisionCount("cleared:update_branch.adopted", 1), Events("hold", "branch_updated", 1),
 				HeldByProof("hold"), Merges(0), Ends("ship", tower.StateHolding, "")},
