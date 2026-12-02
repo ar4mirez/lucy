@@ -72,6 +72,16 @@ func versioned(ctx context.Context, env Env, name string, min [3]int, fix string
 func berth(ctx context.Context, env Env) Result {
 	pin := Manifest[0]
 	r := Result{Area: "inventory", ID: "berth", Fix: "run lucy preflight: it installs berth " + pin.Version + " in lucy's own space"}
+	if pin.Awaiting != "" {
+		// No berth release is enough yet: none is accepted, whatever is installed (D16). Host runs
+		// on local fixtures need no berth.
+		r.Status, r.Detail = Warn, "no berth release lucy can use yet: it needs "+pin.Awaiting
+		if p, err := env.LookPath("berth"); err == nil {
+			r.Detail = "berth at " + p + " is not one lucy can use: it needs " + pin.Awaiting
+		}
+		r.Fix = "wait for that berth release; until then lucy runs Pilots on the host for local fixtures only"
+		return r
+	}
 	var have []string
 	var askErr error
 	if env.Tools != nil {

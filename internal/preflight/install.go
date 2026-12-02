@@ -24,14 +24,22 @@ type Tool struct {
 	Bins     []string `json:"bins"`               // the programs lucy links into its bin directory
 	Optional bool     `json:"optional,omitempty"` // installed only when asked for
 	Needs    string   `json:"needs,omitempty"`    // another tool it needs, by Name
+	// Awaiting, when set, says which release lucy waits for: no version is pinned yet, so lucy
+	// installs and links none and accepts none, whatever is installed.
+	Awaiting string `json:"awaiting,omitempty"`
 }
+
+// BerthAwaiting is the berth release lucy waits for (D16): the first one carrying berth#216's
+// supervised processes, socket mounts, tool pins and placement keys. berth 0.13.0, the latest
+// release, does not carry them, so no berth version is pinned: lucy's berth contract excerpt is
+// berth main's at a named commit for now.
+const BerthAwaiting = "the first berth release carrying berth#216 (supervised processes, socket mounts, tool pins and placement keys); berth 0.13.0, the latest, does not"
 
 // Manifest is lucy's pinned toolchain, in install order. OS prerequisites (git, a container
 // runtime) and mise itself are checked by lucy preflight --check, never installed.
 var Manifest = []Tool{
-	// berth v0.13.0's API (docs/api/openapi.json) is byte-identical to the one lucy's berth contract
-	// excerpt was copied from (internal/sandbox/berth/testdata/berth-api-v1.json).
-	{Name: "berth", Mise: "github:ar4mirez/berth", Version: "0.13.0", Bins: []string{"berth"}},
+	// No berth release is pinned until one carries berth#216 (BerthAwaiting, D16).
+	{Name: "berth", Mise: "github:ar4mirez/berth", Bins: []string{"berth"}, Awaiting: BerthAwaiting},
 	{Name: "claude-code", Mise: "claude", Version: claudecode.Pinned, Bins: []string{"claude"}},
 	{Name: "node", Mise: "node", Version: "26.13.1", Bins: []string{"node", "npm", "npx"}, Optional: true},
 	{Name: "gh-axi", Mise: "npm:gh-axi", Version: "0.1.52", Bins: []string{"gh-axi"}, Optional: true, Needs: "node"},
@@ -162,7 +170,7 @@ func (m Mise) Installed(ctx context.Context) (map[string][]string, error) {
 
 // Step is one tool in the plan: "install" when lucy's space lacks its pinned version, "link" when
 // the space has it but one of its programs in bin is missing or is not lucy's link to that version's
-// program, else "present".
+// program, "awaiting" when no version can be pinned yet (Tool.Awaiting), else "present".
 type Step struct {
 	Tool   Tool     `json:"tool"`
 	Action string   `json:"action"`
@@ -179,6 +187,11 @@ func Plan(ctx context.Context, m Mise, tools []Tool) ([]Step, error) {
 	var out []Step
 	for _, t := range tools {
 		s := Step{Tool: t, Action: "install", Have: installed[t.Mise]}
+		if t.Awaiting != "" {
+			s.Action = "awaiting" // nothing to install or link until its release exists
+			out = append(out, s)
+			continue
+		}
 		if slices.Contains(s.Have, t.Version) {
 			s.Action = "link"
 			if m.Linked(ctx, t) {
@@ -269,6 +282,9 @@ func Apply(ctx context.Context, m Mise, plan []Step, log string, now func() time
 	var b strings.Builder
 	b.WriteString("# Written by lucy preflight from lucy's pinned manifest; lucy rewrites it.\n[tools]\n")
 	for _, s := range plan {
+		if s.Tool.Awaiting != "" {
+			continue // no version to pin yet
+		}
 		fmt.Fprintf(&b, "%q = %q\n", s.Tool.Mise, s.Tool.Version)
 	}
 	if err := os.WriteFile(m.Space.ConfigFile(), []byte(b.String()), 0o600); err != nil {
@@ -294,7 +310,7 @@ func Apply(ctx context.Context, m Mise, plan []Step, log string, now func() time
 	}
 	done = nil
 	for _, s := range plan {
-		if s.Action == "present" {
+		if s.Action == "present" || s.Action == "awaiting" {
 			continue
 		}
 		for _, bin := range s.Tool.Bins {

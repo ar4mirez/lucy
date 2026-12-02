@@ -163,12 +163,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) info(w http.ResponseWriter, org string, running bool) {
-	state, remote := "stopped", ""
+	state, remote, started := "stopped", "", any(nil)
 	if running {
-		state, remote = "running", "https://claude.ai/code?environment=env_test"
+		state, remote, started = "running", "https://claude.ai/code?environment=env_test", "2026-12-02T09:00:00Z"
 	}
 	writeJSON(w, map[string]any{
-		"schema": "berth.info/v1", "org": org, "container": "claude-" + org, "state": state, "remote_url": remote,
+		"schema": "berth.info/v1", "org": org, "container": "claude-" + org, "state": state, "remote_url": remote, "started_at": started,
 		"address": "127.0.0.1", "local_only": true, "ssh_port": 2201, "ttyd_port": 7701, "user": "node",
 		"ssh_host": "claude-" + org, "git_public_key": "ssh-ed25519 AAAAtest claude-" + org + "@test", "tunnel": nil,
 	})

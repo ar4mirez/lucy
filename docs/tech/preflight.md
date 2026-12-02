@@ -2,7 +2,7 @@
 id: tech-preflight
 title: "lucy: preflight"
 status: active
-version: 5
+version: 6
 owner: ar4mirez
 requirements: [LUCY-OPS-001, LUCY-OPS-002, LUCY-SEC-007]
 ---
@@ -22,7 +22,7 @@ request. mise itself, git and a container runtime are OS prerequisites: `--check
 
 | Tool | Pin | Installed |
 |---|---|---|
-| berth | 0.13.0 (`github:ar4mirez/berth`), whose API is byte-identical to lucy's berth contract excerpt | always |
+| berth | none yet (`github:ar4mirez/berth`): lucy waits for the first berth release carrying berth#216 ([D16](../decisions/D16-pilots-in-berth-containers.md)), and 0.13.0, the latest, does not. Until then lucy installs and links no berth, and `--check` warns whatever berth is installed | always, once released |
 | Claude Code | the adapter's pin, 2.1.332 (`claude`) | always |
 | Node | 26.13.1 | with `--with node`, or with an axi tool |
 | gh-axi, chrome-devtools-axi, lavish-axi | 0.1.52, 0.1.46, 0.1.98 (`npm:`) | with `--with <tool>` |

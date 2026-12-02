@@ -62,7 +62,7 @@ func TestPreflightInstall(t *testing.T) {
 
 	// Not on a terminal and no --yes: the plan, and nothing changed.
 	code, out := run("", false)
-	if code != 0 || !strings.Contains(out, "berth,0.13.0,install") || !strings.Contains(out, "claude-code,"+claudecode.Pinned+",install") ||
+	if code != 0 || !strings.Contains(out, "berth,,awaiting") || !strings.Contains(out, "claude-code,"+claudecode.Pinned+",install") ||
 		!strings.Contains(out, "nothing installed") || !strings.Contains(out, "lucy preflight --yes") {
 		t.Fatalf("plan only: %d %s", code, out)
 	}
@@ -86,18 +86,18 @@ func TestPreflightInstall(t *testing.T) {
 		t.Fatal("an interrupted prompt created lucy's space")
 	}
 	// Yes on a terminal installs the required tools.
-	if code, out = run("y\n", true); code != 0 || !strings.Contains(out, "installed 2 tools") {
+	if code, out = run("y\n", true); code != 0 || !strings.Contains(out, "installed 1 tools") { // claude-code: no berth is pinned yet
 		t.Fatalf("yes: %d %s", code, out)
 	}
 	// --yes adds an optional tool and what it needs; the rest is present.
-	if code, out = run("", false, "--with", "lavish-axi", "--yes"); code != 0 || !strings.Contains(out, "berth,0.13.0,present") ||
+	if code, out = run("", false, "--with", "lavish-axi", "--yes"); code != 0 || !strings.Contains(out, "berth,,awaiting") ||
 		!strings.Contains(out, "node,26.13.1,install") || !strings.Contains(out, "installed 2 tools") {
 		t.Fatalf("--with: %d %s", code, out)
 	}
 	if code, out = run("", false, "--with", "lavish-axi"); code != 0 || !strings.Contains(out, "nothing to install") {
 		t.Fatalf("again: %d %s", code, out)
 	}
-	for _, bin := range []string{"berth", "claude", "node", "npm", "npx", "lavish-axi"} {
+	for _, bin := range []string{"claude", "node", "npm", "npx", "lavish-axi"} {
 		if _, err := os.Readlink(filepath.Join(space.Bin, bin)); err != nil {
 			t.Errorf("bin/%s: %v", bin, err)
 		}
@@ -110,7 +110,7 @@ func TestPreflightInstall(t *testing.T) {
 	if code, out = run("", false); code != 0 || !strings.Contains(out, "claude-code,"+claudecode.Pinned+",link") || !strings.Contains(out, "nothing installed") {
 		t.Fatalf("link without --yes: %d %s", code, out)
 	}
-	if code, out = run("y\n", true); code != 0 || !strings.Contains(out, "berth,0.13.0,present") || !strings.Contains(out, "installed 0 tools, relinked 1") {
+	if code, out = run("y\n", true); code != 0 || !strings.Contains(out, "berth,,awaiting") || !strings.Contains(out, "installed 0 tools, relinked 1") {
 		t.Fatalf("relink: %d %s", code, out)
 	}
 	if _, err := os.Readlink(claudeLink); err != nil {
@@ -155,7 +155,7 @@ func TestPreflightInstall(t *testing.T) {
 	if b, _ := os.ReadFile(userCfg); string(b) != "[tools]\nnode = \"20\"\n" {
 		t.Errorf("the user's mise config changed: %q", b)
 	}
-	// lucy preflight --check finds what it installed: berth's pin from the space, Claude Code by
+	// lucy preflight --check finds what it installed: berth awaiting its release (a warning), Claude Code by
 	// running it from lucy's bin directory.
 	code, out = run("", false, "--check", "--json")
 	var rs []preflight.Result
@@ -166,7 +166,7 @@ func TestPreflightInstall(t *testing.T) {
 	for _, r := range rs {
 		m[r.Area+"/"+r.ID] = r
 	}
-	if m["inventory/berth"].Status != preflight.Pass || m["inventory/claude-code"].Status != preflight.Pass ||
+	if m["inventory/berth"].Status != preflight.Warn || m["inventory/claude-code"].Status != preflight.Pass ||
 		m["invariants/tools-dir"].Status != preflight.Pass || m["invariants/bin-dir"].Status != preflight.Pass {
 		t.Errorf("check after install: %+v %+v %+v %+v", m["inventory/berth"], m["inventory/claude-code"], m["invariants/tools-dir"], m["invariants/bin-dir"])
 	}
