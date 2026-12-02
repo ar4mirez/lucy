@@ -201,25 +201,28 @@ func TestTheGitSocketServesTheBaseAndQuarantinesPushes(t *testing.T) {
 		t.Fatalf("the remote advertises %q, want the run's branch alone", refs)
 	}
 
-	work2 := commit(t, work, "c.txt", "the Pilot's work")
-	must(t, work, append(ext, "push", "--quiet", "origin", "HEAD:refs/heads/lucy/f1-1")...)
-	if got, err := r.Pushed(ctx); err != nil || got != work2 {
-		t.Fatalf("the quarantine holds %q (%v), want the Pilot's commit %s", got, err, work2)
-	}
-	if _, err := run(t, src, "cat-file", "-e", work2+"^{commit}"); err == nil {
-		t.Fatal("the Pilot's commit reached the real repository")
-	}
-	for name, args := range map[string][]string{
-		"another branch": {"push", "origin", "HEAD:refs/heads/main"},
-		"a tag":          {"push", "origin", "HEAD:refs/tags/v1"},
-		"a delete":       {"push", "origin", ":refs/heads/lucy/f1-1"},
-	} {
-		if out, err := run(t, work, append(ext, args...)...); err == nil {
-			t.Errorf("%s was accepted: %s", name, out)
+	// Pushes are served only where the memory bound holds (TestWithoutAMemoryBoundPushesAreRefused).
+	if memoryBounded(runtime.GOOS) {
+		work2 := commit(t, work, "c.txt", "the Pilot's work")
+		must(t, work, append(ext, "push", "--quiet", "origin", "HEAD:refs/heads/lucy/f1-1")...)
+		if got, err := r.Pushed(ctx); err != nil || got != work2 {
+			t.Fatalf("the quarantine holds %q (%v), want the Pilot's commit %s", got, err, work2)
 		}
-	}
-	if got, _ := r.Pushed(ctx); got != work2 {
-		t.Fatalf("the run's branch moved to %s after refused pushes", got)
+		if _, err := run(t, src, "cat-file", "-e", work2+"^{commit}"); err == nil {
+			t.Fatal("the Pilot's commit reached the real repository")
+		}
+		for name, args := range map[string][]string{
+			"another branch": {"push", "origin", "HEAD:refs/heads/main"},
+			"a tag":          {"push", "origin", "HEAD:refs/tags/v1"},
+			"a delete":       {"push", "origin", ":refs/heads/lucy/f1-1"},
+		} {
+			if out, err := run(t, work, append(ext, args...)...); err == nil {
+				t.Errorf("%s was accepted: %s", name, out)
+			}
+		}
+		if got, _ := r.Pushed(ctx); got != work2 {
+			t.Fatalf("the run's branch moved to %s after refused pushes", got)
+		}
 	}
 	b, _ := io.ReadAll(dial(t, sock, "git-upload-archive\n"))
 	if !strings.Contains(string(b), "only git-upload-pack and git-receive-pack are served") {
@@ -230,6 +233,15 @@ func TestTheGitSocketServesTheBaseAndQuarantinesPushes(t *testing.T) {
 	}
 	if err := Relay(sock, "git-upload-archive", strings.NewReader(""), new(strings.Builder)); err == nil {
 		t.Fatal("the relay asked for another service")
+	}
+}
+
+// pushesServed skips a test that pushes where the socket refuses every push: a host whose memory
+// bound cannot be enforced (TestWithoutAMemoryBoundPushesAreRefused covers that refusal).
+func pushesServed(t *testing.T) {
+	t.Helper()
+	if !memoryBounded(runtime.GOOS) {
+		t.Skip("pushes are refused on " + runtime.GOOS + ": RLIMIT_AS is not enforced")
 	}
 }
 
@@ -246,6 +258,7 @@ func packedOnly(t *testing.T, r Repos) {
 // from the export is not unpacked into a full loose copy. And no gc runs in it, as git reads its
 // config.
 func TestTheQuarantineKeepsPushesPacked(t *testing.T) {
+	pushesServed(t)
 	dir := t.TempDir()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
@@ -284,6 +297,7 @@ func TestTheQuarantineKeepsPushesPacked(t *testing.T) {
 
 // A push is not capped by how the service is named: 2 MiB of new objects land in the quarantine.
 func TestALargePushLands(t *testing.T) {
+	pushesServed(t)
 	base, _, _, r := newRun(t)
 	s := serve(t, r, limits{})
 	work := filepath.Join(base, "work")
@@ -299,6 +313,7 @@ func TestALargePushLands(t *testing.T) {
 // A push larger than its bound, or than the quarantine's room left, is refused and the run's
 // branch does not move; a full quarantine refuses the next push at once, and records it.
 func TestPushesAreBounded(t *testing.T) {
+	pushesServed(t)
 	ctx := context.Background()
 	base, _, _, r := newRun(t)
 	s := serve(t, r, limits{push: 16 << 10})
