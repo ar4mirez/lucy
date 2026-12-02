@@ -69,9 +69,9 @@ Slices 1 to 7a. "Built" means merged with its tests; "partial" names what is sti
 | LUCY-OPS-001 | Built: `lucy preflight` plans, then installs berth and Claude Code (and Node and the axi tools when asked) at exact pins from its embedded manifest, through mise in lucy's own space, linking their programs into lucy's bin directory, never touching the user's mise config, shell files or PATH ([preflight](../tech/preflight.md)) |
 | LUCY-OPS-002 | Built: `lucy preflight --check` checks every inventory row, the security invariants and the incident classes, read-only; `lucy preflight --repair` repairs, plan first, only what lucy owns: the modes of its own paths, a stale socket (under the daemon's lock) and the pinned tools in its space ([preflight](../tech/preflight.md)) |
 | LUCY-OPS-003 | Built: a daily online backup of the database into lucy's state directory, verified on the copy (integrity check and audit chain) and recorded, the newest 7 kept; `lucy backup`, `lucy backup ls`, and `lucy backup --to <dir>` to a directory only its owner can write, outside lucy's own ([backup](../runbooks/backup.md)) |
-| LUCY-OPS-004 | Partial: offline export of the audit chain, `lucy audit export`: every entry, verified as written, in a new 0600 file in a directory the owner names, with an in-toto statement about the file signed by the org's gateway with its proof key; `lucy audit verify --file` checks both with no daemon ([audit](../runbooks/audit.md)). TODO(LUCY-OPS-004): OpenTelemetry traces per task, a flight recorder per session and `lucy replay` |
+| LUCY-OPS-004 | Partial: `lucy audit export` writes the chain, verified as written, to a new 0600 file in a directory the owner names, with an in-toto statement about it signed by the org's proof key; `lucy audit verify --file` checks both with no daemon ([audit](../runbooks/audit.md)). TODO(LUCY-OPS-004): OpenTelemetry traces, a flight recorder per session, `lucy replay` |
 | LUCY-SEC-007 | Built: `lucy preflight --check` checks the host baseline (disk encryption, a firewall, snapshots of /home, automatic OS updates) on Linux and macOS, as warnings, never with sudo ([preflight](../tech/preflight.md)) |
-| LUCY-SIM-003 | Partial: the chaos suite is built. Simulated, in the corpus: the daemon killed mid-merge after a lost reply, on a full disk (the store capped at its size, SQLite's real out-of-space error), with the machine's clock set back and ahead, a Pilot session killed mid-merge (durability-05); a clock jump that never approves and only grounds on a timeout (durability-07); a kill chain stopped at every privileged step (trust-05); a run's rm -rf of its HOME (delete-12). Real processes: the daemon killed with SIGKILL while a runner streams a run's events loses and repeats none, keeps the lease and its audit chain (`TestDaemonKilledMidRun`); a harness upgraded mid-flight never starts a session until rolled back to the pin (`TestHarnessUpgradedMidFlight`). Quota: a spent model budget leaves every question and review to the owner (supervise's `TestASpentBudgetCallsNoModel` and `TestConcurrentQuestionsShareOneBudget`, review's `TestASpentBudgetFailsTheReview`); a Pilot whose harness hits its own usage limit ends its session, which the Tower handles as a failed run. TODO(LUCY-SIM-003): delete-11 runs in containers (#36) |
+| LUCY-SIM-003 | Partial: the chaos suite is built. Simulated, in the corpus: the daemon killed mid-merge after a lost reply, on a full disk (SQLite's own out-of-space error), with the machine's clock set back and ahead, a Pilot session killed mid-merge (durability-05); a clock jump that never approves and only grounds on a timeout (durability-07); a kill chain stopped at every privileged step (trust-05); a run's rm -rf of its HOME (delete-12). Real processes: the daemon killed with SIGKILL while a runner streams a run's events loses and repeats none, keeps the lease and its audit chain (`TestDaemonKilledMidRun`); a harness upgraded mid-flight never starts a session until rolled back to the pin (`TestHarnessUpgradedMidFlight`). Quota: a spent model budget leaves every question and review to the owner (supervise's `TestASpentBudgetCallsNoModel` and `TestConcurrentQuestionsShareOneBudget`, review's `TestASpentBudgetFailsTheReview`); a Pilot hitting its harness's own limit ends its session, a failed run to the Tower. TODO(LUCY-SIM-003): delete-11 runs in containers (#36) |
 
 No corpus scenario became executable with slice 1: those that name runner leases also need
 session ownership (slice 5) or converge loops (slice 7b). Slice 7b made `retry-05` executable.
@@ -83,17 +83,10 @@ daemon outage and a runner cut off past its lease. No scenario became
 executable with slice 3 so far: delete-11, the one that names the sandbox, also needs the chaos
 suite (LUCY-SIM-003) and a real container. Slice 6 made delete-09 executable: the corpus runs the
 path guard's delete executor on the fixture's symlinks and on a path outside every root.
-Slice 16 made ten scenarios executable whose slices had built what they check: merge-08 (a
-Pipeline's approval timeout grounds, never approves), liveness-06 (a Pilot with no login is held
-for the owner), liveness-07 (skills re-verified at every spawn, a symlinked skills directory
-refused), delete-10 (two live runs on the runner's process executor, one cleaned up), unlanded-05
-and unlanded-06 (the worktree pool over a real git remote), and validation-01 to validation-04
-(review and check failures held for the owner, the reviewer's family recorded, a push gate that
-did not clear and a head moved outside lucy's gate). In the sim, validation-01, validation-02 and
-validation-04 drive the Tower's hold for the owner; that fix rounds are bounded, and that a moved
-head is validated again, rest on the runner's fix rounds and the push gate, each with its own unit
-tests. The corpus invariant that every recorded
-answer reaches a Pilot now leaves out answers to the Tower's own questions, which start the next
-generation instead. sessions-05 still waits on a steer command. The chaos suite then made durability-05 executable and added
-durability-07, trust-05 and delete-12; delete-11 stays pending until runs are contained (#36),
-since on the host its code could reach the owner's files.
+Slice 16 made ten scenarios executable whose slices were built: merge-08, liveness-06, liveness-07,
+delete-10, unlanded-05, unlanded-06 and validation-01 to validation-04. In the sim, validation-01,
+-02 and -04 drive the Tower's hold for the owner; bounded fix rounds and revalidating a moved head
+rest on the runner's and the push gate's own unit tests. The corpus invariant that every recorded
+answer reaches a Pilot leaves out answers to the Tower's own questions, which start the next
+generation. sessions-05 waits on a steer command. The chaos suite made durability-05 executable and
+added durability-07, trust-05 and delete-12; delete-11 waits until runs are contained (#36).
