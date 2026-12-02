@@ -138,3 +138,16 @@ func TestPilotIOSignalEndsTheProgram(t *testing.T) {
 		}
 	}
 }
+
+// lucy git-relay refuses what is not a socket and a service it serves.
+func TestGitRelayArguments(t *testing.T) {
+	if code, _, _ := lucy("git-relay"); code != 2 {
+		t.Errorf("no arguments: exit %d, want 2", code)
+	}
+	if code, _, errOut := lucy("git-relay", filepath.Join(t.TempDir(), "x.git"), "git-upload-archive"); code != 1 || !strings.Contains(errOut, "only git-upload-pack and git-receive-pack") {
+		t.Errorf("another service: exit %d, %q", code, errOut)
+	}
+	if code, out, _ := lucy("git-relay", "--help"); code != 0 || !strings.Contains(out, "ext::lucy git-relay") {
+		t.Errorf("help: exit %d, %q", code, out)
+	}
+}

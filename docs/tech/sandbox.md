@@ -2,7 +2,7 @@
 id: tech-sandbox
 title: The org sandbox and the runtime seam
 status: active
-version: 7
+version: 8
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002, LUCY-SBX-003, LUCY-SPEC-016]
 ---
@@ -107,6 +107,26 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   the Pilot's working directory in the container. One run lives in an org's container at a time.
   A run with a checkout is refused until lucy serves its code through the git socket. The process
   is removed when the run ends.
+
+- **The git socket** (slice 18). A container run's checkout is made in the container from the run's
+  git socket, never from the real repository. On the host, `gitsock.Prepare` makes the run's two
+  repositories. The export repository holds the base commit as the run's branch and only its
+  history. Fetching any other commit by id is refused: no SHA-1 in a want, no tip, no filter. The
+  quarantine repository borrows the export's objects and checks every object it receives. Its
+  pre-receive hook accepts the run's own branch only and never a delete. `gitsock.Serve` takes one
+  service per connection: `git-upload-pack` of the export, `git-receive-pack` into the quarantine,
+  and nothing else. It bounds what the Pilot can make the host store or run: a push of at most
+  256 MiB, a quarantine of at most 1 GiB across pushes, 4 connections at once, and 10 minutes per
+  served git. A push stays the pack it came as, never unpacked into loose objects, so the only
+  growth past the pack's size is the bases `--fix-thin` appends, which the export's size bounds. No
+  gc runs in the quarantine. Every served git runs through the hidden `lucy git-limit`, which bounds
+  its address space to 2 GiB (RLIMIT_AS) and execs git, so a few bytes of delta cannot make it take
+  gigabytes. macOS does not enforce that bound, so there a push is refused. Serve gives every
+  refusal to its `OnRefuse` callback, and returns only once its connections have ended.
+  `gitsock.CheckSizes` holds a pushed commit to 100 MiB a file and 1 GiB in all before the host
+  takes it. In the container, git reaches it through its `ext::` transport,
+  `ext::lucy git-relay <socket> %S` with `protocol.ext.allow=always`. A pushed commit becomes the
+  run's branch only when lucy's push gate clears it, from the host.
 
 - **The owner's confirmation.** The `sandbox_held` projection keeps, per org and operation, the
   latest request that waits on the owner: the decision, its outcome (holding, or denied when an

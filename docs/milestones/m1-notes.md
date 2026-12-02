@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 85
+version: 86
 owner: ar4mirez
 requirements: []
 ---
@@ -219,6 +219,7 @@ status](m1-status.md).
   berth until then (built); the Sandbox binding's processes, mounts, tools and placement keys, and
   the placement token's verification (built); the I/O shim, `lucy pilot-io` and
   `internal/pilotio`, placement first (built); the runner's container path (built: `runner.ContainerPlacement`, one live
-  run per org container, a run with a checkout refused until the git socket); the git socket and its quarantined push; placement and the
+  run per org container, a run with a checkout refused until the git socket); the git socket and its quarantined push (built: `internal/gitsock`, `lucy git-relay`; the runner's use
+  of it follows); placement and the
   gateway socket's peer check; the takeover gate for container runs only; the acceptance test in a
   throwaway container; and the security docs.
