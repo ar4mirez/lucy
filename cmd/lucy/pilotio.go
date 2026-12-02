@@ -10,12 +10,14 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"os/signal"
 	"slices"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/ar4mirez/lucy/internal/gitsock"
 	"github.com/ar4mirez/lucy/internal/pilotio"
 )
 
@@ -72,4 +74,54 @@ func runPilotIO(args []string, stdout, stderr io.Writer) int {
 		return max(code, 1)
 	}
 	return code
+}
+
+const pilotCheckoutUsage = `Usage:
+  lucy pilot-checkout --git <socket> --dir <dir> -- <program> [args...]
+
+Runs inside an org's berth container, as the program lucy pilot-io starts once the runner verified
+the Pilot process's placement (D16): the runner names it, never by hand. It clones the run's base
+from the run's git socket, mounted into the container, into dir, which must not exist yet. The
+checkout's remote is that socket, through lucy git-relay, so the Pilot fetches the base and pushes
+its branch there and nowhere else. Then it becomes the program, working in the checkout.
+`
+
+func runPilotCheckout(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet(gitsock.CheckoutCommand, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	sock := fs.String("git", "", "")
+	dir := fs.String("dir", "", "")
+	if code, ok := parseFlagsAllowingArgs(fs, args, pilotCheckoutUsage, "lucy pilot-checkout --help", stdout, stderr); !ok {
+		return code
+	}
+	argv := fs.Args()
+	if *sock == "" || *dir == "" || len(argv) == 0 || argv[0] == "" {
+		fmt.Fprint(stderr, "error: lucy pilot-checkout needs --git, --dir and, after --, the program to run\nhelp: run `lucy pilot-checkout --help`\n")
+		return 2
+	}
+	self, err := os.Executable()
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	err = gitsock.Checkout(ctx, self, *sock, *dir, stderr)
+	stop()
+	if err == nil {
+		err = execIn(*dir, argv)
+	}
+	fmt.Fprintf(stderr, "error: %v\n", err)
+	return 1
+}
+
+// execIn becomes argv, working in dir; it returns only when it could not.
+func execIn(dir string, argv []string) error {
+	path, err := exec.LookPath(argv[0])
+	if err != nil {
+		return err
+	}
+	if err := os.Chdir(dir); err != nil {
+		return err
+	}
+	return syscall.Exec(path, argv, os.Environ()) // #nosec G204 -- the Pilot's program, as the runner named it to berth
 }

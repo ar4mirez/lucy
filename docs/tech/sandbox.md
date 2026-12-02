@@ -2,7 +2,7 @@
 id: tech-sandbox
 title: The org sandbox and the runtime seam
 status: active
-version: 8
+version: 9
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002, LUCY-SBX-003, LUCY-SPEC-016]
 ---
@@ -105,8 +105,8 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   Then it drives the harness over the run's I/O socket as it does a host child: the protocol, the
   flight recorder, questions and results. A prompted file tool's path is checked lexically under
   the Pilot's working directory in the container. One run lives in an org's container at a time.
-  A run with a checkout is refused until lucy serves its code through the git socket. The process
-  is removed when the run ends.
+  A run with a checkout gets it through the run's git socket (below). The process is removed when
+  the run ends.
 
 - **The git socket** (slice 18). A container run's checkout is made in the container from the run's
   git socket, never from the real repository. On the host, `gitsock.Prepare` makes the run's two
@@ -119,14 +119,33 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   256 MiB, a quarantine of at most 1 GiB across pushes, 4 connections at once, and 10 minutes per
   served git. A push stays the pack it came as, never unpacked into loose objects, so the only
   growth past the pack's size is the bases `--fix-thin` appends, which the export's size bounds. No
-  gc runs in the quarantine. Every served git runs through the hidden `lucy git-limit`, which bounds
-  its address space to 2 GiB (RLIMIT_AS) and execs git, so a few bytes of delta cannot make it take
-  gigabytes. macOS does not enforce that bound, so there a push is refused. Serve gives every
+  gc runs in the quarantine. Every served git runs through the hidden `lucy git-limit`, which execs
+  `/bin/sh` to bound its address space to 2 GiB (`ulimit -v`, RLIMIT_AS) and exec git, so a few
+  bytes of delta cannot make it take gigabytes. The shell sets the bound, not lucy, whose Go runtime
+  could need memory past it before the exec. macOS does not enforce that bound, so there a push is refused. Serve gives every
   refusal to its `OnRefuse` callback, and returns only once its connections have ended.
-  `gitsock.CheckSizes` holds a pushed commit to 100 MiB a file and 1 GiB in all before the host
-  takes it. In the container, git reaches it through its `ext::` transport,
+  `gitsock.CheckSizes` holds every file a push brings since the run's base, in any of its commits,
+  to 100 MiB each and 1 GiB in all, from the sizes git records, before the host takes it. In the container, git reaches it through its `ext::` transport,
   `ext::lucy git-relay <socket> %S` with `protocol.ext.allow=always`. A pushed commit becomes the
   run's branch only when lucy's push gate clears it, from the host.
+
+- **A container run's checkout** (slice 18). For a run whose lease names a checkout, the runner
+  makes the run's git socket from its work tree on the host, at the base on the run's branch. It
+  serves the socket, at `<mount>/<process>.git`, only once the shim proved its placement. The
+  program `lucy pilot-io` starts is `lucy pilot-checkout --git <socket> --dir <work>/<process>-<generation>
+  -- claude ...`. It clones the base into that directory, which must not exist yet, and becomes the
+  harness there. The Pilot is told to commit and `git push origin HEAD` before it ends a turn. After
+  each turn, before lucy check, the runner takes the commit the Pilot last pushed into the work
+  tree on the host. It takes only a commit on the base whose files since the base `CheckSizes`
+  allows, checked before anything is fetched, then fetched by its id with every object checked. A
+  commit it refuses stops the run for the owner (push held). Review and the push gate then run in
+  that work tree as for a run on the host. The repository's instructions come from it too.
+  No check stage runs on the host, where it would run the Pilot's code as the daemon's user: a
+  Runway that binds checks stops the run for the owner (checks unavailable), with nothing pushed. A
+  validation run for real work, on a runner that places real work in containers, stops the same
+  way before any stage runs, with no proof asked. Both wait for the next slice 18 PR, which runs
+  their checks in the org's container. The git socket's refusals are the run's events. The
+  socket is closed, and every git it served has ended, before the run's scratch directory goes.
 
 - **The owner's confirmation.** The `sandbox_held` projection keeps, per org and operation, the
   latest request that waits on the owner: the decision, its outcome (holding, or denied when an

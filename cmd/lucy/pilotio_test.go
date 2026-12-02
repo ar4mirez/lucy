@@ -151,3 +151,21 @@ func TestGitRelayArguments(t *testing.T) {
 		t.Errorf("help: exit %d, %q", code, out)
 	}
 }
+
+// lucy pilot-checkout needs the git socket, the checkout and the program, and makes nothing
+// without them.
+func TestPilotCheckoutArguments(t *testing.T) {
+	if code, _, _ := lucy("pilot-checkout"); code != 2 {
+		t.Errorf("no arguments: exit %d, want 2", code)
+	}
+	if code, _, _ := lucy("pilot-checkout", "--git", "/run/x.git", "--dir", "/tmp/x"); code != 2 {
+		t.Errorf("no program: exit %d, want 2", code)
+	}
+	dir := t.TempDir()
+	if code, _, errOut := lucy("pilot-checkout", "--git", "/run/x.git", "--dir", dir, "--", "true"); code != 1 || !strings.Contains(errOut, "already exists") {
+		t.Errorf("an existing checkout: exit %d, %q", code, errOut)
+	}
+	if code, out, _ := lucy("pilot-checkout", "--help"); code != 0 || !strings.Contains(out, "lucy pilot-checkout --git") {
+		t.Errorf("help: exit %d, %q", code, out)
+	}
+}

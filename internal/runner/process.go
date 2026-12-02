@@ -189,7 +189,7 @@ func (p *ProcessExecutor) Start(_ context.Context, l Lease) (Execution, error) {
 		return p.startValidation(pe, l, work, env)
 	}
 	if p.Container != nil {
-		return p.startContainer(pe, l, home, log)
+		return p.startContainer(pe, l, work, env, home, log)
 	}
 	if p.GatewayDir != "" && l.Capability != "" {
 		upstream := filepath.Join(p.GatewayDir, l.Org+".sock")
@@ -350,8 +350,10 @@ type processExecution struct {
 	reviewWait   time.Duration
 	runner, run  string
 	fence        int64
-	pushedCommit string // what the run pushed, as the push gate cleared it
-	research     bool   // a research run: it reports, and is never checked, reviewed or pushed
+	pushedCommit string        // what the run pushed, as the push gate cleared it
+	research     bool          // a research run: it reports, and is never checked, reviewed or pushed
+	contained    bool          // the run's code is a Pilot's in a container, or a bot's: no check stage of it runs on the host
+	sync         func() string // a container run: takes the Pilot's pushed commit into work, or says why not
 	pushedBranch string
 	asked        bool // the last event buffered was the open question
 	stopped      bool
@@ -871,6 +873,7 @@ func (p *ProcessExecutor) startValidation(pe *processExecution, l Lease, work st
 	}
 	pe.checks, pe.backoff, pe.org, pe.project, pe.work, pe.env = p.Checks, p.CheckBackoff, l.Org, l.Project, work, slices.Clone(env)
 	pe.runner, pe.run, pe.fence, pe.leased = l.Runner, l.Run, l.Fence, true
+	pe.contained = p.Container != nil // a runner that places real work in containers: the head is a bot's
 	pe.reviewer, pe.reviewWait = p.Reviewer, p.ReviewWait
 	pe.rounds = MaxFixRounds // a failing stage or a blocking finding ends it: there is no session to fix in
 	pe.ctx, pe.cancel = context.WithCancel(context.Background())
@@ -904,7 +907,9 @@ func (pe *processExecution) validation(head string, prover Prover) *Result {
 	if why := pe.damaged(); why != "" {
 		return fail("worktree damaged: " + why)
 	}
-	if next, _ := pe.checkTurn(); next != "done" {
+	if next, _ := pe.checkTurn(); next == "unavailable" && pe.contained {
+		return &Result{Outcome: OutcomeNeedsOwner, Need: NeedChecksUnavailable, Reason: capText(reason())}
+	} else if next != "done" {
 		return fail("lucy check did not pass on the head: " + reason())
 	}
 	if pe.reviewer != nil {

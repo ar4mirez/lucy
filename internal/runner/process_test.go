@@ -26,6 +26,9 @@ import (
 // TestMain doubles as the program the process executor runs: the executor passes LUCY_RUN, and
 // LUCY_RUN_GOAL picks what the program does.
 func TestMain(m *testing.M) {
+	if containerHelper() {
+		return
+	}
 	if os.Getenv("LUCY_RUN") != "" {
 		os.Exit(helper(os.Getenv("LUCY_RUN_GOAL")))
 	}

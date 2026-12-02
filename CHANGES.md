@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 108
+version: 109
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -37,12 +37,24 @@ Changes since the last release. When a version is cut, its section moves to
   `lucy pilot-io` there through berth, verifies its placement token against the org's running
   container before anything else, and drives the harness over the run's I/O socket, with nothing of
   the host in the process's arguments or environment. One run lives in an org's container at a time,
-  and a run with a checkout waits for lucy's git socket. `lucy runner` does not use it yet.
+  and a run with a checkout gets it through the run's git socket. `lucy runner` does not use it yet.
 - The run's git socket, for a Pilot in its org's container: it serves the run's base and nothing else
   (`git-upload-pack` of an export repository holding only the base), and a push lands in the run's
   quarantine on the run's branch only, never in the real repository (`git-receive-pack`, every
   object checked, no delete). Every other service is refused. A push is bounded to 256 MiB and the
   quarantine to 1 GiB, with 4 connections at once and 10 minutes per service; each served git has a
-  2 GiB address space, and a pushed commit's files are held to 100 MiB each and 1 GiB in all. On
+  2 GiB address space, and every file a push brings since the run's base, in any of its commits, is
+  held to 100 MiB and all of them to 1 GiB in all. On
   macOS, where that bound is not enforced, a push is refused. `lucy git-relay` is git's `ext::`
-  transport to it in the container. The runner does not use it yet.
+  transport to it in the container.
+- A container run with a checkout: the runner serves the run's git socket once the Pilot's process
+  proved its placement, and `lucy pilot-checkout` clones the run's base from it in the container
+  and starts the harness there. After each turn, the runner takes the commit the Pilot pushed into
+  the run's work tree on the host. It takes only a commit on the base within the size bounds;
+  anything else stops the run for the owner. Review and the push gate then run there, as for a run
+  on the host. The git socket's refusals are the run's events.
+- No code a container run's Pilot or a bot wrote runs on the host as the daemon's user. A container
+  run whose Runway binds checks stops for the owner (checks unavailable) once its commit is taken,
+  with no check stage run and nothing pushed. On a runner that places real work in containers, a
+  validation run of a bot's head stops the same way, with no proof asked. Their checks wait for
+  the next m1 slice 18 change, which runs them in the org's container.

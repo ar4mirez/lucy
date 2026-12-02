@@ -130,7 +130,7 @@ const (
 	MaxGitMemory  = 2 << 30          // bytes of address space for one served git (RLIMIT_AS)
 )
 
-// The bounds on a pushed commit's tree, which CheckSizes holds it to.
+// The bounds on the files a push brings since the run's base, which CheckSizes holds it to.
 const (
 	MaxBlob = 100 << 20 // bytes in any one file
 	MaxTree = 1 << 30   // bytes in all its files
@@ -327,33 +327,38 @@ func limitArgs(args []string) (uint64, []string, error) {
 	return n, args[3:], nil
 }
 
-// CheckSizes refuses commit, in repo, when any file its tree holds is over maxBlob bytes or all of
-// them together are over maxTotal (MaxBlob and MaxTree), naming what is too big. It reads only the
-// sizes git records, never a blob's contents.
-func CheckSizes(ctx context.Context, repo, commit string, maxBlob, maxTotal int64) error {
-	if !fullCommit(commit) {
-		return fmt.Errorf("gitsock: %q is not a full commit id", commit)
+// CheckSizes refuses commit, in repo, when any file it brings that base does not have, in any of
+// its commits since base, is over maxBlob bytes, or all of them together are over maxTotal (MaxBlob
+// and MaxTree), naming what is too big. It reads only the sizes git records, never a blob's
+// contents.
+func CheckSizes(ctx context.Context, repo, base, commit string, maxBlob, maxTotal int64) error {
+	if !fullCommit(base) || !fullCommit(commit) {
+		return fmt.Errorf("gitsock: %q and %q are not both full commit ids", base, commit)
 	}
-	out, err := git(ctx, repo, "ls-tree", "-r", "-l", "-z", commit)
+	objects, err := git(ctx, repo, "rev-list", "--objects", commit, "^"+base)
+	if err != nil || objects == "" {
+		return err
+	}
+	out, err := gitIn(ctx, repo, strings.NewReader(objects+"\n"), "cat-file", "--batch-check=%(objecttype) %(objectsize) %(rest)")
 	if err != nil {
 		return err
 	}
 	var total int64
-	for _, entry := range strings.Split(out, "\x00") {
-		meta, path, ok := strings.Cut(entry, "\t")
-		f := strings.Fields(meta)
-		if !ok || len(f) != 4 || f[1] != "blob" {
+	for _, line := range strings.Split(out, "\n") {
+		kind, rest, _ := strings.Cut(line, " ")
+		size, path, _ := strings.Cut(rest, " ")
+		if kind != "blob" {
 			continue
 		}
-		size, err := strconv.ParseInt(f[3], 10, 64)
+		n, err := strconv.ParseInt(size, 10, 64)
 		if err != nil {
 			return fmt.Errorf("gitsock: the size of %q: %w", path, err)
 		}
-		if size > maxBlob {
-			return fmt.Errorf("gitsock: %s is %d bytes, over the %d a file may hold", path, size, maxBlob)
+		if n > maxBlob {
+			return fmt.Errorf("gitsock: %s is %d bytes, over the %d a file may hold", path, n, maxBlob)
 		}
-		if total += size; total > maxTotal {
-			return fmt.Errorf("gitsock: the commit's files are over the %d bytes they may hold together", maxTotal)
+		if total += n; total > maxTotal {
+			return fmt.Errorf("gitsock: the files pushed since the base are over the %d bytes they may hold together", maxTotal)
 		}
 	}
 	return nil
@@ -425,8 +430,13 @@ func gitEnv() []string {
 }
 
 func git(ctx context.Context, dir string, args ...string) (string, error) {
+	return gitIn(ctx, dir, nil, args...)
+}
+
+// gitIn is git with stdin as its input.
+func gitIn(ctx context.Context, dir string, stdin io.Reader, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...) // #nosec G204 -- fixed git subcommands on the run's own repositories
-	cmd.Dir, cmd.Env = dir, gitEnv()
+	cmd.Dir, cmd.Env, cmd.Stdin = dir, gitEnv(), stdin
 	out, err := cmd.Output()
 	if err != nil {
 		var ee *exec.ExitError

@@ -2,7 +2,7 @@
 id: sast-baseline
 title: "SAST baseline: reviewed gosec suppressions"
 status: active
-version: 34
+version: 35
 owner: ar4mirez
 requirements: [LUCY-SEC-002]
 ---
@@ -55,6 +55,7 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 | `internal/eventstore/store.go` | G304 | Opens the database path the owner chose; its directory is checked first and the file's owner and mode right after |
 | `internal/review/pack.go` | G204 | Runs git with fixed subcommands (`diff`, `show`) in the run's worktree slot to build a review's context pack; the revisions, after `--end-of-options`, are full object ids the daemon resolved, and paths follow `--` or are read from the commit's own tree; a scrubbed environment, no shell |
 | `internal/runner/push.go` | G204 | Runs git in the run's work tree: `rev-parse HEAD` and `push origin <commit>:refs/heads/<branch>` after `--`, the branch the daemon's push gate cleared, never with `+` or `--force`, so only a fast-forward of the run's own branch; a scrubbed environment, no prompt, no shell |
+| `internal/runner/push.go` | G702 | The same git call, flagged by taint analysis because a container run's git socket and its work tree reach it from the run's lease: the directory is the run's own work tree or quarantine repository, and the commits are ones git itself resolved (`rev-parse --verify`) in lucy's repositories, passed after `--` or as a fixed subcommand's argument; a scrubbed environment, no prompt, no shell (slice 18, D16). |
 | `internal/runner/registry.go` | G304 | A runner creates its own entry, `<runner id>.pid`, 0600 in the runner registry, a 0700 directory checked, with its parent, to be this user's own and not a symlink; the id is a checked runner id, so the name cannot leave the directory |
 | `internal/runner/registry.go` | G304 | Reads an entry listed in that registry (refused unless owned by this user), named by a checked runner id, only to see whether a live runner holds its lock and to read its pid and org |
 | `internal/runner/rootorg.go` | G304 | Reads the root's org marker, the constant name `.org` in the runner's own root, after an Lstat shows it is a plain file owned by this user; opened with `O_NOFOLLOW` and checked to be the same file, and read up to 256 bytes |
@@ -94,7 +95,9 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 | `internal/pilotio/pilotio.go` | G115 | Reads the leader's exit code from a LeaderExited frame: the shim sends an int32 exit code as its 4 bytes, and this turns the bits back into it (slice 18, D16). |
 | `internal/pilotio/pilotio.go` | G115 | Reads the program's exit code from an Exit frame the same way: the shim's int32 code, sent as its 4 bytes (slice 18, D16). |
 | `internal/pilotio/pilotio.go` | G204 | Starts the Pilot's program in the container with the argv the runner gave berth for the run's process, never a shell string, and only after the runner verified the process's placement token (slice 18, D16). |
-| `internal/gitsock/gitsock.go` | G204 | Runs fixed git subcommands (`init`, `fetch`, `config`, `symbolic-ref`, `rev-parse`, `ls-tree`) on the run's own export and quarantine repositories, with a scrubbed environment and no user or system config (slice 18, D16). |
+| `internal/gitsock/gitsock.go` | G204 | Runs fixed git subcommands (`init`, `fetch`, `config`, `symbolic-ref`, `rev-parse`, `rev-list`, `cat-file --batch-check`) on the run's own export and quarantine repositories, with a scrubbed environment and no user or system config (slice 18, D16). |
 | `internal/gitsock/gitsock.go` | G204 | Serves the one service a connection names, `git upload-pack` of the run's export repository or `git receive-pack` into its quarantine: fixed services and lucy's own paths, never text from the connection (slice 18, D16); it runs git through `lucy git-limit`, lucy's own executable, so the served git carries its memory bound. |
-| `internal/gitsock/limit_unix.go` | G204 | `lucy git-limit` bounds its own address space (RLIMIT_AS) and becomes git, found on PATH: only `git`, with the arguments gitsock gave its own helper, no shell (slice 18, D16). |
+| `internal/gitsock/limit_unix.go` | G204 | `lucy git-limit` becomes `/bin/sh` with lucy's fixed script, `ulimit -v "$0" && exec git "$@"`, which bounds its address space (RLIMIT_AS) and becomes git, found on PATH: only `git`, with the bound and the arguments gitsock gave its own helper as the script's positional parameters, never as script text (slice 18, D16). |
 | `internal/gitsock/gitsock.go` | G306 | Writes the quarantine's pre-receive hook 0700: a hook must be executable. It is lucy's own fixed script, in the run's directory, with only the checked branch name in it (slice 18, D16). |
+| `internal/gitsock/checkout.go` | G204 | `lucy pilot-checkout` clones the run's base with `git clone` from the run's git socket, through lucy's own `git-relay` as the `ext::` transport; lucy's and the socket's paths are absolute and refused when they hold a space or a `%` (slice 18, D16). |
+| `cmd/lucy/pilotio.go` | G204 | `lucy pilot-checkout` becomes the Pilot's program (`syscall.Exec`) in its checkout, as the runner named it to berth: the same program `lucy pilot-io` would start (slice 18, D16). |

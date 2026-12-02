@@ -583,30 +583,70 @@ func TestTheLimitHelperRefusesBadArguments(t *testing.T) {
 	}
 }
 
-// CheckSizes refuses a commit with a file over its bound, or files together over theirs, and
-// passes a normal one.
+// CheckSizes refuses a push with a file since the base over its bound, even one a later commit
+// deletes, or files together over theirs, and passes a normal one; the base's own files are not
+// counted.
 func TestCheckSizes(t *testing.T) {
 	ctx := context.Background()
 	_, src, baseCommit, _ := newRun(t)
-	if err := CheckSizes(ctx, src, baseCommit, MaxBlob, MaxTree); err != nil {
+	if err := CheckSizes(ctx, src, baseCommit, baseCommit, MaxBlob, MaxTree); err != nil {
+		t.Fatalf("nothing since the base: %v", err)
+	}
+	normal := commit(t, src, "b.txt", "the Pilot's work")
+	if err := CheckSizes(ctx, src, baseCommit, normal, MaxBlob, MaxTree); err != nil {
 		t.Fatalf("a normal commit: %v", err)
 	}
 	big := commitRandom(t, src, "big.bin", 8<<10)
-	if err := CheckSizes(ctx, src, big, 4<<10, MaxTree); err == nil || !strings.Contains(err.Error(), "big.bin") {
+	if err := CheckSizes(ctx, src, baseCommit, big, 4<<10, MaxTree); err == nil || !strings.Contains(err.Error(), "big.bin") {
 		t.Fatalf("a file over its bound: %v", err)
+	}
+	must(t, src, "rm", "--quiet", "big.bin")
+	must(t, src, "commit", "--quiet", "-m", "big.bin gone")
+	gone := must(t, src, "rev-parse", "HEAD")
+	if err := CheckSizes(ctx, src, baseCommit, gone, 4<<10, MaxTree); err == nil || !strings.Contains(err.Error(), "big.bin") {
+		t.Fatalf("a file over its bound, deleted by a later commit: %v", err)
+	}
+	if err := CheckSizes(ctx, src, big, gone, 4<<10, MaxTree); err != nil {
+		t.Fatalf("a base's own file was counted: %v", err)
 	}
 	if err := os.MkdirAll(filepath.Join(src, "d"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	commitRandom(t, src, "d/one.bin", 3<<10)
 	many := commitRandom(t, src, "d/two.bin", 3<<10)
-	if err := CheckSizes(ctx, src, many, 16<<10, 10<<10); err == nil || !strings.Contains(err.Error(), "together") {
+	if err := CheckSizes(ctx, src, gone, many, 16<<10, 5<<10); err == nil || !strings.Contains(err.Error(), "together") {
 		t.Fatalf("files together over their bound: %v", err)
 	}
-	if err := CheckSizes(ctx, src, many, 16<<10, 32<<10); err != nil {
+	if err := CheckSizes(ctx, src, gone, many, 16<<10, 8<<10); err != nil {
 		t.Fatalf("files under their bounds: %v", err)
 	}
-	if err := CheckSizes(ctx, src, "HEAD", MaxBlob, MaxTree); err == nil {
+	if err := CheckSizes(ctx, src, baseCommit, "HEAD", MaxBlob, MaxTree); err == nil {
 		t.Fatal("a commit not named by its full id was checked")
+	}
+	if err := CheckSizes(ctx, src, "HEAD", many, MaxBlob, MaxTree); err == nil {
+		t.Fatal("a base not named by its full id was used")
+	}
+}
+
+// Checkout makes a run's checkout only in a fresh, absolute, clean directory, through lucy and a
+// socket named by absolute paths git's ext:: transport can carry.
+func TestCheckoutRefusesBadInput(t *testing.T) {
+	ctx := context.Background()
+	existing := t.TempDir()
+	fresh := filepath.Join(t.TempDir(), "checkout")
+	for name, c := range map[string]struct{ self, socket, dir string }{
+		"an existing directory": {"/usr/bin/lucy", "/run/x.git", existing},
+		"a relative directory":  {"/usr/bin/lucy", "/run/x.git", "checkout"},
+		"an unclean directory":  {"/usr/bin/lucy", "/run/x.git", fresh + "/../checkout"},
+		"a relative lucy":       {"lucy", "/run/x.git", fresh},
+		"a space in the socket": {"/usr/bin/lucy", "/run/a b.git", fresh},
+		"a % in lucy's path":    {"/usr/bin/lu%cy", "/run/x.git", fresh},
+	} {
+		if err := Checkout(ctx, c.self, c.socket, c.dir, io.Discard); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if _, err := os.Lstat(fresh); err == nil {
+		t.Fatal("a refused checkout left its directory")
 	}
 }
