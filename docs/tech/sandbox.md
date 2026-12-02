@@ -101,7 +101,8 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   `not_started_by_lucy`. A stopped container and a busy one are left alone too, and nothing is
   recorded for any of these. Seeing a restart of a container
   lucy started, made outside lucy, needs when the container started: berth's org state now
-  reports `started_at` (berth main, unreleased), which lucy does not read yet. `StopIdleOrgs` checks only the orgs it is given, those whose Sandbox binding lucy
+  reports `started_at` (berth main, unreleased), which the binding now reads into `Status.StartedAt`
+  but the idle stop does not use yet. `StopIdleOrgs` checks only the orgs it is given, those whose Sandbox binding lucy
   holds, never another.
 
 ## Not built yet
