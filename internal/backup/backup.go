@@ -339,11 +339,38 @@ func copyTemp(src, dir string) (string, error) {
 		return "", err
 	}
 	defer in.Close() //nolint:errcheck // read-only
-	out, err := os.CreateTemp(dir, ".lucy-backup-*.tmp")
+	out, err := createTemp(dir, ".lucy-backup-*.tmp")
 	if err != nil {
 		return "", err
 	}
+	if err := keptPrivate(out, dir); err != nil {
+		_ = out.Close() // the refusal is the one to report
+		return out.Name(), err
+	}
 	return out.Name(), writeAll(out, in)
+}
+
+// createTemp creates the temporary copy; a variable so tests can stand in a filesystem that does not
+// keep a file's mode.
+var createTemp = os.CreateTemp
+
+// keptPrivate refuses dir, as a destination, when a new file f there is not a regular 0600 file the
+// owner owns, as on a FAT, exFAT or CIFS mount whose options set every file's mode and owner.
+func keptPrivate(f *os.File, dir string) error {
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	uid, euid := -1, os.Geteuid()
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		uid = int(st.Uid)
+	}
+	if fi.Mode().IsRegular() && fi.Mode().Perm() == 0o600 && uid == euid {
+		return nil
+	}
+	return fmt.Errorf("%w: files in %s are not kept private (mode %04o, owner uid %d): mount it with "+
+		"uid=%d,fmask=0077 (vfat or exFAT) or uid=%d,file_mode=0600,dir_mode=0700 (CIFS), or choose another directory",
+		ErrDestination, dir, fi.Mode().Perm(), uid, euid, euid)
 }
 
 // copyNew copies src to a new 0600 file dst, flushed to disk, never replacing a file. created

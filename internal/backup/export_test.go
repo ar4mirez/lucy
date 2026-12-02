@@ -7,3 +7,9 @@ func SetLink(cleanup func(func()), f func(oldname, newname string) error) {
 	link = f
 	cleanup(func() { link = os.Link })
 }
+
+// SetCreateTemp stands in f for creating the temporary copy, until the test ends.
+func SetCreateTemp(cleanup func(func()), f func(dir, pattern string) (*os.File, error)) {
+	createTemp = f
+	cleanup(func() { createTemp = os.CreateTemp })
+}

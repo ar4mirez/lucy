@@ -42,6 +42,11 @@ more than a day old, and then whenever one falls due.
    file, checks it has the same SHA-256, verifies it again there, and records `backup.copied`.
    lucy writes only to paths: to send a copy elsewhere, mount it (a disk, a share) or copy the file
    on yourself.
+   The files lucy writes there must stay private (0600, owned by you). On a FAT or exFAT disk or
+   a CIFS share the mount options set every file's mode and owner, so lucy refuses one that does not
+   keep them private and says so. Mount it with `uid=<your uid>,fmask=0077` (vfat or exFAT) or
+   `uid=<your uid>,file_mode=0600,dir_mode=0700` (CIFS), or choose another directory. An encrypted
+   export for plain USB disks is tracked in issue #102.
 
 ## Backing up the vault
 

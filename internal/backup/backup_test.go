@@ -261,3 +261,33 @@ func TestFailedCopyWhereLinksAreUnsupported(t *testing.T) {
 		t.Fatalf("recorded %v %v", evs, err)
 	}
 }
+
+// A destination whose new files do not stay private (a FAT, exFAT or CIFS mount whose options make
+// every file 0644) is refused before anything is copied, saying how to mount it, and nothing is left.
+func TestCopyRefusesADestinationThatDoesNotKeepFilesPrivate(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	b, err := backup.Take(ctx, s, filepath.Join(dir700(t), "backups"), "daemon", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup.SetCreateTemp(t.Cleanup, func(dir, pattern string) (*os.File, error) {
+		f, err := os.CreateTemp(dir, pattern)
+		if err == nil {
+			err = f.Chmod(0o644)
+		}
+		return f, err
+	})
+	dest := dir700(t)
+	_, err = backup.CopyTo(ctx, s, b, dest, nil, "owner")
+	if !errors.Is(err, backup.ErrDestination) || !strings.Contains(err.Error(), "not kept private (mode 0644") || !strings.Contains(err.Error(), "fmask=0077") {
+		t.Fatalf("a destination that keeps no file private: %v", err)
+	}
+	if entries, err := os.ReadDir(dest); err != nil || len(entries) != 0 {
+		t.Fatalf("a refused copy left %v %v", entries, err)
+	}
+	evs, err := s.ReadStream(ctx, backup.Stream, 0, 10)
+	if err != nil || len(evs) != 1 {
+		t.Fatalf("recorded %v %v", evs, err)
+	}
+}
