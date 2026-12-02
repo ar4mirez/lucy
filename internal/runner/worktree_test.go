@@ -16,8 +16,8 @@ type preparing struct {
 	beats    int
 }
 
-func (p *preparing) Lease(ctx context.Context, runner string, placement Placement, org, proof string, ttl time.Duration) (Lease, bool, error) {
-	l, ok, err := p.Broker.Lease(ctx, runner, placement, org, proof, ttl)
+func (p *preparing) Lease(ctx context.Context, runner string, placement Placement, org string, ttl time.Duration) (Lease, bool, error) {
+	l, ok, err := p.Broker.Lease(ctx, runner, placement, org, ttl)
 	l.Worktree, l.Branch, l.WorktreeState, l.WorktreeDeadline = "/pool/acme/web/slot-1", "lucy/x", WorktreePreparing, p.deadline
 	return l, ok, err
 }

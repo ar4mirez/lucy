@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 22
+version: 23
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005]
 ---
@@ -127,9 +127,10 @@ keep out other users, but every process of the same uid can reach every other's 
 daemon serves one host org: the first run leased to a runner on the host sets it, recorded as
 `runner.host_org_set`, and a host lease for any other org is refused (`host_org`). Only the owner
 changes it (`lucy runner host-org <org>`, recorded), and not while any host run is live. A
-placement a runner declares is never trusted: container placement is refused (`placement_proof`)
-until the Sandbox provider can issue a placement proof (berth#216), and no daemon has a verifier
-for one yet. Every runner names its org (`--org`, required for every placement; a runner without
+runner placed in a container proves nothing at its lease. Each of its run's processes in the org's
+container proves its placement with `runner.placed`, which the daemon verifies against the org's
+Sandbox binding and records (`placement_proof` when it does not verify), and the run's gateway
+token is issued only once its Pilot is placed (D16). Every runner names its org (`--org`, required for every placement; a runner without
 one refuses to start), and its root defaults to that org's own, so no runner root spans orgs. One
 org's runs are therefore the only runs on the host at any time.
 

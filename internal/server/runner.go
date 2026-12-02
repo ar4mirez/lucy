@@ -3,12 +3,14 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/capability"
 	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/runner"
+	"github.com/ar4mirez/lucy/internal/sandbox"
 	"github.com/ar4mirez/lucy/internal/worktree"
 )
 
@@ -34,7 +36,7 @@ func runnerError(err error) error {
 	case errors.Is(err, runner.ErrRunnerOrg):
 		return api.FieldError(api.CodeRunnerOrg, "org", "a runner names the one org whose runs it leases")
 	case errors.Is(err, runner.ErrPlacementProof):
-		return api.FieldError(api.CodePlacementProof, "placement", "container placement needs berth#216 placement proof")
+		return api.FieldError(api.CodePlacementProof, "token", "the process's placement in its org's container is not proven: stop it and fail the run")
 	case errors.Is(err, runner.ErrHostOrg):
 		return api.FieldError(api.CodeHostOrg, "org", "host placement serves one org at a time; the owner changes it with `lucy runner host-org <org>` once no host run is live")
 	case errors.Is(err, runner.ErrSandboxBusy):
@@ -66,7 +68,7 @@ func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.Lease
 	if placement == "" {
 		placement = runner.PlacementHost
 	}
-	l, ok, err := b.Lease(ctx, p.Runner, placement, p.Org, p.PlacementProof, time.Duration(p.TTLSeconds)*time.Second)
+	l, ok, err := b.Lease(ctx, p.Runner, placement, p.Org, time.Duration(p.TTLSeconds)*time.Second)
 	if err != nil {
 		return api.LeaseResult{}, runnerError(err)
 	}
@@ -78,27 +80,20 @@ func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.Lease
 		Base: l.Base, Delivery: l.Delivery, Head: l.Head, PullRequest: l.PullRequest, Fence: l.Fence, ExpiresAt: l.Expires,
 	}}
 	// A validation run gets no gateway capability at all: it reads nothing remote beyond the
-	// daemon's own fetch of the pull request's head (D15).
-	if s.opts.Capabilities != nil && !l.Validation() {
-		// The run's token for its org's gateway, for the org's routes, bound to this lease; a
-		// research run's only reads (GET, HEAD) through them. If it cannot be issued the lease is
-		// not handed out; it expires unrenewed.
-		var routes []string
-		if s.opts.Gateways != nil {
-			rs, _ := s.opts.Gateways.Routes(l.Org)
-			for _, r := range rs {
-				routes = append(routes, r.Name)
-			}
-		}
-		tok, _, err := s.opts.Capabilities.Issue(ctx, l.Org, l.Run, l.Fence, routes, l.Research(), 0)
+	// daemon's own fetch of the pull request's head (D15). A run placed in a container gets its
+	// capability only once its Pilot is placed there (runner.placed, D16).
+	if s.opts.Capabilities != nil && !l.Validation() && placement == runner.PlacementHost {
+		// The run's token for its org's gateway. If it cannot be issued the lease is not handed
+		// out; it expires unrenewed.
+		tok, err := s.issueRunCapability(ctx, l.Org, l.Run, l.Fence, l.Research())
 		if err != nil {
 			return api.LeaseResult{}, err
 		}
 		res.Run.Capability = tok
 	}
-	// TODO(LUCY-SBX-001): a run placed in its org's container gets no slot until the slot is
-	// mounted into the container (berth#216); it works in its scratch directory there.
-	if s.opts.Worktrees != nil && placement == runner.PlacementHost {
+	// A run placed in its org's container gets a slot too: the runner, on the host, serves the
+	// run's checkout into the container from it, and checks and pushes its work there (D16).
+	if s.opts.Worktrees != nil {
 		// The run's checkout: a slot of its project's repository, reserved here without running
 		// git and prepared in the background; the runner starts the work once a heartbeat reports
 		// it ready. A slot that cannot be reserved is reported, and the runner fails the run.
@@ -134,7 +129,7 @@ func (s *Server) runnerHeartbeat(ctx context.Context, p *api.HeartbeatParams) (a
 		if err != nil {
 			return api.HeartbeatResult{}, err
 		}
-		if ri.Placement == runner.PlacementHost {
+		{
 			state, why, err := s.opts.Worktrees.State(ctx, ri.Org, ri.Project, ri.Run)
 			if err != nil {
 				return api.HeartbeatResult{}, err
@@ -173,7 +168,7 @@ func (s *Server) runnerSlot(ctx context.Context, p *api.SlotParams) (api.SlotRes
 	if err != nil {
 		return api.SlotResult{}, runnerError(err)
 	}
-	if s.opts.Worktrees == nil || ri.Placement != runner.PlacementHost {
+	if s.opts.Worktrees == nil {
 		return api.SlotResult{}, nil
 	}
 	state, why, err := s.opts.Worktrees.State(ctx, ri.Org, ri.Project, ri.Run)
@@ -181,6 +176,78 @@ func (s *Server) runnerSlot(ctx context.Context, p *api.SlotParams) (api.SlotRes
 		return api.SlotResult{}, err
 	}
 	return api.SlotResult{WorktreeState: state, WorktreeError: capWorktreeError(why)}, nil
+}
+
+// issueRunCapability issues a run's token for its org's gateway, for the org's routes, bound to its
+// lease; a research run's only reads (GET, HEAD) through them.
+func (s *Server) issueRunCapability(ctx context.Context, org, run string, fence int64, research bool) (string, error) {
+	var routes []string
+	if s.opts.Gateways != nil {
+		rs, _ := s.opts.Gateways.Routes(org)
+		for _, r := range rs {
+			routes = append(routes, r.Name)
+		}
+	}
+	tok, _, err := s.opts.Capabilities.Issue(ctx, org, run, fence, routes, research, 0)
+	return tok, err
+}
+
+// PlacementSource is what verifies a placement token: the Sandbox provider's placement keys, and
+// the org's container as it runs now.
+type PlacementSource interface {
+	PlacementKeys(ctx context.Context) ([]sandbox.PlacementKey, error)
+	Status(ctx context.Context, org string) (sandbox.Status, error)
+}
+
+// runnerPlaced verifies a held container run's process's placement token against its org's
+// Sandbox provider and records it (D16). The run's Pilot placed, the run gets its capability.
+func (s *Server) runnerPlaced(ctx context.Context, p *api.PlacedParams) (api.PlacedResult, error) {
+	b, err := s.broker()
+	if err != nil {
+		return api.PlacedResult{}, err
+	}
+	ri, err := b.Holds(ctx, p.Runner, p.Run, p.Fence)
+	if err != nil {
+		return api.PlacedResult{}, runnerError(err)
+	}
+	if ri.Placement != runner.PlacementContainer {
+		return api.PlacedResult{}, api.FieldError(api.CodeInvalidParams, "run", "the run is not placed in a container")
+	}
+	var src PlacementSource
+	if s.opts.Placements != nil {
+		if src, err = s.opts.Placements(ri.Org); err != nil {
+			return api.PlacedResult{}, err
+		}
+	}
+	if src == nil {
+		return api.PlacedResult{}, api.NewError(api.CodeUnavailable, "this daemon has no Sandbox binding open for the run's org, so no placement can be proven")
+	}
+	keys, err := src.PlacementKeys(ctx)
+	if err != nil {
+		return api.PlacedResult{}, fmt.Errorf("the placement keys could not be read: %w", err)
+	}
+	claims, err := sandbox.VerifyPlacement(p.Token, keys, time.Now())
+	if err == nil {
+		var st sandbox.Status
+		if st, err = src.Status(ctx, ri.Org); err != nil {
+			return api.PlacedResult{}, fmt.Errorf("the org's container could not be read: %w", err)
+		}
+		err = sandbox.CheckPlacement(claims, ri.Org, p.Process, st)
+	}
+	if err != nil {
+		return api.PlacedResult{}, runnerError(fmt.Errorf("%w: %w", runner.ErrPlacementProof, err))
+	}
+	first, err := b.Placed(ctx, p.Runner, p.Run, p.Fence, p.Process, claims.Container, claims.ContainerStartedAt)
+	if err != nil {
+		return api.PlacedResult{}, runnerError(err)
+	}
+	res := api.PlacedResult{Container: claims.Container}
+	if first && s.opts.Capabilities != nil && !ri.Validation() {
+		if res.Capability, err = s.issueRunCapability(ctx, ri.Org, ri.Run, ri.Fence, ri.Research()); err != nil {
+			return api.PlacedResult{}, err
+		}
+	}
+	return res, nil
 }
 
 // revokeRun revokes run's tokens under fence and every older one, for reason, when this daemon

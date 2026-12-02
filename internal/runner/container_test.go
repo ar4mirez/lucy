@@ -144,11 +144,11 @@ func TestAContainerRunDrivesItsHarnessOverTheSocket(t *testing.T) {
 	if res.Outcome != OutcomeDone || res.CostMicros != 41200 || !slices.Contains(lines, "I will fix the failing test.") {
 		t.Fatalf("result %+v; events %q", res, lines)
 	}
-	if len(fc.started) != 1 || len(fc.stopped) != 1 || fc.stopped[0] != processName("f1#2") {
+	if len(fc.started) != 1 || len(fc.stopped) != 1 || fc.stopped[0] != ProcessName("f1#2") {
 		t.Fatalf("started %+v, stopped %v", fc.started, fc.stopped)
 	}
 	spec := fc.started[0]
-	if !spec.Placement || spec.Cwd != "/workspace" || spec.Argv[0] != "lucy" || spec.Argv[3] != "/run/berth-mounts/lucy/"+processName("f1#2")+".io" {
+	if !spec.Placement || spec.Cwd != "/workspace" || spec.Argv[0] != "lucy" || spec.Argv[3] != "/run/berth-mounts/lucy/"+ProcessName("f1#2")+".io" {
 		t.Fatalf("the process: %+v", spec)
 	}
 	everything := strings.Join(spec.Argv, " ")
@@ -290,7 +290,7 @@ func TestAContainerRunKilledBeforeItsSessionIsHeld(t *testing.T) {
 	if err := c.claim("acme", run); err != nil {
 		t.Fatal(err)
 	}
-	name := processName(run)
+	name := ProcessName(run)
 	ln, err := pilotio.Listen(filepath.Join(fc.runsDir, name+".io"))
 	if err != nil {
 		t.Fatal(err)
@@ -299,7 +299,7 @@ func TestAContainerRunKilledBeforeItsSessionIsHeld(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cp := &containerProc{c: c, org: "acme", run: run, name: name, ln: ln, ctx: context.Background(),
+	cp := &containerProc{c: c, lease: placedRun{runner: "r1", run: run, org: "acme", fence: 7}, org: "acme", run: run, name: name, ln: ln, ctx: context.Background(),
 		stdin: stdin, stdinW: stdinW, done: make(chan struct{})}
 	type shimEnd struct {
 		code int
@@ -552,7 +552,7 @@ func unbound(t *testing.T) *fakeChecks {
 func TestAContainerRunsCheckoutComesThroughItsGitSocket(t *testing.T) {
 	r := containerCheckoutRun(t, "push", 0, unbound(t))
 	res, lines := r.res, r.lines
-	name := processName("f1#2")
+	name := ProcessName("f1#2")
 	if res.Outcome != OutcomeDone || res.Branch != "lucy/f1-2" || res.Commit == "" || res.Commit == r.base {
 		t.Fatalf("result %+v; events %q", res, lines)
 	}
@@ -650,7 +650,7 @@ func TestAContainerRunsChecksRunInItsContainer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := processName("f1#2")
+	name := ProcessName("f1#2")
 	want := []string{filepath.Join(workdir, name+"-c1"), filepath.Join(workdir, name+"-c2")}
 	runs := ranIn(t, checks)
 	if len(runs) != len(want) {
@@ -733,7 +733,7 @@ func TestAContainerValidationRunsChecksInItsContainer(t *testing.T) {
 	if res != (Result{Outcome: OutcomeDone, Commit: head}) || len(prover.asked) != 1 {
 		t.Fatalf("result %+v, proofs asked %v; events %q", res, prover.asked, lines)
 	}
-	want := filepath.Join(workdir, processName("f1#2")+"-c1")
+	want := filepath.Join(workdir, ProcessName("f1#2")+"-c1")
 	if runs := ranIn(t, checks); len(runs) != 1 || runs[0].dir != want || runs[0].commit != head {
 		t.Fatalf("the check stage ran %+v, want once in %q at %s", runs, want, head)
 	}
@@ -772,4 +772,61 @@ func TestAContainerRunsDeletedLargeFileIsHeld(t *testing.T) {
 // A pushed commit that is not on the run's base is never taken into the work tree on the host.
 func TestAContainerRunsCommitOffItsBaseIsHeld(t *testing.T) {
 	heldOffTheHost(t, containerCheckoutRun(t, "orphan", 0, unbound(t)), "is not on the run's base")
+}
+
+// fakePlacer is the daemon's runner.placed for the container path's tests: it records what it is
+// asked and verifies the token as the daemon would, against the fake berth, or refuses everything.
+type fakePlacer struct {
+	c      *ContainerPlacement
+	refuse bool
+	mu     sync.Mutex
+	asked  []string
+}
+
+func (p *fakePlacer) Placed(ctx context.Context, runner, run string, fence int64, process, token string) (string, string, error) {
+	p.mu.Lock()
+	p.asked = append(p.asked, fmt.Sprintf("%s %s %d %s", runner, run, fence, process))
+	p.mu.Unlock()
+	if p.refuse {
+		return "", "", ErrPlacementProof
+	}
+	local := &ContainerPlacement{Provider: p.c.Provider}
+	var container string
+	if err := local.verifier(ctx, placedRun{org: "acme"}, process, func(c, _ string) { container = c })(token); err != nil {
+		return "", "", err
+	}
+	return container, "lcap_test", nil
+}
+
+// With a Placer, the runner proves each process's placement through the daemon (runner.placed,
+// D16), naming the run's lease, and a refusal there starts nothing.
+func TestAContainerRunIsPlacedThroughTheDaemon(t *testing.T) {
+	pf, _ := containerFixture(t, nil)
+	p := &fakePlacer{c: pf.ex.Container}
+	pf.ex.Container.Placer = p
+	x, err := pf.ex.Start(context.Background(), procLease("harness - "+transcript(t, "done")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, res := drain(t, x)
+	want := "r1 f1#2 7 " + ProcessName("f1#2")
+	if res.Outcome != OutcomeDone || len(p.asked) != 1 || p.asked[0] != want ||
+		!slices.Contains(lines, "lucy: the run's Pilot is placed in its org's container test-container-acme") {
+		t.Fatalf("result %+v, asked %q; events %q", res, p.asked, lines)
+	}
+	pe := x.(*processExecution)
+	if pe.capability != "lcap_test" {
+		t.Fatalf("the run's capability from its placement: %q", pe.capability)
+	}
+
+	pf2, _ := containerFixture(t, nil)
+	pf2.ex.Container.Placer = &fakePlacer{c: pf2.ex.Container, refuse: true}
+	x2, err := pf2.ex.Start(context.Background(), procLease("harness - "+transcript(t, "done")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines2, res2 := drain(t, x2)
+	if res2.Outcome != OutcomeFailed || !strings.Contains(res2.Reason, "did not prove its placement") || slices.Contains(lines2, "I will fix the failing test.") {
+		t.Fatalf("result %+v; events %q", res2, lines2)
+	}
 }

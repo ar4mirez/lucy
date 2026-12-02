@@ -44,12 +44,12 @@ func (p protocol) Queued(ctx context.Context, pl runner.Placement, org string) (
 	return b.Queued(ctx, pl, org)
 }
 
-func (p protocol) Lease(ctx context.Context, id string, pl runner.Placement, org, proof string, ttl time.Duration) (runner.Lease, bool, error) {
+func (p protocol) Lease(ctx context.Context, id string, pl runner.Placement, org string, ttl time.Duration) (runner.Lease, bool, error) {
 	b, err := p.broker()
 	if err != nil {
 		return runner.Lease{}, false, err
 	}
-	return b.Lease(ctx, id, pl, org, proof, ttl)
+	return b.Lease(ctx, id, pl, org, ttl)
 }
 
 func (p protocol) Heartbeat(ctx context.Context, id, run string, fence int64, ttl time.Duration, evs []runner.Event, acked string) (runner.Beat, error) {

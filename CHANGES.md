@@ -16,6 +16,11 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Changed
 
+- A run placed in its org's container is placed by the daemon: each of its processes there proves
+  its placement with the new `runner.placed`, which the daemon verifies against the org's Sandbox
+  binding and records (`run.placed`). The run gets its gateway capability only once its Pilot is
+  placed, and a worktree slot as a host run does. The lease-time placement proof is gone:
+  `runner.lease` ignores `placement_proof`.
 - lucy preflight pins no berth until a berth release carries berth#216 (supervised processes,
   socket mounts, tool pins and placement keys), which m1 slice 18 builds on: berth 0.13.0 does
   not. The plan lists berth as `awaiting`, installs and links none, and `--check` warns whatever

@@ -356,6 +356,7 @@ type processExecution struct {
 	research     bool              // a research run: it reports, and is never checked, reviewed or pushed
 	contained    bool              // the run's code is a Pilot's in a container, or a bot's: no check stage of it runs on the host
 	stages       check.StageRunner // where a contained run's check stages run: its org's container
+	capability   string            // a container run's capability for its org's gateway, from its Pilot's placement and the heartbeats since
 	sync         func() string     // a container run: takes the Pilot's pushed commit into work, or says why not
 	pushedBranch string
 	asked        bool // the last event buffered was the open question
@@ -611,6 +612,11 @@ func (pe *processExecution) wait() {
 func (pe *processExecution) Renew(capability string) {
 	if pe.gw != nil {
 		pe.gw.renew(capability)
+	}
+	if capability != "" {
+		pe.mu.Lock()
+		pe.capability = capability
+		pe.mu.Unlock()
 	}
 }
 
@@ -890,7 +896,7 @@ func (p *ProcessExecutor) startValidation(pe *processExecution, l Lease, work st
 			return nil, err
 		}
 		pe.contained = true
-		pe.stages = &containerChecks{c: c, org: l.Org, run: l.Run, work: work, env: slices.Clone(env), dir: pe.dir, grace: p.StopGrace,
+		pe.stages = &containerChecks{c: c, lease: leaseOf(l), org: l.Org, run: l.Run, work: work, env: slices.Clone(env), dir: pe.dir, grace: p.StopGrace,
 			onRefuse: func(service, why string) {
 				pe.note(fmt.Sprintf("lucy: a check's git socket refused %s: %s", cmp.Or(service, "a connection"), why))
 			}}

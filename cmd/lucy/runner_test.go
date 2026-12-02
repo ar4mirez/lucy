@@ -206,7 +206,7 @@ func TestRunnerSignals(t *testing.T) {
 type idleProtocol struct{}
 
 func (idleProtocol) Queued(context.Context, runner.Placement, string) (int, error) { return 0, nil }
-func (idleProtocol) Lease(context.Context, string, runner.Placement, string, string, time.Duration) (runner.Lease, bool, error) {
+func (idleProtocol) Lease(context.Context, string, runner.Placement, string, time.Duration) (runner.Lease, bool, error) {
 	return runner.Lease{}, false, nil
 }
 func (idleProtocol) Heartbeat(context.Context, string, string, int64, time.Duration, []runner.Event, string) (runner.Beat, error) {

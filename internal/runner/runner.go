@@ -14,7 +14,7 @@ import (
 // API client (Remote) from `lucy runner`.
 type Protocol interface {
 	Queued(ctx context.Context, placement Placement, org string) (int, error)
-	Lease(ctx context.Context, runner string, placement Placement, org, proof string, ttl time.Duration) (Lease, bool, error)
+	Lease(ctx context.Context, runner string, placement Placement, org string, ttl time.Duration) (Lease, bool, error)
 	Heartbeat(ctx context.Context, runner, run string, fence int64, ttl time.Duration, events []Event, acked string) (Beat, error)
 	Finish(ctx context.Context, runner, run string, fence int64, res Result) error
 }
@@ -53,16 +53,13 @@ type Config struct {
 	ID        string    // the runner's id, CheckRunnerID; required
 	Placement Placement // PlacementHost when empty
 	// Org is the one org whose runs the runner leases; required (ErrRunnerOrg).
-	Org string
-	// PlacementProof is a runner placed in a container's proof of that placement, which the
-	// broker's PlacementVerifier checks on every lease.
-	PlacementProof string
-	Protocol       Protocol // required
-	Executor       Executor // required
-	Now            func() time.Time
-	TTL            time.Duration // the lease life asked for; DefaultTTL when zero
-	MaxRuns        int           // runs held at once; 1 when zero
-	Log            *slog.Logger
+	Org      string
+	Protocol Protocol // required
+	Executor Executor // required
+	Now      func() time.Time
+	TTL      time.Duration // the lease life asked for; DefaultTTL when zero
+	MaxRuns  int           // runs held at once; 1 when zero
+	Log      *slog.Logger
 }
 
 // Runner is the runner's loop: it leases queued runs, starts their work, streams the work's events
@@ -333,7 +330,7 @@ func (r *Runner) take(ctx context.Context) error {
 	if err != nil || n == 0 {
 		return err
 	}
-	l, ok, err := r.cfg.Protocol.Lease(ctx, r.cfg.ID, r.cfg.Placement, r.cfg.Org, r.cfg.PlacementProof, r.cfg.TTL)
+	l, ok, err := r.cfg.Protocol.Lease(ctx, r.cfg.ID, r.cfg.Placement, r.cfg.Org, r.cfg.TTL)
 	if errors.Is(err, ErrSandboxBusy) {
 		return nil // the next Step leases again
 	}
@@ -412,8 +409,8 @@ func (r *Runner) nextStep(interval time.Duration) time.Duration {
 // Run calls Step every interval, or sooner when a slot poll is due (nextStep), until ctx ends,
 // then shuts down with a 5 s grace, or until the runner, draining, holds no run, and then returns
 // nil. A Step's error is logged, not fatal: the daemon may be restarting, and a lease outlives a
-// short outage. The one exceptions are ErrHostOrg and ErrPlacementProof, which no retry clears:
-// Run shuts down and returns them.
+// short outage. The one exception is ErrHostOrg, which no retry clears: Run shuts down and returns
+// it.
 func (r *Runner) Run(ctx context.Context, interval time.Duration) error {
 	if interval <= 0 {
 		interval = time.Second
@@ -422,7 +419,7 @@ func (r *Runner) Run(ctx context.Context, interval time.Duration) error {
 	defer t.Stop()
 	for {
 		if err := r.Step(ctx); err != nil && ctx.Err() == nil {
-			if errors.Is(err, ErrHostOrg) || errors.Is(err, ErrPlacementProof) {
+			if errors.Is(err, ErrHostOrg) {
 				sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 				defer cancel()
 				return errors.Join(err, r.Shutdown(sctx, 5*time.Second))

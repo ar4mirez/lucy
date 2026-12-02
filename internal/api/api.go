@@ -95,8 +95,9 @@ const Version = 1
 // backup.copy. Revision 45 added audit.export. Revision 46 added research Flights: a run lease's
 // delivery, runner.finish's report and a Flight's report. Revision 47 added flights.adopt and a
 // Flight's adopted pull request. Revision 48 added validation runs: a run lease's head and pull
-// request, proof.request and a proof's kind.
-const SchemaRevision = 48
+// request, proof.request and a proof's kind. Revision 49 added runner.placed: a run placed in a
+// container proves each process's placement there, and gets its capability once its Pilot is.
+const SchemaRevision = 49
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

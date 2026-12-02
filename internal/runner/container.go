@@ -53,6 +53,9 @@ type ContainerPlacement struct {
 	// Lucy is the lucy executable on the host that runs each git the run's git socket serves under
 	// its memory bound; "" is this process's own.
 	Lucy string
+	// Placer proves each process's placement through the daemon, which verifies and records it
+	// (D16); nil verifies here, against Provider (local fixtures and tests).
+	Placer Placer
 
 	maxBlob, maxTree int64 // a pushed commit's bounds: gitsock's MaxBlob and MaxTree when zero; tests set others
 
@@ -97,9 +100,10 @@ func orDefault(v []string, d ...string) []string {
 	return d
 }
 
-// processName is the run's supervised process's name: lowercase letters, digits and dashes, from
-// the run's id, the same for the run every time.
-func processName(run string) string {
+// ProcessName is the name of a run's Pilot process in its org's container: lowercase letters,
+// digits and dashes, from the run's id, the same for the run every time. Its check processes are
+// ProcessName(run) followed by "-c" and a number.
+func ProcessName(run string) string {
 	sum := sha256.Sum256([]byte(run))
 	return "lucy-" + hex.EncodeToString(sum[:6])
 }
@@ -126,7 +130,7 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 		pe.cleanup()
 		return nil, err
 	}
-	name := processName(l.Run)
+	name := ProcessName(l.Run)
 	cwd := c.Work
 	if cwd == "" {
 		cwd = "/workspace"
@@ -207,7 +211,7 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 		pe.leased, pe.contained = true, true
 		pe.sync = func() string { return g.take(pe) }
 		// Its checks run in the org's container, in a checkout of the commit taken.
-		pe.stages = &containerChecks{c: c, org: l.Org, run: l.Run, work: work, env: slices.Clone(env), dir: pe.dir, grace: p.StopGrace,
+		pe.stages = &containerChecks{c: c, lease: leaseOf(l), org: l.Org, run: l.Run, work: work, env: slices.Clone(env), dir: pe.dir, grace: p.StopGrace,
 			onRefuse: func(service, why string) {
 				pe.note(fmt.Sprintf("lucy: a check's git socket refused %s: %s", cmp.Or(service, "a connection"), why))
 			}}
@@ -224,7 +228,13 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 	pe.ctx, pe.cancel = context.WithCancel(context.Background())
 	shim := append(append([]string{}, orDefault(c.Shim, "lucy")...), "pilot-io", "--socket", path.Join(c.MountDir, name+".io"), "--")
 	spec := sandbox.ProcessSpec{Argv: append(shim, argv...), Cwd: cwd, Env: penv, Placement: true, StopGrace: p.StopGrace}
-	cp := &containerProc{c: c, org: l.Org, run: l.Run, name: name, ln: ln, git: g, ctx: pe.ctx, stdin: stdin, stdinW: stdinW, done: make(chan struct{})}
+	cp := &containerProc{c: c, lease: leaseOf(l), org: l.Org, run: l.Run, name: name, ln: ln, git: g, ctx: pe.ctx, stdin: stdin, stdinW: stdinW,
+		done: make(chan struct{}), placed: func(container, capability string) {
+			pe.note("lucy: the run's Pilot is placed in its org's container " + container)
+			pe.mu.Lock()
+			pe.capability = cmp.Or(capability, pe.capability)
+			pe.mu.Unlock()
+		}}
 	if g != nil {
 		cp.onRefuse = func(service, why string) {
 			pe.note(fmt.Sprintf("lucy: the run's git socket refused %s: %s", cmp.Or(service, "a connection"), why))
@@ -275,6 +285,8 @@ func permitInContainer(work string, protected []string, l Lease, pm Permitter, l
 // containerProc is a run's Pilot in its org's container, reached through the run's I/O socket.
 type containerProc struct {
 	c              *ContainerPlacement
+	lease          placedRun
+	placed         func(container, capability string) // told once the Pilot's placement is proven
 	org, run, name string
 	ln             *pilotio.Listener
 	git            *containerGit // the run's git socket, when it has a checkout
@@ -334,7 +346,7 @@ func (cp *containerProc) hold(sess *pilotio.Session) bool {
 // verify checks the shim's placement token: signed by the provider, for this org's container as it
 // runs now, and for this run's process.
 func (cp *containerProc) verify(token string) error {
-	return cp.c.verifier(cp.ctx, cp.org, cp.name)(token)
+	return cp.c.verifier(cp.ctx, cp.lease, cp.name, cp.placed)(token)
 }
 
 func (cp *containerProc) wait(log *slog.Logger, _ string) error {
@@ -485,4 +497,9 @@ func (g *containerGit) take(pe *processExecution) string {
 	g.taken = pushed
 	pe.note("lucy: took the Pilot's commit " + pushed + " from the run's git socket into its work tree")
 	return ""
+}
+
+// leaseOf is the lease a run's processes in the container belong to.
+func leaseOf(l Lease) placedRun {
+	return placedRun{runner: l.Runner, run: l.Run, org: l.Org, fence: l.Fence}
 }

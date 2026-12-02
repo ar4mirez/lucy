@@ -2,7 +2,7 @@
 id: tech-capability
 title: Capability tokens
 status: active
-version: 7
+version: 8
 owner: ar4mirez
 requirements: [LUCY-CRED-003, LUCY-RUN-010]
 ---
@@ -65,9 +65,10 @@ is `internal/capability`; the gateway checks tokens through the daemon
 not a credential helper, a token file or an environment variable, and the risk left, is
 [D13](../decisions/D13-run-gateway-socket.md). Isolation between orgs holds across containers or
 uids: a process of the same uid can open any run socket of that uid, so the daemon serves one host
-org and refuses host leases for any other (`host_org`). Container placement is refused
-(`placement_proof`) until the Sandbox provider can issue a placement proof (berth#216), and every
-runner names its org, so no runner root spans orgs. Open gap ([#36](https://github.com/ar4mirez/lucy/issues/36)): a Pilot on the host
+org and refuses host leases for any other (`host_org`). A run placed in a container gets its token
+only from `runner.placed`, once its Pilot proved its placement in the org's container and the daemon
+recorded it (D16): no token of an unplaced container run exists. Every runner names its org, so no
+runner root spans orgs. Open gap ([#36](https://github.com/ar4mirez/lucy/issues/36)): a Pilot on the host
 shares the daemon's uid, so it can still reach the daemon API with full authority for its own org,
 `runner.lease` and its token included, until runs get an OS boundary of their own (#36,
 LUCY-RUN-006, berth#216).

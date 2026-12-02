@@ -110,6 +110,11 @@ type Options struct {
 	// and a confirmation is unavailable. TODO(LUCY-SBX-001): set it once the daemon opens the
 	// org's Sandbox binding (m1 slice 3).
 	Containers Containers
+	// Placements gives the Sandbox provider of an org's container that proves a container run's
+	// processes are placed there (D16), which runner.placed verifies with: its placement keys and
+	// the org's container as it runs now. Nil, or nil for an org, means none: runner.placed answers
+	// unavailable, and no run placed in a container gets a capability.
+	Placements func(org string) (PlacementSource, error)
 	// Gateways records the org gateways' requests and holds their routes, which the gateway
 	// methods serve. Nil means this daemon records none: the routes are empty and recording is
 	// unavailable, so a gateway forwards nothing. Its store must be Store.

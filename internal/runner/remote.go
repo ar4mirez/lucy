@@ -43,6 +43,17 @@ func remoteError(err error) error {
 
 func seconds(d time.Duration) int { return int(d / time.Second) }
 
+// Placed implements Placer: runner.placed.
+func (r Remote) Placed(ctx context.Context, runner, run string, fence int64, process, token string) (string, string, error) {
+	res, err := r.Client.RunnerPlaced(ctx, api.PlacedParams{Runner: runner, Run: run, Fence: fence, Process: process, Token: token})
+	if err != nil {
+		return "", "", remoteError(err)
+	}
+	return res.Container, res.Capability, nil
+}
+
+var _ Placer = Remote{}
+
 // Queued implements Protocol.
 func (r Remote) Queued(ctx context.Context, placement Placement, org string) (int, error) {
 	res, err := r.Client.RunnerQueued(ctx, api.QueuedParams{Placement: string(placement), Org: org})
@@ -50,9 +61,8 @@ func (r Remote) Queued(ctx context.Context, placement Placement, org string) (in
 }
 
 // Lease implements Protocol.
-func (r Remote) Lease(ctx context.Context, runner string, placement Placement, org, proof string, ttl time.Duration) (Lease, bool, error) {
-	res, err := r.Client.RunnerLease(ctx, api.LeaseParams{Runner: runner, Placement: string(placement), Org: org, PlacementProof: proof,
-		TTLSeconds: seconds(ttl)})
+func (r Remote) Lease(ctx context.Context, runner string, placement Placement, org string, ttl time.Duration) (Lease, bool, error) {
+	res, err := r.Client.RunnerLease(ctx, api.LeaseParams{Runner: runner, Placement: string(placement), Org: org, TTLSeconds: seconds(ttl)})
 	if err != nil || !res.Leased {
 		return Lease{}, false, remoteError(err)
 	}

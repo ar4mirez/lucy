@@ -32,6 +32,7 @@ const maxStageResults = 4 << 20
 // (check.Runner); the container gives back each stage's outcome only.
 type containerChecks struct {
 	c        *ContainerPlacement
+	lease    placedRun
 	org, run string
 	work     string   // the run's work tree on the host, at the commit to check
 	env      []string // the runner's environment for git on the host
@@ -46,7 +47,7 @@ func (cc *containerChecks) RunStages(ctx context.Context, stages []check.Stage) 
 	c := cc.c
 	cc.mu.Lock()
 	cc.n++
-	name := fmt.Sprintf("%s-c%d", processName(cc.run), cc.n)
+	name := fmt.Sprintf("%s-c%d", ProcessName(cc.run), cc.n)
 	cc.mu.Unlock()
 	var bound time.Duration
 	for _, s := range stages {
@@ -101,7 +102,7 @@ func (cc *containerChecks) RunStages(ctx context.Context, stages []check.Stage) 
 		_, _ = c.Provider.StopProcess(sctx, cc.org, name)
 	}()
 	actx, acancel := context.WithTimeout(ctx, c.accept())
-	sess, err := ln.Accept(actx, c.verifier(ctx, cc.org, name))
+	sess, err := ln.Accept(actx, c.verifier(ctx, cc.lease, name, nil))
 	acancel()
 	if err != nil {
 		return nil, fmt.Errorf("runner: the run's check process did not prove its placement in org %s's container: %w", cc.org, err)
@@ -150,10 +151,36 @@ func (c *ContainerPlacement) accept() time.Duration {
 	return time.Minute
 }
 
-// verifier checks a process's placement token: signed by the provider, for org's container as it
-// runs now, and for the process named name.
-func (c *ContainerPlacement) verifier(ctx context.Context, org, name string) func(token string) error {
+// Placer proves a run's process's placement through the daemon (runner.placed, D16): the daemon
+// verifies the token against the org's Sandbox provider and records it. It returns the container's
+// id and, for the run's Pilot, the run's capability for its org's gateway.
+type Placer interface {
+	Placed(ctx context.Context, runner, run string, fence int64, process, token string) (container, capability string, err error)
+}
+
+// placedRun is the lease a process in the container belongs to.
+type placedRun struct {
+	runner, run, org string
+	fence            int64
+}
+
+// verifier checks a process's placement token: through the daemon when the placement has a Placer,
+// which records it; otherwise here, signed by the provider, for org's container as it runs now, and
+// for the process named name (local fixtures and tests). placed, when set, is told the container
+// and the run's capability once the placement is proven.
+func (c *ContainerPlacement) verifier(ctx context.Context, lease placedRun, name string, placed func(container, capability string)) func(token string) error {
+	org := lease.org
 	return func(token string) error {
+		if c.Placer != nil {
+			container, capability, err := c.Placer.Placed(ctx, lease.runner, lease.run, lease.fence, name, token)
+			if err != nil {
+				return err
+			}
+			if placed != nil {
+				placed(container, capability)
+			}
+			return nil
+		}
 		keys, err := c.Provider.PlacementKeys(ctx)
 		if err != nil {
 			return fmt.Errorf("the placement keys could not be read: %w", err)
@@ -166,7 +193,13 @@ func (c *ContainerPlacement) verifier(ctx context.Context, org, name string) fun
 		if err != nil {
 			return fmt.Errorf("the org's container could not be read: %w", err)
 		}
-		return sandbox.CheckPlacement(claims, org, name, st)
+		if err := sandbox.CheckPlacement(claims, org, name, st); err != nil {
+			return err
+		}
+		if placed != nil {
+			placed(claims.Container, "")
+		}
+		return nil
 	}
 }
 

@@ -346,7 +346,7 @@ func TestRunResumesLeasesHeldWhileDown(t *testing.T) {
 	if err := b.Submit(ctx, runner.Task{Run: "f1#1", Org: "acme", Project: "web", Flight: "f1", Generation: 1, Goal: "g"}); err != nil {
 		t.Fatal(err)
 	}
-	l, ok, err := b.Lease(ctx, "r1", runner.PlacementHost, "acme", "", 0)
+	l, ok, err := b.Lease(ctx, "r1", runner.PlacementHost, "acme", 0)
 	if err != nil || !ok {
 		t.Fatalf("lease: %v %v", ok, err)
 	}

@@ -316,6 +316,13 @@ func (c *Client) RunnerSlot(ctx context.Context, p api.SlotParams) (api.SlotResu
 	return r, err
 }
 
+// RunnerPlaced calls runner.placed.
+func (c *Client) RunnerPlaced(ctx context.Context, p api.PlacedParams) (api.PlacedResult, error) {
+	var r api.PlacedResult
+	err := c.Call(ctx, api.MethodPlaced, p, &r)
+	return r, err
+}
+
 // Questions calls questions.list.
 func (c *Client) Questions(ctx context.Context) (api.QuestionsList, error) {
 	var r api.QuestionsList

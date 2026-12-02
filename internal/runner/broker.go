@@ -31,9 +31,8 @@ func runnerActor(id string) string { return "runner/" + id }
 //
 // The store must register Payloads() and the Projector.
 type Broker struct {
-	store    *eventstore.Store
-	now      func() time.Time
-	verifier PlacementVerifier // nil: every container lease is refused
+	store *eventstore.Store
+	now   func() time.Time
 	// permitFacts gives the facts a Pilot's prompted tool is decided on; none when nil.
 	permitFacts func(ctx context.Context, ri RunInfo) policy.Facts
 
@@ -62,10 +61,6 @@ func NewBroker(store *eventstore.Store, now func() time.Time) *Broker {
 func (b *Broker) PermitFactsWith(f func(ctx context.Context, ri RunInfo) policy.Facts) {
 	b.permitFacts = f
 }
-
-// VerifyPlacementWith makes v the check on container leases' placement proofs. Without one, every
-// lease to a runner placed in a container is refused (ErrPlacementProof).
-func (b *Broker) VerifyPlacementWith(v PlacementVerifier) { b.verifier = v }
 
 // Submit queues a run. Its Base is "main" when empty. A run id is unique across every org and
 // may be submitted only once (ErrExists), and its generation must be newer than every run of its
@@ -264,10 +259,10 @@ const leasable = `(? = '' OR org = ?) AND (? != ? OR org NOT IN (SELECT org FROM
 // (clamped to MinTTL..MaxTTL; DefaultTTL when zero). ok is false when nothing is queued. Every
 // runner names its org (ErrRunnerOrg otherwise). On the host it must be the host org: the first
 // run leased to the host sets it, recorded, and a host lease for any other org is refused
-// (ErrHostOrg). A runner placed in a container is leased only with a proof of that placement the
-// broker's PlacementVerifier accepts (ErrPlacementProof otherwise), and is refused (ErrSandboxBusy)
-// while org's container is held.
-func (b *Broker) Lease(ctx context.Context, runner string, placement Placement, org, proof string, ttl time.Duration) (l Lease, ok bool, err error) {
+// (ErrHostOrg). A runner that places its runs in their org's container (D16) stays on the host and
+// declares nothing it must prove at its lease: each run's process proves its placement when it
+// starts, through Placed. Such a runner is refused (ErrSandboxBusy) while org's container is held.
+func (b *Broker) Lease(ctx context.Context, runner string, placement Placement, org string, ttl time.Duration) (l Lease, ok bool, err error) {
 	if err := CheckRunnerID(runner); err != nil {
 		return Lease{}, false, err
 	}
@@ -279,14 +274,6 @@ func (b *Broker) Lease(ctx context.Context, runner string, placement Placement, 
 	}
 	if err := checkOrg(org); err != nil {
 		return Lease{}, false, err
-	}
-	if placement == PlacementContainer {
-		if b.verifier == nil {
-			return Lease{}, false, ErrPlacementProof
-		}
-		if err := b.verifier.VerifyPlacement(ctx, runner, org, proof); err != nil {
-			return Lease{}, false, fmt.Errorf("%w: %w", ErrPlacementProof, err)
-		}
 	}
 	ttl = clampTTL(ttl)
 	err = b.store.Update(ctx, func(tx *eventstore.Tx) error {
@@ -824,6 +811,47 @@ func (b *Broker) ClearProof(ctx context.Context, runner, run string, fence int64
 		_, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, "daemon", ProofCleared{Fence: fence, Commit: commit, DecisionSeq: decisionSeq})
 		return err
 	})
+}
+
+// Placed records that a process of runner's run under fence proved it runs in the run's org's
+// container (D16), as the daemon verified its placement token: process is the run's Pilot,
+// ProcessName(run), or one of its check processes, ProcessName(run) and "-c<n>". The run must be
+// placed in a container, and its Pilot is placed once per lease (ErrPlacementProof). first says
+// whether this placed the run's Pilot.
+func (b *Broker) Placed(ctx context.Context, runner, run string, fence int64, process, container, startedAt string) (first bool, err error) {
+	err = b.held(ctx, runner, run, fence, func(tx *eventstore.Tx, ri RunInfo) error {
+		pilot := ProcessName(ri.Run)
+		switch {
+		case ri.Placement != PlacementContainer:
+			return fmt.Errorf("%w: run %s is not placed in a container", ErrInvalid, ri.Run)
+		case process != pilot && !isCheckProcess(pilot, process):
+			return fmt.Errorf("%w: %q is not a process of run %s", ErrPlacementProof, process, ri.Run)
+		case container == "" || startedAt == "":
+			return fmt.Errorf("%w: no container named", ErrPlacementProof)
+		case process == pilot && ri.Placed != "":
+			return fmt.Errorf("%w: the run's Pilot is already placed under this lease", ErrPlacementProof)
+		}
+		first = process == pilot
+		_, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, "daemon",
+			Placed{Fence: fence, Process: process, Container: container, ContainerStartedAt: startedAt})
+		return err
+	})
+	return first, err
+}
+
+// isCheckProcess reports whether process is one of the check processes of the run whose Pilot is
+// pilot: pilot, "-c" and a number.
+func isCheckProcess(pilot, process string) bool {
+	n, ok := strings.CutPrefix(process, pilot+"-c")
+	if !ok || n == "" || len(n) > 6 || n[0] == '0' {
+		return false
+	}
+	for _, c := range n {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func (b *Broker) ClearPush(ctx context.Context, runner, run string, fence int64, commit, branch string, decisionSeq int64) error {
