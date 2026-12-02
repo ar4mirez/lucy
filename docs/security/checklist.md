@@ -2,7 +2,7 @@
 id: security-checklist
 title: Security checklist mapped to milestones
 status: active
-version: 16
+version: 17
 owner: ar4mirez
 requirements: [LUCY-EVT-005, LUCY-POL-001, LUCY-POL-004, LUCY-POL-006, LUCY-POL-007, LUCY-API-003, LUCY-API-004, LUCY-API-005, LUCY-API-006, LUCY-API-008, LUCY-VIEW-006, LUCY-SEC-001, LUCY-SEC-002, LUCY-SEC-003, LUCY-SEC-004, LUCY-SEC-005, LUCY-SEC-006, LUCY-SEC-007, LUCY-SEC-008, LUCY-SEC-009, LUCY-SEC-010, LUCY-SEC-011, LUCY-SEC-012, LUCY-SEC-013]
 ---
@@ -19,7 +19,7 @@ changes as needing a decision, and every "later" becomes a backlog record.
 
 | # | Item | lucy's answer | Lands | Requirements |
 |---|---|---|---|---|
-| 1.1 | Networking (TCP, UDP, HTTP, TLS, DNS) | TLS on remote calls; loopback and tailnet only; egress limited by berth and the gateway | m1 | LUCY-VIEW-006, LUCY-CRED-004 |
+| 1.1 | Networking (TCP, UDP, HTTP, TLS, DNS) | TLS on remote calls, except plain OTLP/HTTP to an optional trace collector (see below); loopback and tailnet only; egress limited by berth and the gateway | m1 | LUCY-VIEW-006, LUCY-CRED-004 |
 | 1.2 | OS internals and permissions | Runs as the user; files 0600, dirs 0700; `lucy preflight --check` checks modes | m0 | LUCY-SEC-001 |
 | 1.3 | Processes and privilege boundaries | Control plane, runner and gateway are separate processes with separate credentials | m1 | LUCY-RUN-001, LUCY-CRED-001 |
 | 1.4 | Crypto basics | Hash-chained audit, sigstore signatures, encrypted vault, TLS | m0 | LUCY-SPEC-009, LUCY-REL-002 |
@@ -57,6 +57,13 @@ changes as needing a decision, and every "later" becomes a backlog record.
 | 5.6 | Secure coding and security review | A security lens in review, by another model family | m1 | LUCY-SEC-008 |
 | 5.7 | Security testing in CI | Project SAST and dependency scans as hard gates; DAST later | m1 | LUCY-SEC-008, LUCY-SEC-013 |
 | 5.8 | Automation to cut toil | lucy itself: deterministic first | m1 | LUCY-RUN-010 |
+
+## Exception to 1.1: the trace collector
+
+The optional trace collector gets plain OTLP/HTTP with JSON, with no TLS for now. It is sent only
+to a literal loopback or tailnet `ip:port` the owner names (the tailnet is WireGuard-encrypted),
+never to any other address, with no proxy from the environment and no redirect followed
+([traces](../tech/telemetry.md), LUCY-OPS-004).
 
 ## Applied in m0 slice 1 (this repository's skeleton)
 

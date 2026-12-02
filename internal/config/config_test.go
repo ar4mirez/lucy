@@ -172,3 +172,29 @@ func TestRemoteListen(t *testing.T) {
 		}
 	}
 }
+
+// [telemetry]: traces off unless "on"; a collector named as given, its address checked by the
+// daemon (LUCY-OPS-004).
+func TestTelemetry(t *testing.T) {
+	c, err := Parse([]byte("[telemetry]\ntraces = \"on\"\ncollector = \"127.0.0.1:4318\"\n"))
+	if err != nil || !c.Telemetry.Traces || c.Telemetry.Collector != "127.0.0.1:4318" {
+		t.Fatalf("%+v, %v", c.Telemetry, err)
+	}
+	if c, err := Parse([]byte("[you]\ntitle = \"Owner\"\n")); err != nil || c.Telemetry.Traces || c.Telemetry.Collector != "" {
+		t.Fatalf("the default: %+v, %v", c.Telemetry, err)
+	}
+	if c, err := Parse([]byte("[telemetry]\ntraces = \"off\"\n")); err != nil || c.Telemetry.Traces {
+		t.Fatalf("off: %+v, %v", c.Telemetry, err)
+	}
+	for _, bad := range []string{
+		"[telemetry]\ntraces = \"yes\"\n",
+		"[telemetry]\ntraces = true\n",
+		"[telemetry]\nendpoint = \"127.0.0.1:4318\"\n",
+		"[telemetry]\ncollector = \"127.0.0.1 :4318\"\n",
+		"[telemetry]\ntraces = \"on\"\ntraces = \"off\"\n",
+	} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+}

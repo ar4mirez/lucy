@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 93
+version: 94
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,12 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- OpenTelemetry traces, off until `config.toml` has `[telemetry] traces = "on"`: a span per
+  flight, Pilot session, run, check stage and review, built from the event log with lucy's own
+  exporter, written as OTLP/JSON to `traces/` in the state directory (0600, seven days kept) and,
+  with `collector = "<ip:port>"` on a loopback or tailnet address, sent to that collector's
+  `/v1/traces`. Spans carry ids, names, timings and states only, never a goal, a Pilot's text, a
+  finding or a secret.
 - `lucy audit export --org <org> --to <dir>` exports lucy's audit chain off the machine: every
   entry, verified against the events as it is written, in a new 0600 file in a directory you name
   (by `lucy backup --to`'s rules), and beside it a Sigstore bundle of an in-toto statement about

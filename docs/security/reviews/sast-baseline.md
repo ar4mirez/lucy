@@ -2,7 +2,7 @@
 id: sast-baseline
 title: "SAST baseline: reviewed gosec suppressions"
 status: active
-version: 30
+version: 31
 owner: ar4mirez
 requirements: [LUCY-SEC-002]
 ---
@@ -79,6 +79,7 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 | `internal/remote/cert.go` | G304 | Reads the remote transport's private key from the same 0700 directory (`remote/key.pem`, written 0600); only parsed as PEM, never logged |
 | `internal/remote/cert.go` | G304 | Creates the certificate or key file in that directory with O_EXCL, 0600, so it never follows or replaces an existing file |
 | `internal/server/remote_test.go` | G402 | A test client turns off name verification only to pin the daemon's certificate by its SHA-256 fingerprint instead, as a paired device does; a test checks that another fingerprint is refused |
+| `internal/telemetry/export.go` | G304 | Appends a day's trace file in lucy's own traces directory, named from the date only |
 | `internal/vault/vault.go` | G115 | Writes the PBKDF2 iteration count, a small positive constant (600,000; lowered only in tests), as a uint32 in the vault's key-encryption parameters |
 | `internal/preflight/install.go` | G302 | Sets lucy's own space, config and bin directories to 0700: owner-only, and a directory needs the execute bit to be used, so 0600 would break them |
 | `internal/preflight/install.go` | G304 | Opens `preflight.log` in lucy's own state directory to append one install record |

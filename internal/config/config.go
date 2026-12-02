@@ -45,8 +45,23 @@ const maxFileBytes = 64 << 10
 
 // Config is lucy's settings file.
 type Config struct {
-	You    You
-	Remote Remote
+	You       You
+	Remote    Remote
+	Telemetry Telemetry
+}
+
+// Telemetry is the [telemetry] section: lucy's OpenTelemetry traces (LUCY-OPS-004), off unless
+// traces is "on". They are written to traces/ in lucy's state directory, and sent to a collector
+// only when collector names one, a loopback or tailnet ip:port:
+//
+//	[telemetry]
+//	traces = "on"
+//	collector = "127.0.0.1:4318"
+//
+// The daemon checks the collector's address when it starts and refuses any other.
+type Telemetry struct {
+	Traces    bool
+	Collector string
 }
 
 // Remote is the [remote] section: the remote transport (LUCY-VIEW-006), off until listen names
@@ -199,8 +214,8 @@ func Parse(data []byte) (Config, error) {
 			if !ok || !emptyOrComment(rest) || strings.HasPrefix(name, "[") {
 				return fail("want a [section] header")
 			}
-			if name != "you" && name != "remote" {
-				return fail("unknown section [%s]; lucy knows [you] and [remote]", name)
+			if name != "you" && name != "remote" && name != "telemetry" {
+				return fail("unknown section [%s]; lucy knows [you], [remote] and [telemetry]", name)
 			}
 			if seenSections[name] {
 				return fail("section [%s] appears twice", name)
@@ -221,6 +236,8 @@ func Parse(data []byte) (Config, error) {
 			return fail("unknown key %q in [you]; lucy knows title and name", key)
 		case section == "remote" && key != "listen":
 			return fail("unknown key %q in [remote]; lucy knows listen", key)
+		case section == "telemetry" && key != "traces" && key != "collector":
+			return fail("unknown key %q in [telemetry]; lucy knows traces and collector", key)
 		}
 		if seenKeys[section+"."+key] {
 			return fail("key %q appears twice in [%s]", key, section)
@@ -229,6 +246,21 @@ func Parse(data []byte) (Config, error) {
 		v, err := parseString(strings.TrimSpace(rest))
 		if err != "" {
 			return fail("%s: %s", key, err)
+		}
+		if section == "telemetry" {
+			switch {
+			case key == "traces" && v == "on":
+				c.Telemetry.Traces = true
+			case key == "traces" && v == "off":
+				c.Telemetry.Traces = false
+			case key == "traces":
+				return fail("traces is %q; want \"on\" or \"off\"", v)
+			case len(v) > 64 || strings.ContainsFunc(v, unicode.IsSpace) || strings.ContainsFunc(v, unicode.IsControl):
+				return fail("collector is longer than 64 bytes or holds a space or control character")
+			default:
+				c.Telemetry.Collector = v
+			}
+			continue
 		}
 		if section == "remote" {
 			if len(v) > 512 || strings.ContainsFunc(v, unicode.IsControl) {

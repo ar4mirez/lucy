@@ -76,7 +76,7 @@ func runDaemon(args []string, stdout, stderr io.Writer) int {
 	defer cancel()
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	err = daemon.Run(ctx, daemon.Options{SocketPath: *sock, DBPath: *db, ResourcesDir: *resources, Dispatch: *dispatch, Supervise: *supervise,
-		RemoteListen: cfg.Remote.Listen, Version: version, Log: log})
+		RemoteListen: cfg.Remote.Listen, Traces: cfg.Telemetry.Traces, TraceCollector: cfg.Telemetry.Collector, Version: version, Log: log})
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		if errors.Is(err, daemon.ErrAlreadyRunning) {

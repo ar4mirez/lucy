@@ -362,3 +362,12 @@ func TestRunResumesLeasesHeldWhileDown(t *testing.T) {
 		t.Fatalf("heartbeat under the old fence: %+v, %v", beat, err)
 	}
 }
+
+// A trace collector at any address but loopback or tailnet refuses the daemon's start (LUCY-OPS-004).
+func TestRunRefusesATraceCollectorOffTheTailnet(t *testing.T) {
+	o := opts(shortTempDir(t))
+	o.Traces, o.TraceCollector = true, "192.168.1.5:4318"
+	if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "telemetry") {
+		t.Fatalf("Run = %v", err)
+	}
+}
