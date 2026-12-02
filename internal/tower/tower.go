@@ -55,10 +55,13 @@ const (
 	StateTakeoff    State = "takeoff"    // merged by lucy
 	StateOutside    State = "outside"    // merged, but not by lucy, or by no one the forge can name
 	StateGrounded   State = "grounded"   // ended without a merge
+	StateReported   State = "reported"   // a research flight's Pilot reported its findings: the flight's delivery
 )
 
 // Final reports whether no event can follow in this state.
-func (s State) Final() bool { return s == StateTakeoff || s == StateOutside || s == StateGrounded }
+func (s State) Final() bool {
+	return s == StateTakeoff || s == StateOutside || s == StateGrounded || s == StateReported
+}
 
 // Defaults for Config.
 const (
@@ -106,7 +109,7 @@ type Spec struct {
 	Project    string             // the runway
 	Goal       string             // what the flight is for
 	Base       string             // the branch to land on; "main" when empty
-	Delivery   string             // where the result goes: DeliveryPullRequest
+	Delivery   string             // where the result goes: DeliveryPullRequest or DeliveryReport
 	Posture    policy.Posture     // the project's merge posture: how much the flight may do on its own
 	Acceptance string             // the acceptance test: what must hold for the flight to be done
 	Exceptions []policy.Exception // fixed-list categories the change touches
@@ -145,8 +148,17 @@ func (t *Tower) Tighten(ctx context.Context, id string, to policy.Posture, why s
 const OnTimeoutAbort = "abort"
 
 // DeliveryPullRequest is the delivery path of a ship flight: a pull request against the runway's
-// base branch. It is the only one the Tower flies so far; a research flight's report is later.
+// base branch.
 const DeliveryPullRequest = "pull-request"
+
+// DeliveryReport is the delivery path of a research flight (a scout): its Pilot's report, for the
+// owner to read. The flight opens no branch or pull request and merges nothing; its runs are never
+// cleared to push (LUCY-SPEC-012).
+const DeliveryReport = "report"
+
+// MaxReportBytes caps a research flight's report as it is kept: untrusted text, shown escaped,
+// never given to another Pilot or treated as an instruction.
+const MaxReportBytes = 16 << 10
 
 // ErrNotReady refuses to dispatch a flight that is not ready (LUCY-SPEC-012).
 var ErrNotReady = errors.New("tower: the flight is not ready to dispatch")
@@ -163,9 +175,9 @@ func Readiness(s Spec) []string {
 	case s.Project == "":
 		missing = append(missing, "a delivery path (its runway)")
 	case s.Delivery == "":
-		missing = append(missing, "a delivery path (pull-request)")
-	case s.Delivery != DeliveryPullRequest:
-		missing = append(missing, fmt.Sprintf("a delivery path the Tower flies (pull-request, not %q)", s.Delivery))
+		missing = append(missing, "a delivery path (pull-request or report)")
+	case s.Delivery != DeliveryPullRequest && s.Delivery != DeliveryReport:
+		missing = append(missing, fmt.Sprintf("a delivery path the Tower flies (pull-request or report, not %q)", s.Delivery))
 	}
 	switch s.Posture {
 	case policy.PostureOwner, policy.PostureGreen, policy.PostureClient:
@@ -201,6 +213,7 @@ type Status struct {
 	PR         int
 	Observed   PullRequest // the pull request's last recorded facts
 	Reason     string      // when grounded; when holding after its merges failed, the last merge error, or its merge gates unavailable, why; when outside, the attribution
+	Report     string      // when reported: the research Pilot's report, untrusted, at most MaxReportBytes
 	Since      time.Time   // when the flight entered its state
 	StepError  string      // why its last step failed; empty after a clean step
 
@@ -225,7 +238,8 @@ type flight struct {
 	state      State
 	session    string
 	generation int
-	lost       int // sessions lost so far
+	lost       int    // sessions lost so far
+	report     string // when reported: the research Pilot's report, untrusted
 	question   string
 	need       string         // set while the Tower, not the Pilot, asks: what the harness needs the owner for
 	proposal   AnswerProposed // the supervisor's proposal for the open question, when it made one
@@ -397,7 +411,7 @@ func (t *Tower) Flights() []Status {
 func (f *flight) status(b converge.Options) Status {
 	s := Status{Acceptance: f.spec.Acceptance, Closes: f.spec.Closes, ID: f.spec.ID, Org: f.spec.Org, Project: f.spec.Project, Posture: f.spec.Posture, State: f.state, Session: f.session, Generation: f.generation, Question: f.question,
 		PR: f.pr, Observed: f.observed, Reason: f.reason, Since: f.since, Failures: f.failures, RetryAt: f.stepAt, IssuesPending: f.issuesPending(),
-		Outcome: f.decision.Outcome, Rule: f.decision.Rule, Why: f.decision.Reason}
+		Outcome: f.decision.Outcome, Rule: f.decision.Rule, Why: f.decision.Reason, Report: f.report}
 	if f.stepErr != nil {
 		s.StepError = f.stepErr.Error()
 	}
@@ -520,7 +534,7 @@ func (t *Tower) startPilot(ctx context.Context, f *flight) error {
 	}
 	gen := f.generation + 1
 	session, err := t.cfg.Runtime.Start(ctx, PilotRequest{Flight: f.spec.ID, Org: f.spec.Org, Project: f.spec.Project,
-		Goal: f.spec.Goal, Base: f.spec.Base, Generation: gen})
+		Goal: f.spec.Goal, Base: f.spec.Base, Generation: gen, Delivery: f.spec.Delivery})
 	if errors.Is(err, ErrStartRefused) {
 		return t.record(ctx, f, ActorDaemon, Grounded{Reason: GroundStartFailed, Detail: capText(err.Error())})
 	}
@@ -559,6 +573,9 @@ func (t *Tower) watchPilot(ctx context.Context, f *flight) error {
 		}
 		return t.supervise(ctx, f) // in the same step, so the owner sees the proposal with the question
 	case PilotDone:
+		if f.spec.Delivery == DeliveryReport {
+			return t.reported(ctx, f, rep)
+		}
 		if rep.PR <= 0 && rep.Branch != "" {
 			// lucy pushed the run's cleared commit: the Tower opens the pull request from its branch.
 			base := f.spec.Base
@@ -594,6 +611,24 @@ func (t *Tower) watchPilot(ctx context.Context, f *flight) error {
 		return fmt.Errorf("the runtime reported an unknown Pilot state %q", rep.State)
 	}
 	return nil
+}
+
+// reported ends a research flight on its Pilot's report: the flight's delivery. A research Pilot
+// that reports a pull request or a push, or no report at all, grounds the flight: its delivery is a
+// report and nothing else.
+func (t *Tower) reported(ctx context.Context, f *flight, rep PilotReport) error {
+	exited := func(exit, reason string) PilotExited {
+		return PilotExited{Session: f.session, Generation: f.generation, Exit: exit, Reason: capText(reason)}
+	}
+	switch {
+	case rep.PR > 0 || rep.Branch != "" || rep.Commit != "":
+		return t.record(ctx, f, ActorDaemon, exited(ExitFailed, "a research flight delivers a report, never a push or a pull request"),
+			Grounded{Reason: GroundPilotFailed, Detail: "the research Pilot reported a push or a pull request; a research flight delivers a report only"})
+	case strings.TrimSpace(rep.Report) == "":
+		return t.record(ctx, f, ActorDaemon, exited(ExitFailed, "finished without a report"),
+			Grounded{Reason: GroundPilotFailed, Detail: "the research Pilot finished without a report"})
+	}
+	return t.record(ctx, f, ActorDaemon, exited(ExitDone, ""), Reported{Session: f.session, Report: capBytes(rep.Report, MaxReportBytes)})
 }
 
 func (t *Tower) watchPR(ctx context.Context, f *flight) error {
@@ -897,6 +932,9 @@ func (f *flight) apply(e eventstore.Event, p eventstore.Payload) {
 		switch p.Exit {
 		case ExitDone:
 			f.pr, f.observedAt = p.PR, e.Time
+			if f.spec.Delivery == DeliveryReport {
+				break // its task.reported follows, in the same step
+			}
 			enter(StateReview)
 		case ExitLost:
 			f.lost++
@@ -959,6 +997,9 @@ func (f *flight) apply(e eventstore.Event, p eventstore.Payload) {
 	case Grounded:
 		f.reason = p.Reason
 		enter(StateGrounded)
+	case Reported:
+		f.report = p.Report
+		enter(StateReported)
 	}
 }
 

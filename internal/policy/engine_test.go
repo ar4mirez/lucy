@@ -155,6 +155,9 @@ func TestEvaluateProperties(t *testing.T) {
 				}
 			}
 		}
+		if req.Kind == KindPush && pick(rng, 4) == 0 {
+			f.Research = true // a research run's push (LUCY-SPEC-012)
+		}
 		if req.Kind == KindPush && pick(rng, 3) != 0 {
 			for _, g := range PushGates {
 				if pick(rng, 6) != 0 { // sometimes left out, as a daemon that did not check it
@@ -280,6 +283,9 @@ func checkInvariants(t *testing.T, r Request, f Facts, d Decision) {
 			fail("a delete outside the scratch dir was allowed without an approval")
 		}
 	case KindPush:
+		if f.Research {
+			fail("a research run's push was allowed")
+		}
 		if r.Actor.Role != RoleDaemon || f.DefaultBranch == "" || f.BaseRef == "" ||
 			strings.EqualFold(shortBranch(r.Target.Resource), shortBranch(f.DefaultBranch)) || strings.EqualFold(shortBranch(r.Target.Resource), shortBranch(f.BaseRef)) {
 			fail("a push was allowed by another role than the daemon, or onto the base or default branch")

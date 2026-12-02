@@ -2,7 +2,7 @@
 id: tech-gateway
 title: The credential gateway
 status: active
-version: 9
+version: 11
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-004, LUCY-CRED-005, LUCY-SPEC-016, LUCY-VAL-007, LUCY-VAL-009]
 ---
@@ -33,8 +33,9 @@ How a worker reaches a service without ever holding its credential (TECH.md sect
 - **Capability.** Every request carries the run's capability token in `X-Lucy-Capability`
   ([capabilities](capability.md)); one without is refused before any credential is read, the
   daemon checks the token in `gateway.verify` before the credential is read or the upstream looked
-  up, and again in `gateway.use` before the credential's use is decided. It is never
-  forwarded. A supervisor capability (`supervisor/<org>`, LUCY-RUN-010) is the one kind bound to
+  up, and again in `gateway.use` before the credential's use is decided. A research run's token
+  is read-only: any method but GET or HEAD is refused and recorded, whatever the route allows. It
+  is never forwarded. A supervisor capability (`supervisor/<org>`, LUCY-RUN-010) is the one kind bound to
   no run: the daemon mints it for an org's model route alone, for at most ten minutes, and the
   gateway verifies it the same way, with no lease to check. A proof capability (`proof/<org>`) is
   the daemon's own for the gateway's proof signing ([proof](proof.md)), bound to the reserved route
@@ -72,7 +73,10 @@ How a worker reaches a service without ever holding its credential (TECH.md sect
   `git-receive-pack` (as `info/refs?service=git-receive-pack` does) is refused with a 403 and
   recorded as `gateway.denied` with a fixed reason naming the gateway, whatever the route allows,
   and a route whose allow rule names `git-receive-pack` is refused at load (`gateway.ErrPush`).
-  Fetches (`git-upload-pack`) and API reads are not affected.
+  For a ship run's token, fetches (`git-upload-pack`) and API reads are not affected. A research
+  run's token is read-only and refused any method but GET and HEAD, so a fetch's POST to
+  `git-upload-pack` and reads sent as POST (such as `POST /graphql`) are refused too; a research
+  run reads the code from the worktree slot the daemon prepares for it, so it needs no fetch.
 
 ## The Pilot's environment
 

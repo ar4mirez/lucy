@@ -16,6 +16,7 @@ type Issued struct {
 	Run       string    `json:"run"`
 	Fence     int64     `json:"fence"`
 	Routes    []string  `json:"routes"`
+	ReadOnly  bool      `json:"read_only,omitempty"` // its routes for GET and HEAD only; absent before it existed, so false
 	StartedAt time.Time `json:"started_at,omitzero"` // when the lease's first token was issued
 	ExpiresAt time.Time `json:"expires_at"`
 }
@@ -42,7 +43,7 @@ type Projector struct{}
 func (Projector) Name() string { return "capabilities" }
 
 // Version implements eventstore.Projector.
-func (Projector) Version() int { return 2 }
+func (Projector) Version() int { return 3 }
 
 // Reset implements eventstore.Projector.
 func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
@@ -55,6 +56,7 @@ func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
 			run            TEXT NOT NULL,
 			fence          INTEGER NOT NULL,
 			routes         TEXT NOT NULL,
+			read_only      INTEGER NOT NULL DEFAULT 0,
 			issued_ns      INTEGER NOT NULL,
 			start_ns       INTEGER NOT NULL,
 			expires_ns     INTEGER NOT NULL,
@@ -97,8 +99,8 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		if start.IsZero() {
 			start = e.Time
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO capabilities (id, digest, org, run, fence, routes, issued_ns, start_ns, expires_ns)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.Digest[:idHexLen], p.Digest, org, p.Run, p.Fence, string(routes),
+		_, err = tx.ExecContext(ctx, `INSERT INTO capabilities (id, digest, org, run, fence, routes, read_only, issued_ns, start_ns, expires_ns)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.Digest[:idHexLen], p.Digest, org, p.Run, p.Fence, string(routes), p.ReadOnly,
 			e.Time.UnixNano(), start.UnixNano(), p.ExpiresAt.UnixNano())
 		return err
 	case Revoked{}.EventType():

@@ -57,6 +57,14 @@ func Fly(id string, posture policy.Posture, steps ...sim.Step) Flight {
 	return f
 }
 
+// Scout is a research flight (a scout): its Pilot reports what it found, and the flight opens no
+// branch or pull request and merges nothing (LUCY-SPEC-012).
+func Scout(id string, posture policy.Posture, steps ...sim.Step) Flight {
+	f := Fly(id, posture, steps...)
+	f.Spec.Delivery, f.Spec.Acceptance = tower.DeliveryReport, "the question is answered, with its evidence"
+	return f
+}
+
 // Closing names the issues the flight's pull request closes (LUCY-VAL-009).
 func (f Flight) Closing(issues ...int) Flight {
 	f.Spec.Closes = issues

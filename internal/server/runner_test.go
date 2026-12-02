@@ -13,6 +13,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/runner"
+	"github.com/ar4mirez/lucy/internal/tower"
 )
 
 // oneShotExec is work that prints two lines, then opens pull request 5.
@@ -362,4 +363,34 @@ func (testPlacement) VerifyPlacement(_ context.Context, _, _, proof string) erro
 		return errors.New("not a placement proof")
 	}
 	return nil
+}
+
+// A research run (a scout's) is leased with its report delivery, is refused any push by
+// push.delivery with no push fact gathered, and finishes with its report (LUCY-SPEC-012).
+func TestResearchRunOverTheSocket(t *testing.T) {
+	f := start(t, os.Geteuid(), 0, withBroker)
+	if err := f.srv.opts.Runs.Submit(ctx, runner.Task{Run: "scout#1", Org: "acme", Project: "web", Flight: "scout", Generation: 1, Goal: "why?",
+		Delivery: tower.DeliveryReport}); err != nil {
+		t.Fatal(err)
+	}
+	l, err := f.client.RunnerLease(ctx, api.LeaseParams{Runner: "local", Org: "acme"})
+	if err != nil || !l.Leased || l.Run.Delivery != tower.DeliveryReport {
+		t.Fatalf("lease %+v, %v; want the run's report delivery", l, err)
+	}
+	rm := runner.Remote{Client: f.client}
+	d, err := rm.RequestPush(ctx, "local", "scout#1", l.Run.Fence, strings.Repeat("a", 40))
+	if err != nil || d.Cleared || d.Reason != "a research run delivers a report and never pushes" {
+		t.Fatalf("a research run's push: %+v, %v; want it denied by push.delivery", d, err)
+	}
+	ds, err := f.srv.opts.Store.ReadStream(ctx, policy.Stream, 0, 100)
+	if err != nil || len(ds) != 1 || !strings.Contains(string(ds[0].Payload), `"rule":"push.delivery"`) {
+		t.Fatalf("recorded decisions %v, %v; want the one push decision, by push.delivery", ds, err)
+	}
+	report := "found it\n\x1b[31mtext a Pilot wrote\x1b[0m"
+	if err := rm.Finish(ctx, "local", "scout#1", l.Run.Fence, runner.Result{Outcome: runner.OutcomeDone, Report: report}); err != nil {
+		t.Fatal(err)
+	}
+	if ri, err := f.srv.opts.Runs.Run(ctx, "scout#1"); err != nil || ri.Report != report || ri.State != runner.StateDone {
+		t.Fatalf("run %+v, %v; want it done with its report as written", ri, err)
+	}
 }

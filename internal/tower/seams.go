@@ -42,6 +42,9 @@ type PilotRequest struct {
 	Goal       string
 	Base       string // the branch the pull request targets
 	Generation int    // 1 for the first session of a flight, +1 for each restart
+	// Delivery is the flight's delivery path: DeliveryReport runs a researcher, which reports and
+	// is never cleared to push; anything else a ship worker.
+	Delivery string
 }
 
 // PilotReport is a Pilot session's state, as the runtime last saw it.
@@ -54,8 +57,11 @@ type PilotReport struct {
 	// push gate cleared it; the Tower then opens the pull request (LUCY-VAL-005).
 	Branch, Commit string
 	Reason         string // when failed: why, untrusted agent output
-	Need           string // when needs_owner: what for (harness_login)
-	Runner         string // when needs_owner: the runner whose org home needs it, as the lease names it
+	// Report, when a research flight's Pilot is done: what it found, untrusted agent output. The
+	// Tower keeps at most MaxReportBytes of it.
+	Report string
+	Need   string // when needs_owner: what for (harness_login)
+	Runner string // when needs_owner: the runner whose org home needs it, as the lease names it
 }
 
 // Runtime starts and watches Pilot sessions: a harness adapter on a runner (LUCY-RUN-001, m1).

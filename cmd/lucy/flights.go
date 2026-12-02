@@ -1,11 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/api/client"
@@ -14,6 +16,7 @@ import (
 
 const flightsUsage = `Usage:
   lucy flights [--socket <path>] [--json]
+  lucy flights report [--socket <path>] <org>/<flight>
 
 Lists every Flight the daemon loaded, by org and name: its shape, whether it is ready, whether the
 Tower flies it and the Tower's state of it. runs is how many runs, one per Pilot generation, the
@@ -22,9 +25,17 @@ reported it: untrusted) are summed over all of those runs. --json prints each as
 BacklogTask document (the front matter of a backlog task), one JSON object per line, checked
 against the vendored schema: id is org/name, title its goal, status the Tower's state or ready or
 not ready, dispatchable whether it is ready, blocked why a ready one is not dispatched.
+
+report prints a reported research Flight's report: what its Pilot found. It is untrusted text an
+agent wrote, at most 16 KiB, printed line by line with every control or invisible character
+escaped (\uXXXX) and a backslash doubled, so it can neither move the cursor nor pass for lucy's
+own output. Exits 1 when the Flight has no report.
 `
 
 func runFlights(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "report" {
+		return runFlightsReport(args[1:], stdout, stderr)
+	}
 	fs := flag.NewFlagSet("flights", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	sock := fs.String("socket", "", "")
@@ -89,5 +100,55 @@ func writeFlights(stdout io.Writer, list api.FlightList) {
 		tokens := f.Tokens.Input + f.Tokens.Output + f.Tokens.CacheRead + f.Tokens.CacheWrite
 		fmt.Fprintf(stdout, "  %s/%s,%s,%s,%s,%s,%d,%d,%s,%s\n", f.Org, f.Name, f.Shape, condText(f.Ready), condText(f.Dispatched), f.State,
 			f.Runs, tokens, dollars(f.CostMicros), untrusted(f.Goal))
+	}
+}
+
+// runFlightsReport prints one reported research Flight's report, escaped (LUCY-SPEC-012).
+func runFlightsReport(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("flights report", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	sock := fs.String("socket", "", "")
+	if code, ok := parseFlagsAllowingArgs(fs, args, flightsUsage, "lucy flights --help", stdout, stderr); !ok {
+		return code
+	}
+	rest := fs.Args()
+	org, name, ok := strings.Cut(strings.Join(rest, ""), "/")
+	if len(rest) != 1 || !ok || org == "" || name == "" {
+		fmt.Fprint(stderr, "error: lucy flights report needs one Flight, as <org>/<flight>\nhelp: run `lucy flights --help`\n")
+		return 2
+	}
+	c, code := dial(*sock, stderr)
+	if c == nil {
+		return code
+	}
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), client.DefaultTimeout)
+	defer cancel()
+	var list api.FlightList
+	if err := c.Call(ctx, api.MethodFlights, api.NoParams{}, &list); err != nil {
+		return callFailed(err, c, stderr)
+	}
+	for _, f := range list.Flights {
+		if f.Org != org || f.Name != name {
+			continue
+		}
+		if f.Report == "" {
+			fmt.Fprintf(stderr, "error: Flight %s has no report (state %s)\nhelp: a research Flight has one once the Tower records it reported\n",
+				untrusted(org+"/"+name), untrusted(cmp.Or(f.State, "not flown")))
+			return 1
+		}
+		writeReport(stdout, f)
+		return 0
+	}
+	fmt.Fprintf(stderr, "error: no Flight %s is loaded\nhelp: run `lucy flights`\n", untrusted(org+"/"+name))
+	return 1
+}
+
+// writeReport prints a Flight's report, each line escaped and indented under a header that says
+// whose text it is.
+func writeReport(stdout io.Writer, f api.FlightInfo) {
+	fmt.Fprintf(stdout, "report: %s/%s (%s)\nby: its research Pilot; untrusted text, escaped\n", untrusted(f.Org), untrusted(f.Name), untrusted(f.State))
+	for _, line := range strings.Split(strings.TrimRight(f.Report, "\n"), "\n") {
+		fmt.Fprintf(stdout, "  %s\n", escaped(line))
 	}
 }

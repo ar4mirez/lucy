@@ -14,6 +14,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/runner"
+	"github.com/ar4mirez/lucy/internal/tower"
 )
 
 // The oracle is LUCY-CRED-003: a token is for one org, one run under one lease, the routes it was
@@ -71,7 +72,7 @@ func (f *fixture) lease(org, flight string, routes ...string) (runner.Lease, str
 	if err != nil || !ok {
 		f.t.Fatalf("lease: %v %v", ok, err)
 	}
-	tok, c, err := f.iss.Issue(ctx, org, l.Run, l.Fence, routes, 0)
+	tok, c, err := f.iss.Issue(ctx, org, l.Run, l.Fence, routes, false, 0)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -164,7 +165,7 @@ func TestATokenDiesWithItsRun(t *testing.T) {
 	t.Run("its own expiry", func(t *testing.T) {
 		f := open(t)
 		l, _, _ := f.lease("acme", "f1", "github")
-		tok, _, err := f.iss.Issue(ctx, "acme", l.Run, l.Fence, []string{"github"}, 30*time.Second)
+		tok, _, err := f.iss.Issue(ctx, "acme", l.Run, l.Fence, []string{"github"}, false, 30*time.Second)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -176,7 +177,7 @@ func TestATokenDiesWithItsRun(t *testing.T) {
 	t.Run("no more than MaxTTL", func(t *testing.T) {
 		f := open(t)
 		l, _, _ := f.lease("acme", "f1", "github")
-		_, c, err := f.iss.Issue(ctx, "acme", l.Run, l.Fence, []string{"github"}, 100*time.Hour)
+		_, c, err := f.iss.Issue(ctx, "acme", l.Run, l.Fence, []string{"github"}, false, 100*time.Hour)
 		if err != nil || c.Expires.Sub(c.Issued) != capability.MaxTTL {
 			t.Fatalf("%+v %v", c, err)
 		}
@@ -273,6 +274,48 @@ func TestRenewKeepsALiveRunsAccess(t *testing.T) {
 	for _, c := range all[1:] {
 		if !c.Revoked || c.RevokedReason != "rotated" {
 			t.Fatalf("an older token %+v", c)
+		}
+	}
+}
+
+// A research run's token is read-only: the scope is recorded when it is issued, kept by each
+// renewal and by a projection rebuilt from the log. A ship run's token is not.
+func TestAReadOnlyTokenStaysReadOnly(t *testing.T) {
+	f := open(t)
+	_, _, ship := f.lease("acme", "ship", "github")
+	if err := f.b.Submit(ctx, runner.Task{Run: "scout#1", Org: "acme", Project: "web", Flight: "scout", Generation: 1, Goal: "g",
+		Delivery: tower.DeliveryReport}); err != nil {
+		t.Fatal(err)
+	}
+	l, ok, err := f.b.Lease(ctx, "r1", runner.PlacementContainer, "acme", "test-proof", time.Minute)
+	if err != nil || !ok || !l.Research() {
+		t.Fatalf("lease %+v: %v %v", l, ok, err)
+	}
+	tok, c, err := f.iss.Issue(ctx, "acme", l.Run, l.Fence, []string{"github"}, l.Research(), 0)
+	if err != nil || !c.ReadOnly || ship.ReadOnly {
+		t.Fatalf("issued %+v (ship %+v), %v", c, ship, err)
+	}
+	f.clock.add(time.Second)
+	next, renewed, err := f.iss.Renew(ctx, l.Run, l.Fence)
+	if err != nil || !renewed.ReadOnly {
+		t.Fatalf("renewed %+v, %v", renewed, err)
+	}
+	if err := f.store.Rebuild(ctx, capability.Projector{}.Name()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.iss.Verify(ctx, next, "acme", "github"); err != nil || !got.ReadOnly {
+		t.Fatalf("the renewed token after a rebuild: %+v, %v", got, err)
+	}
+	if _, err := f.iss.Verify(ctx, tok, "acme", "github"); !errors.Is(err, capability.ErrRevoked) {
+		t.Fatalf("the rotated token: %v", err)
+	}
+	all, err := f.iss.List(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range all {
+		if c.ReadOnly != (c.Run == "scout#1") {
+			t.Fatalf("listed %+v", c)
 		}
 	}
 }
@@ -389,7 +432,7 @@ func TestSupervisorCapability(t *testing.T) {
 	if _, err := f.iss.Verify(context.Background(), token, "acme", "models"); !errors.Is(err, capability.ErrExpired) {
 		t.Fatalf("past its lifetime: %v", err)
 	}
-	if _, _, err := f.iss.Issue(context.Background(), "acme", "supervisor/acme", 1, []string{"models"}, 0); err == nil {
+	if _, _, err := f.iss.Issue(context.Background(), "acme", "supervisor/acme", 1, []string{"models"}, false, 0); err == nil {
 		t.Fatal("a run token took a supervisor's principal")
 	}
 }
@@ -420,7 +463,7 @@ func TestProofCapability(t *testing.T) {
 	if _, err := f.iss.Verify(context.Background(), token, "acme", capability.ProofRoute); !errors.Is(err, capability.ErrExpired) {
 		t.Fatalf("past its lifetime: %v", err)
 	}
-	if _, _, err := f.iss.Issue(context.Background(), "acme", "proof/acme", 1, []string{capability.ProofRoute}, 0); err == nil {
+	if _, _, err := f.iss.Issue(context.Background(), "acme", "proof/acme", 1, []string{capability.ProofRoute}, false, 0); err == nil {
 		t.Fatal("a run token took a proof capability's principal")
 	}
 	sup, _, err := f.iss.IssueSupervisor(context.Background(), "acme", "models", 0)

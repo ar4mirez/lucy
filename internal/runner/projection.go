@@ -40,8 +40,9 @@ type RunInfo struct {
 	// Pushed is set when the run finished done having pushed exactly that (LUCY-VAL-005).
 	PushCommit, PushBranch string
 	Pushed                 bool
-	Version                int64 // the run stream's version
-	QueuedSeq              int64 // the queued event's sequence number: the queue's order
+	Report                 string // when a research run is done: its report, untrusted (LUCY-SPEC-012)
+	Version                int64  // the run stream's version
+	QueuedSeq              int64  // the queued event's sequence number: the queue's order
 }
 
 // Projector maintains the runner_runs table from the run streams, and the runner_holds table of
@@ -53,7 +54,7 @@ type Projector struct{}
 func (Projector) Name() string { return "runner_runs" }
 
 // Version implements eventstore.Projector.
-func (Projector) Version() int { return 11 }
+func (Projector) Version() int { return 12 }
 
 // Reset implements eventstore.Projector.
 func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
@@ -69,6 +70,7 @@ func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
 			generation  INTEGER NOT NULL,
 			goal        TEXT NOT NULL,
 			base        TEXT NOT NULL,
+			delivery    TEXT NOT NULL DEFAULT '',
 			state       TEXT NOT NULL,
 			runner      TEXT NOT NULL DEFAULT '',
 			placement   TEXT NOT NULL DEFAULT '',
@@ -93,7 +95,8 @@ func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
 			cost_micros        INTEGER NOT NULL DEFAULT 0,
 			push_commit        TEXT NOT NULL DEFAULT '',
 			push_branch        TEXT NOT NULL DEFAULT '',
-			pushed             INTEGER NOT NULL DEFAULT 0
+			pushed             INTEGER NOT NULL DEFAULT 0,
+			report             TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE INDEX runner_runs_state ON runner_runs (state, queued_seq)`,
 		`CREATE INDEX runner_runs_flight ON runner_runs (org, flight, generation)`,
@@ -167,9 +170,9 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		if err := decode(&p); err != nil {
 			return err
 		}
-		q = `INSERT INTO runner_runs (run, version, queued_seq, org, project, flight, generation, goal, base, state, activity_ns)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-		args = []any{run, e.StreamVersion, e.Seq, p.Org, p.Project, p.Flight, p.Generation, p.Goal, p.Base, string(StateQueued), at}
+		q = `INSERT INTO runner_runs (run, version, queued_seq, org, project, flight, generation, goal, base, delivery, state, activity_ns)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		args = []any{run, e.StreamVersion, e.Seq, p.Org, p.Project, p.Flight, p.Generation, p.Goal, p.Base, p.Delivery, string(StateQueued), at}
 	case Leased{}.EventType():
 		var p Leased
 		if err := decode(&p); err != nil {
@@ -223,12 +226,13 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		if err := decode(&p); err != nil {
 			return err
 		}
-		q = `UPDATE runner_runs SET version = ?, state = ?, pr = ?, reason = ?, asking = 0, question = '', ended_ns = ?, cost_micros = ?, pushed = ? WHERE run = ?`
+		q = `UPDATE runner_runs SET version = ?, state = ?, pr = ?, reason = ?, asking = 0, question = '', ended_ns = ?, cost_micros = ?, pushed = ?,
+			report = ? WHERE run = ?`
 		reason := p.Reason
 		if p.Outcome == OutcomeNeedsOwner {
 			reason = p.Need // the run's reason is the need: a known value, never runner text
 		}
-		args = []any{e.StreamVersion, string(finalState(p.Outcome)), p.PR, reason, at, p.CostMicros, boolInt(p.Pushed), run}
+		args = []any{e.StreamVersion, string(finalState(p.Outcome)), p.PR, reason, at, p.CostMicros, boolInt(p.Pushed), p.Report, run}
 	case PushCleared{}.EventType():
 		var p PushCleared
 		if err := decode(&p); err != nil {
@@ -268,9 +272,9 @@ func finalState(o Outcome) State {
 	return StateFailed
 }
 
-const runColumns = `run, version, queued_seq, org, project, flight, generation, goal, base, state, runner, placement,
+const runColumns = `run, version, queued_seq, org, project, flight, generation, goal, base, delivery, state, runner, placement,
 	fence, expires_ns, earned_ns, accepted, activity_ns, asking, question, question_id, given, answered, stop, pr, reason,
-	input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_micros, push_commit, push_branch, pushed`
+	input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_micros, push_commit, push_branch, pushed, report`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -280,9 +284,9 @@ func scanRun(r rowScanner) (RunInfo, error) {
 	var expires, earned, activity int64
 	var asking, stop, pushed int
 	err := r.Scan(&ri.Run, &ri.Version, &ri.QueuedSeq, &ri.Org, &ri.Project, &ri.Flight, &ri.Generation, &ri.Goal,
-		&ri.Base, &state, &ri.Runner, &placement, &ri.Fence, &expires, &earned, &ri.Accepted, &activity, &asking,
+		&ri.Base, &ri.Delivery, &state, &ri.Runner, &placement, &ri.Fence, &expires, &earned, &ri.Accepted, &activity, &asking,
 		&ri.Question, &ri.QuestionID, &ri.Given, &ri.Answered, &stop, &ri.PR, &ri.Reason,
-		&ri.Tokens.Input, &ri.Tokens.Output, &ri.Tokens.CacheRead, &ri.Tokens.CacheWrite, &ri.CostMicros, &ri.PushCommit, &ri.PushBranch, &pushed)
+		&ri.Tokens.Input, &ri.Tokens.Output, &ri.Tokens.CacheRead, &ri.Tokens.CacheWrite, &ri.CostMicros, &ri.PushCommit, &ri.PushBranch, &pushed, &ri.Report)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RunInfo{}, ErrNoRun
 	}

@@ -17,6 +17,7 @@ type Queued struct {
 	Generation int    `json:"generation"`
 	Goal       string `json:"goal"`
 	Base       string `json:"base"`
+	Delivery   string `json:"delivery,omitempty"` // tower.DeliveryReport for a research run
 }
 
 // Leased records a runner taking the run. The event's sequence number is the lease's fence.
@@ -84,6 +85,8 @@ type Finished struct {
 	// Pushed is set when the run pushed the commit the daemon cleared for it (PushCleared): the
 	// Tower then opens the pull request from that branch (LUCY-VAL-005).
 	Pushed bool `json:"pushed,omitempty"`
+	// Report is a done research run's report: untrusted, at most tower.MaxReportBytes.
+	Report string `json:"report,omitempty"`
 }
 
 // PushCleared records that the daemon cleared the run, under Fence, to push Commit to its own

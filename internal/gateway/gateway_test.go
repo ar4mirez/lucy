@@ -798,6 +798,37 @@ func TestACapabilityRevokedBeforeTheDecisionIsRefused(t *testing.T) {
 	}
 }
 
+// A research run's capability is read-only: the gateway refuses it, and records why, for any
+// method but GET and HEAD, even on a route that allows the method; it still reads. A ship run's
+// capability on the same route is forwarded as before.
+func TestAReadOnlyCapabilityOnlyReads(t *testing.T) {
+	f := open(t, nil)
+	scout := "lcap_" + strings.TrimPrefix(token(t), "test_")
+	f.verifier.mu.Lock()
+	f.verifier.tokens[scout] = capability.Capability{ID: "5c0075c0075c0001", Org: "acme", Run: "scout#1", Routes: []string{"github"}, ReadOnly: true}
+	f.verifier.mu.Unlock()
+	research := http.Header{gateway.CapabilityHeader: {scout}}
+	if status, _, _ := f.call("POST", "/github/echo", research); status != http.StatusForbidden || f.up.count() != 0 {
+		t.Fatalf("a research run's POST: status %d, upstream %d; want it refused before upstream", status, f.up.count())
+	}
+	d, err := eventstore.DecodeAs[gateway.Denied](f.store.Registry(), f.lastGateway())
+	if err != nil || d.Run != "scout#1" || d.Capability != "5c0075c0075c0001" || d.Method != "POST" || !strings.Contains(d.Reason, "read-only") {
+		t.Fatalf("the refusal's record: %+v, %v", d, err)
+	}
+	if p, _ := f.store.ReadStream(context.Background(), policy.Stream, 0, 10); len(p) != 0 {
+		t.Fatal("a credential use was decided for a read-only capability's write")
+	}
+	if status, _, _ := f.call("GET", "/github/echo", research); status != 200 || f.up.count() != 1 {
+		t.Fatalf("a research run's GET: status %d, upstream %d; want it forwarded", status, f.up.count())
+	}
+	if status, _, _ := f.call("POST", "/github/echo", nil); status != 200 || f.up.count() != 2 {
+		t.Fatalf("a ship run's POST: status %d, upstream %d; want it forwarded", status, f.up.count())
+	}
+	if types := strings.Join(f.events(), " "); types != "gateway.denied gateway.forwarded gateway.completed gateway.forwarded gateway.completed" {
+		t.Fatalf("events %v", types)
+	}
+}
+
 // Pilots get no push capability while the takeover gate is closed: a git push, or its
 // advertisement, is refused and recorded whatever the route allows, and never forwarded; a read
 // is not affected.

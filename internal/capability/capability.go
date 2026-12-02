@@ -6,7 +6,9 @@
 // digest, never the token. A token is valid only while all of these hold:
 //
 //   - it was issued and not revoked, and it is the org's that the gateway serves;
-//   - the route asked for is one of the routes it was issued for (its actions);
+//   - the route asked for is one of the routes it was issued for (its actions), and, for a
+//     read-only token (a research run's), the request only reads: GET or HEAD, which the gateway
+//     checks on every request;
 //   - its own expiry has not passed (DefaultTTL after issue, and never past MaxTTL after its
 //     lease's first token was issued);
 //   - the run it was issued for is still leased under the same fence, and that lease has not
@@ -54,6 +56,7 @@ var (
 	ErrExpired  = errors.New("capability: expired")
 	ErrScope    = errors.New("capability: not for this org or route")
 	ErrRunEnded = errors.New("capability: its run is no longer leased under it")
+	ErrReadOnly = errors.New("capability: read-only, for GET and HEAD only")
 )
 
 // Capability is an issued token, as the daemon records it: never the token itself.
@@ -63,6 +66,7 @@ type Capability struct {
 	Run           string    `json:"run"`
 	Fence         int64     `json:"fence"`
 	Routes        []string  `json:"routes"`
+	ReadOnly      bool      `json:"read_only,omitempty"` // a research run's: its routes for GET and HEAD only
 	Issued        time.Time `json:"issued"`
 	Start         time.Time `json:"start"` // when its lease's first token was issued
 	Expires       time.Time `json:"expires"`
@@ -176,8 +180,9 @@ func ID(token string) string {
 }
 
 // Issue makes a token for org's run, leased under fence, for routes, expiring after ttl
-// (DefaultTTL when zero, at most MaxTTL). It returns the token, which only the caller ever sees.
-func (i *Issuer) Issue(ctx context.Context, org, run string, fence int64, routes []string, ttl time.Duration) (string, Capability, error) {
+// (DefaultTTL when zero, at most MaxTTL); a readOnly token may use them only to read (GET, HEAD).
+// It returns the token, which only the caller ever sees.
+func (i *Issuer) Issue(ctx context.Context, org, run string, fence int64, routes []string, readOnly bool, ttl time.Duration) (string, Capability, error) {
 	if org == "" || run == "" || fence <= 0 || strings.HasPrefix(run, SupervisorPrefix) || strings.HasPrefix(run, ProofPrefix) {
 		return "", Capability{}, errors.New("capability: Issue needs an org, a run and its fence")
 	}
@@ -195,7 +200,7 @@ func (i *Issuer) Issue(ctx context.Context, org, run string, fence int64, routes
 		routes = []string{}
 	}
 	now := i.now().UTC()
-	token, c, ev, err := mint(Capability{Org: org, Run: run, Fence: fence, Routes: routes, Issued: now, Start: now, Expires: now.Add(ttl)})
+	token, c, ev, err := mint(Capability{Org: org, Run: run, Fence: fence, Routes: routes, ReadOnly: readOnly, Issued: now, Start: now, Expires: now.Add(ttl)})
 	if err != nil {
 		return "", Capability{}, err
 	}
@@ -214,18 +219,18 @@ func mint(c Capability) (string, Capability, Issued, error) {
 	token := Prefix + base64.RawURLEncoding.EncodeToString(b)
 	d := digest(token)
 	c.ID = hex.EncodeToString(d[:])[:idHexLen]
-	return token, c, Issued{Digest: hex.EncodeToString(d[:]), Run: c.Run, Fence: c.Fence, Routes: c.Routes,
+	return token, c, Issued{Digest: hex.EncodeToString(d[:]), Run: c.Run, Fence: c.Fence, Routes: c.Routes, ReadOnly: c.ReadOnly,
 		StartedAt: c.Start, ExpiresAt: c.Expires}, nil
 }
 
-// Renew issues run's lease under fence a fresh token, for the org and routes of the lease's newest
-// token, and revokes every older token of the run (reason "rotated") in the same transaction. The
+// Renew issues run's lease under fence a fresh token, for the org, routes and read-only scope of
+// the lease's newest token, and revokes every older token of the run (reason "rotated") in the same transaction. The
 // new token expires DefaultTTL from now, but never later than MaxTTL after the lease's first token
 // was issued. It refuses with ErrUnknown when the lease has no token, ErrRevoked when its newest
 // token was revoked, and ErrExpired once the lease is MaxTTL old: none of these issues anything.
 // The caller checks the lease is live.
 func (i *Issuer) Renew(ctx context.Context, run string, fence int64) (string, Capability, error) {
-	prev, _, err := scan(i.Store.QueryRowContext(ctx, `SELECT id, digest, org, run, fence, routes, issued_ns, start_ns, expires_ns, revoked,
+	prev, _, err := scan(i.Store.QueryRowContext(ctx, `SELECT id, digest, org, run, fence, routes, read_only, issued_ns, start_ns, expires_ns, revoked,
 		revoked_reason FROM capabilities WHERE run = ? AND fence = ? ORDER BY issued_ns DESC, rowid DESC LIMIT 1`, run, fence))
 	if errors.Is(err, errNoRow) {
 		return "", Capability{}, ErrUnknown
@@ -245,8 +250,8 @@ func (i *Issuer) Renew(ctx context.Context, run string, fence int64) (string, Ca
 	if expires.After(end) {
 		expires = end
 	}
-	token, c, ev, err := mint(Capability{Org: prev.Org, Run: run, Fence: fence, Routes: prev.Routes, Issued: now, Start: prev.Start,
-		Expires: expires})
+	token, c, ev, err := mint(Capability{Org: prev.Org, Run: run, Fence: fence, Routes: prev.Routes, ReadOnly: prev.ReadOnly, Issued: now,
+		Start: prev.Start, Expires: expires})
 	if err != nil {
 		return "", Capability{}, err
 	}
@@ -437,7 +442,7 @@ func (i *Issuer) Revoke(ctx context.Context, id, by, reason string) (Capability,
 
 // List returns every capability not yet past its expiry, newest first; with all, every one.
 func (i *Issuer) List(ctx context.Context, all bool) ([]Capability, error) {
-	q := `SELECT id, digest, org, run, fence, routes, issued_ns, start_ns, expires_ns, revoked, revoked_reason FROM capabilities`
+	q := `SELECT id, digest, org, run, fence, routes, read_only, issued_ns, start_ns, expires_ns, revoked, revoked_reason FROM capabilities`
 	args := []any{}
 	if !all {
 		q += ` WHERE expires_ns > ?`
@@ -461,7 +466,7 @@ func (i *Issuer) List(ctx context.Context, all bool) ([]Capability, error) {
 }
 
 func (i *Issuer) get(ctx context.Context, id string) (Capability, string, error) {
-	c, d, err := scan(i.Store.QueryRowContext(ctx, `SELECT id, digest, org, run, fence, routes, issued_ns, start_ns, expires_ns, revoked, revoked_reason
+	c, d, err := scan(i.Store.QueryRowContext(ctx, `SELECT id, digest, org, run, fence, routes, read_only, issued_ns, start_ns, expires_ns, revoked, revoked_reason
 		FROM capabilities WHERE id = ?`, id))
 	if errors.Is(err, errNoRow) {
 		return Capability{}, "", ErrInvalid
@@ -477,8 +482,8 @@ func scan(r rowScanner) (Capability, string, error) {
 	var c Capability
 	var d, routes string
 	var issued, start, expires int64
-	var revoked int
-	if err := r.Scan(&c.ID, &d, &c.Org, &c.Run, &c.Fence, &routes, &issued, &start, &expires, &revoked, &c.RevokedReason); err != nil {
+	var revoked, readOnly int
+	if err := r.Scan(&c.ID, &d, &c.Org, &c.Run, &c.Fence, &routes, &readOnly, &issued, &start, &expires, &revoked, &c.RevokedReason); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Capability{}, "", errNoRow
 		}
@@ -488,5 +493,6 @@ func scan(r rowScanner) (Capability, string, error) {
 		return Capability{}, "", err
 	}
 	c.Issued, c.Start, c.Expires, c.Revoked = time.Unix(0, issued).UTC(), time.Unix(0, start).UTC(), time.Unix(0, expires).UTC(), revoked != 0
+	c.ReadOnly = readOnly != 0
 	return c, d, nil
 }

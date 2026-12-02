@@ -159,11 +159,17 @@ func csv(s string) string {
 	return `"` + strings.NewReplacer(`"`, `""`, "\n", `\n`, "\r", `\r`).Replace(s) + `"`
 }
 
-// untrusted makes text the daemon marks untrusted safe to print as one row field: a backslash
-// becomes \\ and every rune unicode.IsPrint rejects (controls such as ESC, tabs, newlines,
-// bidi overrides and other format characters) becomes a \uXXXX or \UXXXXXXXX escape, so the
-// terminal shows the text as recorded and cannot be steered by it; csv then quotes it.
+// untrusted makes text the daemon marks untrusted safe to print as one row field: escaped, then
+// quoted by csv.
 func untrusted(s string) string {
+	return csv(escaped(s))
+}
+
+// escaped makes untrusted text safe to print: a backslash becomes \\ and every rune
+// unicode.IsPrint rejects (controls such as ESC, tabs, newlines, bidi overrides and other format
+// characters) becomes a \uXXXX or \UXXXXXXXX escape, so the terminal shows the text as recorded
+// and cannot be steered by it.
+func escaped(s string) string {
 	var b strings.Builder
 	for _, r := range s {
 		switch {
@@ -177,5 +183,5 @@ func untrusted(s string) string {
 			fmt.Fprintf(&b, `\u%04X`, r)
 		}
 	}
-	return csv(b.String())
+	return b.String()
 }

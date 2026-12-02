@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -154,7 +155,8 @@ func (s *StoreRecorder) known(org string, u Use) (route, error) {
 }
 
 // capability verifies the token a Use carries: without a valid one for this org, route and a live
-// run, nothing is decided and the refusal is recorded (LUCY-CRED-003). refused says why it was
+// run, or with a read-only one for a method other than GET or HEAD, nothing is decided and the
+// refusal is recorded (LUCY-CRED-003). refused says why it was
 // refused, empty when it was not.
 func (s *StoreRecorder) capability(ctx context.Context, org string, rt route, u Use) (c capability.Capability, refused string, err error) {
 	var cerr error
@@ -162,6 +164,9 @@ func (s *StoreRecorder) capability(ctx context.Context, org string, rt route, u 
 		cerr = errors.New("this daemon verifies no capabilities")
 	} else {
 		c, cerr = s.Capabilities.Verify(ctx, u.Capability, org, rt.Name)
+	}
+	if cerr == nil && c.ReadOnly && u.Method != http.MethodGet && u.Method != http.MethodHead {
+		cerr = capability.ErrReadOnly
 	}
 	if cerr == nil {
 		return c, "", nil
@@ -247,7 +252,7 @@ func capText(s string) string {
 
 // capabilityReason says why a capability was refused, in words that never hold the token.
 func capabilityReason(err error) string {
-	for _, e := range []error{capability.ErrInvalid, capability.ErrRevoked, capability.ErrExpired, capability.ErrScope, capability.ErrRunEnded} {
+	for _, e := range []error{capability.ErrInvalid, capability.ErrRevoked, capability.ErrExpired, capability.ErrScope, capability.ErrRunEnded, capability.ErrReadOnly} {
 		if errors.Is(err, e) {
 			return strings.TrimPrefix(e.Error(), "capability: ")
 		}

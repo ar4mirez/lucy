@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/spec"
 )
 
@@ -59,5 +60,50 @@ func TestFlightsAsBacklogTasks(t *testing.T) {
 	code, out, _ = lucy("flights", "--socket", sock)
 	if code != 0 || !strings.Contains(out, "flights[2]") || !strings.Contains(out, "acme/fix-login,ship,True (Ready)") {
 		t.Errorf("the table: %d %q", code, out)
+	}
+}
+
+// A research Flight is Ready like a ship one (LUCY-SPEC-012); lucy flights report prints a
+// reported one's report line by line, every control character escaped, and refuses a Flight with
+// none.
+func TestFlightsReport(t *testing.T) {
+	sock := startDaemonWith(t, func(db string) {
+		res := filepath.Join(filepath.Dir(filepath.Dir(db)), "config", "lucy", "resources")
+		if err := os.MkdirAll(res, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for name, doc := range map[string]string{
+			"airspace.yaml": "apiVersion: lucy/v1alpha1\nkind: Airspace\nmetadata: { name: acme, namespace: acme }\nspec: {}\n",
+			"runway.yaml":   "apiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: { name: web, namespace: acme }\nspec: {}\n",
+			"scout.yaml": "apiVersion: lucy/v1alpha1\nkind: Flight\nmetadata: { name: scout, namespace: acme }\n" +
+				"spec: { shape: research, goal: why is the build slow, runway: web, delivery: report, autonomy: owner, acceptance: the cause is named }\n",
+		} {
+			if err := os.WriteFile(filepath.Join(res, name), []byte(doc), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	code, out, _ := lucy("flights", "--socket", sock)
+	if code != 0 || !strings.Contains(out, "acme/scout,research,True (Ready)") {
+		t.Fatalf("the table: %d %q; want the research Flight ready", code, out)
+	}
+	code, _, errOut := lucy("flights", "report", "--socket", sock, "acme/scout")
+	if code != 1 || !strings.Contains(errOut, "Flight acme/scout has no report (state not flown)") {
+		t.Fatalf("a Flight with no report: exit %d, %q", code, errOut)
+	}
+	for _, args := range [][]string{{"flights", "report", "--socket", sock}, {"flights", "report", "--socket", sock, "scout"}} {
+		if code, _, _ := lucy(args...); code != 2 {
+			t.Errorf("%q: exit %d, want 2", args, code)
+		}
+	}
+	if code, _, errOut := lucy("flights", "report", "--socket", sock, "acme/nope"); code != 1 || !strings.Contains(errOut, "no Flight acme/nope") {
+		t.Errorf("an unknown Flight: exit %d, %q", code, errOut)
+	}
+	var b strings.Builder
+	writeReport(&b, api.FlightInfo{Org: "acme", Name: "scout", State: "reported", Report: "the cache key\n\x1b[31mmisses\\ the lockfile\x1b[0m\nEvidence: runs 4 and 7 failed, in the \"nightly\" job.\n"})
+	want := "report: acme/scout (reported)\nby: its research Pilot; untrusted text, escaped\n  the cache key\n  \\u001B[31mmisses\\\\ the lockfile\\u001B[0m\n" +
+		"  Evidence: runs 4 and 7 failed, in the \"nightly\" job.\n"
+	if b.String() != want {
+		t.Fatalf("the report printed as\n%q\nwant\n%q", b.String(), want)
 	}
 }

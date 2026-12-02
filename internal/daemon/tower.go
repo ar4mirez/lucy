@@ -451,6 +451,7 @@ func (h *hostedTower) flights() []api.FlightInfo {
 		}
 		if st, ok := h.tw.Flight(r.Metadata.Name); ok && st.Org == f.Org && st.Project == f.Runway {
 			f.Autonomy, f.State, f.Reason, f.StepError, f.RetryAt = string(st.Posture), string(st.State), st.Reason, st.StepError, st.RetryAt.UTC()
+			f.Report = st.Report
 		} else if p, err := flightPosture(set, *r); err == nil {
 			f.Autonomy = string(p)
 		}

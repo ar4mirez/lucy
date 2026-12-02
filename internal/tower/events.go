@@ -159,6 +159,15 @@ type Takeoff struct {
 	DecisionSeq int64  `json:"decision_seq"` // the cleared policy.decision it rested on
 }
 
+// Reported records a research flight's delivery: its Pilot's report, for the owner to read
+// (LUCY-SPEC-012). The report is untrusted agent output, capped at MaxReportBytes, shown escaped,
+// never given to another Pilot or treated as an instruction. The flight opened no branch or pull
+// request and merged nothing.
+type Reported struct {
+	Session string `json:"session"`
+	Report  string `json:"report"`
+}
+
 // Grounding reasons.
 const (
 	GroundStartFailed = "start_failed" // the runtime refused to start a Pilot (ErrStartRefused)
@@ -206,6 +215,7 @@ func (MergeFailed) EventType() string   { return "task.merge_failed" }
 func (Takeoff) EventType() string       { return "task.takeoff" }
 func (Grounded) EventType() string      { return "task.grounded" }
 func (MergedOutside) EventType() string { return "task.merged_outside" }
+func (Reported) EventType() string      { return "task.reported" }
 
 func (Dispatched) EventVersion() int       { return 1 }
 func (PilotStarted) EventVersion() int     { return 1 }
@@ -225,6 +235,7 @@ func (AnswerProposed) EventType() string   { return "task.answer_proposed" }
 func (AnswerProposed) EventVersion() int   { return 1 }
 func (PostureTightened) EventVersion() int { return 1 }
 func (MergedOutside) EventVersion() int    { return 1 }
+func (Reported) EventVersion() int         { return 1 }
 
 // Payloads returns a sample of every event the Tower appends, for an eventstore.Registry. The
 // Tower also appends policy.DecisionRecord.
@@ -232,7 +243,7 @@ func Payloads() []eventstore.Payload {
 	return []eventstore.Payload{
 		Dispatched{}, PilotStarted{}, PilotAsked{}, PilotAnswered{}, PilotExited{}, PRObserved{},
 		Approved{}, Cleared{}, MergeFailed{}, Takeoff{}, Grounded{}, MergedOutside{}, PilotStartFailed{}, PostureTightened{}, AnswerProposed{},
-		IssueReopened{}, IssuesChecked{}, ReopenAcknowledged{},
+		IssueReopened{}, IssuesChecked{}, ReopenAcknowledged{}, Reported{},
 	}
 }
 
