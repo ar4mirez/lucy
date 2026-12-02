@@ -79,25 +79,13 @@ func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.Lease
 		Run: l.Run, Org: l.Org, Project: l.Project, Flight: l.Flight, Generation: l.Generation, Goal: l.Goal,
 		Base: l.Base, Delivery: l.Delivery, Head: l.Head, PullRequest: l.PullRequest, Fence: l.Fence, ExpiresAt: l.Expires,
 	}}
-	// A validation run gets no gateway capability at all: it reads nothing remote beyond the
-	// daemon's own fetch of the pull request's head (D15). A run placed in a container gets its
-	// capability only once its Pilot is placed there (runner.placed, D16).
-	if s.opts.Capabilities != nil && !l.Validation() && placement == runner.PlacementHost {
-		// The run's token for its org's gateway. If it cannot be issued the lease is not handed
-		// out; it expires unrenewed.
-		tok, err := s.issueRunCapability(ctx, l.Org, l.Run, l.Fence, l.Research())
-		if err != nil {
-			return api.LeaseResult{}, err
-		}
-		res.Run.Capability = tok
-	}
 	// A run placed in its org's container gets a slot too: the runner, on the host, serves the
 	// run's checkout into the container from it, and checks and pushes its work there (D16).
 	if s.opts.Worktrees != nil {
 		// The run's checkout: a slot of its project's repository, reserved here without running
 		// git and prepared in the background; the runner starts the work once a heartbeat reports
 		// it ready. A slot that cannot be reserved is reported, and the runner fails the run.
-		wt, ok, err := s.opts.Worktrees.Acquire(ctx, l.Org, l.Project, l.Run, l.Base, l.Head, l.PullRequest)
+		wt, ok, err := s.opts.Worktrees.Acquire(ctx, l.Org, l.Project, l.Run, l.Base, l.Head, l.PullRequest, placement == runner.PlacementHost)
 		switch {
 		case err != nil:
 			res.Run.WorktreeState, res.Run.WorktreeError = worktree.PrepFailed, capWorktreeError(err.Error())
@@ -105,6 +93,15 @@ func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.Lease
 			res.Run.Worktree, res.Run.Branch, res.Run.WorktreeState = wt.Path, wt.Branch, worktree.PrepPreparing
 			res.Run.WorktreeDeadline = wt.Deadline.UTC()
 		}
+	}
+	// Only a host Pilot with a usable lease gets a capability here. Validation runs have no
+	// gateway access, and container Pilots get theirs after proving placement (runner.placed).
+	if s.opts.Capabilities != nil && !l.Validation() && placement == runner.PlacementHost && res.Run.WorktreeState != worktree.PrepFailed {
+		tok, err := s.issueRunCapability(ctx, l.Org, l.Run, l.Fence, l.Research())
+		if err != nil {
+			return api.LeaseResult{}, err
+		}
+		res.Run.Capability = tok
 	}
 	return res, nil
 }

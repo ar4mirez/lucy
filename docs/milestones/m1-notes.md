@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 90
+version: 91
 owner: ar4mirez
 requirements: []
 ---
@@ -47,8 +47,8 @@ status](m1-status.md).
   Pilots' questions through `lucy questions` and `lucy answer`; only started with `--dispatch` does
   it dispatch the Ready Flights it loads (by name, once), each recorded with a `Dispatched`
   condition (InFlight for one it flies from its log; DispatchDisabled, TakeoverGate, NameInUse, Finished, PipelineInvalid, DispatchFailed when not). A Runway
-  whose remote is not a local fixture is refused, at dispatch and at every lease, until #36 and the owner's go/no-go, and the gateway
-  refuses every git push; its forge is a stub that merges nothing until the validation slice. Decisions (LUCY-SPEC-013):
+  on a real remote requires container placement (slice 18). The gateway refuses git push.
+  Decisions (LUCY-SPEC-013):
   `internal/decision` projects every decision waiting on the owner from the log (the
   `decision_catalog` projection) into the spec's Decision resource, vendored with the regexp shim
   the schema needs; `decisions.list` and `lucy decisions` list them, `flights.approve` and
@@ -222,6 +222,6 @@ status](m1-status.md).
   run per org container); the git socket and its quarantined push (built: `internal/gitsock`, `lucy git-relay`,
   `lucy pilot-checkout`, the runner taking the Pilot's pushed commit); placement by the daemon and the
   gateway socket's peer check (built); lucy check of a container run or a bot's head in the org's
-  container (built: `lucy check-stages`); the takeover gate for container runs only; the
+  container (built: `lucy check-stages`); the real-repository placement gate (built); the
   acceptance test in a throwaway container (a check stage dialling the daemon socket or reading
   the host home fails, for a Pilot's commit and a bot's head); and the security docs.

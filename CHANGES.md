@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 112
+version: 113
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -29,11 +29,11 @@ Changes since the last release. When a version is cut, its section moves to
   binding and records (`run.placed`). The run gets its gateway capability only once its Pilot is
   placed, and a worktree slot as a host run does. The lease-time placement proof is gone:
   `runner.lease` ignores `placement_proof`.
-- lucy preflight pins no berth until a berth release carries berth#216 (supervised processes,
-  socket mounts, tool pins and placement keys), which m1 slice 18 builds on: berth 0.13.0 does
-  not. The plan lists berth as `awaiting`, installs and links none, and `--check` warns whatever
-  berth is installed. lucy's berth contract excerpt now holds those operations, copied from
-  berth's main branch at a named commit until that release.
+- Real repositories require container placement for both Pilot and bot-head validation runs.
+  Host runners lease only local fixture work. Dispatch on a real repository requires an org
+  Sandbox binding that can verify container placement on Linux.
+- `lucy preflight` installs and checks berth 0.14.0. The Sandbox contract excerpt uses the same
+  berth release, which includes supervised processes, socket mounts, tool pins and placement keys.
 
 ### Added
 

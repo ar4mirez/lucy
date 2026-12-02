@@ -2,7 +2,7 @@
 id: D16
 title: "D16: Pilots for real work run only inside their org's berth container"
 status: accepted
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002]
 decided: 2026-12-02
@@ -52,10 +52,8 @@ API authority:
    rule stays as a backstop.
 8. **A separate uid on the host is not built now.**
 
-berth's latest release, v0.13.0, does not carry #216. Until a berth release that does is cut,
-lucy's berth contract excerpt and the throwaway CI job pin a named berth main commit. That pin is
-temporary: real use, and lucy preflight's berth pin, need a berth release carrying #216, and lucy
-switches to it once it is cut.
+lucy pins berth v0.14.0 for preflight, the contract excerpt and the throwaway acceptance job.
+That release contains the Sandbox API operations introduced in berth#216.
 
 ## Consequences
 

@@ -82,7 +82,7 @@ func TestInventory(t *testing.T) {
 	m := byID(preflight.Check(context.Background(), env))
 	for id, want := range map[string]preflight.Status{
 		"inventory/git": preflight.Fail, "inventory/mise": preflight.Pass, "inventory/container-runtime": preflight.Pass,
-		"inventory/berth": preflight.Warn, "inventory/claude-code": preflight.Fail, "inventory/tmux": preflight.Pass, "inventory/herdr": preflight.Pass,
+		"inventory/berth": preflight.Fail, "inventory/claude-code": preflight.Fail, "inventory/tmux": preflight.Pass, "inventory/herdr": preflight.Pass,
 	} {
 		if m[id].Status != want {
 			t.Errorf("%s: %s %q", id, m[id].Status, m[id].Detail)

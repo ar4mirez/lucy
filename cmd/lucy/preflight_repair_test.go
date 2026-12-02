@@ -81,7 +81,7 @@ func TestPreflightRepair(t *testing.T) {
 		t.Errorf("the stale socket is still there: %v", err)
 	}
 	space := preflight.SpaceIn(data)
-	for _, bin := range []string{"claude"} { // no berth is pinned until a release carries berth#216
+	for _, bin := range []string{"berth", "claude"} {
 		if _, err := os.Readlink(filepath.Join(space.Bin, bin)); err != nil {
 			t.Errorf("bin/%s: %v", bin, err)
 		}
@@ -144,7 +144,7 @@ func TestPreflightRepairLeavesANamedSocketsDirectory(t *testing.T) {
 		t.Errorf("the socket in the named directory was removed: %v", err)
 	}
 	space := preflight.SpaceIn(filepath.Join(dir, "data", "lucy"))
-	for _, bin := range []string{"claude"} { // no berth is pinned until a release carries berth#216
+	for _, bin := range []string{"berth", "claude"} {
 		if _, err := os.Readlink(filepath.Join(space.Bin, bin)); err != nil {
 			t.Errorf("the tool repairs did not run: bin/%s: %v\n%s", bin, err, out)
 		}

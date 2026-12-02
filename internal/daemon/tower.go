@@ -175,11 +175,8 @@ func (h *hostedTower) supervisorUsage(ctx context.Context, store *eventstore.Sto
 	return out, nil
 }
 
-// ErrTakeoverGate refuses to dispatch a Flight whose Runway names a real repository: until runs
-// have an OS boundary of their own (issue #36) and the owner's go/no-go, a Pilot works only on a
-// local fixture, whose remote is a file:// URL or absolute path under lucy's data directory or
-// the system temp directory.
-var ErrTakeoverGate = errors.New("daemon: the takeover gate is closed: no Flight is dispatched onto a real repository until runs have an OS boundary of their own (issue #36) and the owner's go/no-go")
+// ErrTakeoverGate refuses real repositories unless the org can use container placement.
+var ErrTakeoverGate = errors.New("daemon: the takeover gate is closed: real repositories require container placement")
 
 // ConditionDispatched is the condition the daemon adds to every admitted Ready Flight it loads:
 // whether the hosted Tower flies it, and if not, why.
@@ -203,9 +200,9 @@ const (
 	ReasonWorktreePoolInvalid = "WorktreePoolInvalid"
 )
 
-// takeoverGate refuses remote unless it is a file:// URL or an absolute path that, with symlinks
+// hostCheckoutGate refuses remote unless it is a file:// URL or an absolute path that, with symlinks
 // resolved, is under lucy's data directory or the system temp directory.
-func takeoverGate(remote string) error {
+func hostCheckoutGate(remote string) error {
 	p := remote
 	if u, err := url.Parse(remote); err == nil && u.Scheme == "file" && (u.Host == "" || u.Host == "localhost") {
 		p = u.Path
@@ -294,7 +291,7 @@ func (h *hostedTower) dispatch(ctx context.Context, set *spec.Set, enabled bool,
 				continue
 			}
 			if err := gate(org, project); err != nil {
-				h.log.Warn("flight in the log refused at the takeover gate: its leases fail", "flight", r.ID(), "err", err)
+				h.log.Warn("flight in the log refused at the takeover gate", "flight", r.ID(), "err", err)
 				mark(spec.False, ReasonTakeoverGate, err.Error())
 				continue
 			}

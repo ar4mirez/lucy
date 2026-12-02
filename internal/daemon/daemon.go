@@ -35,6 +35,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/gateway"
 	"github.com/ar4mirez/lucy/internal/pathguard"
+	"github.com/ar4mirez/lucy/internal/peerns"
 	"github.com/ar4mirez/lucy/internal/pipeline"
 	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/proof"
@@ -160,8 +161,8 @@ type Options struct {
 	// CallTimeout bounds one API call; server.DefaultCallTimeout when zero.
 	CallTimeout time.Duration
 	// Dispatch lets the hosted Tower dispatch the Ready Flights it loads; off by default, so the
-	// daemon only flies the flights already in its log. Even on, a Flight whose Runway names a
-	// repository with a real remote is refused (ErrTakeoverGate).
+	// daemon only flies the flights already in its log. Flights on real repositories require an
+	// org Sandbox that can prove container placement (ErrTakeoverGate).
 	Dispatch bool
 	// Supervise arms the model-backed supervisor (LUCY-RUN-010) for the orgs whose Airspace opts in
 	// with spec.supervisor; off by default, and an org that did not opt in is never supervised by a
@@ -282,8 +283,12 @@ func Run(ctx context.Context, opts Options) error {
 		return err
 	}
 	worktrees := &worktree.Source{Pool: &worktree.Pool{Store: store, Root: wtRoot, Git: opts.WorktreeGit}, Remote: opts.WorktreeRemote,
-		Gate: takeoverGate, Context: ctx, Timeout: opts.WorktreePrepareTimeout, Log: log}
+		HostGate: hostCheckoutGate, Context: ctx, Timeout: opts.WorktreePrepareTimeout, Log: log}
 	worktrees.SetRunways(set.Admitted())
+	broker.HostPlacementWith(func(org, project string) bool {
+		remote, ok, err := worktrees.RemoteOf(org, project)
+		return err == nil && (!ok || hostCheckoutGate(remote) == nil)
+	})
 	pipelines, err := pipeline.NewCatalog(set.Results)
 	if err != nil {
 		return fmt.Errorf("daemon: load the pipelines: %w", err)
@@ -327,15 +332,27 @@ func Run(ctx context.Context, opts Options) error {
 	if poll <= 0 {
 		poll = tower.DefaultPollInterval
 	}
+	placements := &placementSet{log: log}
+	placements.set(set.Admitted())
 	gate := func(org, project string) error {
 		remote, ok, err := worktrees.RemoteOf(org, project)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrTakeoverGate, err)
 		}
-		if !ok {
+		if !ok || hostCheckoutGate(remote) == nil {
 			return nil
 		}
-		return takeoverGate(remote)
+		if !peerns.Supported {
+			return fmt.Errorf("%w: container placement is available only on Linux", ErrTakeoverGate)
+		}
+		src, err := placements.get(org)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrTakeoverGate, err)
+		}
+		if src == nil {
+			return fmt.Errorf("%w: configure an org Sandbox that can verify placement", ErrTakeoverGate)
+		}
+		return nil
 	}
 	// The supervisor's rules apply to each org that opts in through its Airspace; its models only
 	// when the daemon is also armed with --supervise (LUCY-RUN-010).
@@ -354,8 +371,6 @@ func Run(ctx context.Context, opts Options) error {
 	sup.SetOrgs(supervise.Configs(set.Admitted()))
 	checks := &checkSet{log: log}
 	checks.set(set)
-	placements := &placementSet{log: log}
-	placements.set(set.Admitted())
 	gwDir := opts.GatewayDir
 	if gwDir == "" {
 		rt, err := RuntimeDir()
@@ -473,7 +488,7 @@ func Run(ctx context.Context, opts Options) error {
 			st, _ := hosted.tw.Flight(ri.Flight)
 			hosted.mu.Unlock()
 			return tower.PullRequestText(ri.Goal, st.Acceptance, commit, st.Closes)
-		}, proofs: prfs, reviews: revs, store: store, worktrees: worktrees, checks: checks, takeover: takeoverGate,
+		}, proofs: prfs, reviews: revs, store: store, worktrees: worktrees, checks: checks,
 			blocked: func(org string) []string { return roles.BlockedPaths(org, string(policy.RoleWorker)) }}).Facts,
 		Shadow:      shadowRecorder(store, opts.DBPath, hosted.admitsOrg, log),
 		Bench:       &bench.Recorder{Store: store, Known: hosted.admitsOrg, Commits: benchCommits(worktrees)},

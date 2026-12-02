@@ -35,6 +35,8 @@ type Broker struct {
 	now   func() time.Time
 	// permitFacts gives the facts a Pilot's prompted tool is decided on; none when nil.
 	permitFacts func(ctx context.Context, ri RunInfo) policy.Facts
+	// hostAllowed reports whether a project's runs can be leased on the host.
+	hostAllowed func(org, project string) bool
 
 	mu      sync.Mutex
 	answers map[string]answer // by run
@@ -60,6 +62,12 @@ func NewBroker(store *eventstore.Store, now func() time.Time) *Broker {
 // (LUCY-SPEC-015). Without one, Permit decides on no facts.
 func (b *Broker) PermitFactsWith(f func(ctx context.Context, ri RunInfo) policy.Facts) {
 	b.permitFacts = f
+}
+
+// HostPlacementWith sets the host's eligibility rule before the broker starts serving. The rule
+// runs inside Lease's transaction and must not access the store. A nil rule allows all projects.
+func (b *Broker) HostPlacementWith(allow func(org, project string) bool) {
+	b.hostAllowed = allow
 }
 
 // Submit queues a run. Its Base is "main" when empty. A run id is unique across every org and
@@ -230,7 +238,8 @@ func (b *Broker) OrgActivity(ctx context.Context, org string) (busy bool, last t
 
 // Queued returns how many runs wait for a runner placed at placement (PlacementHost when empty),
 // of org only when org is not empty. It is a read: a runner polls it, and leases only when there
-// is something to lease, so an idle runner adds nothing to the log. A runner placed in a container
+// is something to lease, so an idle runner adds nothing to the log. A host runner counts only
+// runs eligible for host placement. A runner placed in a container
 // is not counted the runs of an org whose container is held, as Lease would not give it them.
 func (b *Broker) Queued(ctx context.Context, placement Placement, org string) (int, error) {
 	if placement == "" {
@@ -244,6 +253,10 @@ func (b *Broker) Queued(ctx context.Context, placement Placement, org string) (i
 			return 0, err
 		}
 	}
+	if placement == PlacementHost && b.hostAllowed != nil {
+		n, _, err := b.hostQueue(ctx, b.store, org, false)
+		return n, err
+	}
 	var n int
 	err := b.store.QueryRowContext(ctx, `SELECT count(*) FROM runner_runs WHERE state = ? AND `+leasable,
 		string(StateQueued), org, org, string(placement), string(PlacementContainer), b.now().UnixNano()).Scan(&n)
@@ -255,7 +268,48 @@ func (b *Broker) Queued(ctx context.Context, placement Placement, org string) (i
 // are its arguments.
 const leasable = `(? = '' OR org = ?) AND (? != ? OR org NOT IN (SELECT org FROM runner_holds WHERE expires_ns > ?))`
 
-// Lease gives runner the oldest queued run of org, under a new fence that expires after ttl
+// hostQueue counts eligible entries. When firstOnly is set it stops at the first eligible run.
+func (b *Broker) hostQueue(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, org string, firstOnly bool) (int, string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT run, org, project FROM runner_runs
+		WHERE state = ? AND (? = '' OR org = ?) ORDER BY queued_seq`, string(StateQueued), org, org)
+	if err != nil {
+		return 0, "", err
+	}
+	defer rows.Close() //nolint:errcheck // read-only
+	n := 0
+	for rows.Next() {
+		var run, org, project string
+		if err := rows.Scan(&run, &org, &project); err != nil {
+			return 0, "", err
+		}
+		if b.hostAllowed(org, project) {
+			if firstOnly {
+				return 1, run, nil
+			}
+			n++
+		}
+	}
+	return n, "", rows.Err()
+}
+
+func (b *Broker) oldestQueued(ctx context.Context, tx *eventstore.Tx, org string, placement Placement, now time.Time) (RunInfo, error) {
+	if placement == PlacementHost && b.hostAllowed != nil {
+		_, run, err := b.hostQueue(ctx, tx, org, true)
+		if err != nil {
+			return RunInfo{}, err
+		}
+		if run == "" {
+			return RunInfo{}, ErrNoRun
+		}
+		return scanRun(tx.QueryRowContext(ctx, `SELECT `+runColumns+` FROM runner_runs WHERE run = ?`, run))
+	}
+	return scanRun(tx.QueryRowContext(ctx, `SELECT `+runColumns+` FROM runner_runs WHERE state = ?
+		AND `+leasable+` ORDER BY queued_seq LIMIT 1`, string(StateQueued), org, org, string(placement), string(PlacementContainer), now.UnixNano()))
+}
+
+// Lease gives runner the oldest eligible queued run of org, under a new fence that expires after ttl
 // (clamped to MinTTL..MaxTTL; DefaultTTL when zero). ok is false when nothing is queued. Every
 // runner names its org (ErrRunnerOrg otherwise). On the host it must be the host org: the first
 // run leased to the host sets it, recorded, and a host lease for any other org is refused
@@ -289,8 +343,7 @@ func (b *Broker) Lease(ctx context.Context, runner string, placement Placement, 
 				return fmt.Errorf("%w: host placement serves org %q, not %q", ErrHostOrg, host, org)
 			}
 		}
-		ri, err := scanRun(tx.QueryRowContext(ctx, `SELECT `+runColumns+` FROM runner_runs WHERE state = ?
-			AND `+leasable+` ORDER BY queued_seq LIMIT 1`, string(StateQueued), org, org, string(placement), string(PlacementContainer), now.UnixNano()))
+		ri, err := b.oldestQueued(ctx, tx, org, placement, now)
 		if errors.Is(err, ErrNoRun) {
 			if placement != PlacementContainer {
 				return nil
