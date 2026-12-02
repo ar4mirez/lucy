@@ -149,7 +149,9 @@ func TestTraces(t *testing.T) {
 		}
 		spans[key], ids[key] = a, [3]string{sp.TraceID, sp.SpanID, sp.ParentSpanID}
 	}
-	ns := func(m int) string { return strings.TrimSpace(func() string { b, _ := json.Marshal(at(m).UnixNano()); return string(b) }()) }
+	ns := func(m int) string {
+		return strings.TrimSpace(func() string { b, _ := json.Marshal(at(m).UnixNano()); return string(b) }())
+	}
 	for key, want := range map[string]map[string]any{
 		"flight f1":     {"lucy.outcome": "grounded", "lucy.reason": tower.GroundPilotFailed, "status": 2, "start": ns(0), "end": ns(20)},
 		"flight f2":     {"lucy.outcome": "takeoff", "status": 1, "start": ns(0), "end": ns(30)},
@@ -172,7 +174,7 @@ func TestTraces(t *testing.T) {
 		}
 	}
 	// The stage started its duration before it ended.
-	if spans["check test"]["start"] != strings.Trim(func() string { b, _ := json.Marshal(at(9).Add(-90*time.Second).UnixNano()); return string(b) }(), `"`) {
+	if spans["check test"]["start"] != strings.Trim(func() string { b, _ := json.Marshal(at(9).Add(-90 * time.Second).UnixNano()); return string(b) }(), `"`) {
 		t.Errorf("the stage's start: %v", spans["check test"]["start"])
 	}
 	// f1's session, run and review hang under its flight, in its trace.

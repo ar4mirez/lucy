@@ -2,7 +2,7 @@
 id: tech-layout
 title: "lucy: repository layout"
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: []
 ---
@@ -40,6 +40,7 @@ size cap: what each directory of the repository holds.
 | `internal/vault/`, `internal/capability/` | The vault and capability tokens (section 6) |
 | `internal/sandbox/` | The runtime seam: providers, the guard, berth's client, a fake berth (section 6) |
 | `internal/harness/` | The harness adapter seam; `claudecode/` is the Claude Code adapter and its recorded transcripts, `harnesstest/` replays them (section 6) |
+| `internal/telemetry/` | OpenTelemetry traces from the event log, as OTLP/JSON files and to a loopback or tailnet collector ([traces](telemetry.md), LUCY-OPS-004) |
 | `internal/tower/` | The flight state machine and its seams: Pilot runtime, forge, clock (section 11) |
 | `internal/check/` | `lucy check`: a Runway's build, test and lint as plain processes, failures only, results kept by tree and stage config ([check](check.md), LUCY-VAL-001, LUCY-VAL-006) |
 | `internal/shadow/` | Shadow mode: the existing supervisor's tasks, imported from an offline file through an allowlist, replayed through the Tower in simulation and compared per class ([shadow](shadow.md), LUCY-RUN-012) |
