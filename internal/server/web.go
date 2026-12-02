@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"net"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/api"
@@ -83,15 +82,10 @@ func (s *Server) serveWeb(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(b.Bytes()) // a failed write is the browser gone
-	case "/app.js", "/app.css":
-		body, ct, ok := web.Asset(strings.TrimPrefix(r.URL.Path, "/"))
-		if !ok || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", ct)
-		w.Header().Set("Cache-Control", "no-cache")
-		_, _ = w.Write(body) // a failed write is the browser gone
+	case "/app.js":
+		serveAsset(w, r, "app.js")
+	case "/app.css":
+		serveAsset(w, r, "app.css")
 	case "/web/v1/session":
 		s.webSession(w, r)
 	case "/web/v1/pair":
@@ -99,6 +93,19 @@ func (s *Server) serveWeb(w http.ResponseWriter, r *http.Request) {
 	case "/web/v1/forget":
 		s.webForget(w, r)
 	}
+}
+
+// serveAsset writes one of the page's embedded assets. The name is a constant at each call, never
+// taken from the request.
+func serveAsset(w http.ResponseWriter, r *http.Request, name string) {
+	body, ct, ok := web.Asset(name)
+	if !ok || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write(body) // a failed write is the browser gone
 }
 
 // webSession tells the page who it is, with its CSRF token, when its cookie names a paired device.
