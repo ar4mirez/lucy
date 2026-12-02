@@ -2,7 +2,7 @@
 id: sast-baseline
 title: "SAST baseline: reviewed gosec suppressions"
 status: active
-version: 33
+version: 34
 owner: ar4mirez
 requirements: [LUCY-SEC-002]
 ---
@@ -94,3 +94,6 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 | `internal/pilotio/pilotio.go` | G115 | Reads the leader's exit code from a LeaderExited frame: the shim sends an int32 exit code as its 4 bytes, and this turns the bits back into it (slice 18, D16). |
 | `internal/pilotio/pilotio.go` | G115 | Reads the program's exit code from an Exit frame the same way: the shim's int32 code, sent as its 4 bytes (slice 18, D16). |
 | `internal/pilotio/pilotio.go` | G204 | Starts the Pilot's program in the container with the argv the runner gave berth for the run's process, never a shell string, and only after the runner verified the process's placement token (slice 18, D16). |
+| `internal/gitsock/gitsock.go` | G204 | Runs fixed git subcommands (`init`, `fetch`, `config`, `symbolic-ref`, `rev-parse`) on the run's own export and quarantine repositories, with a scrubbed environment and no user or system config (slice 18, D16). |
+| `internal/gitsock/gitsock.go` | G204 | Serves the one service a connection names, `git upload-pack` of the run's export repository or `git receive-pack` into its quarantine: fixed services and lucy's own paths, never text from the connection (slice 18, D16). |
+| `internal/gitsock/gitsock.go` | G306 | Writes the quarantine's pre-receive hook 0700: a hook must be executable. It is lucy's own fixed script, in the run's directory, with only the checked branch name in it (slice 18, D16). |

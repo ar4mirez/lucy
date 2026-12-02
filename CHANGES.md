@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 107
+version: 108
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -38,3 +38,8 @@ Changes since the last release. When a version is cut, its section moves to
   container before anything else, and drives the harness over the run's I/O socket, with nothing of
   the host in the process's arguments or environment. One run lives in an org's container at a time,
   and a run with a checkout waits for lucy's git socket. `lucy runner` does not use it yet.
+- The run's git socket, for a Pilot in its org's container: it serves the run's base and nothing else
+  (`git-upload-pack` of an export repository holding only the base), and a push lands in the run's
+  quarantine on the run's branch only, never in the real repository (`git-receive-pack`, every
+  object checked, no delete). Every other service is refused. `lucy git-relay` is git's `ext::`
+  transport to it in the container. The runner does not use it yet.
