@@ -33,8 +33,10 @@ when started with --dispatch. Without it, a Ready Flight that nothing flies show
 False / DispatchDisabled, and a flight the Tower is already flying from its log shows InFlight.
 Even with --dispatch, a Flight whose Runway names a repository is dispatched only when its remote
 is a local fixture under lucy's data directory or the system temp directory: a real repository
-is refused at the takeover gate (TakeoverGate) until runs have an OS boundary of their own
-(issue #36) and the owner's go/no-go.
+is refused at the takeover gate (TakeoverGate), whatever Sandbox the org binds, until step 13's
+takeover record opens its class after the Pilot isolation acceptance test passes and the owner
+approves it. Host runners lease only local fixture work; no run gets a checkout of a real
+repository or clears the push gate for one.
 
 An org whose Airspace opts in with spec.supervisor gets lucy's built-in safety rules and its own
 rules (spec.supervisor.rules) with no flag: they call nothing and spend nothing. --supervise arms

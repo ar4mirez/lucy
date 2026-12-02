@@ -30,7 +30,6 @@ type pushGate struct {
 	worktrees *worktree.Source
 	checks    *checkSet
 	blocked   func(org string) []string // the worker role's blocked paths
-	takeover  func(remote string) error
 }
 
 // Facts checks every push gate for ri's commit and returns the branch to push to and the facts.
@@ -168,9 +167,10 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 	switch {
 	case err != nil || !ok:
 		set(policy.GateTakeover, false, "the Runway names no repository")
+	case takeoverGate(remote) != nil:
+		set(policy.GateTakeover, false, "the takeover gate is closed for the Runway's remote")
 	default:
-		terr := g.takeover(remote)
-		set(policy.GateTakeover, terr == nil, "the takeover gate is closed for the Runway's remote")
+		set(policy.GateTakeover, ri.Placement != runner.PlacementContainer || ri.Placed != "", "the Pilot has not proven container placement")
 	}
 	if g.proofs == nil {
 		set(policy.GateProofSignable, false, "this daemon signs no proofs")

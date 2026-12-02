@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 15
+version: 16
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007, LUCY-VAL-011]
 ---
@@ -144,7 +144,7 @@ run's own worktree slot and its own records, never on what a runner or Pilot say
 | `blocked-paths` | the diff from the run's base touches no path the worker role's AgentRole blocks, so a write made through the shell to a protected path fails |
 | `own-branch` | the target is the run's own branch, never the base or the default branch |
 | `fast-forward` | the commit descends from the run's base |
-| `takeover-gate` | the takeover gate allows the Runway's remote (until #36, only local fixtures) |
+| `takeover-gate` | the takeover gate allows the Runway's remote (only local fixtures until step 13's takeover record), and a container run's Pilot proved its placement |
 | `proof-signable` | the org's gateway can sign the push's proof with a key the owner has not revoked ([proof](proof.md)) |
 
 The push policy decision (kind `push`, only the daemon's) is recorded with every gate's result. A

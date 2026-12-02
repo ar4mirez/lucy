@@ -140,7 +140,7 @@ type Options struct {
 	Bench *bench.Recorder
 	// BenchRun replays the benchmark's cases; nil refuses bench.run.
 	BenchRun BenchRunner
-	// Worktrees reserves each host-placed run a slot of its project's repository when the run is
+	// Worktrees reserves each run a slot of its project's repository when the run is
 	// leased, reports how its preparation stands on each heartbeat, gives it back when the run
 	// finishes, and serves worktree.list and worktree.discard (LUCY-RUN-007). Nil means runs get no
 	// checkout and the pool has no slots.

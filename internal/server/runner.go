@@ -84,7 +84,7 @@ func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.Lease
 	// capability only once its Pilot is placed there (runner.placed, D16).
 	if s.opts.Capabilities != nil && !l.Validation() && placement == runner.PlacementHost {
 		// The run's token for its org's gateway. If it cannot be issued the lease is not handed
-		// out; it expires unrenewed.
+		// out; it expires unrenewed, with no slot reserved.
 		tok, err := s.issueRunCapability(ctx, l.Org, l.Run, l.Fence, l.Research())
 		if err != nil {
 			return api.LeaseResult{}, err
@@ -101,6 +101,7 @@ func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.Lease
 		switch {
 		case err != nil:
 			res.Run.WorktreeState, res.Run.WorktreeError = worktree.PrepFailed, capWorktreeError(err.Error())
+			res.Run.Capability = ""
 		case ok:
 			res.Run.Worktree, res.Run.Branch, res.Run.WorktreeState = wt.Path, wt.Branch, worktree.PrepPreparing
 			res.Run.WorktreeDeadline = wt.Deadline.UTC()

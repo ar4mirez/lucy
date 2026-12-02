@@ -9,7 +9,7 @@
     "title": "berth",
     "version": "v1"
   },
-  "x-lucy-excerpt": "The operations of berth API v1 that lucy uses, copied unchanged from berth docs/api/openapi.json at commit 02121a8a5540268f3f8c8c6cf385e4fa204f3224 on berth's main branch. Temporary (D16): berth's latest release, v0.13.0, does not carry #216's supervised processes, socket mounts, tool pins and placement keys; refresh this from the first berth release that does, and pin that release.",
+  "x-lucy-excerpt": "The operations of berth API v1 that lucy uses, copied unchanged from berth docs/api/openapi.json at tag v0.14.0 (02121a8a5540268f3f8c8c6cf385e4fa204f3224).",
   "paths": {
     "/v1": {
       "get": {

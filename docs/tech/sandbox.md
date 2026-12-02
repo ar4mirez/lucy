@@ -2,7 +2,7 @@
 id: tech-sandbox
 title: The org sandbox and the runtime seam
 status: active
-version: 12
+version: 13
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002, LUCY-SBX-003, LUCY-SPEC-016]
 ---
@@ -60,10 +60,8 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
 - **The contract.** `internal/sandbox/berth/testdata/berth-api-v1.json` is an unchanged excerpt of
   berth's OpenAPI document with the operations lucy uses: the org's state and its up, restart and
   down; and, for slice 18 ([D16](../decisions/D16-pilots-in-berth-containers.md)), its supervised
-  processes, socket mounts, tool pins and placement keys. For now it is copied from berth's main
-  branch at a named commit, recorded in the excerpt. That is temporary: no berth release carries
-  berth#216 yet. lucy switches to the first release that does, and pins it. The tests check every request the client
-  sends against its request schemas, and every answer of the fake berth server
+  processes, socket mounts, tool pins and placement keys. The excerpt comes from berth v0.14.0.
+  The tests check every request the client sends against its request schemas, and every answer of the fake berth server
   (`berthtest`, which also applies berth's documented rules: unknown arguments, a missing
   `confirm`, a read-only server) against its response schemas. Tests and CI use only the fake.
 
@@ -223,7 +221,7 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   `not_started_by_lucy`. A stopped container and a busy one are left alone too, and nothing is
   recorded for any of these. Seeing a restart of a container
   lucy started, made outside lucy, needs when the container started: berth's org state now
-  reports `started_at` (berth main, unreleased), which the binding now reads into `Status.StartedAt`
+  reports `started_at`, which the binding reads into `Status.StartedAt`
   but the idle stop does not use yet. `StopIdleOrgs` checks only the orgs it is given, those whose Sandbox binding lucy
   holds, never another.
 
@@ -236,8 +234,6 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
 - TODO(LUCY-SBX-001): proving the provider against a real berth needs a real berth on a test
   host; the contract tests run against the fake only.
 
-berth#216 gave berth's API supervised processes in an org's container, host Unix sockets mounted into
-it, pinned tools and signed placement tokens, on its main branch, unreleased. Slice 18 builds lucy's
-container Pilots on them against the fake berth ([D16](../decisions/D16-pilots-in-berth-containers.md)).
-A real berth waits for that release. berth's `GET /v1` document's schema name, `berth.api/v1`, is
+berth v0.14.0 provides the Sandbox operations lucy's container Pilots use
+([D16](../decisions/D16-pilots-in-berth-containers.md)). berth's `GET /v1` document's schema name, `berth.api/v1`, is
 served but not written in berth's docs.

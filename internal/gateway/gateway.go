@@ -38,13 +38,14 @@ import (
 // Methods are the HTTP methods the gateway forwards; any other is refused before anything else.
 var Methods = []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 
-// ErrPush refuses a route that names git-receive-pack: Pilots get no push capability while the
-// takeover gate is closed, that is until runs have an OS boundary of their own (issue #36) and
-// the owner's go/no-go.
-var ErrPush = errors.New("gateway: git push is refused until the takeover gate opens (issue #36, runs with an OS boundary of their own, and the owner's go/no-go)")
+// ErrPush refuses a route that names git-receive-pack: Pilots get no push capability through the
+// gateway. A container Pilot's commit leaves only through its run's git socket, and delivering it
+// is the daemon's push gate's call, which refuses every real repository while the takeover gate
+// is closed (D16).
+var ErrPush = errors.New("gateway: git push is refused: the gateway never carries a push; a run's commit leaves only through its git socket and the push gate")
 
 // pushReason is why a git push request is refused.
-const pushReason = "git push is refused until the takeover gate opens (issue #36 and the owner's go/no-go)"
+const pushReason = "git push is refused: the gateway never carries a push; a run's commit leaves only through its git socket and the push gate"
 
 // gitPush is the git service a push calls.
 const gitPush = "git-receive-pack"

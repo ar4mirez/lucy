@@ -16,9 +16,11 @@ import (
 	"github.com/ar4mirez/lucy/internal/api/client"
 	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/eventstore"
+	"github.com/ar4mirez/lucy/internal/peerns"
 	"github.com/ar4mirez/lucy/internal/proof"
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/tower"
+	"github.com/ar4mirez/lucy/internal/worktree"
 )
 
 // apiRunChecks gives the runner's executor the Runway's checks and keeps their results through the
@@ -39,6 +41,68 @@ func (a apiRunChecks) Config(ctx context.Context, org, runway string) (check.Con
 
 func (a apiRunChecks) Cache(_, _ string, lease runner.LeaseRef) check.Cache {
 	return recorder{c: a.c, lease: lease}
+}
+
+// A validation run of a bot's head on a real repository is never leased on the host: it cannot
+// block a host runner from taking fixture work queued behind it, and a host lease leaves it queued.
+// A container runner leases it, but the takeover gate gives it no checkout, even with a Sandbox.
+func TestARealValidationRunIsRefusedAHostLeaseAndACheckout(t *testing.T) {
+	ctx := t.Context()
+	dir := shortTempDir(t)
+	o := opts(dir)
+	o.WorktreeRoot = filepath.Join(dir, "worktrees")
+	o.WorktreeGit = "false" // there is no real forge in this test
+	writeFlights(t, o, "spec: { repository: acme/web }")
+	writeTakeoverSandbox(t, o)
+	reg, err := Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := eventstore.Open(ctx, o.DBPath, eventstore.Options{Registry: reg, Projectors: Projectors(), SnapshotDir: o.SnapshotDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	broker := runner.NewBroker(store, nil)
+	head := strings.Repeat("a", 40)
+	for _, task := range []runner.Task{
+		{Run: "hold#1", Org: "acme", Project: "web", Flight: "hold", Generation: 1, Goal: "validate", Delivery: tower.DeliveryValidate, Head: head, PullRequest: 7},
+		{Run: "fixture#1", Org: "acme", Project: "fixture", Flight: "fixture", Generation: 1, Goal: "run a fixture"},
+	} {
+		if err := broker.Submit(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	c := startClient(t, o)
+	q, err := c.RunnerQueued(ctx, api.QueuedParams{Org: "acme"})
+	if err != nil || q.Queued != 1 {
+		t.Fatalf("host's queue: %+v, %v; want only the fixture", q, err)
+	}
+	host := api.LeaseParams{Runner: "acme-host-1", Org: "acme"}
+	l, err := c.RunnerLease(ctx, host)
+	if err != nil || !l.Leased || l.Run.Run != "fixture#1" {
+		t.Fatalf("host lease: %+v, %v; want the fixture", l, err)
+	}
+	l, err = c.RunnerLease(ctx, host)
+	if err != nil || l.Leased {
+		t.Fatalf("host lease: %+v, %v; want no lease of the bot's head", l, err)
+	}
+	if slots, err := c.Worktrees(ctx, "acme"); err != nil || len(slots.Slots) != 0 {
+		t.Fatalf("slots after the host leases: %+v, %v", slots, err)
+	}
+	if peerns.Supported {
+		l, err = c.RunnerLease(ctx, api.LeaseParams{Runner: "acme-container-1", Org: "acme", Placement: string(runner.PlacementContainer)})
+		if err != nil || !l.Leased || l.Run.Run != "hold#1" || l.Run.Capability != "" ||
+			l.Run.WorktreeState != worktree.PrepFailed || !strings.Contains(l.Run.WorktreeError, "takeover gate") {
+			t.Fatalf("container lease: %+v, %v; want the takeover gate as its worktree error and no gateway capability", l, err)
+		}
+		if slots, err := c.Worktrees(ctx, "acme"); err != nil || len(slots.Slots) != 0 {
+			t.Fatalf("slots after the container lease: %+v, %v", slots, err)
+		}
+	}
 }
 
 // A validation run of a bot's pull request head, end to end on a throwaway repository (D15): the

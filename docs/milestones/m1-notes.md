@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 90
+version: 91
 owner: ar4mirez
 requirements: []
 ---
@@ -47,8 +47,9 @@ status](m1-status.md).
   Pilots' questions through `lucy questions` and `lucy answer`; only started with `--dispatch` does
   it dispatch the Ready Flights it loads (by name, once), each recorded with a `Dispatched`
   condition (InFlight for one it flies from its log; DispatchDisabled, TakeoverGate, NameInUse, Finished, PipelineInvalid, DispatchFailed when not). A Runway
-  whose remote is not a local fixture is refused, at dispatch and at every lease, until #36 and the owner's go/no-go, and the gateway
-  refuses every git push; its forge is a stub that merges nothing until the validation slice. Decisions (LUCY-SPEC-013):
+  whose remote is not a local fixture is refused, at dispatch, lease and push, until step 13's
+  takeover record; host runners lease fixtures only. The gateway refuses git push.
+  Decisions (LUCY-SPEC-013):
   `internal/decision` projects every decision waiting on the owner from the log (the
   `decision_catalog` projection) into the spec's Decision resource, vendored with the regexp shim
   the schema needs; `decisions.list` and `lucy decisions` list them, `flights.approve` and
@@ -214,14 +215,14 @@ status](m1-status.md).
   side, a slot at the remote's head with its merge-base as base, lucy check and the review with no
   fix round, `proof.request`, a validation proof with no push and no gateway capability).
 - **18.** In order ([D16](../decisions/D16-pilots-in-berth-containers.md), #36): D16 and berth's
-  contract for supervised processes, socket mounts, tool pins and placement keys, copied from berth
-  main at a named commit until a berth release carries berth#216, with lucy preflight pinning no
-  berth until then (built); the Sandbox binding's processes, mounts, tools and placement keys, and
+  contract for supervised processes, socket mounts, tool pins and placement keys, from the berth
+  v0.14.0 release, which lucy preflight pins (built); the Sandbox binding's processes, mounts, tools and placement keys, and
   the placement token's verification (built); the I/O shim, `lucy pilot-io` and
   `internal/pilotio`, placement first (built); the runner's container path (built: `runner.ContainerPlacement`, one live
   run per org container); the git socket and its quarantined push (built: `internal/gitsock`, `lucy git-relay`,
   `lucy pilot-checkout`, the runner taking the Pilot's pushed commit); placement by the daemon and the
   gateway socket's peer check (built); lucy check of a container run or a bot's head in the org's
-  container (built: `lucy check-stages`); the takeover gate for container runs only; the
+  container (built: `lucy check-stages`); host leases of fixtures only, and a container push
+  needing proven placement, the takeover gate still closed (built); the
   acceptance test in a throwaway container (a check stage dialling the daemon socket or reading
   the host home fails, for a Pilot's commit and a bot's head); and the security docs.

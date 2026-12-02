@@ -829,8 +829,7 @@ func TestAReadOnlyCapabilityOnlyReads(t *testing.T) {
 	}
 }
 
-// Pilots get no push capability while the takeover gate is closed: a git push, or its
-// advertisement, is refused and recorded whatever the route allows, and never forwarded; a read
+// The gateway never carries a push: a git push, or its advertisement, is refused and recorded whatever the route allows, and never forwarded; a read
 // is not affected.
 func TestRefusesEveryGitPush(t *testing.T) {
 	f := open(t, func(c *gateway.Config) {
@@ -845,7 +844,7 @@ func TestRefusesEveryGitPush(t *testing.T) {
 			t.Errorf("%s %s: status %d, want 403", c.method, c.path, status)
 		}
 		ev := f.lastGateway()
-		if ev.Type != "gateway.denied" || !bytes.Contains(ev.Payload, []byte("takeover gate")) {
+		if ev.Type != "gateway.denied" || !bytes.Contains(ev.Payload, []byte("the gateway never carries a push")) {
 			t.Errorf("%s %s: recorded %s %s", c.method, c.path, ev.Type, ev.Payload)
 		}
 	}

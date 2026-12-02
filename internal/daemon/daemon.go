@@ -284,6 +284,10 @@ func Run(ctx context.Context, opts Options) error {
 	worktrees := &worktree.Source{Pool: &worktree.Pool{Store: store, Root: wtRoot, Git: opts.WorktreeGit}, Remote: opts.WorktreeRemote,
 		Gate: takeoverGate, Context: ctx, Timeout: opts.WorktreePrepareTimeout, Log: log}
 	worktrees.SetRunways(set.Admitted())
+	broker.HostPlacementWith(func(org, project string) bool {
+		remote, ok, err := worktrees.RemoteOf(org, project)
+		return err == nil && (!ok || takeoverGate(remote) == nil)
+	})
 	pipelines, err := pipeline.NewCatalog(set.Results)
 	if err != nil {
 		return fmt.Errorf("daemon: load the pipelines: %w", err)
@@ -473,7 +477,7 @@ func Run(ctx context.Context, opts Options) error {
 			st, _ := hosted.tw.Flight(ri.Flight)
 			hosted.mu.Unlock()
 			return tower.PullRequestText(ri.Goal, st.Acceptance, commit, st.Closes)
-		}, proofs: prfs, reviews: revs, store: store, worktrees: worktrees, checks: checks, takeover: takeoverGate,
+		}, proofs: prfs, reviews: revs, store: store, worktrees: worktrees, checks: checks,
 			blocked: func(org string) []string { return roles.BlockedPaths(org, string(policy.RoleWorker)) }}).Facts,
 		Shadow:      shadowRecorder(store, opts.DBPath, hosted.admitsOrg, log),
 		Bench:       &bench.Recorder{Store: store, Known: hosted.admitsOrg, Commits: benchCommits(worktrees)},

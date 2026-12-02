@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/api"
+	"github.com/ar4mirez/lucy/internal/capability"
+	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/spec"
 	"github.com/ar4mirez/lucy/internal/worktree"
@@ -210,6 +212,40 @@ func TestAContainerLeaseGetsAWorktree(t *testing.T) {
 	}
 	if len(wt.acquired) != 2 || wt.acquired[0] != cl.Run || wt.acquired[1] != hl.Run {
 		t.Fatalf("slots asked for %v; want %s and %s", wt.acquired, cl.Run, hl.Run)
+	}
+}
+
+// A host lease whose gateway capability cannot be issued is not handed out, and reserves no slot:
+// the capability is issued before the run's checkout is reserved.
+func TestAHostLeaseWithNoCapabilityReservesNoSlot(t *testing.T) {
+	wt := &fakeWorktrees{}
+	dir := shortTempDir(t)
+	reg, err := eventstore.NewRegistry(capability.Payloads()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed, err := eventstore.Open(ctx, filepath.Join(dir, "data", "lucy.db"), eventstore.Options{Registry: reg, SnapshotDir: filepath.Join(dir, "snap")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := closed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f := start(t, os.Geteuid(), 0, func(o *Options) {
+		withBroker(o)
+		o.Capabilities = &capability.Issuer{Store: closed, Leases: o.Runs}
+		o.Worktrees = wt
+	})
+	if err := f.srv.opts.Runs.Submit(ctx, runner.Task{Run: "f1#1", Org: "acme", Project: "web", Flight: "f1", Generation: 1, Goal: "g"}); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := f.client.RunnerLease(ctx, api.LeaseParams{Runner: "acme-host-1", Org: "acme"}); err == nil {
+		t.Fatalf("a host lease with no capability was handed out: %+v", l)
+	}
+	wt.mu.Lock()
+	defer wt.mu.Unlock()
+	if len(wt.acquired) != 0 {
+		t.Fatalf("slots reserved for a lease never handed out: %v", wt.acquired)
 	}
 }
 
