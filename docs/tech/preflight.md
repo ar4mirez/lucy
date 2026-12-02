@@ -25,9 +25,19 @@ results as JSON.
 | Area | Checks |
 |---|---|
 | inventory | git (2.38 or newer), mise (2024.12 or newer), a container runtime (docker, podman or Apple's container), berth, Claude Code at exactly the version lucy runs, and the optional tools (herdr, tmux, tailscale, node), as TECH.md section 7 lists them |
-| invariants | lucy's data, state, config, runtime, vault and backups directories (0700 or tighter) and its database and socket (0600 or tighter), each owned by you and not a symlink; config.toml's `[remote] listen` (loopback or tailnet only); the audit chain, through the daemon |
-| incidents | the daemon answering on its socket (a socket with no daemon is a stale socket, a fail); no flight with two live runs; no lease a minute past its expiry; a backup under 26 hours old |
-| host | disk encryption (a LUKS device under `/` and `/home`; FileVault on macOS), a firewall (ufw, firewalld or nftables active; the application firewall on macOS), snapshots of `/home` (btrfs or ZFS with snapper or timeshift; a Time Machine destination on macOS), and automatic OS updates (unattended-upgrades or dnf-automatic; macOS's scheduled checks) |
+| invariants | lucy's data, state, runtime, vault and backups directories (0700 or tighter) and its database and socket (0600 or tighter), each owned by you and not a symlink; the config directory, which holds settings only, is a warning (`chmod 700 <dir>`) when open to group or others; `remotes/` inside it is 0700 and each `remotes/*.json` 0600 and yours, or a fail, because they hold credentials; config.toml's `[remote] listen` (loopback or tailnet only); the audit chain, through the daemon |
+| incidents | the daemon answering on its socket; the daemon's lock; no flight with two live runs; no lease a minute past its expiry; a backup under 26 hours old |
+| host | disk encryption (a LUKS device under `/` and `/home`; FileVault on macOS), a firewall (ufw, firewalld or nftables active; the application firewall on macOS), snapshots of `/home` (btrfs or ZFS with snapper or timeshift; a Time Machine destination on macOS), and automatic OS updates (unattended-upgrades or dnf-automatic, a warning when apt's are off; macOS's scheduled checks) |
+
+**The socket and the lock.** A socket on which the dial is refused (nothing listens) is a stale
+socket, a fail. Any other `status.get` error, such as a timeout from a busy daemon or a refused
+call, is unknown, with the error. `--check` never takes the daemon's lock (`lucy.lock` in the
+runtime directory), not even briefly. On Linux it reads `/proc/locks` for a flock on the lock
+file's inode and checks that the holder's `/proc/<pid>` exists: held while the daemon answers is a
+pass; held while no daemon answers is a fail (stop that process, then start `lucy daemon`); not
+held and no daemon is unknown (not running); `/proc/locks` unreadable is unknown with the command to
+run. On macOS it is a pass when the daemon answers and otherwise unknown, with `lsof <lockfile>`
+to run by hand. With more runs than `--check` pages through, the run checks are unknown, not pass.
 
 The host baseline (LUCY-SEC-007, checklist 4.7) is advice: a baseline not met is a warning, never a
 fail, because lucy still runs; it is the machine that is weaker. Probes run with no shell, a

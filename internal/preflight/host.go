@@ -122,8 +122,12 @@ func linuxSnapshots(ctx context.Context, env Env) Result {
 
 func linuxUpdates(ctx context.Context, env Env) Result {
 	r := hr("os-updates")
-	if b, err := env.ReadFile("/etc/apt/apt.conf.d/20auto-upgrades"); err == nil && strings.Contains(string(b), `Unattended-Upgrade "1"`) {
-		r.Status, r.Detail = Pass, "unattended-upgrades is on"
+	if b, err := env.ReadFile("/etc/apt/apt.conf.d/20auto-upgrades"); err == nil {
+		if strings.Contains(string(b), `Unattended-Upgrade "1"`) {
+			r.Status, r.Detail = Pass, "unattended-upgrades is on"
+		} else {
+			r.Status, r.Detail, r.Fix = Warn, "unattended-upgrades is off", "sudo dpkg-reconfigure -plow unattended-upgrades"
+		}
 		return r
 	}
 	for _, timer := range []string{"dnf-automatic.timer", "dnf5-automatic.timer", "dnf-automatic-install.timer"} {

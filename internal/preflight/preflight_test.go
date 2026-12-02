@@ -3,6 +3,7 @@ package preflight_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/ar4mirez/lucy/internal/api"
+	"github.com/ar4mirez/lucy/internal/api/client"
 	"github.com/ar4mirez/lucy/internal/harness/claudecode"
 	"github.com/ar4mirez/lucy/internal/preflight"
 )
@@ -47,7 +51,8 @@ func fakeEnv(t *testing.T, goos string, progs map[string]string, files map[strin
 			}
 			return "", errors.New("exit status 1")
 		},
-		Lstat: os.Lstat,
+		Lstat:   os.Lstat,
+		ReadDir: os.ReadDir,
 		ReadFile: func(p string) ([]byte, error) {
 			if s, ok := files[p]; ok {
 				return []byte(s), nil
@@ -142,6 +147,41 @@ func TestInvariants(t *testing.T) {
 	if !preflight.Failed(preflight.Check(context.Background(), env)) {
 		t.Fatal("Failed missed a failing check")
 	}
+
+	// The config directory holds settings: open to others it is a warning. remotes/ inside it holds
+	// credentials: the directory 0700 and each remote's file 0600 and the user's, or a fail.
+	cfg := mk("config", 0o755, true)
+	remotes := mk("config/remotes", 0o700, true)
+	mk("config/remotes/home.json", 0o600, false)
+	mk("config/remotes/work.json", 0o640, false)
+	mk("config/remotes/notes.txt", 0o644, false)
+	env = fakeEnv(t, "linux", nil, nil)
+	env.Dirs = preflight.Dirs{Config: cfg, Remotes: remotes}
+	m = byID(preflight.Check(context.Background(), env))
+	for id, want := range map[string]preflight.Status{
+		"invariants/config-dir": preflight.Warn, "invariants/remotes-dir": preflight.Pass,
+		"invariants/remote:home.json": preflight.Pass, "invariants/remote:work.json": preflight.Fail,
+	} {
+		if m[id].Status != want {
+			t.Errorf("%s: %s %q", id, m[id].Status, m[id].Detail)
+		}
+	}
+	if m["invariants/config-dir"].Fix != "chmod 700 "+cfg {
+		t.Errorf("config fix: %q", m["invariants/config-dir"].Fix)
+	}
+	if _, ok := m["invariants/remote:notes.txt"]; ok {
+		t.Error("a non-.json file in remotes/ was checked as a remote")
+	}
+	if err := os.Chmod(remotes, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(remotes, "work.json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m = byID(preflight.Check(context.Background(), env))
+	if m["invariants/remotes-dir"].Status != preflight.Fail || m["invariants/remote:work.json"].Status != preflight.Pass {
+		t.Fatalf("remotes open to the group: %+v %+v", m["invariants/remotes-dir"], m["invariants/remote:work.json"])
+	}
 }
 
 type fakeDaemon struct {
@@ -165,11 +205,19 @@ func TestIncidents(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.Dirs.Socket = sock
+	env.DaemonErr = fmt.Errorf("%w (no daemon at %s)", client.ErrNotRunning, sock)
 	m := byID(preflight.Check(context.Background(), env))
 	if m["incidents/daemon"].Status != preflight.Fail || !strings.Contains(m["incidents/daemon"].Detail, "stale socket") ||
 		m["incidents/duplicate-runs"].Status != preflight.Unknown {
 		t.Fatalf("no daemon: %+v", m)
 	}
+	// A daemon that is slow or refuses the call is still there: unknown, with the error, not stale.
+	env.DaemonErr = context.DeadlineExceeded
+	m = byID(preflight.Check(context.Background(), env))
+	if m["incidents/daemon"].Status != preflight.Unknown || !strings.Contains(m["incidents/daemon"].Detail, "deadline exceeded") {
+		t.Fatalf("a slow daemon: %+v", m["incidents/daemon"])
+	}
+	env.DaemonErr = nil
 	env.Daemon = fakeDaemon{
 		runs: []api.RunInfo{
 			{Run: "f1#1", Org: "acme", Flight: "f1", State: "leased", ExpiresAt: now.Add(-5 * time.Minute)},
@@ -192,6 +240,70 @@ func TestIncidents(t *testing.T) {
 	m = byID(preflight.Check(context.Background(), env))
 	if m["incidents/duplicate-runs"].Status != preflight.Pass || m["incidents/backups"].Status != preflight.Pass || m["invariants/audit-chain"].Status != preflight.Pass {
 		t.Fatalf("a healthy daemon: %+v", m)
+	}
+}
+
+func TestDaemonLock(t *testing.T) {
+	lock := filepath.Join(t.TempDir(), "lucy.lock")
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Lstat(lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := fi.Sys().(*syscall.Stat_t)
+	dev := uint64(st.Dev) // #nosec G115 -- a device number, int32 on macOS
+	inode := fmt.Sprintf("%02x:%02x:%d", unix.Major(dev), unix.Minor(dev), st.Ino)
+	held := func(pid int) string {
+		return fmt.Sprintf("1: POSIX  ADVISORY  WRITE 99 00:00:1 0 EOF\n2: FLOCK  ADVISORY  WRITE %d %s 0 EOF\n2: -> FLOCK  ADVISORY  WRITE 5 %s 0 EOF\n", pid, inode, inode)
+	}
+	const live, gone = 4242, 4343
+	check := func(goos, locks string, daemon preflight.Daemon) preflight.Result {
+		t.Helper()
+		files := map[string]string{}
+		if locks != "" {
+			files["/proc/locks"] = locks
+		}
+		env := fakeEnv(t, goos, nil, files)
+		env.Lstat = func(p string) (os.FileInfo, error) {
+			if p == fmt.Sprintf("/proc/%d", live) {
+				return os.Lstat(lock)
+			}
+			if strings.HasPrefix(p, "/proc/") {
+				return nil, os.ErrNotExist
+			}
+			return os.Lstat(p)
+		}
+		env.Dirs = preflight.Dirs{Lock: lock, Socket: "/run/lucy.sock"}
+		env.Daemon = daemon
+		return byID(preflight.Check(context.Background(), env))["incidents/daemon-lock"]
+	}
+	ok := fakeDaemon{audit: api.AuditReport{Verified: true}}
+	for name, c := range map[string]struct {
+		goos, locks string
+		daemon      preflight.Daemon
+		want        preflight.Status
+		detail      string
+	}{
+		"held, the daemon answers":  {"linux", held(live), ok, preflight.Pass, "pid 4242"},
+		"held, no daemon answers":   {"linux", held(live), nil, preflight.Fail, "a daemon (pid 4242) holds the lock but does not answer on /run/lucy.sock"},
+		"held by a missing pid":     {"linux", held(gone), nil, preflight.Unknown, "not running"},
+		"not held":                  {"linux", "1: POSIX  ADVISORY  WRITE 99 00:00:1 0 EOF\n", nil, preflight.Unknown, "not running"},
+		"/proc/locks unreadable":    {"linux", "", nil, preflight.Unknown, "/proc/locks"},
+		"macOS, no daemon answers":  {"darwin", "", nil, preflight.Unknown, "not running"},
+		"macOS, the daemon answers": {"darwin", "", ok, preflight.Pass, "answers"},
+	} {
+		r := check(c.goos, c.locks, c.daemon)
+		if r.Status != c.want || !strings.Contains(r.Detail, c.detail) {
+			t.Errorf("%s: %+v", name, r)
+		}
+		if c.locks == "" && c.goos == "linux" && !strings.Contains(r.Fix, "cat /proc/locks") {
+			t.Errorf("%s: fix %q", name, r.Fix)
+		}
+		if c.goos == "darwin" && c.daemon == nil && r.Fix != "check by hand: lsof "+lock {
+			t.Errorf("%s: fix %q", name, r.Fix)
+		}
 	}
 }
 
@@ -218,6 +330,11 @@ func TestHostLinux(t *testing.T) {
 	if m["host/disk-encryption"].Status != preflight.Warn || m["host/firewall"].Status != preflight.Warn || m["host/os-updates"].Status != preflight.Warn ||
 		m["host/home-snapshots"].Status != preflight.Unknown || !strings.Contains(m["host/home-snapshots"].Fix, "findmnt") {
 		t.Fatalf("a bare machine: %+v", m)
+	}
+	// apt with unattended upgrades turned off: a warning with the command, not unknown.
+	env = fakeEnv(t, "linux", nil, map[string]string{"/etc/apt/apt.conf.d/20auto-upgrades": `APT::Periodic::Unattended-Upgrade "0";`})
+	if r := byID(preflight.Check(context.Background(), env))["host/os-updates"]; r.Status != preflight.Warn || r.Fix != "sudo dpkg-reconfigure -plow unattended-upgrades" {
+		t.Fatalf("apt off: %+v", r)
 	}
 	env = fakeEnv(t, "linux", nil, nil)
 	m = byID(preflight.Check(context.Background(), env))

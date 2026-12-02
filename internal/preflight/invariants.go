@@ -5,9 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/ar4mirez/lucy/internal/api"
+	"github.com/ar4mirez/lucy/internal/api/client"
 	"github.com/ar4mirez/lucy/internal/remote"
 )
 
@@ -23,13 +30,15 @@ func invariants(ctx context.Context, env Env) []Result {
 	d := env.Dirs
 	var out []Result
 	for _, p := range []struct{ id, path string }{
-		{"data-dir", d.Data}, {"state-dir", d.State}, {"config-dir", d.Config}, {"runtime-dir", d.Runtime},
-		{"vault-dir", d.Vault}, {"backups-dir", d.Backups},
+		{"data-dir", d.Data}, {"state-dir", d.State}, {"runtime-dir", d.Runtime},
+		{"vault-dir", d.Vault}, {"backups-dir", d.Backups}, {"remotes-dir", d.Remotes},
 	} {
-		out = append(out, private(env, p.id, p.path, true))
+		out = append(out, private(env, p.id, p.path, true, Fail))
 	}
-	out = append(out, private(env, "database", d.DB, false))
-	out = append(out, private(env, "socket", d.Socket, false))
+	out = append(out, private(env, "config-dir", d.Config, true, Warn))
+	out = append(out, remoteFiles(env, d.Remotes)...)
+	out = append(out, private(env, "database", d.DB, false, Fail))
+	out = append(out, private(env, "socket", d.Socket, false, Fail))
 	rb := Result{Area: "invariants", ID: "remote-binds", Status: Pass, Detail: "the remote transport is off"}
 	switch {
 	case env.RemoteErr != nil:
@@ -59,9 +68,33 @@ func invariants(ctx context.Context, env Env) []Result {
 	return out
 }
 
+// remoteFiles checks each paired remote's file (remotes/*.json), which holds a credential: 0600 or
+// tighter and the user's, or a fail.
+func remoteFiles(env Env, dir string) []Result {
+	if dir == "" {
+		return nil
+	}
+	entries, err := env.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return []Result{{Area: "invariants", ID: "remote-files", Status: Unknown, Detail: err.Error(), Fix: "check by hand: ls -l " + dir}}
+	}
+	var out []Result
+	for _, e := range entries {
+		if filepath.Ext(e.Name()) != ".json" {
+			continue
+		}
+		out = append(out, private(env, "remote:"+e.Name(), filepath.Join(dir, e.Name()), false, Fail))
+	}
+	return out
+}
+
 // private checks that one of lucy's paths, when it exists, is owned by the user and closed to group
-// and others: a directory 0700 or tighter, a file or socket 0600 or tighter.
-func private(env Env, id, path string, dir bool) Result {
+// and others: a directory 0700 or tighter, a file or socket 0600 or tighter. A path open to group or
+// others gets the status loose.
+func private(env Env, id, path string, dir bool, loose Status) Result {
 	r := Result{Area: "invariants", ID: id}
 	if path == "" {
 		r.Status, r.Detail = Pass, "not used"
@@ -85,6 +118,8 @@ func private(env Env, id, path string, dir bool) Result {
 		r.Status, r.Detail, r.Fix = Fail, path+" is a symlink", "replace it with a real "+map[bool]string{true: "directory", false: "file"}[dir]
 	case dir && !fi.IsDir():
 		r.Status, r.Detail, r.Fix = Fail, path+" is not a directory", "move it aside; lucy makes the directory"
+	case fi.Mode().Perm()&0o077 != 0 && loose == Warn:
+		r.Status, r.Detail, r.Fix = Warn, fmt.Sprintf("%s has mode %04o", path, fi.Mode().Perm()), fmt.Sprintf("chmod %s %s", want[1:], path)
 	case fi.Mode().Perm()&0o077 != 0:
 		r.Status, r.Detail, r.Fix = Fail, fmt.Sprintf("%s has mode %04o", path, fi.Mode().Perm()), fmt.Sprintf("chmod %s %s (lucy preflight --repair does it)", want, path)
 	default:
@@ -101,9 +136,14 @@ func incidents(ctx context.Context, env Env) []Result {
 	var out []Result
 	dm := Result{Area: "incidents", ID: "daemon", Status: Unknown, Detail: "the daemon is not running", Fix: "start it with lucy daemon"}
 	if _, err := env.Lstat(env.Dirs.Socket); err == nil && env.Daemon == nil {
-		dm.Status, dm.Detail, dm.Fix = Fail, "a socket is at "+env.Dirs.Socket+" but no daemon answers on it: a stale socket",
-			"start lucy daemon, which replaces a stale socket, or run lucy preflight --repair"
+		if errors.Is(env.DaemonErr, client.ErrNotRunning) {
+			dm.Status, dm.Detail, dm.Fix = Fail, "a socket is at "+env.Dirs.Socket+" but no daemon answers on it: a stale socket",
+				"start lucy daemon, which replaces a stale socket, or run lucy preflight --repair"
+		} else if env.DaemonErr != nil {
+			dm.Detail, dm.Fix = "status.get on "+env.Dirs.Socket+" failed: "+env.DaemonErr.Error(), "check the daemon's log, then check again"
+		}
 	}
+	out = append(out, daemonLock(env))
 	if env.Daemon == nil {
 		return append(out, dm,
 			Result{Area: "incidents", ID: "duplicate-runs", Status: Unknown, Detail: "the daemon is not running"},
@@ -162,4 +202,74 @@ func incidents(ctx context.Context, env Env) []Result {
 		}
 	}
 	return append(out, bk)
+}
+
+// daemonLock checks the daemon's lock (lucy.lock in the runtime directory) without taking it. On
+// Linux it reads /proc/locks for a flock on the lock file's inode and checks its holder is alive; a
+// live holder with no daemon answering is a daemon that cannot be reached and blocks a new one.
+func daemonLock(env Env) Result {
+	r := Result{Area: "incidents", ID: "daemon-lock"}
+	lock := env.Dirs.Lock
+	if env.GOOS != "linux" {
+		if env.Daemon != nil {
+			r.Status, r.Detail = Pass, "the daemon answers"
+		} else {
+			r.Status, r.Detail, r.Fix = Unknown, "the daemon is not running", "check by hand: lsof "+lock
+		}
+		return r
+	}
+	pid, err := lockHolder(env, lock)
+	switch {
+	case err != nil:
+		r.Status, r.Detail, r.Fix = Unknown, err.Error(), "check by hand: cat /proc/locks; lsof "+lock
+	case pid != 0 && env.Daemon != nil:
+		r.Status, r.Detail = Pass, fmt.Sprintf("pid %d holds %s and the daemon answers", pid, lock)
+	case pid != 0:
+		r.Status, r.Detail, r.Fix = Fail, fmt.Sprintf("a daemon (pid %d) holds the lock but does not answer on %s", pid, env.Dirs.Socket),
+			fmt.Sprintf("stop it (kill %d), then start lucy daemon", pid)
+	case env.Daemon != nil:
+		r.Status, r.Detail = Pass, "the daemon answers"
+	default:
+		r.Status, r.Detail, r.Fix = Unknown, "no live process holds "+lock+": the daemon is not running", "start it with lucy daemon"
+	}
+	return r
+}
+
+// lockHolder returns the pid of the live process holding a flock on path, or 0 when none does.
+func lockHolder(env Env, path string) (int, error) {
+	if path == "" {
+		return 0, nil
+	}
+	fi, err := env.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, errors.New("cannot read " + path + "'s inode")
+	}
+	dev := uint64(st.Dev) // #nosec G115 -- a device number, int32 on macOS
+	want := fmt.Sprintf("%02x:%02x:%d", unix.Major(dev), unix.Minor(dev), st.Ino)
+	locks, err := env.ReadFile("/proc/locks")
+	if err != nil {
+		return 0, fmt.Errorf("cannot read /proc/locks: %w", err)
+	}
+	// A line is "1: FLOCK  ADVISORY  WRITE 1234 fd:01:5678 0 EOF"; a waiter's has "->" after the number.
+	for _, line := range strings.Split(string(locks), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 6 || f[1] != "FLOCK" || f[5] != want {
+			continue
+		}
+		pid, err := strconv.Atoi(f[4])
+		if err != nil || pid <= 0 {
+			continue
+		}
+		if _, err := env.Lstat("/proc/" + f[4]); err == nil {
+			return pid, nil
+		}
+	}
+	return 0, nil
 }

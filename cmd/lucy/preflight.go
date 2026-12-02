@@ -94,6 +94,7 @@ func realPreflightEnv(sock string) (preflight.Env, func()) {
 	env := preflight.Env{
 		GOOS: runtime.GOOS, Euid: os.Geteuid(), LookPath: exec.LookPath, Lstat: os.Lstat,
 		ReadFile: func(p string) ([]byte, error) { return os.ReadFile(p) }, // #nosec G304 -- fixed system paths from the checks' own table
+		ReadDir:  os.ReadDir,
 		Owner: func(fi os.FileInfo) (int, bool) {
 			st, ok := fi.Sys().(*syscall.Stat_t)
 			if !ok {
@@ -120,7 +121,13 @@ func realPreflightEnv(sock string) (preflight.Env, func()) {
 	if data != "" {
 		vaultDir = filepath.Join(data, "vault")
 	}
-	env.Dirs = preflight.Dirs{Data: data, State: state, Config: cfgDir, Runtime: runtimeDir, Socket: sock, DB: db, Vault: vaultDir, Backups: backups}
+	remotes, _ := config.RemotesDir()
+	lockPath := ""
+	if runtimeDir != "" {
+		lockPath = filepath.Join(runtimeDir, daemon.LockFile)
+	}
+	env.Dirs = preflight.Dirs{Data: data, State: state, Config: cfgDir, Runtime: runtimeDir, Socket: sock, DB: db, Vault: vaultDir, Backups: backups,
+		Remotes: remotes, Lock: lockPath}
 	cfg, err := config.LoadDefault()
 	env.RemoteErr = err
 	env.RemoteListen = cfg.Remote.Listen
@@ -132,6 +139,7 @@ func realPreflightEnv(sock string) (preflight.Env, func()) {
 		env.Daemon = daemonView{c}
 		closeFn = c.Close
 	} else {
+		env.DaemonErr = err
 		c.Close()
 	}
 	return env, closeFn
@@ -174,7 +182,7 @@ func (d daemonView) Runs(ctx context.Context) ([]api.RunInfo, error) {
 		}
 		after = page.Next
 	}
-	return out, nil
+	return nil, fmt.Errorf("more than %d runs; read only the oldest", len(out))
 }
 
 func (d daemonView) Audit(ctx context.Context) (api.AuditReport, error) {

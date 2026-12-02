@@ -44,6 +44,7 @@ type Env struct {
 	// Lstat and ReadFile read the filesystem.
 	Lstat    func(path string) (os.FileInfo, error)
 	ReadFile func(path string) ([]byte, error)
+	ReadDir  func(path string) ([]os.DirEntry, error)
 	// Owner returns a file's owner uid, ok false when the OS does not say.
 	Owner func(fi os.FileInfo) (int, bool)
 	// Now is the time.
@@ -53,14 +54,17 @@ type Env struct {
 	// RemoteListen is config.toml's [remote] listen; RemoteErr is set when config.toml did not load.
 	RemoteListen []string
 	RemoteErr    error
-	// Daemon reads the running daemon; nil when none answers on the socket.
-	Daemon Daemon
+	// Daemon reads the running daemon; nil when none answers on the socket, and then DaemonErr is
+	// why status.get failed.
+	Daemon    Daemon
+	DaemonErr error
 }
 
 // Dirs are lucy's own directories and files.
 type Dirs struct {
 	Data, State, Config, Runtime string
 	Socket, DB, Vault, Backups   string
+	Remotes, Lock                string
 }
 
 // Check runs every check, in order: inventory, invariants, incidents, host.

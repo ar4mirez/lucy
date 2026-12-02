@@ -21,7 +21,9 @@ var (
 // SocketFile is the socket's name inside the runtime directory.
 const SocketFile = "lucy.sock"
 
-const lockFile = "lucy.lock"
+// LockFile is the name, inside the runtime directory, of the file the running daemon holds an
+// exclusive flock on.
+const LockFile = "lucy.lock"
 
 // maxSocketPath is the longest unix socket path the OS accepts (sun_path minus the NUL).
 func maxSocketPath() int {
@@ -79,7 +81,7 @@ func prepareRuntimeDir(dir string) error {
 // lock takes an exclusive, non-blocking flock on the runtime dir's lock file, so one daemon owns
 // the socket. The lock is released when the returned file is closed or the process exits.
 func lock(dir string) (*os.File, error) {
-	f, err := os.OpenFile(filepath.Join(dir, lockFile), os.O_RDWR|os.O_CREATE, 0o600) // #nosec G304 -- a constant name in the checked 0700 runtime dir
+	f, err := os.OpenFile(filepath.Join(dir, LockFile), os.O_RDWR|os.O_CREATE, 0o600) // #nosec G304 -- a constant name in the checked 0700 runtime dir
 	if err != nil {
 		return nil, fmt.Errorf("daemon: open lock: %w", err)
 	}
