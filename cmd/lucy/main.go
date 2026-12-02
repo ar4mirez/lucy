@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ar4mirez/lucy/internal/gitsock"
 	"github.com/ar4mirez/lucy/internal/selfupdate"
 )
 
@@ -154,6 +155,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runPilotIO(args[1:], stdout, stderr)
 	case "git-relay":
 		return runGitRelay(args[1:], stdout, stderr)
+	case gitsock.LimitCommand:
+		return runGitLimit(args[1:], stderr)
 	case "backup":
 		return runBackup(args[1:], stdout, stderr)
 	case "remote":

@@ -1,20 +1,34 @@
 package gitsock
 
 import (
+	"bufio"
+	"bytes"
+	"compress/zlib"
 	"context"
 	"crypto/rand"
+	"crypto/sha1"
+	"encoding/binary"
+	"encoding/hex"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
-// The test binary is also the ext:: transport's command: `<test binary> relay <socket> <service>`.
+// The test binary is also the ext:: transport's command, `<test binary> relay <socket> <service>`,
+// and lucy's memory-bound helper, `<test binary> git-limit <bytes> -- git <args...>`.
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == LimitCommand {
+		os.Stderr.WriteString(ExecLimited(os.Args[2:]).Error() + "\n")
+		os.Exit(2)
+	}
 	if len(os.Args) == 4 && os.Args[1] == "relay" {
 		if err := Relay(os.Args[2], os.Args[3], os.Stdin, os.Stdout); err != nil {
 			os.Stderr.WriteString(err.Error() + "\n")
@@ -400,5 +414,184 @@ func TestPrepareRefusesBadInput(t *testing.T) {
 		if _, err := Prepare(ctx, t.TempDir(), t.TempDir(), c.base, c.branch); err == nil {
 			t.Errorf("%+v was prepared", c)
 		}
+	}
+}
+
+// varint is a delta header's size: seven bits a byte, least significant first.
+func varint(n uint64) []byte {
+	var b []byte
+	for n >= 0x80 {
+		b = append(b, byte(n)|0x80)
+		n >>= 7
+	}
+	return append(b, byte(n))
+}
+
+// thinDeltaPack is a pack of one blob, a delta against base (a blob of baseSize bytes the
+// quarantine borrows) that copies all of base copies times: a few bytes that expand to
+// baseSize*copies.
+func thinDeltaPack(t *testing.T, base string, baseSize, copies int) []byte {
+	t.Helper()
+	delta := append(varint(uint64(baseSize)), varint(uint64(baseSize*copies))...)
+	op := []byte{0x80}
+	for i := range 3 {
+		if b := byte(baseSize >> (8 * i)); b != 0 {
+			op[0] |= 0x10 << i
+			op = append(op, b)
+		}
+	}
+	for range copies {
+		delta = append(delta, op...)
+	}
+	var pack bytes.Buffer
+	pack.WriteString("PACK")
+	_ = binary.Write(&pack, binary.BigEndian, uint32(2))
+	_ = binary.Write(&pack, binary.BigEndian, uint32(1))
+	size := len(delta)
+	c := byte(7<<4 | size&0x0f) // a delta by its base's id
+	for size >>= 4; size > 0; size >>= 7 {
+		pack.WriteByte(c | 0x80)
+		c = byte(size & 0x7f)
+	}
+	pack.WriteByte(c)
+	id, err := hex.DecodeString(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack.Write(id)
+	z := zlib.NewWriter(&pack)
+	_, _ = z.Write(delta)
+	_ = z.Close()
+	sum := sha1.Sum(pack.Bytes())
+	return append(pack.Bytes(), sum[:]...)
+}
+
+// rawPush speaks receive-pack over the socket itself: it sets the run's branch to commit, sending
+// pack, and returns what receive-pack answered.
+func rawPush(t *testing.T, sock, commit string, pack []byte) string {
+	t.Helper()
+	c := dial(t, sock, ReceivePack+"\n")
+	_ = c.SetDeadline(time.Now().Add(2 * time.Minute))
+	br := bufio.NewReader(c)
+	for { // the advertisement, to its flush
+		var n [4]byte
+		if _, err := io.ReadFull(br, n[:]); err != nil {
+			t.Fatalf("the advertisement: %v", err)
+		}
+		size, err := strconv.ParseUint(string(n[:]), 16, 16)
+		if err != nil {
+			t.Fatalf("the advertisement: %q", n)
+		}
+		if size == 0 {
+			break
+		}
+		if _, err := br.Discard(int(size) - 4); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := strings.Repeat("0", 40) + " " + commit + " refs/heads/lucy/f1-1\x00report-status\n"
+	if _, err := fmt.Fprintf(c, "%04x%s0000", len(cmd)+4, cmd); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Write(pack); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := io.ReadAll(br)
+	return string(out)
+}
+
+// A served git carries its memory bound: a push of a few bytes whose delta expands past it is
+// refused and the run's branch does not move, while one that stays under it lands.
+func TestAPushPastTheMemoryBoundIsRefused(t *testing.T) {
+	if !memoryBounded(runtime.GOOS) {
+		t.Skip("RLIMIT_AS is not enforced on " + runtime.GOOS)
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	src := filepath.Join(dir, "src")
+	must(t, dir, "init", "--quiet", "--initial-branch=main", src)
+	baseCommit := commitRandom(t, src, "big.bin", 1<<20)
+	blob := must(t, src, "rev-parse", "HEAD:big.bin")
+	r, err := Prepare(ctx, filepath.Join(dir, "run"), src, baseCommit, "lucy/f1-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := serve(t, r, limits{memory: 512 << 20})
+
+	out := rawPush(t, s.sock, baseCommit, thinDeltaPack(t, blob, 1<<20, 2048)) // 2 GiB
+	if strings.Contains(out, "unpack ok") {
+		t.Fatalf("a push expanding past the bound was unpacked: %q", out)
+	}
+	if got, _ := r.Pushed(ctx); got != "" {
+		t.Fatalf("the run's branch moved to %s", got)
+	}
+	out = rawPush(t, s.sock, baseCommit, thinDeltaPack(t, blob, 1<<20, 16)) // 16 MiB
+	if !strings.Contains(out, "unpack ok") {
+		t.Fatalf("a push under the bound was refused: %q", out)
+	}
+	if got, _ := r.Pushed(ctx); got != baseCommit {
+		t.Fatalf("the run's branch is at %q, want %s", got, baseCommit)
+	}
+}
+
+// Where the memory bound cannot be enforced, a push is refused and recorded, and the export is
+// still served.
+func TestWithoutAMemoryBoundPushesAreRefused(t *testing.T) {
+	base, _, baseCommit, r := newRun(t)
+	s := serve(t, r, limits{goos: "darwin"})
+	work := filepath.Join(base, "work")
+	must(t, base, append(ext, "clone", "--quiet", s.url, work)...)
+	if got := must(t, work, "rev-parse", "HEAD"); got != baseCommit {
+		t.Fatalf("the clone is at %s, want %s", got, baseCommit)
+	}
+	commit(t, work, "c.txt", "the Pilot's work")
+	if out, err := run(t, work, append(ext, "push", "origin", "HEAD:refs/heads/lucy/f1-1")...); err == nil {
+		t.Fatalf("a push was accepted without a memory bound: %s", out)
+	}
+	if got := s.refusal(t); got.service != ReceivePack || got.why != "the memory bound cannot be enforced on this host" {
+		t.Fatalf("the refusal recorded is %+v", got)
+	}
+	if got, _ := r.Pushed(context.Background()); got != "" {
+		t.Fatalf("the run's branch moved to %s", got)
+	}
+}
+
+// The memory-bound helper runs git alone, and only with a number of bytes.
+func TestTheLimitHelperRefusesBadArguments(t *testing.T) {
+	for _, args := range [][]string{{}, {"1024"}, {"1024", "--", "sh"}, {"x", "--", "git"}, {"0", "--", "git"}, {"1024", "git"}} {
+		if err := ExecLimited(args); err == nil {
+			t.Errorf("%q was run", args)
+		}
+	}
+}
+
+// CheckSizes refuses a commit with a file over its bound, or files together over theirs, and
+// passes a normal one.
+func TestCheckSizes(t *testing.T) {
+	ctx := context.Background()
+	_, src, baseCommit, _ := newRun(t)
+	if err := CheckSizes(ctx, src, baseCommit, MaxBlob, MaxTree); err != nil {
+		t.Fatalf("a normal commit: %v", err)
+	}
+	big := commitRandom(t, src, "big.bin", 8<<10)
+	if err := CheckSizes(ctx, src, big, 4<<10, MaxTree); err == nil || !strings.Contains(err.Error(), "big.bin") {
+		t.Fatalf("a file over its bound: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(src, "d"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	commitRandom(t, src, "d/one.bin", 3<<10)
+	many := commitRandom(t, src, "d/two.bin", 3<<10)
+	if err := CheckSizes(ctx, src, many, 16<<10, 10<<10); err == nil || !strings.Contains(err.Error(), "together") {
+		t.Fatalf("files together over their bound: %v", err)
+	}
+	if err := CheckSizes(ctx, src, many, 16<<10, 32<<10); err != nil {
+		t.Fatalf("files under their bounds: %v", err)
+	}
+	if err := CheckSizes(ctx, src, "HEAD", MaxBlob, MaxTree); err == nil {
+		t.Fatal("a commit not named by its full id was checked")
 	}
 }

@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -126,22 +127,40 @@ const (
 	MaxQuarantine = 1 << 30          // bytes in the quarantine's own objects, across pushes
 	MaxConns      = 4                // connections served at once: another is refused
 	MaxService    = 10 * time.Minute // one served git process: it is killed after that
+	MaxGitMemory  = 2 << 30          // bytes of address space for one served git (RLIMIT_AS)
 )
+
+// The bounds on a pushed commit's tree, which CheckSizes holds it to.
+const (
+	MaxBlob = 100 << 20 // bytes in any one file
+	MaxTree = 1 << 30   // bytes in all its files
+)
+
+// LimitCommand is lucy's hidden subcommand that runs a served git under its memory bound:
+// `lucy git-limit <bytes> -- git <args...>`.
+const LimitCommand = "git-limit"
+
+// boundedGitConfig keeps a bounded git's own reservations well under its bound: few threads, each
+// with its own malloc arena, and small pack windows.
+var boundedGitConfig = []string{"-c", "pack.threads=2", "-c", "core.packedGitWindowSize=64m", "-c", "core.packedGitLimit=512m"}
 
 // waitDelay bounds how long a served git's I/O may outlast it.
 const waitDelay = 5 * time.Second
 
 // Options are Serve's: OnRefuse, when set, is called with every refusal, the service named ("" when
-// none was read yet) and why.
+// none was read yet) and why. Lucy is the lucy executable that runs each served git under its
+// memory bound (LimitCommand); "" is this process's own.
 type Options struct {
 	OnRefuse func(service, why string)
-	lim      limits // zero fields are the Max constants; tests set smaller ones
+	Lucy     string
+	lim      limits // zero fields are the Max constants and this host; tests set others
 }
 
 type limits struct {
-	push, quarantine int64
-	conns            int
-	service          time.Duration
+	push, quarantine, memory int64
+	conns                    int
+	service                  time.Duration
+	goos                     string
 }
 
 type server struct {
@@ -167,6 +186,19 @@ func Serve(ctx context.Context, l net.Listener, r Repos, o Options) error {
 	}
 	if lim.service == 0 {
 		lim.service = MaxService
+	}
+	if lim.memory == 0 {
+		lim.memory = MaxGitMemory
+	}
+	if lim.goos == "" {
+		lim.goos = runtime.GOOS
+	}
+	if o.Lucy == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		o.Lucy = exe
 	}
 	s := &server{r: r, o: o, lim: lim, slots: make(chan struct{}, lim.conns)}
 	var wg sync.WaitGroup
@@ -226,6 +258,10 @@ func (s *server) serveConn(ctx context.Context, c net.Conn) {
 	case UploadPack:
 		args = []string{"upload-pack", "--strict", "--timeout=300", s.r.Export}
 	case ReceivePack:
+		if !memoryBounded(s.lim.goos) {
+			s.refuse(c, service, "the memory bound cannot be enforced on this host")
+			return
+		}
 		s.push.Lock()
 		defer s.push.Unlock()
 		used, err := dirSize(filepath.Join(s.r.Quarantine, "objects"))
@@ -248,14 +284,79 @@ func (s *server) serveConn(ctx context.Context, c net.Conn) {
 	defer cancel()
 	stopService := context.AfterFunc(sctx, func() { _ = c.Close() })
 	defer stopService()
-	cmd := exec.CommandContext(sctx, "git", args...) // #nosec G204 -- fixed git services on the run's own repositories
-	cmd.Stdin, cmd.Stdout = io.MultiReader(bytes.NewReader(rest), c), c
+	name := "git"
+	if memoryBounded(s.lim.goos) {
+		name, args = s.o.Lucy, append(append([]string{LimitCommand, strconv.FormatInt(s.lim.memory, 10), "--", "git"}, boundedGitConfig...), args...)
+	}
+	cmd := exec.CommandContext(sctx, name, args...) // #nosec G204 -- fixed git services on the run's own repositories, through lucy's own memory-bound helper
+	cmd.Stdout = c
 	cmd.Env = append(gitEnv(), "GIT_PROTOCOL=")
 	cmd.WaitDelay = waitDelay
-	_ = cmd.Run()
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return
+	}
+	if err := cmd.Start(); err != nil {
+		return
+	}
+	go func() { // not Wait's: it ends when git's stdin or the connection closes
+		_, _ = io.Copy(stdin, io.MultiReader(bytes.NewReader(rest), c))
+		_ = stdin.Close()
+	}()
+	_ = cmd.Wait()
 	if ctx.Err() == nil && errors.Is(sctx.Err(), context.DeadlineExceeded) {
 		s.refused(service, fmt.Sprintf("ended after %s", s.lim.service))
 	}
+}
+
+// memoryBounded reports whether a served git's address space can be bounded on goos: macOS does
+// not enforce RLIMIT_AS.
+func memoryBounded(goos string) bool {
+	return goos != "darwin"
+}
+
+// limitArgs parses LimitCommand's arguments: the bytes, then -- and git's command line.
+func limitArgs(args []string) (uint64, []string, error) {
+	if len(args) < 3 || args[1] != "--" || args[2] != "git" {
+		return 0, nil, fmt.Errorf("gitsock: %s takes <bytes> -- git <args...>", LimitCommand)
+	}
+	n, err := strconv.ParseUint(args[0], 10, 64)
+	if err != nil || n == 0 {
+		return 0, nil, fmt.Errorf("gitsock: %q is not a number of bytes", args[0])
+	}
+	return n, args[3:], nil
+}
+
+// CheckSizes refuses commit, in repo, when any file its tree holds is over maxBlob bytes or all of
+// them together are over maxTotal (MaxBlob and MaxTree), naming what is too big. It reads only the
+// sizes git records, never a blob's contents.
+func CheckSizes(ctx context.Context, repo, commit string, maxBlob, maxTotal int64) error {
+	if !fullCommit(commit) {
+		return fmt.Errorf("gitsock: %q is not a full commit id", commit)
+	}
+	out, err := git(ctx, repo, "ls-tree", "-r", "-l", "-z", commit)
+	if err != nil {
+		return err
+	}
+	var total int64
+	for _, entry := range strings.Split(out, "\x00") {
+		meta, path, ok := strings.Cut(entry, "\t")
+		f := strings.Fields(meta)
+		if !ok || len(f) != 4 || f[1] != "blob" {
+			continue
+		}
+		size, err := strconv.ParseInt(f[3], 10, 64)
+		if err != nil {
+			return fmt.Errorf("gitsock: the size of %q: %w", path, err)
+		}
+		if size > maxBlob {
+			return fmt.Errorf("gitsock: %s is %d bytes, over the %d a file may hold", path, size, maxBlob)
+		}
+		if total += size; total > maxTotal {
+			return fmt.Errorf("gitsock: the commit's files are over the %d bytes they may hold together", maxTotal)
+		}
+	}
+	return nil
 }
 
 // dirSize is the bytes in dir's regular files; a file gone while it is walked counts for nothing.

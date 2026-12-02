@@ -42,5 +42,7 @@ Changes since the last release. When a version is cut, its section moves to
   (`git-upload-pack` of an export repository holding only the base), and a push lands in the run's
   quarantine on the run's branch only, never in the real repository (`git-receive-pack`, every
   object checked, no delete). Every other service is refused. A push is bounded to 256 MiB and the
-  quarantine to 1 GiB, with 4 connections at once and 10 minutes per service. `lucy git-relay` is git's `ext::`
+  quarantine to 1 GiB, with 4 connections at once and 10 minutes per service; each served git has a
+  2 GiB address space, and a pushed commit's files are held to 100 MiB each and 1 GiB in all. On
+  macOS, where that bound is not enforced, a push is refused. `lucy git-relay` is git's `ext::`
   transport to it in the container. The runner does not use it yet.
