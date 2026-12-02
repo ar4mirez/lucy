@@ -71,8 +71,9 @@ path is at most 107 bytes on Linux and 103 on macOS, so the runner refuses to st
 --root too long for a run's socket, once symlinks in it are resolved, and names the longest it
 can take.
 
-With --harness claude-code the runner drives Claude Code (` + "`claude`" + ` unless a program follows
---) over its stream-json protocol instead of streaming lines: the harness must report version
+With --harness claude-code the runner drives Claude Code (lucy's bin/claude link when there is
+one, else ` + "`claude`" + ` on PATH, unless a program follows --) over its stream-json protocol
+instead of streaming lines: the harness must report version
 ` + claudecode.Pinned + `, the one this lucy supports, or the run fails without starting. Each session gets no
 MCP servers, no settings file but lucy's own (so neither the user's nor a repository's committed
 .claude settings apply: nothing is pre-allowed, no settings file can add a hook, and skills and
