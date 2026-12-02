@@ -2,7 +2,7 @@
 id: prd-quality
 title: "PRD: simulation, conformance corpus and validation"
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: [LUCY-SIM-001, LUCY-SIM-002, LUCY-SIM-003, LUCY-CORP-001, LUCY-CORP-002, LUCY-CORP-003, LUCY-CORP-004, LUCY-VAL-001, LUCY-VAL-002, LUCY-VAL-003, LUCY-VAL-004, LUCY-VAL-005, LUCY-VAL-006, LUCY-VAL-007, LUCY-VAL-008, LUCY-VAL-009, LUCY-VAL-010, LUCY-VAL-011]
 ---
@@ -26,7 +26,7 @@ Areas `SIM`, `CORP` and `VAL`. Background: [R1 adversarial review](../decisions/
 |---|---|---|---|
 | LUCY-CORP-001 | A corpus harness runs executable scenarios against lucy in the simulation | m0 | P0-1 |
 | LUCY-CORP-002 | Corpus v1 encodes every safety rule and recorded incident of the existing supervisor; a scenario lucy cannot run yet is pending on the milestone that enables it | m0 | P0-1 |
-| LUCY-CORP-003 | The corpus covers ar4mirez's flows and is green before ar4mirez moves | m1 | P0-1, P1-10 |
+| LUCY-CORP-003 | The corpus covers ar4mirez's flows and is green before ar4mirez moves, except flow-08 (a perf change judged against a baseline), which moved to m2 by D15 | m1 | P0-1, P1-10 |
 | LUCY-CORP-004 | The corpus covers each client org's rules and is green before that org moves | m2 | P0-1 |
 
 ## VAL: lean validation pipeline

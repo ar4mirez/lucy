@@ -85,7 +85,7 @@ run `mise run docs-index` after changing a PRD table. CI fails when this file is
 |---|---|---|
 | LUCY-CORP-001 | m0 | A corpus harness runs executable scenarios against lucy in the simulation |
 | LUCY-CORP-002 | m0 | Corpus v1 encodes every safety rule and recorded incident of the existing supervisor; a scenario lucy cannot run yet is pending on the milestone that enables it |
-| LUCY-CORP-003 | m1 | The corpus covers ar4mirez's flows and is green before ar4mirez moves |
+| LUCY-CORP-003 | m1 | The corpus covers ar4mirez's flows and is green before ar4mirez moves, except flow-08 (a perf change judged against a baseline), which moved to m2 by D15 |
 | LUCY-CORP-004 | m2 | The corpus covers each client org's rules and is green before that org moves |
 | LUCY-SIM-001 | m0 | A fake harness, fake forge and fake clock drive the supervisor state machine deterministically |
 | LUCY-SIM-002 | m0 | The simulation suite shows the policy engine refusing every privileged action no rule allows |
