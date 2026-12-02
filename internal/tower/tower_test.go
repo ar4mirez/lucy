@@ -2,8 +2,10 @@ package tower_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -301,6 +303,7 @@ func TestAdoptHoldsABotsPullRequest(t *testing.T) {
 		Delivery: tower.DeliveryPullRequest, Acceptance: "a", Adopted: &tower.Adoption{PR: bot}}); err == nil {
 		t.Fatal("Dispatch dispatched a holder flight; only Adopt may")
 	}
+	w.Runtime.RefuteValidation("hold") // lucy check fails on the bot's head: nothing proves it
 	if err := w.Tower.Adopt(ctx, hold("hold"), bot, bots); err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +321,7 @@ func TestAdoptHoldsABotsPullRequest(t *testing.T) {
 	check := func() {
 		t.Helper()
 		st, _ := w.Tower.Flight("hold")
-		if st.State != tower.StateHolding || st.Rule != "merge.proof" || st.PR != bot || st.Generation != 0 {
+		if st.State != tower.StateHolding || st.Rule != "merge.proof" || st.PR != bot {
 			t.Fatalf("the holder flight after its checks passed: %+v; want it held by merge.proof, with no Pilot", st)
 		}
 		if len(w.Runtime.Started) != 0 || len(w.Forge.Merges()) != 0 {
@@ -362,6 +365,7 @@ func TestAdoptedBranchIsUpdatedWithItsBase(t *testing.T) {
 	ctx := context.Background()
 	w := world(t)
 	bot := w.Forge.OpenPRBy("acme/web", "dependabot[bot]", "dependabot/go/x", "main", []sim.Check{sim.Passing("ci", 5*time.Minute)}, w.Clock.True())
+	w.Runtime.RefuteValidation("hold") // nothing proves the bot's heads: the flight keeps holding
 	if err := w.Tower.Adopt(ctx, tower.Spec{ID: "hold", Org: "acme", Project: "web", Posture: policy.PostureGreen}, bot, []string{"dependabot[bot]"}); err != nil {
 		t.Fatal(err)
 	}
@@ -411,5 +415,108 @@ func TestAdoptedBranchIsUpdatedWithItsBase(t *testing.T) {
 	}
 	if ship, _ := w.Tower.Flight("ship"); ship.Observed.Behind != true {
 		t.Fatalf("the ship flight's pull request: %+v; want it behind, and left so", ship.Observed)
+	}
+}
+
+// A holder flight's head held for want of lucy's proof is validated, once per head, by a
+// validation-only run (no Pilot, no push); proven, the merge is decided again and, under the green
+// posture, lands. A run the runtime refuses ends it, recorded, and that head is not tried again (D15).
+func TestAdoptedHeadIsValidatedThenMerged(t *testing.T) {
+	ctx := context.Background()
+	w := world(t)
+	bots := []string{"dependabot[bot]"}
+	proven := w.Forge.OpenPRBy("acme/web", "dependabot[bot]", "deps-a", "main", []sim.Check{sim.Passing("ci", 5*time.Minute)}, w.Clock.True())
+	if err := w.Tower.Adopt(ctx, tower.Spec{ID: "proven", Org: "acme", Project: "web", Posture: policy.PostureGreen}, proven, bots); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Run(ctx, sim.RunOptions{For: 2 * time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := w.Tower.Flight("proven")
+	if st.State != tower.StateTakeoff || len(w.Forge.Merges()) != 1 || len(w.Runtime.Started) != 0 || len(w.Runtime.Validations) != 1 {
+		t.Fatalf("the holder flight: %s; merges %v, Pilots %v, validations %v; want it landed on one validation and no Pilot",
+			st.State, w.Forge.Merges(), w.Runtime.Started, w.Runtime.Validations)
+	}
+	if v := w.Runtime.Validations[0]; v.Delivery != tower.DeliveryValidate || v.Head != w.Forge.Merges()[0].HeadSHA || v.Flight != "proven" {
+		t.Fatalf("the validation run: %+v; want the merged head's", v)
+	}
+
+	refused := w.Forge.OpenPRBy("acme/web", "dependabot[bot]", "deps-b", "main", []sim.Check{sim.Passing("ci", 5*time.Minute)}, w.Clock.True())
+	if err := w.Tower.Adopt(ctx, tower.Spec{ID: "refused", Org: "acme", Project: "web", Posture: policy.PostureGreen}, refused, bots); err != nil {
+		t.Fatal(err)
+	}
+	w.Runtime.FailStarts(1, fmt.Errorf("%w: no runner takes validation runs", tower.ErrStartRefused))
+	for i := 0; i < 2; i++ {
+		if err := w.Run(ctx, sim.RunOptions{For: 2 * time.Hour}); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			if err := w.Restart(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	st, _ = w.Tower.Flight("refused")
+	if st.State != tower.StateHolding || st.Rule != "merge.proof" || len(w.Runtime.Validations) != 1 || len(w.Forge.Merges()) != 1 {
+		t.Fatalf("after a refused validation: %+v, validations %d; want it holding, never tried again for that head", st, len(w.Runtime.Validations))
+	}
+}
+
+// A holder flight whose pull request is merged outside lucy while its head's validation run is live
+// stops that run and records its end, so no run outlives its flight and a Run returns once the
+// other flights wait on the owner (D15).
+func TestValidationEndsWithItsFlight(t *testing.T) {
+	ctx := context.Background()
+	w := world(t)
+	bots := []string{"dependabot[bot]"}
+	held := w.Forge.OpenPRBy("acme/web", "dependabot[bot]", "deps-a", "main", []sim.Check{sim.Passing("ci", 5*time.Minute)}, w.Clock.True())
+	w.Runtime.RefuteValidation("held") // the other flight's head fails validation: it holds for the owner
+	if err := w.Tower.Adopt(ctx, tower.Spec{ID: "held", Org: "acme", Project: "web", Posture: policy.PostureGreen}, held, bots); err != nil {
+		t.Fatal(err)
+	}
+	outside := w.Forge.OpenPRBy("acme/web", "dependabot[bot]", "deps-b", "main", []sim.Check{sim.Passing("ci", 5*time.Minute)}, w.Clock.True())
+	if err := w.Tower.Adopt(ctx, tower.Spec{ID: "outside", Org: "acme", Project: "web", Posture: policy.PostureGreen}, outside, bots); err != nil {
+		t.Fatal(err)
+	}
+	merged := false
+	merge := func(_ context.Context, w *sim.World, _ int) error {
+		if st, _ := w.Tower.Flight("outside"); !merged && st.Validating != "" {
+			merged = true
+			return w.Forge.MergeAs("acme/web", outside, "octocat")
+		}
+		return nil
+	}
+	if err := w.Run(ctx, sim.RunOptions{For: 2 * time.Hour, BeforeStep: merge}); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := w.Tower.Flight("outside")
+	if !merged || st.State != tower.StateOutside || st.Validating != "" {
+		t.Fatalf("the flight merged outside lucy: %+v; want it outside, its validation run over", st)
+	}
+	if h, _ := w.Tower.Flight("held"); h.State != tower.StateHolding {
+		t.Fatalf("the other holder flight: %s; want it holding for the owner", h.State)
+	}
+	log, err := w.Log(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var types []string
+	var v tower.Validated
+	for _, l := range log {
+		if l.Stream != "task/acme/outside" {
+			continue
+		}
+		types = append(types, l.Type)
+		if l.Type == "task.validated" {
+			if err := json.Unmarshal([]byte(l.Payload), &v); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if n := len(types); n < 2 || types[n-2] != "task.validated" || types[n-1] != "task.merged_outside" {
+		t.Fatalf("the flight's events %v; want its validation run's end recorded with its merge outside", types)
+	}
+	if v.OK || v.Reason == "" || v.Session == "" || !slices.Contains(w.Runtime.Stopped, v.Session) {
+		t.Fatalf("the validation run's end %+v, stopped sessions %v; want it stopped, with a reason", v, w.Runtime.Stopped)
 	}
 }

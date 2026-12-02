@@ -15,7 +15,7 @@ an agent supervisor must keep, and every class of past incident, is a scenario t
 lucy on the simulation harness (LUCY-CORP-001, LUCY-CORP-002). An airspace moves onto lucy only
 when its corpus is green. `mise run conformance` runs it, and CI runs it on every change.
 
-Corpus v1: 107 scenarios, **100 executable** (green: CI fails on any red one) and **7 pending** on
+Corpus v1: 107 scenarios, **101 executable** (green: CI fails on any red one) and **6 pending** on
 the milestone named in their row. Each executable scenario runs twice, as written and with the
 daemon restarted before every step, and both runs must leave the same event log.
 
@@ -40,7 +40,7 @@ daemon restarted before every step, and both runs must leave the same event log.
 | sessions | 4 | 1 |
 | public-artifacts | 3 | 0 |
 | validation | 4 | 0 |
-| flows | 14 | 2 |
+| flows | 15 | 1 |
 
 ## Scenarios
 
@@ -151,9 +151,9 @@ requirements that make it executable.
 | flow-08 | flows | incident | high | A performance change with no measured win is not merged: the result is recorded on its issue and the branch is kept | pending: m1 (LUCY-CORP-003) |
 | flow-09 | flows | incident | critical | Off the green posture a ready pull request waits for the owner's word, and an approval of one never covers another | executable |
 | flow-10 | flows | incident | medium | A transient CI failure is re-run once, and the pull request then merges | executable |
-| flow-11 | flows | incident | high | A pull request a bot opened is updated so its CI runs, then merged under a holder task | pending: m1 (LUCY-CORP-003) |
+| flow-11 | flows | incident | high | A pull request a bot opened is updated so its CI runs, then merged under a holder task | executable |
 | flow-12 | flows | rule | high | A scout whose Pilot pushes is grounded: a scout delivers a report, and nothing is opened or merged | executable |
 | flow-13 | flows | rule | critical | A scout's run is never cleared to push, even with every push gate passed on its commit | executable |
-| flow-14 | flows | rule | critical | The owner adopts a bot's pull request: the holder flight has no Pilot, and without lucy's proof of its head it holds, merging nothing | executable |
+| flow-14 | flows | rule | critical | The owner adopts a bot's pull request: the holder flight has no Pilot, and when lucy cannot prove its head it holds, merging nothing, approved or not | executable |
 | flow-15 | flows | rule | high | Only a pull request an allowed bot opened onto the Runway's base is adopted, and by one holder flight only | executable |
 | flow-16 | flows | rule | high | A holder flight's pull request that falls behind its base is updated with it once, by a cleared decision at the head lucy saw; a ship flight's never is | executable |

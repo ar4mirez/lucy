@@ -228,7 +228,7 @@ func (w *World) Run(ctx context.Context, opts RunOptions) error {
 // waitingOnOwner reports whether every active flight waits on the owner.
 func (w *World) waitingOnOwner() bool {
 	for _, f := range w.Tower.Flights() {
-		if f.IssuesPending || !f.State.Final() && f.State != tower.StateAsking && f.State != tower.StateHolding {
+		if f.IssuesPending || !f.State.Final() && (f.Validating != "" || f.State != tower.StateAsking && f.State != tower.StateHolding) {
 			return false
 		}
 	}

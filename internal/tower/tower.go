@@ -158,6 +158,11 @@ const DeliveryPullRequest = "pull-request"
 // cleared to push (LUCY-SPEC-012).
 const DeliveryReport = "report"
 
+// DeliveryValidate is a holder flight's validation-only run's delivery: lucy check and the review
+// on the pull request's head, then lucy's proof of that head when they pass. No Pilot works in it
+// and nothing is pushed: it proves a head lucy did not make, as the merge needs (D15).
+const DeliveryValidate = "validate"
+
 // MaxReportBytes caps a research flight's report as it is kept: untrusted text, shown escaped,
 // never given to another Pilot or treated as an instruction.
 const MaxReportBytes = 16 << 10
@@ -217,6 +222,7 @@ type Status struct {
 	Reason     string      // when grounded; when holding after its merges failed, the last merge error, or its merge gates unavailable, why; when outside, the attribution
 	Report     string      // when reported: the research Pilot's report, untrusted, at most MaxReportBytes
 	Adopted    *Adoption   // a holder flight's adopted pull request; nil for a flight lucy's Pilot works
+	Validating string      // a holder flight's head a validation-only run is proving now; empty when none
 	Since      time.Time   // when the flight entered its state
 	StepError  string      // why its last step failed; empty after a clean step
 
@@ -244,27 +250,31 @@ type flight struct {
 	lost       int    // sessions lost so far
 	report     string // when reported: the research Pilot's report, untrusted
 	updatedFor string // a holder flight's last branch update: the head and base it was asked for
-	question   string
-	need       string         // set while the Tower, not the Pilot, asks: what the harness needs the owner for
-	proposal   AnswerProposed // the supervisor's proposal for the open question, when it made one
-	proposalID string         // the proposal's id: "p" and the stream version of its task.answer_proposed
-	supervised bool           // the supervisor was asked about the current question, in memory: it is asked once
-	progress   time.Time      // the Pilot's last progress: started or answered
-	since      time.Time
-	pr         int
-	observed   PullRequest
-	observedAt time.Time // when the facts last changed
-	approvals  []policy.Approval
-	cleared    string // the inputs the last clearance was decided on
-	decision   Cleared
-	unmerged   bool         // the last event is a cleared decision whose merge did not reach the forge, or failed with an error
-	mergeErrs  int          // consecutive errored merges since the last clearance or observation
-	mergeAt    time.Time    // when the last errored merge was recorded
-	gateErrs   int          // consecutive clearances whose merge gates were unavailable
-	checked    bool         // after its takeoff: the issues its merge closed were checked (LUCY-VAL-009)
-	reopened   map[int]bool // the issues lucy reopened, or tried to, after its merge
-	gateAt     time.Time    // when the last of them was recorded
-	reason     string
+	// validating is a holder flight's live validation-only run, of validatingHead; validatedFor the
+	// last head one ended for, which is never validated again.
+	validating, validatingHead, validatedFor string
+	validatingSince                          time.Time
+	question                                 string
+	need                                     string         // set while the Tower, not the Pilot, asks: what the harness needs the owner for
+	proposal                                 AnswerProposed // the supervisor's proposal for the open question, when it made one
+	proposalID                               string         // the proposal's id: "p" and the stream version of its task.answer_proposed
+	supervised                               bool           // the supervisor was asked about the current question, in memory: it is asked once
+	progress                                 time.Time      // the Pilot's last progress: started or answered
+	since                                    time.Time
+	pr                                       int
+	observed                                 PullRequest
+	observedAt                               time.Time // when the facts last changed
+	approvals                                []policy.Approval
+	cleared                                  string // the inputs the last clearance was decided on
+	decision                                 Cleared
+	unmerged                                 bool         // the last event is a cleared decision whose merge did not reach the forge, or failed with an error
+	mergeErrs                                int          // consecutive errored merges since the last clearance or observation
+	mergeAt                                  time.Time    // when the last errored merge was recorded
+	gateErrs                                 int          // consecutive clearances whose merge gates were unavailable
+	checked                                  bool         // after its takeoff: the issues its merge closed were checked (LUCY-VAL-009)
+	reopened                                 map[int]bool // the issues lucy reopened, or tried to, after its merge
+	gateAt                                   time.Time    // when the last of them was recorded
+	reason                                   string
 
 	// The flight's step backoff, kept in memory only: a restarted Tower retries every flight at once.
 	stepErr  error
@@ -479,7 +489,7 @@ func (t *Tower) Flights() []Status {
 func (f *flight) status(b converge.Options) Status {
 	s := Status{Acceptance: f.spec.Acceptance, Closes: f.spec.Closes, ID: f.spec.ID, Org: f.spec.Org, Project: f.spec.Project, Posture: f.spec.Posture, State: f.state, Session: f.session, Generation: f.generation, Question: f.question,
 		PR: f.pr, Observed: f.observed, Reason: f.reason, Since: f.since, Failures: f.failures, RetryAt: f.stepAt, IssuesPending: f.issuesPending(),
-		Outcome: f.decision.Outcome, Rule: f.decision.Rule, Why: f.decision.Reason, Report: f.report, Adopted: f.spec.Adopted}
+		Outcome: f.decision.Outcome, Rule: f.decision.Rule, Why: f.decision.Reason, Report: f.report, Adopted: f.spec.Adopted, Validating: f.validatingHead}
 	if f.stepErr != nil {
 		s.StepError = f.stepErr.Error()
 	}
@@ -730,7 +740,10 @@ func (t *Tower) watchPR(ctx context.Context, f *flight) error {
 	}
 	if pr.Checks != policy.ChecksPending && pr.Checks != "" {
 		if f.clearanceKey() != f.cleared {
-			return t.clearMerge(ctx, f)
+			if err := t.clearMerge(ctx, f); err != nil || f.spec.Adopted == nil {
+				return err
+			}
+			return t.validateHeld(ctx, f, pr) // in the same step: the hold waits on lucy, not on the owner
 		}
 		// Merge gates that could not be evaluated are checked again, without the owner, each wait
 		// double the last; gates that ran and failed wait for new facts or approvals.
@@ -745,6 +758,16 @@ func (t *Tower) watchPR(ctx context.Context, f *flight) error {
 		t.cfg.Clock.Now().Sub(f.since) >= p.ApprovalTimeout {
 		return t.record(ctx, f, ActorDaemon, Grounded{Reason: GroundApprovalTimeout,
 			Detail: "the merge held for the owner's approval for " + p.ApprovalTimeout.String() + "; a timeout never approves a merge"})
+	}
+	// A holder flight's head held only for want of lucy's proof is validated, once per head: lucy
+	// check and the review on it, then lucy's proof of it when they pass (D15).
+	if f.spec.Adopted != nil {
+		if f.validating != "" {
+			return t.watchValidation(ctx, f)
+		}
+		if err := t.validateHeld(ctx, f, pr); err != nil || f.validating != "" {
+			return err
+		}
 	}
 	if f.state == StateReview && t.cfg.Clock.Now().Sub(f.observedAt) >= t.cfg.Patience {
 		return t.record(ctx, f, ActorDaemon, Grounded{Reason: GroundStalled,
@@ -792,6 +815,81 @@ func (t *Tower) updateBranch(ctx context.Context, f *flight, pr PullRequest) err
 		u.NewHead = head
 	}
 	return t.record(ctx, f, ActorDaemon, u)
+}
+
+// validateHeld starts a validation-only run of the holder flight's head when its merge holds only for
+// want of lucy's proof of that head, its checks are green and that head was never validated.
+func (t *Tower) validateHeld(ctx context.Context, f *flight, pr PullRequest) error {
+	if d := f.decision; f.state == StateHolding && d.Rule == "merge.proof" && d.GatesUnavailable == "" && d.HeadSHA == pr.HeadSHA &&
+		f.validatedFor != pr.HeadSHA && f.validating == "" && pr.Checks == policy.ChecksGreen {
+		return t.startValidation(ctx, f, pr.HeadSHA)
+	}
+	return nil
+}
+
+// startValidation starts a validation-only run of head for the holder flight (D15): no Pilot, no
+// push. A refused start ends it at once, recorded; any other start error is retried.
+func (t *Tower) startValidation(ctx context.Context, f *flight, head string) error {
+	gen := f.generation + 1
+	session, err := t.cfg.Runtime.Start(ctx, PilotRequest{Flight: f.spec.ID, Org: f.spec.Org, Project: f.spec.Project,
+		Goal: fmt.Sprintf("validate the head %s of pull request #%d", head, f.pr), Base: f.spec.Base, Generation: gen,
+		Delivery: DeliveryValidate, Head: head})
+	if errors.Is(err, ErrStartRefused) {
+		return t.record(ctx, f, ActorDaemon, Validated{Head: head, Reason: capText(err.Error())})
+	}
+	if err != nil {
+		return err
+	}
+	return t.record(ctx, f, ActorDaemon, ValidationStarted{Session: session, Generation: gen, Head: head})
+}
+
+// watchValidation follows the holder flight's validation-only run: proven, lucy decides the merge
+// again, its proof now on record; failed, lost, or silent past the Pilot timeout, the merge keeps
+// holding for the owner, and that head is not validated again.
+func (t *Tower) watchValidation(ctx context.Context, f *flight) error {
+	rep, err := t.cfg.Runtime.Poll(ctx, f.validating)
+	if err != nil {
+		return err
+	}
+	v := Validated{Session: f.validating, Head: f.validatingHead}
+	switch rep.State {
+	case PilotRunning:
+		if t.cfg.Clock.Now().Sub(maxTime(f.validatingSince, rep.Activity)) < t.cfg.PilotTimeout {
+			return nil
+		}
+		if err := t.cfg.Runtime.Stop(ctx, f.validating); err != nil {
+			return err
+		}
+		v.Reason = "no progress within the Pilot timeout"
+	case PilotDone:
+		if rep.Commit != f.validatingHead || rep.PR > 0 || rep.Report != "" {
+			v.Reason = "the validation run reported something other than the head it was given"
+			break
+		}
+		v.OK = true
+	case PilotFailed:
+		v.Reason = capText(rep.Reason)
+	case PilotNeedsOwner:
+		v.Reason = capText("the validation run needs the owner: " + rep.Need)
+	case PilotLost, PilotAsking:
+		v.Reason = "the validation run was lost or asked a question, which it never does"
+	default:
+		return fmt.Errorf("the runtime reported an unknown state %q for a validation run", rep.State)
+	}
+	if err := t.record(ctx, f, ActorDaemon, v); err != nil {
+		return err
+	}
+	if v.OK {
+		return t.clearMerge(ctx, f)
+	}
+	return nil
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // maxRestarts is how many lost Pilot sessions the Tower replaces for f: its Pipeline's, else the
@@ -983,11 +1081,29 @@ func (t *Tower) Request(ctx context.Context, actor string, req policy.Request, f
 	return d, evs[0].Seq, nil
 }
 
-// record appends payloads to the flight's stream and applies them.
+// record appends payloads to the flight's stream and applies them. A payload that ends the flight
+// while a validation run is live stops that run first and records its end with it, so no run
+// outlives its flight.
 func (t *Tower) record(ctx context.Context, f *flight, actor string, payloads ...eventstore.Payload) error {
+	if f.validating != "" && slices.ContainsFunc(payloads, ends) {
+		if err := t.cfg.Runtime.Stop(ctx, f.validating); err != nil {
+			return err
+		}
+		v := Validated{Session: f.validating, Head: f.validatingHead, Reason: "the flight ended before its validation run did"}
+		payloads = append([]eventstore.Payload{v}, payloads...)
+	}
 	return t.cfg.Store.Update(ctx, func(tx *eventstore.Tx) error {
 		return t.appendTx(ctx, tx, f, actor, payloads...)
 	})
+}
+
+// ends reports whether p puts a flight in a final state.
+func ends(p eventstore.Payload) bool {
+	switch p.(type) {
+	case Takeoff, MergedOutside, Grounded, Reported:
+		return true
+	}
+	return false
 }
 
 func (t *Tower) appendTx(ctx context.Context, tx *eventstore.Tx, f *flight, actor string, payloads ...eventstore.Payload) error {
@@ -1115,6 +1231,16 @@ func (f *flight) apply(e eventstore.Event, p eventstore.Payload) {
 		enter(StateReported)
 	case BranchUpdated:
 		f.updatedFor = p.Head + " " + p.BaseSHA
+	case ValidationStarted:
+		f.validating, f.validatingHead, f.validatingSince, f.generation = p.Session, p.Head, e.Time, p.Generation
+	case Validated:
+		f.validating, f.validatingHead, f.validatedFor = "", "", p.Head
+		if p.OK {
+			f.cleared = "" // the head's proof is on record now: decide the merge again
+		}
+	}
+	if f.state.Final() {
+		f.validating, f.validatingHead = "", ""
 	}
 }
 

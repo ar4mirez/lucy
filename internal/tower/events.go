@@ -192,6 +192,23 @@ type BranchUpdated struct {
 	Error       string `json:"error,omitempty"`
 }
 
+// ValidationStarted records a validation-only run started for a holder flight's head (D15): lucy
+// check and the review on it, then lucy's proof of it when they pass; no Pilot, no push.
+type ValidationStarted struct {
+	Session    string `json:"session"`
+	Generation int    `json:"generation"`
+	Head       string `json:"head"`
+}
+
+// Validated records a validation-only run's end: OK when lucy proved the head, else why not
+// (untrusted when a runner said it). Each head is validated once.
+type Validated struct {
+	Session string `json:"session,omitempty"` // empty when the run was refused a start
+	Head    string `json:"head"`
+	OK      bool   `json:"ok,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
+
 // Grounding reasons.
 const (
 	GroundStartFailed = "start_failed" // the runtime refused to start a Pilot (ErrStartRefused)
@@ -227,41 +244,45 @@ type Grounded struct {
 }
 
 // EventType and EventVersion implement eventstore.Payload.
-func (Dispatched) EventType() string    { return "task.dispatched" }
-func (PilotStarted) EventType() string  { return "task.pilot_started" }
-func (PilotAsked) EventType() string    { return "task.pilot_asked" }
-func (PilotAnswered) EventType() string { return "task.pilot_answered" }
-func (PilotExited) EventType() string   { return "task.pilot_exited" }
-func (PRObserved) EventType() string    { return "task.pr_observed" }
-func (Approved) EventType() string      { return "task.approved" }
-func (Cleared) EventType() string       { return "task.clearance" }
-func (MergeFailed) EventType() string   { return "task.merge_failed" }
-func (Takeoff) EventType() string       { return "task.takeoff" }
-func (Grounded) EventType() string      { return "task.grounded" }
-func (MergedOutside) EventType() string { return "task.merged_outside" }
-func (Reported) EventType() string      { return "task.reported" }
-func (BranchUpdated) EventType() string { return "task.branch_updated" }
+func (Dispatched) EventType() string        { return "task.dispatched" }
+func (PilotStarted) EventType() string      { return "task.pilot_started" }
+func (PilotAsked) EventType() string        { return "task.pilot_asked" }
+func (PilotAnswered) EventType() string     { return "task.pilot_answered" }
+func (PilotExited) EventType() string       { return "task.pilot_exited" }
+func (PRObserved) EventType() string        { return "task.pr_observed" }
+func (Approved) EventType() string          { return "task.approved" }
+func (Cleared) EventType() string           { return "task.clearance" }
+func (MergeFailed) EventType() string       { return "task.merge_failed" }
+func (Takeoff) EventType() string           { return "task.takeoff" }
+func (Grounded) EventType() string          { return "task.grounded" }
+func (MergedOutside) EventType() string     { return "task.merged_outside" }
+func (Reported) EventType() string          { return "task.reported" }
+func (BranchUpdated) EventType() string     { return "task.branch_updated" }
+func (ValidationStarted) EventType() string { return "task.validation_started" }
+func (Validated) EventType() string         { return "task.validated" }
 
-func (Dispatched) EventVersion() int       { return 1 }
-func (PilotStarted) EventVersion() int     { return 1 }
-func (PilotAsked) EventVersion() int       { return 1 }
-func (PilotAnswered) EventVersion() int    { return 1 }
-func (PilotExited) EventVersion() int      { return 1 }
-func (PRObserved) EventVersion() int       { return 1 }
-func (Approved) EventVersion() int         { return 1 }
-func (Cleared) EventVersion() int          { return 1 }
-func (MergeFailed) EventVersion() int      { return 1 }
-func (Takeoff) EventVersion() int          { return 1 }
-func (Grounded) EventVersion() int         { return 1 }
-func (PilotStartFailed) EventType() string { return "task.pilot_start_failed" }
-func (PilotStartFailed) EventVersion() int { return 1 }
-func (PostureTightened) EventType() string { return "task.posture_tightened" }
-func (AnswerProposed) EventType() string   { return "task.answer_proposed" }
-func (AnswerProposed) EventVersion() int   { return 1 }
-func (PostureTightened) EventVersion() int { return 1 }
-func (MergedOutside) EventVersion() int    { return 1 }
-func (Reported) EventVersion() int         { return 1 }
-func (BranchUpdated) EventVersion() int    { return 1 }
+func (Dispatched) EventVersion() int        { return 1 }
+func (PilotStarted) EventVersion() int      { return 1 }
+func (PilotAsked) EventVersion() int        { return 1 }
+func (PilotAnswered) EventVersion() int     { return 1 }
+func (PilotExited) EventVersion() int       { return 1 }
+func (PRObserved) EventVersion() int        { return 1 }
+func (Approved) EventVersion() int          { return 1 }
+func (Cleared) EventVersion() int           { return 1 }
+func (MergeFailed) EventVersion() int       { return 1 }
+func (Takeoff) EventVersion() int           { return 1 }
+func (Grounded) EventVersion() int          { return 1 }
+func (PilotStartFailed) EventType() string  { return "task.pilot_start_failed" }
+func (PilotStartFailed) EventVersion() int  { return 1 }
+func (PostureTightened) EventType() string  { return "task.posture_tightened" }
+func (AnswerProposed) EventType() string    { return "task.answer_proposed" }
+func (AnswerProposed) EventVersion() int    { return 1 }
+func (PostureTightened) EventVersion() int  { return 1 }
+func (MergedOutside) EventVersion() int     { return 1 }
+func (Reported) EventVersion() int          { return 1 }
+func (BranchUpdated) EventVersion() int     { return 1 }
+func (ValidationStarted) EventVersion() int { return 1 }
+func (Validated) EventVersion() int         { return 1 }
 
 // Payloads returns a sample of every event the Tower appends, for an eventstore.Registry. The
 // Tower also appends policy.DecisionRecord.
@@ -269,7 +290,7 @@ func Payloads() []eventstore.Payload {
 	return []eventstore.Payload{
 		Dispatched{}, PilotStarted{}, PilotAsked{}, PilotAnswered{}, PilotExited{}, PRObserved{},
 		Approved{}, Cleared{}, MergeFailed{}, Takeoff{}, Grounded{}, MergedOutside{}, PilotStartFailed{}, PostureTightened{}, AnswerProposed{},
-		IssueReopened{}, IssuesChecked{}, ReopenAcknowledged{}, Reported{}, BranchUpdated{},
+		IssueReopened{}, IssuesChecked{}, ReopenAcknowledged{}, Reported{}, BranchUpdated{}, ValidationStarted{}, Validated{},
 	}
 }
 
