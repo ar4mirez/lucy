@@ -48,8 +48,10 @@ new events, removes older files through the path guard. It acknowledges a batch 
 are in the file; a daemon stopped between the two writes that batch again.
 
 With `collector` set, it also POSTs each batch to `http://<collector>/v1/traces`, OTLP/HTTP with
-JSON. The collector must be a loopback or tailnet `ip:port`, as the remote transport's addresses
-are; any other refuses the daemon's start. The POST goes to that address only: no proxy from the
+JSON, without TLS (the [security checklist](../security/checklist.md)'s one exception to 1.1).
+The collector must be a literal loopback or tailnet `ip:port`, as the remote transport's addresses
+are; any other, and any hostname (even `localhost`), refuses the daemon's start, so no DNS lookup
+can point it elsewhere. The POST goes to that address only: no proxy from the
 environment, and a redirect is not followed. A collector that does not answer is logged, and the
 file still holds the spans. Nothing leaves the machine unless a collector is named. Turning traces
 on, or changing the collector, takes a daemon restart.
