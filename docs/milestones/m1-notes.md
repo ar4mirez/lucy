@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 91
+version: 92
 owner: ar4mirez
 requirements: []
 ---
@@ -224,5 +224,6 @@ status](m1-status.md).
   gateway socket's peer check (built); lucy check of a container run or a bot's head in the org's
   container (built: `lucy check-stages`); host leases of fixtures only, and a container push
   needing proven placement, the takeover gate still closed (built); the
-  acceptance test in a throwaway container (a check stage dialling the daemon socket or reading
-  the host home fails, for a Pilot's commit and a bot's head); and the security docs.
+  acceptance test in a throwaway container (built: `TestPilotIsolation`, CI's `pilot-isolation`
+  job on berth v0.14.0; a check stage dialling the daemon socket or reading the host home fails,
+  for a Pilot's commit and a bot's head); and the security docs.

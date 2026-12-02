@@ -2,7 +2,7 @@
 id: D16
 title: "D16: Pilots for real work run only inside their org's berth container"
 status: accepted
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002]
 decided: 2026-12-02
@@ -53,8 +53,8 @@ API authority:
 8. **A separate uid on the host is not built now.**
 
 lucy pins berth v0.14.0 for preflight and the contract excerpt. That release contains the
-Sandbox API operations introduced in berth#216. The throwaway acceptance job is planned to pin
-the same release; it is not built yet.
+Sandbox API operations introduced in berth#216. The throwaway acceptance job (CI's
+`pilot-isolation`) pins the same release.
 
 ## Consequences
 
