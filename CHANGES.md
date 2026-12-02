@@ -21,3 +21,11 @@ Changes since the last release. When a version is cut, its section moves to
   not. The plan lists berth as `awaiting`, installs and links none, and `--check` warns whatever
   berth is installed. lucy's berth contract excerpt now holds those operations, copied from
   berth's main branch at a named commit until that release.
+
+### Added
+
+- lucy's berth binding speaks berth#216's API: it starts, reads and stops a supervised process in
+  an org's container (never restarted), lists the org's socket mounts and pinned tools, and reads
+  berth's placement keys. A placement token is verified as berth documents it (an Ed25519-signed
+  JWS) and placed against the org's running container, so a token from a recreated container does
+  not count. Nothing uses them yet: m1 slice 18 builds the container Pilot on them.

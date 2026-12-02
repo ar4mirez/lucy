@@ -46,6 +46,9 @@ type Status struct {
 	Org       string `json:"org"`
 	Running   bool   `json:"running"`
 	Container string `json:"container,omitempty"` // the provider's name for it
+	// StartedAt is when the running container was started, as the provider writes it; empty when
+	// it is stopped. A placement token names it (CheckPlacement).
+	StartedAt string `json:"started_at,omitempty"`
 }
 
 // Provider errors. A provider wraps one of these so the core can tell them apart.

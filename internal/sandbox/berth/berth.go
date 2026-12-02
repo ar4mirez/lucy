@@ -14,6 +14,8 @@ package berth
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,6 +39,11 @@ const (
 	SchemaAPI   = "berth.api/v1"   // GET /v1: what is serving and what this caller may do
 	SchemaInfo  = "berth.info/v1"  // GET /v1/orgs/{org}: an org's connection sheet
 	SchemaError = "berth.error/v1" // every failure
+	// berth#216's documents (D16).
+	SchemaProcess = "berth.process/v1"        // a supervised process
+	SchemaMounts  = "berth.mounts/v1"         // an org's socket mounts
+	SchemaTools   = "berth.tools/v1"          // an org's pinned tools
+	SchemaKeys    = "berth.placement-keys/v1" // the keys that verify placement tokens
 )
 
 // maxBody bounds what lucy reads of any berth response.
@@ -146,6 +153,7 @@ func (c *Client) Status(ctx context.Context, org string) (sandbox.Status, error)
 		Org       string `json:"org"`
 		Container string `json:"container"`
 		State     string `json:"state"`
+		StartedAt string `json:"started_at"`
 	}
 	if err := c.call(ctx, http.MethodGet, orgPath(org, ""), nil, &doc); err != nil {
 		return sandbox.Status{}, err
@@ -164,7 +172,11 @@ func (c *Client) Status(ctx context.Context, org string) (sandbox.Status, error)
 	default:
 		return sandbox.Status{}, fmt.Errorf("%w: org %s is in unknown state %q", ErrContract, org, doc.State)
 	}
-	return sandbox.Status{Org: org, Running: running, Container: doc.Container}, nil
+	st := sandbox.Status{Org: org, Running: running, Container: doc.Container}
+	if running {
+		st.StartedAt = doc.StartedAt
+	}
+	return st, nil
 }
 
 // Do implements sandbox.Provider: POST /v1/orgs/{org}/{up,restart,down} with the org's name as
@@ -186,6 +198,202 @@ func (c *Client) Do(ctx context.Context, org string, op sandbox.Op) error {
 		return fmt.Errorf("%w: %s of org %q answered for %q", ErrContract, op, org, doc.Org)
 	}
 	return nil
+}
+
+var _ sandbox.Processes = (*Client)(nil)
+
+// processDoc is berth.process/v1.
+type processDoc struct {
+	Schema    string   `json:"schema"`
+	Org       string   `json:"org"`
+	Name      string   `json:"name"`
+	Argv      []string `json:"argv"`
+	State     string   `json:"state"`
+	PID       *int     `json:"pid"`
+	StartedAt *string  `json:"started_at"`
+	ExitCode  *int     `json:"exit_code"`
+	Restarts  int      `json:"restarts"`
+}
+
+func (d processDoc) process(org, name string) (sandbox.Process, error) {
+	if d.Schema != SchemaProcess || d.Org != org || d.Name != name {
+		return sandbox.Process{}, fmt.Errorf("%w: asked for process %s of org %s, answered %s for %s of %s", ErrContract, name, org, d.Schema, d.Name, d.Org)
+	}
+	switch d.State {
+	case "starting", "running", "exited", "backoff":
+	default:
+		return sandbox.Process{}, fmt.Errorf("%w: process %s is in unknown state %q", ErrContract, name, d.State)
+	}
+	p := sandbox.Process{Org: org, Name: name, Argv: d.Argv, State: d.State, Restarts: d.Restarts}
+	if d.PID != nil {
+		p.PID = *d.PID
+	}
+	if d.ExitCode != nil {
+		p.Exited, p.ExitCode = true, *d.ExitCode
+	}
+	if d.StartedAt != nil {
+		t, err := time.Parse(time.RFC3339, *d.StartedAt)
+		if err != nil {
+			return sandbox.Process{}, fmt.Errorf("%w: process %s's start %q", ErrContract, name, *d.StartedAt)
+		}
+		p.StartedAt = t
+	}
+	return p, nil
+}
+
+// processPath is /v1/orgs/{org}/processes/{name}, with the name checked.
+func processPath(org, name string) (string, error) {
+	if !validProcess(name) {
+		return "", fmt.Errorf("berth: %q is not a process name: lowercase letters, digits and dashes, up to 32", name)
+	}
+	return orgPath(org, "processes/"+name), nil
+}
+
+func validProcess(name string) bool {
+	if name == "" || len(name) > 32 || name[0] == '-' {
+		return false
+	}
+	for _, r := range name {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// StartProcess implements sandbox.Processes: POST /v1/orgs/{org}/processes/{name}, never
+// restarted, with a placement token when the spec asks for one.
+func (c *Client) StartProcess(ctx context.Context, org, name string, spec sandbox.ProcessSpec) (sandbox.Process, error) {
+	path, err := processPath(org, name)
+	if err != nil {
+		return sandbox.Process{}, err
+	}
+	if len(spec.Argv) == 0 || spec.Argv[0] == "" {
+		return sandbox.Process{}, errors.New("berth: a process needs a command")
+	}
+	body := struct {
+		Argv      []string          `json:"argv"`
+		Cwd       string            `json:"cwd,omitempty"`
+		Env       map[string]string `json:"env,omitempty"`
+		Placement bool              `json:"placement,omitempty"`
+		Restart   string            `json:"restart"`
+		StopGrace int               `json:"stop_grace_seconds,omitempty"`
+	}{Argv: spec.Argv, Cwd: spec.Cwd, Env: spec.Env, Placement: spec.Placement, Restart: "never"}
+	if spec.StopGrace > 0 {
+		body.StopGrace = min(max(int(spec.StopGrace/time.Second), 1), 300)
+	}
+	var doc processDoc
+	if err := c.call(ctx, http.MethodPost, path, body, &doc); err != nil {
+		return sandbox.Process{}, err
+	}
+	return doc.process(org, name)
+}
+
+// Process implements sandbox.Processes: GET /v1/orgs/{org}/processes/{name}.
+func (c *Client) Process(ctx context.Context, org, name string) (sandbox.Process, error) {
+	path, err := processPath(org, name)
+	if err != nil {
+		return sandbox.Process{}, err
+	}
+	var doc processDoc
+	if err := c.call(ctx, http.MethodGet, path, nil, &doc); err != nil {
+		return sandbox.Process{}, err
+	}
+	return doc.process(org, name)
+}
+
+// StopProcess implements sandbox.Processes: DELETE /v1/orgs/{org}/processes/{name}.
+func (c *Client) StopProcess(ctx context.Context, org, name string) (sandbox.Process, error) {
+	path, err := processPath(org, name)
+	if err != nil {
+		return sandbox.Process{}, err
+	}
+	var doc processDoc
+	if err := c.call(ctx, http.MethodDelete, path, nil, &doc); err != nil {
+		return sandbox.Process{}, err
+	}
+	return doc.process(org, name)
+}
+
+// Mounts implements sandbox.Processes: GET /v1/orgs/{org}/mounts.
+func (c *Client) Mounts(ctx context.Context, org string) ([]sandbox.Mount, bool, error) {
+	var doc struct {
+		Schema  string `json:"schema"`
+		Org     string `json:"org"`
+		Pending bool   `json:"pending"`
+		Mounts  []struct {
+			Name    string `json:"name"`
+			Source  string `json:"source"`
+			Target  string `json:"target"`
+			Applied bool   `json:"applied"`
+		} `json:"mounts"`
+	}
+	if err := c.call(ctx, http.MethodGet, orgPath(org, "mounts"), nil, &doc); err != nil {
+		return nil, false, err
+	}
+	if doc.Schema != SchemaMounts || doc.Org != org {
+		return nil, false, fmt.Errorf("%w: asked for org %s's mounts, answered %s for %q", ErrContract, org, doc.Schema, doc.Org)
+	}
+	out := make([]sandbox.Mount, 0, len(doc.Mounts))
+	for _, m := range doc.Mounts {
+		out = append(out, sandbox.Mount{Name: m.Name, Source: m.Source, Target: m.Target, Applied: m.Applied})
+	}
+	return out, doc.Pending, nil
+}
+
+// Tools implements sandbox.Processes: GET /v1/orgs/{org}/tools.
+func (c *Client) Tools(ctx context.Context, org string) ([]sandbox.Tool, error) {
+	var doc struct {
+		Schema string `json:"schema"`
+		Org    string `json:"org"`
+		Tools  []struct {
+			Name      string `json:"name"`
+			Source    string `json:"source"`
+			Version   string `json:"version"`
+			Installed bool   `json:"installed"`
+		} `json:"tools"`
+	}
+	if err := c.call(ctx, http.MethodGet, orgPath(org, "tools"), nil, &doc); err != nil {
+		return nil, err
+	}
+	if doc.Schema != SchemaTools || doc.Org != org {
+		return nil, fmt.Errorf("%w: asked for org %s's tools, answered %s for %q", ErrContract, org, doc.Schema, doc.Org)
+	}
+	out := make([]sandbox.Tool, 0, len(doc.Tools))
+	for _, t := range doc.Tools {
+		out = append(out, sandbox.Tool{Name: t.Name, Source: t.Source, Version: t.Version, Installed: t.Installed})
+	}
+	return out, nil
+}
+
+// PlacementKeys implements sandbox.Processes: GET /v1/placement/keys. A key whose alg is not
+// Ed25519, or whose bytes or not_after do not parse, is a contract break.
+func (c *Client) PlacementKeys(ctx context.Context) ([]sandbox.PlacementKey, error) {
+	var doc struct {
+		Schema string `json:"schema"`
+		Keys   []struct {
+			ID        string `json:"id"`
+			Alg       string `json:"alg"`
+			PublicKey string `json:"public_key"`
+			NotAfter  string `json:"not_after"`
+		} `json:"keys"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/v1/placement/keys", nil, &doc); err != nil {
+		return nil, err
+	}
+	if doc.Schema != SchemaKeys {
+		return nil, fmt.Errorf("%w: the placement keys are %q, not %s", ErrContract, doc.Schema, SchemaKeys)
+	}
+	out := make([]sandbox.PlacementKey, 0, len(doc.Keys))
+	for _, k := range doc.Keys {
+		pub, err := base64.StdEncoding.DecodeString(k.PublicKey)
+		na, terr := time.Parse(time.RFC3339, k.NotAfter)
+		if k.Alg != "Ed25519" || err != nil || len(pub) != ed25519.PublicKeySize || terr != nil || k.ID == "" {
+			return nil, fmt.Errorf("%w: placement key %q is not an Ed25519 key with a not_after", ErrContract, k.ID)
+		}
+		out = append(out, sandbox.PlacementKey{ID: k.ID, PublicKey: ed25519.PublicKey(pub), NotAfter: na})
+	}
+	return out, nil
 }
 
 // ErrContract is a berth answer that is not the documented one.

@@ -2,7 +2,7 @@
 id: tech-sandbox
 title: The org sandbox and the runtime seam
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002, LUCY-SBX-003, LUCY-SPEC-016]
 ---
@@ -67,6 +67,16 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   (`berthtest`, which also applies berth's documented rules: unknown arguments, a missing
   `confirm`, a read-only server) against its response schemas. Tests and CI use only the fake.
 
+- **Supervised processes and placement** (slice 18, [D16](../decisions/D16-pilots-in-berth-containers.md)).
+  A provider that offers them is a `sandbox.Processes`: it starts, reads and stops a named process in
+  an org's running container (berth's never restarts a Pilot's), lists the org's socket mounts and
+  pinned tools, and lists the keys that verify its placement tokens. `sandbox.VerifyPlacement` checks
+  a token as berth's decision 216 defines it: a compact JWS, alg EdDSA, typ `berth-placement+jwt`,
+  signed by a listed key not past its `not_after`, issued by berth, good for at most 15 minutes and
+  not expired. `sandbox.CheckPlacement` then places it: the org and process named, and the
+  container's `started_at` the org's sheet reports now, so a token from a recreated container does
+  not count. The fake berth signs its tokens with a fixed test key.
+
 - **The owner's confirmation.** The `sandbox_held` projection keeps, per org and operation, the
   latest request that waits on the owner: the decision, its outcome (holding, or denied when an
   earlier confirmation lapsed) and the sessions it would stop. `sandbox.held` (scope `read`) lists
@@ -91,7 +101,8 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   `not_started_by_lucy`. A stopped container and a busy one are left alone too, and nothing is
   recorded for any of these. Seeing a restart of a container
   lucy started, made outside lucy, needs when the container started: berth's org state now
-  reports `started_at` (berth main, unreleased), which lucy does not read yet. `StopIdleOrgs` checks only the orgs it is given, those whose Sandbox binding lucy
+  reports `started_at` (berth main, unreleased), which the binding now reads into `Status.StartedAt`
+  but the idle stop does not use yet. `StopIdleOrgs` checks only the orgs it is given, those whose Sandbox binding lucy
   holds, never another.
 
 ## Not built yet

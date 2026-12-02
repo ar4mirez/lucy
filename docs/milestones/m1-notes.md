@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 82
+version: 83
 owner: ar4mirez
 requirements: []
 ---
@@ -216,7 +216,8 @@ status](m1-status.md).
 - **18.** In order ([D16](../decisions/D16-pilots-in-berth-containers.md), #36): D16 and berth's
   contract for supervised processes, socket mounts, tool pins and placement keys, copied from berth
   main at a named commit until a berth release carries berth#216, with lucy preflight pinning no
-  berth until then (built); then the Sandbox binding's processes, mounts and placement; the I/O
+  berth until then (built); the Sandbox binding's processes, mounts, tools and placement keys, and
+  the placement token's verification (built); the I/O
   shim; the runner's container path; the git socket and its quarantined push; placement and the
   gateway socket's peer check; the takeover gate for container runs only; the acceptance test in a
   throwaway container; and the security docs.

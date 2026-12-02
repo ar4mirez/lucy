@@ -7,9 +7,16 @@
 // failing with berth.error/v1: an unknown endpoint or org is 404, an argument the endpoint does not
 // have is 400, a restart-class operation without `confirm` set to the org's name, or on a
 // read-only server, is 403, and a restart of a stopped org is 409.
+//
+// It also serves berth#216's supervised processes (POST, GET and DELETE
+// /v1/orgs/{org}/processes/{name}), an org's socket mounts and pinned tools (GET), and the placement
+// keys (GET /v1/placement/keys), signing placement tokens with a fixed test key (PlacementToken),
+// never a real one.
 package berthtest
 
 import (
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -19,9 +26,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // Call is one request the server received.
@@ -44,6 +53,76 @@ type Server struct {
 	readOnly bool
 	version  string
 	calls    []Call
+
+	procs   map[string]map[string]*proc // org -> name -> its supervised process
+	mounts  map[string][]map[string]any // org -> its socket mounts, as berth.mounts/v1 lists them
+	tools   map[string][]map[string]any // org -> its pinned tools, as berth.tools/v1 lists them
+	nextPID int
+}
+
+type proc struct {
+	argv      []string
+	envNames  []string
+	placement bool
+	state     string
+	pid       int
+	started   string
+	exit      *int
+}
+
+// StartedAt is when a running org's container was started, as the fake reports it.
+const StartedAt = "2026-12-02T09:00:00Z"
+
+// KeyID names the fake's placement key; its seed is fixed and only ever used in tests.
+const KeyID = "test-placement-key"
+
+var placementKey = ed25519.NewKeyFromSeed([]byte("berthtest placement key seed 32b"))
+
+// PlacementToken is the token berth would give org's supervised process, issued at now for
+// fifteen minutes and naming the running container's start, signed with the fake's test key.
+// Fields in tweak, when set, change the claims before signing, to forge a bad token.
+func PlacementToken(org, process string, now time.Time, tweak func(map[string]any)) string {
+	claims := map[string]any{"iss": "berth", "org": org, "container": "test-container-" + org, "container_started_at": StartedAt,
+		"process": process, "iat": now.Unix(), "exp": now.Add(15 * time.Minute).Unix(), "nonce": "00112233"}
+	if tweak != nil {
+		tweak(claims)
+	}
+	enc := base64.RawURLEncoding
+	h, _ := json.Marshal(map[string]string{"alg": "EdDSA", "typ": "berth-placement+jwt", "kid": KeyID})
+	c, _ := json.Marshal(claims)
+	signing := enc.EncodeToString(h) + "." + enc.EncodeToString(c)
+	return signing + "." + enc.EncodeToString(ed25519.Sign(placementKey, []byte(signing)))
+}
+
+// AddMount adds a socket mount to org, applied when applied.
+func (s *Server) AddMount(org, name, source, target string, applied bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.mounts[org] = append(s.mounts[org], map[string]any{"name": name, "source": source, "target": target, "mode": "rw", "applied": applied})
+}
+
+// PinTool pins a tool in org, installed when installed.
+func (s *Server) PinTool(org, name, source, version string, installed bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tools[org] = append(s.tools[org], map[string]any{"name": name, "source": source, "version": version, "installed": installed})
+}
+
+// Exit ends org's process name with code, as its program exiting would.
+func (s *Server) Exit(org, name string, code int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p, ok := s.procs[org][name]; ok {
+		p.state, p.pid, p.exit = "exited", 0, &code
+	}
+}
+
+// Placement reports whether org's process name was started with a placement token.
+func (s *Server) Placement(org, name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.procs[org][name]
+	return ok && p.placement
 }
 
 // Start starts a fake berth on a Unix socket in a new short-lived directory, with orgs, all
@@ -66,7 +145,8 @@ func Start(t testing.TB, orgs ...string) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Socket: sock, orgs: map[string]bool{}, fail: map[string]error{}, version: "0.0.0-test"}
+	s := &Server{Socket: sock, orgs: map[string]bool{}, fail: map[string]error{}, version: "0.0.0-test",
+		procs: map[string]map[string]*proc{}, mounts: map[string][]map[string]any{}, tools: map[string][]map[string]any{}, nextPID: 4000}
 	for _, o := range orgs {
 		s.orgs[o] = false
 	}
@@ -143,10 +223,40 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"schema": "berth.api/v1", "version": s.version, "read_only": s.readOnly,
 			"writes": !s.readOnly, "restarts": !s.readOnly, "admin": !s.readOnly})
 		return
+	case path == "/v1/placement/keys" && r.Method == http.MethodGet:
+		writeJSON(w, map[string]any{"schema": "berth.placement-keys/v1", "keys": []map[string]any{{"id": KeyID, "alg": "Ed25519",
+			"public_key": base64.StdEncoding.EncodeToString(placementKey.Public().(ed25519.PublicKey)), "not_after": "2099-01-01T00:00:00Z"}}})
+		return
 	case strings.HasPrefix(path, "/v1/orgs/"):
 		org, op, _ := strings.Cut(strings.TrimPrefix(path, "/v1/orgs/"), "/")
 		running, known := s.orgs[org]
+		if name, ok := strings.CutPrefix(op, "processes/"); ok {
+			s.process(w, r.Method, org, name, known, running, body)
+			return
+		}
 		switch {
+		case (op == "mounts" || op == "tools") && r.Method == http.MethodGet:
+			if !known {
+				fail(w, http.StatusNotFound, "not-found", "unknown org '"+org+"'", "run: berth org create "+org)
+				return
+			}
+			list := s.mounts[org]
+			if op == "tools" {
+				list = s.tools[org]
+			}
+			if list == nil {
+				list = []map[string]any{}
+			}
+			doc := map[string]any{"schema": "berth." + op + "/v1", "org": org, op: list}
+			if op == "mounts" {
+				pending := false
+				for _, m := range list {
+					pending = pending || m["applied"] == false
+				}
+				doc["pending"] = pending
+			}
+			writeJSON(w, doc)
+			return
 		case op == "" && r.Method == http.MethodGet:
 			if !known {
 				fail(w, http.StatusNotFound, "not-found", "unknown org '"+org+"'", "run: berth org create "+org)
@@ -165,7 +275,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 func (s *Server) info(w http.ResponseWriter, org string, running bool) {
 	state, remote, started := "stopped", "", any(nil)
 	if running {
-		state, remote, started = "running", "https://claude.ai/code?environment=env_test", "2026-12-02T09:00:00Z"
+		state, remote, started = "running", "https://claude.ai/code?environment=env_test", StartedAt
 	}
 	writeJSON(w, map[string]any{
 		"schema": "berth.info/v1", "org": org, "container": "claude-" + org, "state": state, "remote_url": remote, "started_at": started,
@@ -224,6 +334,106 @@ func (s *Server) operate(w http.ResponseWriter, org, op string, known, running b
 		doc["image"] = "berth/claude-env:test"
 	}
 	writeJSON(w, doc)
+}
+
+// process serves berth#216's supervised processes, with berth's documented rules: a name of
+// lowercase letters, digits and dashes up to 32; a start only in a running org, of a name not
+// running already, with argv and only the documented arguments; never on a read-only server.
+func (s *Server) process(w http.ResponseWriter, method, org, name string, known, running bool, body []byte) {
+	valid := name != "" && len(name) <= 32 && !strings.HasPrefix(name, "-")
+	for _, r := range name {
+		valid = valid && (r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-')
+	}
+	switch {
+	case !valid:
+		fail(w, http.StatusBadRequest, "usage", "a process name is lowercase letters, digits and dashes, up to 32", "")
+		return
+	case !known:
+		fail(w, http.StatusNotFound, "not-found", "unknown org '"+org+"'", "run: berth org create "+org)
+		return
+	}
+	p := s.procs[org][name]
+	switch method {
+	case http.MethodGet:
+		if p == nil {
+			fail(w, http.StatusNotFound, "not-found", "no process "+name+" in "+org, "")
+			return
+		}
+		writeJSON(w, s.procDoc(org, name, p))
+	case http.MethodDelete:
+		if s.readOnly {
+			fail(w, http.StatusForbidden, "refused", "the server is read-only", "")
+			return
+		}
+		if p == nil {
+			fail(w, http.StatusNotFound, "not-found", "no process "+name+" in "+org, "")
+			return
+		}
+		if p.exit == nil {
+			code := 143
+			p.state, p.pid, p.exit = "exited", 0, &code
+		}
+		delete(s.procs[org], name)
+		writeJSON(w, s.procDoc(org, name, p))
+	case http.MethodPost:
+		var args struct {
+			Argv      []string          `json:"argv"`
+			Cwd       string            `json:"cwd"`
+			Env       map[string]string `json:"env"`
+			Placement bool              `json:"placement"`
+			Restart   string            `json:"restart"`
+			StopGrace *int              `json:"stop_grace_seconds"`
+		}
+		dec := json.NewDecoder(strings.NewReader(string(body)))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&args); err != nil || len(args.Argv) == 0 || args.Argv[0] == "" {
+			fail(w, http.StatusBadRequest, "usage", "argv is needed, and only argv, cwd, env, placement, restart and stop_grace_seconds are taken", "")
+			return
+		}
+		if (args.Restart != "" && args.Restart != "never" && args.Restart != "on-failure") || (args.StopGrace != nil && (*args.StopGrace < 1 || *args.StopGrace > 300)) ||
+			(args.Cwd != "" && !strings.HasPrefix(args.Cwd, "/")) {
+			fail(w, http.StatusBadRequest, "usage", "restart is never or on-failure, stop_grace_seconds 1 to 300, cwd absolute", "")
+			return
+		}
+		if s.readOnly {
+			fail(w, http.StatusForbidden, "refused", "the server is read-only", "")
+			return
+		}
+		if !running {
+			fail(w, http.StatusConflict, "state", org+" is not running", "run: berth up "+org)
+			return
+		}
+		if p != nil && p.exit == nil {
+			fail(w, http.StatusConflict, "state", "process "+name+" is running already", "")
+			return
+		}
+		names := make([]string, 0, len(args.Env))
+		for k := range args.Env {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		s.nextPID++
+		p = &proc{argv: args.Argv, envNames: names, placement: args.Placement, state: "running", pid: s.nextPID, started: time.Now().UTC().Format(time.RFC3339)}
+		if s.procs[org] == nil {
+			s.procs[org] = map[string]*proc{}
+		}
+		s.procs[org][name] = p
+		writeJSON(w, s.procDoc(org, name, p))
+	default:
+		fail(w, http.StatusNotFound, "not-found", "no such endpoint", "")
+	}
+}
+
+func (s *Server) procDoc(org, name string, p *proc) map[string]any {
+	doc := map[string]any{"schema": "berth.process/v1", "org": org, "name": name, "argv": p.argv, "env_names": p.envNames,
+		"state": p.state, "pid": nil, "started_at": p.started, "exit_code": nil, "restarts": 0}
+	if p.pid != 0 {
+		doc["pid"] = p.pid
+	}
+	if p.exit != nil {
+		doc["exit_code"] = *p.exit
+	}
+	return doc
 }
 
 // ErrInjected is an error a test may pass to FailNext.
