@@ -32,7 +32,8 @@ results as JSON.
 **The socket and the lock.** A socket on which the dial is refused (nothing listens) is a stale
 socket, a fail. Any other `status.get` error, such as a timeout from a busy daemon or a refused
 call, is unknown, with the error. `--check` never takes the daemon's lock (`lucy.lock` in the
-runtime directory), not even briefly. On Linux it reads `/proc/locks` for a flock on the lock
+runtime directory), not even briefly. The runtime directory and the lock are the ones beside the
+socket checked, so `--socket <path>` checks that daemon's, as `lucy daemon --socket` keeps them. On Linux it reads `/proc/locks` for a flock on the lock
 file's inode and checks that the holder's `/proc/<pid>` exists: held while the daemon answers is a
 pass; held while nothing listens on the socket (the dial is refused) is a fail (stop that process,
 then start `lucy daemon`); held while `status.get` timed out or was refused for another reason is

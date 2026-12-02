@@ -107,9 +107,16 @@ func realPreflightEnv(sock string) (preflight.Env, func()) {
 	}
 	data, _ := eventstore.DataDir() // an unset home leaves these empty, and their checks pass as unused
 	state, _ := eventstore.StateDir()
-	runtimeDir, _ := daemon.RuntimeDir()
 	if sock == "" {
 		sock, _ = daemon.DefaultSocketPath()
+	}
+	runtimeDir, lockPath := "", ""
+	if sock != "" {
+		if abs, err := filepath.Abs(sock); err == nil {
+			sock = abs
+		}
+		runtimeDir = filepath.Dir(sock)
+		lockPath = filepath.Join(runtimeDir, daemon.LockFile)
 	}
 	db, _ := eventstore.DefaultPath()
 	backups, _ := backup.Dir()
@@ -122,10 +129,6 @@ func realPreflightEnv(sock string) (preflight.Env, func()) {
 		vaultDir = filepath.Join(data, "vault")
 	}
 	remotes, _ := config.RemotesDir()
-	lockPath := ""
-	if runtimeDir != "" {
-		lockPath = filepath.Join(runtimeDir, daemon.LockFile)
-	}
 	env.Dirs = preflight.Dirs{Data: data, State: state, Config: cfgDir, Runtime: runtimeDir, Socket: sock, DB: db, Vault: vaultDir, Backups: backups,
 		Remotes: remotes, Lock: lockPath}
 	cfg, err := config.LoadDefault()
