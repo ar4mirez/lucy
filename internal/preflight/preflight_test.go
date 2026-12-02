@@ -259,7 +259,7 @@ func TestDaemonLock(t *testing.T) {
 		return fmt.Sprintf("1: POSIX  ADVISORY  WRITE 99 00:00:1 0 EOF\n2: FLOCK  ADVISORY  WRITE %d %s 0 EOF\n2: -> FLOCK  ADVISORY  WRITE 5 %s 0 EOF\n", pid, inode, inode)
 	}
 	const live, gone = 4242, 4343
-	check := func(goos, locks string, daemon preflight.Daemon) preflight.Result {
+	check := func(goos, locks string, daemon preflight.Daemon, daemonErr error) []preflight.Result {
 		t.Helper()
 		files := map[string]string{}
 		if locks != "" {
@@ -276,33 +276,51 @@ func TestDaemonLock(t *testing.T) {
 			return os.Lstat(p)
 		}
 		env.Dirs = preflight.Dirs{Lock: lock, Socket: "/run/lucy.sock"}
-		env.Daemon = daemon
-		return byID(preflight.Check(context.Background(), env))["incidents/daemon-lock"]
+		env.Daemon, env.DaemonErr = daemon, daemonErr
+		return preflight.Check(context.Background(), env)
 	}
 	ok := fakeDaemon{audit: api.AuditReport{Verified: true}}
+	refused := fmt.Errorf("%w (no daemon at /run/lucy.sock)", client.ErrNotRunning)
 	for name, c := range map[string]struct {
 		goos, locks string
 		daemon      preflight.Daemon
+		daemonErr   error
 		want        preflight.Status
 		detail      string
 	}{
-		"held, the daemon answers":  {"linux", held(live), ok, preflight.Pass, "pid 4242"},
-		"held, no daemon answers":   {"linux", held(live), nil, preflight.Fail, "a daemon (pid 4242) holds the lock but does not answer on /run/lucy.sock"},
-		"held by a missing pid":     {"linux", held(gone), nil, preflight.Unknown, "not running"},
-		"not held":                  {"linux", "1: POSIX  ADVISORY  WRITE 99 00:00:1 0 EOF\n", nil, preflight.Unknown, "not running"},
-		"/proc/locks unreadable":    {"linux", "", nil, preflight.Unknown, "/proc/locks"},
-		"macOS, no daemon answers":  {"darwin", "", nil, preflight.Unknown, "not running"},
-		"macOS, the daemon answers": {"darwin", "", ok, preflight.Pass, "answers"},
+		"held, the daemon answers":  {"linux", held(live), ok, nil, preflight.Pass, "pid 4242"},
+		"held, nothing listens":     {"linux", held(live), nil, refused, preflight.Fail, "a daemon (pid 4242) holds the lock but does not answer on /run/lucy.sock"},
+		"held, the daemon is busy":  {"linux", held(live), nil, context.DeadlineExceeded, preflight.Unknown, "pid 4242"},
+		"held by a missing pid":     {"linux", held(gone), nil, refused, preflight.Unknown, "not running"},
+		"not held":                  {"linux", "1: POSIX  ADVISORY  WRITE 99 00:00:1 0 EOF\n", nil, refused, preflight.Unknown, "not running"},
+		"/proc/locks unreadable":    {"linux", "", nil, refused, preflight.Unknown, "/proc/locks"},
+		"macOS, no daemon answers":  {"darwin", "", nil, refused, preflight.Unknown, "not running"},
+		"macOS, the daemon answers": {"darwin", "", ok, nil, preflight.Pass, "answers"},
 	} {
-		r := check(c.goos, c.locks, c.daemon)
+		rs := check(c.goos, c.locks, c.daemon, c.daemonErr)
+		r := byID(rs)["incidents/daemon-lock"]
 		if r.Status != c.want || !strings.Contains(r.Detail, c.detail) {
 			t.Errorf("%s: %+v", name, r)
+		}
+		if c.want == preflight.Fail && r.Fix != "stop it, then start lucy daemon" {
+			t.Errorf("%s: fix %q", name, r.Fix)
 		}
 		if c.locks == "" && c.goos == "linux" && !strings.Contains(r.Fix, "cat /proc/locks") {
 			t.Errorf("%s: fix %q", name, r.Fix)
 		}
 		if c.goos == "darwin" && c.daemon == nil && r.Fix != "check by hand: lsof "+lock {
 			t.Errorf("%s: fix %q", name, r.Fix)
+		}
+		// A busy daemon is still there: nothing but the fake machine's missing tools fails.
+		if errors.Is(c.daemonErr, context.DeadlineExceeded) {
+			if !strings.Contains(r.Detail, "deadline exceeded") {
+				t.Errorf("%s: detail %q", name, r.Detail)
+			}
+			for _, x := range rs {
+				if x.Area != "inventory" && x.Status == preflight.Fail {
+					t.Errorf("%s: %+v fails", name, x)
+				}
+			}
 		}
 	}
 }

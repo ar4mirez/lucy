@@ -224,9 +224,12 @@ func daemonLock(env Env) Result {
 		r.Status, r.Detail, r.Fix = Unknown, err.Error(), "check by hand: cat /proc/locks; lsof "+lock
 	case pid != 0 && env.Daemon != nil:
 		r.Status, r.Detail = Pass, fmt.Sprintf("pid %d holds %s and the daemon answers", pid, lock)
-	case pid != 0:
+	case pid != 0 && errors.Is(env.DaemonErr, client.ErrNotRunning):
 		r.Status, r.Detail, r.Fix = Fail, fmt.Sprintf("a daemon (pid %d) holds the lock but does not answer on %s", pid, env.Dirs.Socket),
-			fmt.Sprintf("stop it (kill %d), then start lucy daemon", pid)
+			"stop it, then start lucy daemon"
+	case pid != 0:
+		r.Status, r.Detail, r.Fix = Unknown, fmt.Sprintf("pid %d holds %s, but status.get on %s failed: %v", pid, lock, env.Dirs.Socket, env.DaemonErr),
+			"check the daemon's log, then check again"
 	case env.Daemon != nil:
 		r.Status, r.Detail = Pass, "the daemon answers"
 	default:
