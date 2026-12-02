@@ -90,14 +90,15 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   someone else and may hold work lucy does not know of: it is left alone and reported as
   `not_started_by_lucy`. A stopped container and a busy one are left alone too, and nothing is
   recorded for any of these. Seeing a restart of a container
-  lucy started, made outside lucy, needs berth to report when the container started (a berth
-  follow-up). `StopIdleOrgs` checks only the orgs it is given, those whose Sandbox binding lucy
+  lucy started, made outside lucy, needs when the container started: berth's org state now
+  reports `started_at` (berth main, unreleased), which lucy does not read yet. `StopIdleOrgs` checks only the orgs it is given, those whose Sandbox binding lucy
   holds, never another.
 
 ## Not built yet
 
-- TODO(LUCY-SBX-001): the daemon opens the org's Sandbox binding, places the in-container runner
-  through the seam and runs the idle stop on a timer. The daemon does not call a provider yet, so
+- TODO(LUCY-SBX-001): the daemon opens the org's Sandbox binding, places a run's Pilot in its
+  org's container through the seam (the runner stays on the host, [D16](../decisions/D16-pilots-in-berth-containers.md),
+  slice 18) and runs the idle stop on a timer. The daemon does not call a provider yet, so
   nothing here acts on a live container.
 - TODO(LUCY-SBX-001): proving the provider against a real berth needs a real berth on a test
   host; the contract tests run against the fake only.
