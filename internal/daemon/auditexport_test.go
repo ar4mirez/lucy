@@ -23,7 +23,12 @@ import (
 func TestAuditExportIsSignedAndVerifiesOffline(t *testing.T) {
 	f := newPushFixture(t, false)
 	ctx := context.Background()
-	dest := t.TempDir()
+	// The result names the destination by its real path; a temporary directory can be reached
+	// through a link (on macOS, /var is /private/var).
+	dest, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	var res api.AuditExportResult
 	if err := f.c.Call(ctx, api.MethodAuditExport, api.AuditExportParams{Org: "acme", To: dest}, &res); err != nil {
 		t.Fatal(err)
