@@ -243,6 +243,15 @@ type Installation struct {
 	Result  string    `json:"result"` // "installed", or why not
 }
 
+// StepError is Apply's failure at one tool's step: its install, or linking its programs.
+type StepError struct {
+	Tool string
+	Err  error
+}
+
+func (e *StepError) Error() string { return e.Err.Error() }
+func (e *StepError) Unwrap() error { return e.Err }
+
 // Apply carries out a plan: it writes lucy's mise config with the plan's pins, installs each tool
 // the plan marks, in order, appending each outcome to log, and links the programs of each tool it
 // installed or the plan marks "link" into the space's bin directory. It stops at the first failure.
@@ -276,7 +285,7 @@ func Apply(ctx context.Context, m Mise, plan []Step, log string, now func() time
 			return lerr
 		}
 		if err != nil {
-			return fmt.Errorf("installing %s %s: %w: %s", s.Tool.Name, s.Tool.Version, err, lastLine(out))
+			return &StepError{Tool: s.Tool.Name, Err: fmt.Errorf("installing %s %s: %w: %s", s.Tool.Name, s.Tool.Version, err, lastLine(out))}
 		}
 	}
 	for _, s := range plan {
@@ -286,10 +295,10 @@ func Apply(ctx context.Context, m Mise, plan []Step, log string, now func() time
 		for _, bin := range s.Tool.Bins {
 			target, err := m.which(ctx, s.Tool, bin)
 			if err != nil {
-				return err
+				return &StepError{Tool: s.Tool.Name, Err: err}
 			}
 			if err := link(m.Space.Bin, bin, target); err != nil {
-				return err
+				return &StepError{Tool: s.Tool.Name, Err: err}
 			}
 		}
 	}

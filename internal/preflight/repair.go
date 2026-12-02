@@ -119,7 +119,8 @@ type Repaired struct {
 
 // ApplyRepairs makes the repairs: modes first, then the stale socket (through clearSocket, after
 // SocketGuard), then the tools (through Apply, with plan, the whole install plan). Each outcome is
-// appended to log; the first failure stops it.
+// appended to log; the first failure stops it. When Apply fails at one tool's step, the tool
+// repairs before it are recorded repaired, that one failed, and none after.
 func ApplyRepairs(ctx context.Context, env Env, m Mise, rs []Repair, plan []Step, clearSocket func(string) error, home, log string, now func() time.Time) error {
 	record := func(r Repair, err error) error {
 		res := "repaired"
@@ -156,14 +157,24 @@ func ApplyRepairs(ctx context.Context, env Env, m Mise, rs []Repair, plan []Step
 		return nil
 	}
 	err := Apply(ctx, m, plan, log, now)
+	var se *StepError
+	failed := ""
+	if errors.As(err, &se) {
+		failed = se.Tool
+	}
 	for _, r := range rs {
-		if r.Kind == "tool" {
-			if rerr := record(r, err); rerr != nil {
-				return rerr
-			}
+		if r.Kind != "tool" {
+			continue
+		}
+		var rerr error
+		if err != nil && (failed == "" || r.Step.Tool.Name == failed) {
+			rerr = err
+		}
+		if lerr := record(r, rerr); lerr != nil {
+			return lerr
 		}
 	}
-	return nil
+	return err
 }
 
 // chmodOwn changes a mode only on what PlanRepair saw: still the user's, not a symlink.

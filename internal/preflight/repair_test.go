@@ -2,15 +2,18 @@ package preflight_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/api/client"
+	"github.com/ar4mirez/lucy/internal/harness/claudecode"
 	"github.com/ar4mirez/lucy/internal/preflight"
 )
 
@@ -164,5 +167,56 @@ func TestApplyRepairsGuardsTheSocket(t *testing.T) {
 	}
 	if raw, _ := os.ReadFile(log); !strings.Contains(string(raw), `"result":"failed: held"`) {
 		t.Errorf("log: %s", raw)
+	}
+}
+
+// When the second of two tool installs fails, the log records the first repaired, the second
+// failed, and nothing else.
+func TestApplyRepairsRecordsTheFailedTool(t *testing.T) {
+	data := t.TempDir()
+	f := &fakeMise{t: t, installed: map[string][]string{}, fail: "claude@" + claudecode.Pinned}
+	m := preflight.Mise{Space: preflight.SpaceIn(data), Run: f.run, Path: "/usr/bin", Home: data}
+	tools, _ := preflight.Select(nil)
+	plan, err := preflight.Plan(context.Background(), m, tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := fakeEnv(t, "linux", nil, nil)
+	rs := preflight.PlanRepair(env, plan)
+	log := filepath.Join(data, "preflight.log")
+	if err := preflight.ApplyRepairs(context.Background(), env, m, rs, plan, nil, data, log, time.Now); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+		t.Fatalf("apply: %v", err)
+	}
+	raw, _ := os.ReadFile(log)
+	var got []string
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		var rec preflight.Repaired
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Check != "" {
+			got = append(got, rec.Check+" "+strings.SplitN(rec.Result, ":", 2)[0])
+		}
+	}
+	if want := []string{"inventory/berth repaired", "inventory/claude-code failed"}; !slices.Equal(got, want) {
+		t.Errorf("recorded %v, want %v\n%s", got, want, raw)
+	}
+}
+
+// A loose path that is not the user's is not repaired, and its fix says so instead of naming --repair.
+func TestNotYoursIsLeftWithItsOwnFix(t *testing.T) {
+	env, _ := repairEnv(t)
+	env.Euid++ // every path now belongs to someone else
+	for _, r := range preflight.PlanRepair(env, nil) {
+		if r.Kind == "chmod" {
+			t.Errorf("planned a chmod of a path that is not yours: %+v", r)
+		}
+	}
+	m := byID(preflight.Check(context.Background(), env))
+	for _, id := range []string{"invariants/data-dir", "invariants/database", "invariants/config-dir", "invariants/remote:phone.json"} {
+		r := m[id]
+		if r.Status != preflight.Fail || r.Fix != "it must belong to the user lucy runs as" || !strings.Contains(r.Detail, "is owned by uid") {
+			t.Errorf("%s: %+v", id, r)
+		}
 	}
 }

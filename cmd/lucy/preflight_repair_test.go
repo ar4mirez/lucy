@@ -96,6 +96,45 @@ func TestPreflightRepair(t *testing.T) {
 	}
 }
 
+// With --socket, the socket's directory is the user's choice: its mode is left, not repaired.
+func TestPreflightRepairLeavesANamedSocketsDirectory(t *testing.T) {
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "fakebin")
+	if err := os.MkdirAll(fake, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fake, "mise"), []byte(strings.ReplaceAll(fakeMiseScript, "PINNED", claudecode.Pinned)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fake+string(os.PathListSeparator)+"/usr/bin"+string(os.PathListSeparator)+"/bin")
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "data"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	t.Setenv("XDG_RUNTIME_DIR", shortTempDir(t))
+	named := filepath.Join(shortTempDir(t), "proj")
+	if err := os.MkdirAll(named, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(named, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldIn, oldTerm := stdin, stdinIsTerminal
+	t.Cleanup(func() { stdin, stdinIsTerminal = oldIn, oldTerm })
+	stdin, stdinIsTerminal = strings.NewReader(""), func() bool { return false }
+
+	_, out := runCapture(t, "--repair", "--socket", filepath.Join(named, "x.sock"))
+	if strings.Contains(out, "invariants/runtime-dir,chmod") {
+		t.Errorf("planned a chmod of the named socket's directory: %s", out)
+	}
+	if !strings.Contains(out, "invariants/runtime-dir,fail") {
+		t.Errorf("the named socket's directory is not in the left list: %s", out)
+	}
+	if fi, _ := os.Stat(named); fi.Mode().Perm() != 0o755 {
+		t.Errorf("%s changed to %04o", named, fi.Mode().Perm())
+	}
+}
+
 func runCapture(t *testing.T, args ...string) (int, string) {
 	t.Helper()
 	var out, errb strings.Builder

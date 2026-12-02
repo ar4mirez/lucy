@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -253,6 +254,9 @@ func runPreflightRepair(sock string, yes bool, stdout, stderr io.Writer) int {
 		}
 	}
 	repairs := preflight.PlanRepair(env, plan)
+	if sock != "" { // the socket's directory is one the user named, not necessarily lucy's
+		repairs = slices.DeleteFunc(repairs, func(r preflight.Repair) bool { return r.Check == "invariants/runtime-dir" })
+	}
 	covered := map[string]bool{}
 	fmt.Fprintf(stdout, "repairs[%d]{check,action,path}:\n", len(repairs))
 	for _, r := range repairs {
