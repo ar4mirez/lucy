@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 120
+version: 121
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -21,11 +21,9 @@ Changes since the last release. When a version is cut, its section moves to
   and issue reopening. Run tokens cannot use these routes. The feature is exercised against a
   fake forge.
 
-- [D18](docs/decisions/D18-forge-client.md) records the design of m1 slice 11c, the real GitHub
-  client: a capability the daemon mints for itself, writes that each rest on a cleared decision,
-  and the cleared push to a real remote. The plan lists its five pull requests and restates m1 at
-  170-246 PRs. The forge route's credential and the account lucy merges as are still open, so the
-  slice is built against the fake forge. No behaviour changes.
+- [D18](docs/decisions/D18-forge-client.md) specifies GitHub App authentication and bot-attributed
+  merges. The slice 11c plan adds gateway authentication against the fake forge and requires
+  explicit owner approval for flights that touch `.github/workflows` in every merge posture.
 
 - Each check process in an org's container (`lucy check-stages`) runs with a `HOME`, `TMPDIR`, XDG
   base directories and Go build and module, npm and pip caches of its own, new and empty, so files a

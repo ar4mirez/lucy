@@ -2,7 +2,7 @@
 id: m1-notes-2
 title: "m1: notes for slices 11c to 13"
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: []
 ---
@@ -13,12 +13,11 @@ What slices 11c, 12 and 13 of [m1](m1.md) built and what they still wait on, spl
 [notes per slice](m1-notes.md) to keep that file under the size cap.
 
 - **11c, the forge client** ([D17](../decisions/D17-takeover-by-task-class.md),
-  [D18](../decisions/D18-forge-client.md)). Not started. Today the daemon's forge is a stub that
-  opens no pull request and merges nothing, and a cleared push has no credential path to a real
-  remote. The slice is the real GitHub client behind the Tower's forge interface, reached through
-  the org's gateway with a capability the daemon mints for itself, and that push; its
-  [five pull requests](m1.md#slice-11cs-pull-requests) are in the plan. Which credential the forge
-  route holds and which account lucy merges as are open, so it is built against the fake forge.
+  [D18](../decisions/D18-forge-client.md)). Daemon-only forge routes and decision checks are in
+  place and exercised against the fake forge. The
+  [six planned changes](m1.md#slice-11cs-pull-requests) include the GitHub client behind the
+  Tower's forge interface, the cleared push and GitHub App authentication in the gateway. GitHub
+  attributes lucy's merges to the App's bot identity.
 - **12, the validation benchmark (LUCY-VAL-008).** In order: the offline import of past pull
   requests and no-mistakes' catches (built: [bench](../tech/bench.md)); replay through lucy's own
   pipeline (built); matching and the per-class report (built); the takeover gate (built); check
