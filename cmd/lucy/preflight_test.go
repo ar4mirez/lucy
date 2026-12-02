@@ -42,6 +42,9 @@ func TestPreflightSocketFlagChecksItsOwnLock(t *testing.T) {
 	if err := os.Mkdir(other, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	var out, errb bytes.Buffer
 	runPreflight([]string{"--check", "--json", "--socket", filepath.Join(other, "lucy.sock")}, &out, &errb)
 	var rs []preflight.Result
