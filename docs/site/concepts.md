@@ -2,7 +2,7 @@
 id: site-concepts
 title: Concepts
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: []
 ---
@@ -23,11 +23,11 @@ complete yet; the [status](index.md#status) says what works today.
 |---|---|---|
 | **Owner** | The human in charge: decides, grants postures, answers holding decisions, steers. lucy serves one owner. The display title is [configurable](#your-title) | role `owner`, input source `owner`, posture `owner`, approval `owner` |
 | **Tower** | The main daemon, `lucy daemon`: the control plane that supervises everything and runs the policy engine | role `daemon` |
-| **Approach** | The supervisor of one org (one airspace): turns the owner's intent into flights, supervises its pilots, escalates | role `supervisor` |
-| **Airspace** | An org: one hard-isolated sandbox with its own credentials, postures and projects | `org` |
-| **Runway** | A project (a repository) inside an airspace | `project` |
+| **Approach** | The supervisor for one Airspace. In this release it can propose answers to Pilot questions | role `supervisor` |
+| **Airspace** | An org with its own credentials, postures and Runways. Linux supports container placement | `org` |
+| **Runway** | A repository or a repository-free research workspace in an Airspace | `project` |
 | **Pilot** | A worker agent flying one flight: a ship worker, a researcher or a reviewer | roles `worker`, `researcher`, `reviewer` |
-| **Flight** | A task: a goal, a delivery path, an autonomy level and an acceptance test. A *ship* flight lands a change; a *research* flight returns knowledge and ships nothing | `task` |
+| **Flight** | A task: a goal, a delivery path, an autonomy level and an acceptance test. A *ship* Flight produces a change and ends at a pushed branch on a local fixture in this release. A *research* Flight delivers a report | `task` |
 | **Clearance** | A policy engine decision: cleared, denied or holding, with its rule, reason and rule set version | `policy.decision` event; outcome `cleared`, `denied`, `holding` |
 | **Holding** | Waiting on the owner: the action is cleared only once the owner approves that exact action under the same facts | outcome `holding` |
 | **Grounded** | A flight that is blocked or cancelled | task state |
@@ -37,8 +37,8 @@ complete yet; the [status](index.md#status) says what works today.
 
 ## How they fit
 
-You are the **owner**. The **Tower** runs on your machine. Each organisation you work for is an
-**airspace** with its own credentials and rules, and each repository in it is a **Runway**. You
+You are the **owner**. The **Tower** runs on your machine. Each org has an **Airspace** with its own credentials and rules. A **Runway** identifies a
+repository or a research workspace within it. You
 describe work as a **Flight**, and a **Pilot** flies it. What a Pilot asks to do is decided by
 policy as a **Clearance**; what needs you is **holding**.
 
@@ -51,7 +51,8 @@ what lucy is doing with it.
 ### Clearance and holding
 
 Models request; deterministic policy decides every privileged action. A timeout never approves
-anything. The autonomy level of a Flight is a merge **posture**:
+anything. The autonomy level of a Flight is a merge **posture**. These rules govern merge approvals when
+merge is available.
 
 | Posture | Merges |
 |---|---|
@@ -65,7 +66,7 @@ and real trade-offs.
 
 `lucy decisions` lists what waits on you. A Pilot's question is settled with `lucy answer`, a merge
 that holds with `lucy approve`. The [takeover gate](index.md#status) prevents Flights from
-reaching GitHub merges on real repositories in 0.17.0.
+reaching GitHub merges on real repositories in {{ lucy_release }}.
 
 ### Pre-flight check, Flight log and Takeoff
 

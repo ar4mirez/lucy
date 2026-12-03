@@ -2,7 +2,7 @@
 id: site-first-start
 title: First start and first decision
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: []
 ---
@@ -94,7 +94,7 @@ lucy status
 printf %s not-a-real-secret | lucy vault set --org demo --passphrase-file "$DEMO/secrets/vault-passphrase" placeholder
 ```
 
-**You see:** `daemon: running`, `version: 0.16.1`, then `set: demo/placeholder`.
+**You see:** `daemon: running`, `version: {{ lucy_release }}`, then `set: demo/placeholder`.
 
 ## Start the gateway and the runner
 
@@ -117,14 +117,16 @@ lucy runner --org demo --harness claude-code
 
 In **D**:
 
+Check until the login decision appears.
+
 ```sh
 lucy flights
 lucy decisions
 ```
 
-**You see:** `demo/greeting,research,True (Ready),True (Dispatched),asking`, and one decision: the
-Pilot could not start because the org's own home has no Claude login. lucy never copies your login;
-it asks you. You answer it on the [next page](answer.md).
+**You see** a research Flight named `demo/greeting` and a decision that starts with
+`The Pilot could not start: org demo's home has no login for its harness.` You answer it
+on the [next page](answer.md).
 
 ## What lucy refuses: a real repository
 
@@ -135,7 +137,7 @@ cat > "$XDG_CONFIG_HOME/lucy/resources/refused.yaml" <<'YAML'
 apiVersion: lucy/v1alpha1
 kind: Runway
 metadata: { name: hello, namespace: demo }
-spec: { repository: lucy-demo/hello }
+spec: { repository: example-org/example-repo }
 ---
 apiVersion: lucy/v1alpha1
 kind: Flight
@@ -146,11 +148,8 @@ lucy config reload
 lucy config status | grep 'change,.*Dispatched'
 ```
 
-**You see:** `reload: applied`, then `Dispatched,False,TakeoverGate,... the takeover gate is
-closed: no Flight is dispatched onto a real repository until ... the remote
-"https://github.com/lucy-demo/hello.git" is not a local fixture`. Nothing is cloned or contacted.
-`repository` always means a repository on GitHub; a local fixture is named with `fixtureRemote`
-instead.
+**You see** `reload: applied` and `Dispatched,False,TakeoverGate` for the Flight. lucy
+refuses the real repository before contacting GitHub. Use `fixtureRemote` for a local fixture.
 
 ## Watch
 

@@ -2,7 +2,7 @@
 id: site-finish
 title: Check the record and clean up
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: []
 ---
@@ -20,33 +20,45 @@ In **D**:
 ```sh
 lucy flights
 lucy events --run 'demo/greeting#2' | grep -i token
-lucy events --run 'demo/add-greeting#1' | grep -i token
+lucy events --run "$fixture_run" | grep -i token
 ```
 
-`lucy flights` sums each Flight's tokens and the cost its harness reported. In 0.16.1 the `tokens`
-column leaves out part of the output tokens; input, cache and cost match what Claude Code reports.
+`lucy flights` sums input, output and cache tokens for each Flight and shows the cost its
+harness reported. See [Read the Flight log and usage](../how-to/flight-log.md).
 
 ## The signed proof of the push
 
 ```sh
-lucy proof show 'demo/add-greeting#1' | cut -c1-200
+lucy proof show "$fixture_run" | cut -c1-200
 ```
 
-**You see:** `kind: push`, the commit, the key id, `verified: true` and the signed bundle (cut
-here). The statement inside it lists the three checks, all twelve push gates as passed, and the
-review's model as `stand-in-no-model`, so the fake review is on the record.
+**You see** the commit, the key ID, the verification result and the signed bundle. The statement
+lists the three checks, all twelve push gates as passed and the review model `stand-in-no-model`.
+
+```text
+run: add-greeting#1
+commit: cd56b25fcfeed2986c32decbaefdc9074a7d4fed
+kind: push
+verified: true
+```
 
 ## The audit log
 
-Keep the gateway in B running (and the stand-in in E, if you started it): the gateway signs the
-export.
+Keep the gateway in B running so it can sign the export. If you set up the stand-in in E, keep it
+running to relay requests from the daemon to the gateway.
 
 ```sh
 lucy audit verify
-lucy audit export --org demo --to "$DEMO/audit"
-F="$(ls "$DEMO"/audit/*.jsonl | tail -1)"
-KEY="$(lucy proof key ls demo | awk -F, 'NR==2{print $2}')"
-lucy audit verify --file "$F" --bundle "$F.sigstore.json" --key "$KEY"
+export_info="$(lucy audit export --org demo --to "$DEMO/audit")"
+printf '%s\n' "$export_info"
+audit_file="$(printf '%s\n' "$export_info" | sed -n 's/^file: //p')"
+bundle="$(printf '%s\n' "$export_info" | sed -n 's/^bundle: //p')"
+key_id="$(printf '%s\n' "$export_info" | sed -n 's/^key_id: //p')"
+public_key="$(lucy proof key ls demo | awk -F, -v key_id="$key_id" '
+  { sub(/^[[:space:]]+/, "", $1) }
+  $1 == key_id { print $2 }
+')"
+lucy audit verify --file "$audit_file" --bundle "$bundle" --key "$public_key"
 ```
 
 **You see:** `audit: verified`; the file, bundle, entries and head; then `audit: verified` and
@@ -56,8 +68,7 @@ evidence, take it from a lucy you trust, never from beside the export.
 Show that tampering is caught:
 
 ```sh
-F="$(ls "$DEMO"/audit/*.jsonl | tail -1)"
-sed 's/"daemon"/"owner"/' "$F" > "$DEMO/audit/tampered.copy"
+sed 's/"daemon"/"owner"/' "$audit_file" > "$DEMO/audit/tampered.copy"
 lucy audit verify --file "$DEMO/audit/tampered.copy"
 ```
 
@@ -65,27 +76,28 @@ lucy audit verify --file "$DEMO/audit/tampered.copy"
 
 ## Clean up
 
-`Ctrl-C` in C, E, B and A (`lucy daemon stop` in D also stops the daemon). Then, in a normal shell:
+`Ctrl-C` in C, E, B and A. In D, print the demo directory before closing the shell.
 
 ```sh
-rm -rf "$HOME/lucy-demo" /tmp/lucy-verify
+printf '%s\n' "$DEMO"
 ```
 
-This removes the walkthrough's data, vault, tools and, on Linux, its Claude login. On macOS (not
-verified), check Keychain Access for a Claude Code entry made by the login step.
+Remove only that temporary directory. It holds the walkthrough's data, vault, tools and Claude
+login. If you ran the optional signature check, you can also remove the verification directory it
+printed.
 
 ## If something goes wrong
 
 | Symptom | Fix |
 |---|---|
-| `lucy daemon is not running` | That terminal did not `source ~/lucy-demo/env.sh`, or A stopped |
+| `lucy daemon is not running` | Source the environment script printed during setup and check that A is running |
 | `lucy --version` shows another version, or is not found | The same: source `env.sh` again |
 | A run fails with a version error | Run `lucy preflight --yes` again; the runner needs Claude Code 2.1.332 exactly |
 | The login decision comes back after `done` | The login did not land in the walkthrough's home: log in again, then answer again |
 | `lucy flights report` says there is no report | Wait a minute and retry |
 | The Pilot answered without asking | Models vary. The login decision still shows the decision flow |
 | B shows `routes=1` for the coding Flight | The daemon was not restarted after the reload: restart A, then B |
-| The coding Flight ends `push_held` | Read `lucy events --run 'demo/add-greeting#1'`: it names the gate. For `review-passed` or `proof-signable`, check that B and E are both running |
+| The coding Flight ends `push_held` | Read `lucy events --run "$fixture_run"` for the gate. For `review-passed` or `proof-signable`, check that B and E are both running |
 | The coding Flight ends without a commit | The Pilot worded a git command differently; lucy accepts only the two literal forms |
 
 ## What this did not show

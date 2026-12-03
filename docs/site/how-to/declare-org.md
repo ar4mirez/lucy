@@ -2,7 +2,7 @@
 id: site-how-to-declare-org
 title: Declare an org
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: []
 ---
@@ -41,7 +41,9 @@ spec:
     blockedPaths: ["**/secrets/**"]
 ```
 
-This [Runway](../concepts.md#the-terms) is for research without a repository. For a coding
+This [Runway](../concepts.md#the-terms) is for research without a repository. The AgentRole
+schema requires `tools`. In this release, the role's active policy setting is
+`constraints.blockedPaths`. For a coding
 exercise, use a [local fixture](../get-started/fixture-flight.md).
 
 ```sh

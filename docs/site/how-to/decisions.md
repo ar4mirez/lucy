@@ -2,7 +2,7 @@
 id: site-how-to-decisions
 title: Answer questions and handle approvals
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: []
 ---
@@ -24,6 +24,10 @@ answers and use the [vault](vault.md) for credentials.
 
 ## Approve a held merge
 
+The [takeover gate](../limitations.md#repositories-and-flights) prevents a Flight on a real
+repository from reaching merge in this release. This command applies to a Flight that already has
+a held merge.
+
 ```sh
 lucy decisions
 lucy approve example-flight
@@ -32,6 +36,4 @@ lucy approve example-flight
 Use the Flight name shown for the [held](../concepts.md#clearance-and-holding) merge. The command
 prints `approved:` and the Flight's state. Approval is bound to the current pull request head
 and base. If either changes, inspect the new state before approving again. To keep a decision on
-hold, leave it open. A timeout never approves it. The merge command here applies when a Flight
-already has a held merge. The [takeover gate](gateway.md#configure-the-github-forge-route) prevents
-the normal 0.17.0 workflow from reaching that point on a real repository.
+hold, leave it open. A timeout never approves it.

@@ -2,16 +2,16 @@
 id: site-cli-runners
 title: Runners and worktrees
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: []
 generated: true
-release: 0.17.0
 ---
 
 # Runners and worktrees
 
-Captured from lucy 0.17.0. See the [release limits](../../limitations.md) before using these commands.
+Usage captured from lucy {{ lucy_release }}. See the [release limits](../../limitations.md) before
+using these commands.
 
 ## lucy runner
 
@@ -36,7 +36,7 @@ validation. Every process on the host runs as one uid and can reach the others' 
 daemon serves one host org: the first host lease sets it, and a runner for any other org is
 refused (host_org) and exits. lucy
 runner host-org <org> changes the host org, recorded, and is refused while any host run is live.
-With --placement container (D16) the runner stays on the host and runs each run's Pilot in its
+With --placement container the runner stays on the host and runs each run's Pilot in its
 org's berth container: lucy pilot-io there as a supervised process, started through berth's API on
 --berth-socket, with a placement token the daemon verifies (runner.placed) before anything else.
 The run's I/O, git and gateway sockets are made in --runs-dir, a host directory the owner mounted
@@ -87,12 +87,12 @@ MCP servers, no settings file but lucy's own (so neither the user's nor a reposi
 slash commands are off) and no saved transcript. Each lifecycle hook the session fires is recorded
 as a hook event and never acted on. lucy reads the run directory's CLAUDE.md (or AGENTS.md) and the files it
 imports with @path inside that directory, one level deep and size-capped, and appends them to the
-system prompt as repository text, which grants no permission; until the worktree pool (m1 slice
-6) checks the repository out there, the run directory is empty and nothing is injected. Its
+system prompt as repository text, which grants no permission. Its
 question to the owner is streamed as asking and answered only with what the Tower relays. A
 prompted file tool (read, edit or write) on a path inside the run's directory, a shell command
 (Bash) and a fetch or search (WebFetch, WebSearch) are decided by the daemon's policy engine, as
-the Pilot, and recorded; no rule allows a command or a fetch yet, so those are refused. Every
+the Pilot, and recorded. On a local coding fixture the runner can stage one literal file or commit it
+with a literal message. General shell and web access are refused. Every
 other permission prompt is refused.
 ```
 
@@ -121,8 +121,8 @@ running in it, so while a session is live there lucy holds the operation for you
             starts or ends first, the confirmation lapses and the operation waits on you again.
             A newer decision replaces the one you confirm: run held again and confirm that one.
 
-The daemon does not open the org's Sandbox binding yet (m1 slice 3), so in production nothing is
-held and a confirmation is reported unavailable.
+The daemon uses the org's Sandbox binding to verify placement. Starting, restarting and
+stopping containers are not wired to the daemon in this release.
 ```
 
 ## lucy sandbox held

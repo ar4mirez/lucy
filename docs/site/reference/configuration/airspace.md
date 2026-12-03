@@ -2,7 +2,7 @@
 id: site-config-airspace
 title: Airspace
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-RUN-010, LUCY-VAL-008, LUCY-VAL-011]
 ---
@@ -11,12 +11,12 @@ requirements: [LUCY-RUN-010, LUCY-VAL-008, LUCY-VAL-011]
 
 An Airspace defines an org. Use the same value for `metadata.name` and `metadata.namespace`.
 With the [shared resource fields](index.md#shared-resource-fields) in place, each value under
-`spec` is optional. The table follows the [Airspace schema](https://github.com/ar4mirez/lucy/blob/v0.17.0/internal/spec/schemas/lucy/v1alpha1/airspace.schema.json).
+`spec` is optional. The table follows the [Airspace schema](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/internal/spec/schemas/lucy/v1alpha1/airspace.schema.json).
 
 | Field under `spec` | Type and bounds | Meaning |
 |---|---|---|
 | `displayName` | String, up to 128 characters | Display name in lucy. |
-| `bench` | Object | Takeover benchmark thresholds. The [takeover gate](../../limitations.md#repositories-and-flights) remains closed in 0.17.0. |
+| `bench` | Object | Takeover benchmark thresholds. The [takeover gate](../../limitations.md#repositories-and-flights) remains closed in {{ lucy_release }}. |
 | `bench.caughtPercent` | Integer, 1–100 | Percentage of blocking benchmark findings lucy must catch. Default 100. |
 | `bench.minCaught` | Integer, 1–10,000 | Minimum number of blocking benchmark findings lucy must catch. Default 3. |
 | `public` | Object | Public-text lint settings. |

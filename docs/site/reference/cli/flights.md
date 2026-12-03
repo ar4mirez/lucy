@@ -2,16 +2,16 @@
 id: site-cli-flights
 title: Flights and decisions
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: []
 generated: true
-release: 0.17.0
 ---
 
 # Flights and decisions
 
-Captured from lucy 0.17.0. See the [release limits](../../limitations.md) before using these commands.
+Usage captured from lucy {{ lucy_release }}. See the [release limits](../../limitations.md) before
+using these commands.
 
 ## lucy flights
 

@@ -2,7 +2,7 @@
 id: site-fixture-flight
 title: A coding Flight on a fixture
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: []
 ---
@@ -33,7 +33,11 @@ git -C "$DEMO/tmp/seed" push -q "$FX/hello.git" main
 git -C "$FX/hello.git" log --oneline --all
 ```
 
-**You see:** one commit, `Start the fixture`.
+**You see** one commit.
+
+```text
+fde5dfe Start the fixture
+```
 
 ## Add its checks and the stand-in reviewer
 
@@ -173,8 +177,9 @@ In **B**: `Ctrl-C`, then start the gateway on a second socket name:
 lucy gateway --org demo --passphrase-file "$DEMO/secrets/vault-passphrase" --listen "$XDG_RUNTIME_DIR/lucy/gateway/demo-real.sock"
 ```
 
-In **E** (after `bash --noprofile --norc` and `source ~/lucy-demo/env.sh`), leave running. The
-stand-in takes the gateway's usual socket name:
+In **E**, start `bash --noprofile --norc` and run the `source` command printed during
+[installation](install.md#make-a-throwaway-space). Leave the stand-in running on the gateway's
+usual socket name.
 
 ```sh
 python3 -I "$DEMO/standin/reviewer.py" "$XDG_RUNTIME_DIR/lucy/gateway/demo.sock" "$XDG_RUNTIME_DIR/lucy/gateway/demo-real.sock"
@@ -209,31 +214,32 @@ lucy config reload
 lucy config status | grep 'add-greeting,.*Dispatched'
 ```
 
-**You see:** `reload: applied`, then `demo,Flight,add-greeting,...,Dispatched,True,Dispatched,the
-Tower flies it`. Wait a few seconds, then:
+**You see** `reload: applied`, then `demo,Flight,add-greeting,...,Dispatched,True,Dispatched,the
+Tower flies it`. Check the Runs view in `lucy tui` for the run ID and attach when it appears.
+Set `fixture_run` to the reported ID.
 
 ```sh
-lucy attach 'demo/add-greeting#1'
+fixture_run='demo/add-greeting#1'
+lucy attach "$fixture_run"
 ```
 
-**You see** (trimmed; this run took 10 s):
+**You see** output like this.
 
 ```text
-18:43:58 activity: "session started: claude-code 2.1.332, model claude-opus-5-5"
-18:44:00 activity: tool: Write
-18:44:00 activity: allowed tool: Write
-18:44:02 activity: tool: Bash
-18:44:02 activity: runner handled tool request: Bash
-18:44:02 activity: tool result: error
-18:44:03 activity: tool: Bash
-18:44:03 activity: runner handled tool request: Bash
-18:44:03 activity: tool result: error
-18:44:05 output: "I added `GREETING.md` at the top of the repository and committed it as `c66ed68` (""Add a greeting""). The file has two lines greeting the lucy team. Both git calls came back marked as refused, but the runner's notes say it staged the file and created the commit, so both steps worked."
-18:44:05 activity: session ended: success after 4 turns
-18:44:05 activity: lucy: lucy check passed (3 stages)
-18:44:06 activity: "lucy: the review passed (0 findings, none blocking)"
-18:44:06 activity: "lucy: pushed c66ed683aa2e855d7f45dbe510f20c498100b3e5 to lucy/add-greeting-1-aef154c7, as the push gate cleared it"
-18:44:06 lucy: the run finished: done
+11:33:05 activity: "session started: claude-code 2.1.332, model claude-opus-5-5"
+11:33:07 activity: tool: Write
+11:33:07 activity: allowed tool: Write
+11:33:09 activity: tool: Bash
+11:33:09 activity: runner handled tool request: Bash
+11:33:09 activity: tool result: error
+11:33:11 activity: tool: Bash
+11:33:11 activity: runner handled tool request: Bash
+11:33:11 activity: tool result: error
+11:33:13 activity: session ended: success after 4 turns
+11:33:13 activity: lucy: lucy check passed (3 stages)
+11:33:14 activity: "lucy: the review passed (0 findings, none blocking)"
+11:33:16 activity: "lucy: pushed cd56b25fcfeed2986c32decbaefdc9074a7d4fed to lucy/add-greeting-1-aef154c7, as the push gate cleared it"
+11:33:16 lucy: the run finished: done
 ended: done
 ```
 
@@ -246,24 +252,29 @@ refusal carries the runner's note. The "review passed" line is the stand-in's an
 ```sh
 FX="$XDG_DATA_HOME/lucy/fixtures/hello.git"
 git -C "$FX" for-each-ref --format='%(refname) %(objectname:short) %(authorname) %(subject)' refs/heads
-B="$(git -C "$FX" for-each-ref --format='%(refname)' 'refs/heads/lucy/add-greeting*')"
-git -C "$FX" diff --stat main "$B"
-git -C "$FX" show "$B:GREETING.md"
+```
+
+Set `branch` to the full pushed ref printed above, starting with `refs/heads/lucy/add-greeting`.
+
+```sh
+git -C "$FX" diff --stat main "$branch"
+git -C "$FX" show "$branch:GREETING.md"
 lucy flights
 ```
 
 **You see:**
 
 ```text
-refs/heads/lucy/add-greeting-1-aef154c7 c66ed68 lucy Add a greeting
-refs/heads/main 08cc7c7 demo Start the fixture
+refs/heads/lucy/add-greeting-1-aef154c7 cd56b25 lucy Add a greeting
+refs/heads/main fde5dfe demo Start the fixture
  GREETING.md | 2 ++
  1 file changed, 2 insertions(+)
 Hello, lucy team!
-Wishing you smooth flights and green checks.
-demo/add-greeting,ship,True (Ready),True (Dispatched),pushed,1,95337,$0.0670,...
+Thanks for all the great work you do.
+demo/add-greeting,ship,True (Ready),True (Dispatched),pushed,1,95834,$0.0712,...
 ```
 
-The Flight ends at `pushed`: a fixture has no pull request and no merge.
+The Flight ends at `pushed` after the Tower updates its state. The pushed branch in the fixture
+is the delivery.
 
 Next: [check the record and clean up](finish.md).
