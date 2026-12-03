@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/gateway"
+	"github.com/ar4mirez/lucy/internal/tower"
 )
 
 const (
@@ -32,6 +33,9 @@ type RateLimitError struct {
 func (e *RateLimitError) Error() string {
 	return "github forge: the org's rate limit resets at " + e.RetryAt.UTC().Format(time.RFC3339)
 }
+
+// Is lets the Tower retry a merge without spending a strike.
+func (e *RateLimitError) Is(target error) bool { return target == tower.ErrMergeRetry }
 
 type responseError struct {
 	status  int
@@ -173,7 +177,7 @@ func (r repository) request(ctx context.Context, c call) (response, time.Time, e
 		if ctx.Err() != nil {
 			return response{}, time.Time{}, ctx.Err()
 		}
-		return response{}, time.Time{}, errors.New("github forge: the gateway connection failed")
+		return response{}, time.Time{}, ErrGatewayConnection
 	}
 	defer res.Body.Close()
 	reset := r.state.recordLimit(res.Header)
@@ -217,7 +221,11 @@ func (r repository) request(ctx context.Context, c call) (response, time.Time, e
 		return reply, time.Time{}, nil
 	}
 	remoteErr := parseError(res.StatusCode, data)
-	return response{}, r.retryTime(res.Header, remoteErr), remoteErr
+	retryAt := r.retryTime(res.Header, remoteErr)
+	if !retryAt.IsZero() && (res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusForbidden) {
+		return response{}, retryAt, &RateLimitError{RetryAt: retryAt}
+	}
+	return response{}, retryAt, remoteErr
 }
 
 func parseError(status int, data []byte) *responseError {

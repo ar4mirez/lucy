@@ -41,6 +41,12 @@
           "default": "main",
           "description": "The branch changes land on."
         },
+        "mergeMethod": {
+          "type": "string",
+          "enum": ["squash", "merge"],
+          "default": "squash",
+          "description": "How the forge merges a cleared head."
+        },
         "autonomyPolicy": {
           "type": "string",
           "minLength": 1,

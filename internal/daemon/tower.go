@@ -32,38 +32,7 @@ import (
 // The daemon hosts the Tower (m1 slice 7a): it flies the flights in its log and, only when started
 // with --dispatch, dispatches the Ready Flights loaded from the config directory, starting their
 // Pilots through the runner protocol; its Pilots' questions reach the owner through lucy questions
-// and lucy answer. Fixture Flights finish at their local branch. The stub forge reads no
-// pull requests and merges nothing.
-
-// errNoForge is the stub forge's answer to every call.
-var errNoForge = errors.New("daemon: no forge is connected yet: lucy reads no pull request and merges nothing until the validation slice")
-
-// stubForge is the hosted Tower's forge: it refuses every call.
-type stubForge struct{}
-
-func (stubForge) Identity(string) string { return "" }
-
-func (stubForge) PullRequest(context.Context, string, int) (tower.PullRequest, error) {
-	return tower.PullRequest{}, errNoForge
-}
-
-func (stubForge) Merge(context.Context, tower.MergeOrder) (string, error) { return "", errNoForge }
-
-func (stubForge) OpenPullRequest(context.Context, string, string, string, string, string, string, int64) (int, error) {
-	return 0, errNoForge
-}
-
-func (stubForge) Texts(context.Context, string, int) (string, []string, error) {
-	return "", nil, errNoForge
-}
-
-func (stubForge) ClosedIssues(context.Context, string, int) ([]int, error) { return nil, errNoForge }
-
-func (stubForge) ReopenIssue(context.Context, string, int, int64) error { return errNoForge }
-
-func (stubForge) UpdateBranch(context.Context, string, int, string, int64) (string, error) {
-	return "", errNoForge
-}
+// and lucy answer. Fixture Flights finish at their local branch.
 
 type wallClock struct{}
 
@@ -248,10 +217,10 @@ func fixturePath(remote string) (string, error) {
 // yet and that gate lets through; either way it adds each Ready Flight's Dispatched condition to
 // set, which the daemon then records.
 func startTower(ctx context.Context, store *eventstore.Store, broker *runner.Broker, set *spec.Set, pipelines *pipeline.Catalog, poll time.Duration, log *slog.Logger,
-	dispatch bool, gate func(org, project string) error, sup *supervise.Supervisor, proofs tower.Proofs) (*hostedTower, error) {
-	cfg := tower.Config{Store: store, Runtime: runner.Runtime{Broker: broker}, Forge: stubForge{}, Proofs: proofs,
+	dispatch bool, gate func(org, project string) error, sup *supervise.Supervisor, proofs tower.Proofs, forge tower.Forge, repositoryOf func(string, string) (string, bool)) (*hostedTower, error) {
+	cfg := tower.Config{Store: store, Runtime: runner.Runtime{Broker: broker}, Forge: forge, Proofs: proofs,
 		Clock: wallClock{}, PollInterval: poll,
-		Refusal: func(err error) bool { return errors.Is(err, errNoForge) }}
+		Refusal: forgeRefusal, RepositoryOf: repositoryOf}
 	async := &asyncSupervisor{ctx: ctx, sup: sup}
 	cfg.Supervisor = async
 	tw, err := tower.New(ctx, cfg)
@@ -470,8 +439,8 @@ func (l towerLoop) Reconcile(ctx context.Context) (time.Time, error) {
 }
 
 // step steps the Tower once. It logs each flight's failed step, which backs off that flight alone,
-// and returns only errors that are not one flight's. The stub forge's refusal, which every flight
-// in review meets on every step and which no backoff would change, is no failure (Config.Refusal).
+// and returns only errors that are not one flight's. Permanent forge refusals do not count as
+// step failures (Config.Refusal).
 func (h *hostedTower) step(ctx context.Context) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()

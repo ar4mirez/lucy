@@ -64,10 +64,20 @@ func TestDefaultsApplied(t *testing.T) {
 	if got := r.Resource.Spec["defaultBranch"]; got != "main" {
 		t.Fatalf("defaultBranch = %v, want the schema default main", got)
 	}
+	if got := r.Resource.Spec["mergeMethod"]; got != "squash" {
+		t.Fatalf("mergeMethod = %v, want the schema default squash", got)
+	}
 	// An explicit value wins over the default.
-	r = admitYAML(t, "apiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: { name: web, namespace: acme }\nspec: { defaultBranch: trunk }\n")
+	r = admitYAML(t, "apiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: { name: web, namespace: acme }\nspec: { defaultBranch: trunk, mergeMethod: merge }\n")
 	if got := r.Resource.Spec["defaultBranch"]; got != "trunk" {
 		t.Fatalf("defaultBranch = %v, want trunk", got)
+	}
+	if got := r.Resource.Spec["mergeMethod"]; got != "merge" {
+		t.Fatalf("mergeMethod = %v, want merge", got)
+	}
+	result := admitYAML(t, "apiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: { name: web, namespace: acme }\nspec: { mergeMethod: rebase }\n")
+	if result.Valid() {
+		t.Fatal("rebase merge method was admitted")
 	}
 	// A vendored schema's defaults, reached through nested properties.
 	r = admitYAML(t, `apiVersion: ai-sdlc.io/v1alpha1

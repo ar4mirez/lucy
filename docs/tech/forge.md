@@ -2,19 +2,27 @@
 id: tech-forge
 title: The GitHub forge client
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-003, LUCY-VAL-009]
 ---
 
 # The GitHub forge client
 
-`internal/forge/github` implements the Tower's `Forge` interface for GitHub. It resolves
-the Runway's remote through `worktree.Source.RemoteOf` and accepts the form
-`https://github.com/<owner>/<name>.git`. The org binding supplies its daemon-only route,
-merge identity and merge method. The method defaults to `squash` and can also be `merge`.
-Each request presents an org-scoped forge capability to the [gateway](gateway.md) over the
-org's socket. The gateway adds the GitHub credential and scrubs its echoes.
+`internal/forge/github` implements the Tower's `Forge` interface for GitHub. The org's
+[gateway binding](gateway.md#the-gateway-process-and-its-config) names the daemon-only `forge` route and
+the expected GitHub App bot `identity`. At start the daemon queries the authenticated GitHub
+GraphQL viewer through the gateway. It enables the real forge only when the login matches the
+declared bot. A mismatch or a refused probe leaves that org's forge disabled until restart. A probe
+that could not reach the gateway is retried on the org's next use, at most once per poll
+interval. An org with no forge
+route uses the stub. Changes to the binding take effect on daemon restart.
+
+The adapter resolves the Runway's remote and accepts `https://github.com/<owner>/<name>.git`.
+The Runway's `mergeMethod` defaults to `squash` and also allows `merge`. Admission refuses
+`rebase`. The takeover gate still prevents the hosted Tower from using real repositories before
+step 13. Each gateway request presents an org-scoped forge capability over the org's socket.
+The gateway adds the GitHub credential and scrubs its echoes.
 
 ## Reads
 
@@ -36,6 +44,8 @@ org's socket. The gateway adds the GitHub credential and scrubs its echoes.
 REST reads with cached ETags are revalidated. Eligible read failures get at most three attempts
 with backoff. The client respects `Retry-After`, including for GraphQL rate-limit responses.
 It pauses requests for the affected org through a secondary cooldown or a primary quota reset.
+A rate-limit refusal on the merge path retries through the Tower's step backoff without spending
+a merge attempt.
 
 ## Writes
 
@@ -49,6 +59,6 @@ already open issue completes on the read.
 
 The shared contract runs against the simulation and this client. The GitHub cases use
 [fixtures](../../internal/forge/github/testdata/README.md) served behind a real gateway with
-capability, decision, credential injection and scrubbing checks. The hosted Tower still uses
-its stub until the daemon wiring in slice 11c.4. [D18](../decisions/D18-forge-client.md)
-records the remaining work.
+capability, decision, credential injection and scrubbing checks. The owner can capture real
+responses with the [opt-in live test](../runbooks/github-forge-live.md) after GitHub App
+authentication lands.

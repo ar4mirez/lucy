@@ -101,6 +101,9 @@ type Config struct {
 	// Refusal, when set, reports a step error that no backoff would change (the daemon's stub
 	// forge): the step does not count as failed, and Step does not return it.
 	Refusal func(error) bool
+	// RepositoryOf resolves the forge's owner/name for closing references. When absent, the
+	// org/project pair names the repository, as it does in the simulation.
+	RepositoryOf func(org, project string) (string, bool)
 }
 
 // Spec is what a flight is dispatched with.
@@ -955,7 +958,13 @@ func (t *Tower) clearMerge(ctx context.Context, f *flight) error {
 	if err != nil {
 		return err
 	}
-	if extra := closing.Unintended(closing.Refs(f.repo(), append([]string{body}, commits...)...), f.spec.Closes); len(extra) > 0 {
+	repo := f.repo()
+	if t.cfg.RepositoryOf != nil {
+		if resolved, ok := t.cfg.RepositoryOf(f.spec.Org, f.spec.Project); ok {
+			repo = resolved
+		}
+	}
+	if extra := closing.Unintended(closing.Refs(repo, append([]string{body}, commits...)...), f.spec.Closes); len(extra) > 0 {
 		facts.UnintendedClosing, facts.ClosingIssues = true, extra[:min(len(extra), policy.MaxFactItems)]
 	}
 	unavailable := ""
@@ -997,6 +1006,9 @@ func (t *Tower) merge(ctx context.Context, f *flight, c Cleared) error {
 	}
 	mergeSHA, err := t.cfg.Forge.Merge(ctx, MergeOrder{repo: f.repo(), number: f.pr, head: c.HeadSHA, decision: c.DecisionSeq})
 	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, ErrMergeRetry) {
+			return err
+		}
 		reason := MergeError
 		switch {
 		case errors.Is(err, ErrConflict):

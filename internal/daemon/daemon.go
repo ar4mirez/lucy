@@ -239,7 +239,7 @@ func Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return err
 	}
-	gateways, err := gatewayRoutes(store, set, log)
+	gateways, gatewayBindings, err := gatewayRoutes(store, set, log)
 	if err != nil {
 		return err
 	}
@@ -398,7 +398,9 @@ func Run(ctx context.Context, opts Options) error {
 	if opts.onBenches != nil {
 		opts.onBenches(benchRuns)
 	}
-	hosted, err := startTower(ctx, store, broker, &set, pipelines, poll, log, opts.Dispatch, gate, sup, prfs)
+	forge := newHostedForge(gatewayBindings, worktrees, caps, supervise.GatewayTransport(gwDir), poll, log)
+	defer forge.client.Close()
+	hosted, err := startTower(ctx, store, broker, &set, pipelines, poll, log, opts.Dispatch, gate, sup, prfs, forge, worktrees.RepositoryOf)
 	if err == nil {
 		revs.acceptance = func(flight string) string {
 			hosted.mu.Lock()
@@ -409,7 +411,7 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	// refresh brings what the daemon built from the config at start up to an applied reload: the
 	// Pipelines and the worktree pool's Runways. TODO(LUCY-POL-005): the roles' blocked paths and the
-	// gateway's routes still take a restart.
+	// gateway's routes and forge identity still take a restart.
 	refresh := func(next spec.Set) error {
 		p, err := pipeline.NewCatalog(next.Results)
 		if err != nil {
@@ -423,8 +425,8 @@ func Run(ctx context.Context, opts Options) error {
 		}
 		hosted.mu.Lock()
 		hosted.pipelines = p
-		hosted.mu.Unlock()
 		worktrees.SetRunways(next.Admitted())
+		hosted.mu.Unlock()
 		checks.set(next)
 		placements.set(next.Admitted())
 		revs.set(next.Admitted())
@@ -511,6 +513,11 @@ func Run(ctx context.Context, opts Options) error {
 	hs := srv.HTTPServer()
 	served := make(chan error, 1)
 	go func() { served <- hs.Serve(pl) }()
+	forgeStarted := make(chan struct{})
+	go func() {
+		defer close(forgeStarted)
+		forge.verify(ctx)
+	}()
 	var remotes []*http.Server
 	for _, rl := range remoteLns {
 		rs := srv.HTTPServer()
@@ -603,6 +610,7 @@ func Run(ctx context.Context, opts Options) error {
 	<-backingUp
 	<-tracing
 	<-towering
+	<-forgeStarted
 	<-reloading
 	worktrees.Wait()
 	hosted.waitSupervisor()
@@ -737,16 +745,20 @@ func recordResources(ctx context.Context, store *eventstore.Store, set spec.Set,
 
 // gatewayRoutes reads each org's credential gateway routes from its SecretStore binding. A binding
 // that does not read is logged and left out whole, so that org's gateway forwards nothing.
-func gatewayRoutes(store *eventstore.Store, set spec.Set, log *slog.Logger) (*gateway.StoreRecorder, error) {
+func gatewayRoutes(store *eventstore.Store, set spec.Set, log *slog.Logger) (*gateway.StoreRecorder, map[string]gateway.Binding, error) {
 	byOrg, errs := gateway.Bindings(set.Admitted())
 	for _, err := range errs {
 		log.Warn("gateway binding refused", "error", err)
 	}
-	rec := &gateway.StoreRecorder{Store: store}
-	if err := rec.SetRoutes(byOrg); err != nil {
-		return nil, fmt.Errorf("daemon: %w", err)
+	routes := make(map[string][]gateway.Route, len(byOrg))
+	for org, binding := range byOrg {
+		routes[org] = binding.Routes
 	}
-	return rec, nil
+	rec := &gateway.StoreRecorder{Store: store}
+	if err := rec.SetRoutes(routes); err != nil {
+		return nil, nil, fmt.Errorf("daemon: %w", err)
+	}
+	return rec, byOrg, nil
 }
 
 // listen creates the socket and makes it 0600. The runtime dir is 0700, so nobody else can reach
