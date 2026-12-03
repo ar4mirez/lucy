@@ -9,6 +9,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/decision"
 	"github.com/ar4mirez/lucy/internal/policy"
+	"github.com/ar4mirez/lucy/internal/spec"
 	"github.com/ar4mirez/lucy/internal/tower"
 )
 
@@ -152,7 +153,10 @@ func (s *Server) flightsAdopt(ctx context.Context, p *api.AdoptParams) (api.Adop
 	if s.opts.Adopt == nil {
 		return api.AdoptResult{}, api.NewError(api.CodeUnavailable, "this daemon hosts no Tower")
 	}
-	st, err := s.opts.Adopt(ctx, p.Org, p.Runway, p.PR)
+	if p.Class != "" && !spec.ValidClass(p.Class) {
+		return api.AdoptResult{}, api.FieldError(api.CodeInvalidParams, "class", spec.ClassRule)
+	}
+	st, err := s.opts.Adopt(ctx, p.Org, p.Runway, p.PR, p.Class)
 	if err != nil {
 		return api.AdoptResult{}, err
 	}

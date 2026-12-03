@@ -101,7 +101,8 @@ const Version = 1
 // placement while a run of its org leased to any such runner is live.
 // Revision 51 added daemon-only gateway routes and forge write decision metadata.
 // Revision 52 added fixture Git requests, fixture leases and the local destination of a fixture push.
-const SchemaRevision = 52
+// Revision 53 added a Flight's task class: flights.adopt's class and flights.list's.
+const SchemaRevision = 53
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

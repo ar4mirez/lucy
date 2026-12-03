@@ -2,7 +2,7 @@
 id: site-config-reference
 title: Configuration reference
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-SPEC-001, LUCY-SPEC-015, LUCY-SPEC-016]
 ---
@@ -19,7 +19,7 @@ See [Declare an org](../../how-to/declare-org.md) for an example and validation 
 |---|---|---|
 | [Airspace](airspace.md) | `lucy/v1alpha1` | Defines an org and its policies. |
 | [Runway](runway.md) | `lucy/v1alpha1` | Defines a project or research workspace. |
-| [Flight](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/internal/spec/schemas/lucy/v1alpha1/flight.schema.json) | `lucy/v1alpha1` | Defines a task. See the [research example](../../get-started/first-start.md#configure-one-org). |
+| [Flight](flight.md) | `lucy/v1alpha1` | Defines a task. See the [research example](../../get-started/first-start.md#configure-one-org). |
 | [AgentRole](agent-role.md) | `ai-sdlc.io/v1alpha1` | Declares a role and any additional blocked paths. |
 | [AdapterBinding](adapter-binding.md) | `ai-sdlc.io/v1alpha1` | Configures a gateway, sandbox, checks or review adapter. |
 

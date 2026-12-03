@@ -98,7 +98,7 @@ type Options struct {
 	Flights func() []api.FlightInfo
 	// Adopt adopts a pull request lucy did not open as a holder flight, which flights.adopt serves:
 	// the hosted Tower. Nil means none: the method answers unavailable.
-	Adopt func(ctx context.Context, org, runway string, pr int) (tower.Status, error)
+	Adopt func(ctx context.Context, org, runway string, pr int, class string) (tower.Status, error)
 	// Reload loads the config directory again, which config.reload serves. Nil means this daemon
 	// reloads nothing: the method answers unavailable.
 	Reload func(ctx context.Context) (api.ReloadResult, error)

@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.52.0"
+    "version": "1.53.0"
   },
   "servers": [
     {
@@ -1983,6 +1983,10 @@
                     "description": "The posture it is flown under: owner, green or client. For a Flight the Tower flies, the posture its dispatch recorded; otherwise its Runway's, from the AutonomyPolicy level the Runway names, tightened by its own autonomy, or its own. Empty when its posture cannot be set.",
                     "type": "string"
                   },
+                  "class": {
+                    "description": "Its task class. For a Flight the Tower flies, the class its dispatch recorded; otherwise its config's spec.class. Empty when it has none.",
+                    "type": "string"
+                  },
                   "cost_micros": {
                     "description": "Its runs' cost as their harness reported it, summed, in millionths of a US dollar. Untrusted.",
                     "type": "integer"
@@ -2229,6 +2233,15 @@
           "schema": {
             "minimum": 1,
             "type": "integer"
+          }
+        },
+        {
+          "name": "class",
+          "description": "The holder flight's task class, [a-z0-9][a-z0-9-]{0,31}; none when absent.",
+          "required": false,
+          "schema": {
+            "maxLength": 32,
+            "type": "string"
           }
         }
       ],

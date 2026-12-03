@@ -121,6 +121,7 @@ type Spec struct {
 	Pipeline   *Pipeline          // how the flight is flown; nil flies it on the Tower's own defaults
 	Closes     []int              // the issues its pull request closes (LUCY-VAL-009); none when empty
 	Adopted    *Adoption          // a holder flight's pull request, set by Adopt only
+	Class      string             // the task class (D17); empty for none
 }
 
 // strictness orders the postures: a stricter one needs more human word before a merge.
@@ -226,6 +227,7 @@ type Status struct {
 	Reason     string      // when grounded; when holding after its merges failed, the last merge error, or its merge gates unavailable, why; when outside, the attribution
 	Report     string      // when reported: the research Pilot's report, untrusted, at most MaxReportBytes
 	Adopted    *Adoption   // a holder flight's adopted pull request; nil for a flight lucy's Pilot works
+	Class      string      // the task class its dispatch recorded; empty for none
 	Validating string      // a holder flight's head a validation-only run is proving now; empty when none
 	Since      time.Time   // when the flight entered its state
 	StepError  string      // why its last step failed; empty after a clean step
@@ -358,7 +360,7 @@ func streamID(stream string) string {
 func (t *Tower) add(id string, d Dispatched) *flight {
 	f := &flight{
 		spec: Spec{ID: id, Org: d.Org, Project: d.Project, Goal: d.Goal, Base: d.Base, Posture: d.Posture,
-			Exceptions: d.Exceptions, Delivery: d.Delivery, Acceptance: d.Acceptance, Fixture: d.Fixture, Pipeline: d.Pipeline, Closes: d.Closes, Adopted: d.Adopted},
+			Exceptions: d.Exceptions, Delivery: d.Delivery, Acceptance: d.Acceptance, Fixture: d.Fixture, Pipeline: d.Pipeline, Closes: d.Closes, Adopted: d.Adopted, Class: d.Class},
 		stream: streamPrefix + d.Org + "/" + id,
 	}
 	t.flights[id] = f
@@ -404,7 +406,7 @@ func (t *Tower) dispatch(ctx context.Context, s Spec) error {
 		}
 	}
 	d := Dispatched{Org: s.Org, Project: s.Project, Goal: s.Goal, Base: s.Base, Posture: s.Posture, Exceptions: s.Exceptions,
-		Delivery: s.Delivery, Acceptance: capText(s.Acceptance), Fixture: s.Fixture, Pipeline: s.Pipeline, Closes: s.Closes, Adopted: s.Adopted}
+		Delivery: s.Delivery, Acceptance: capText(s.Acceptance), Fixture: s.Fixture, Pipeline: s.Pipeline, Closes: s.Closes, Adopted: s.Adopted, Class: s.Class}
 	evs, err := t.cfg.Store.Append(ctx, streamPrefix+s.Org+"/"+s.ID, eventstore.NoStream, ActorDaemon, d)
 	if err != nil {
 		return err
@@ -493,7 +495,7 @@ func (t *Tower) Flights() []Status {
 func (f *flight) status(b converge.Options) Status {
 	s := Status{Acceptance: f.spec.Acceptance, Closes: f.spec.Closes, ID: f.spec.ID, Org: f.spec.Org, Project: f.spec.Project, Posture: f.spec.Posture, State: f.state, Session: f.session, Generation: f.generation, Question: f.question,
 		PR: f.pr, Observed: f.observed, Reason: f.reason, Since: f.since, Failures: f.failures, RetryAt: f.stepAt, IssuesPending: f.issuesPending(),
-		Outcome: f.decision.Outcome, Rule: f.decision.Rule, Why: f.decision.Reason, Report: f.report, Adopted: f.spec.Adopted, Validating: f.validatingHead}
+		Outcome: f.decision.Outcome, Rule: f.decision.Rule, Why: f.decision.Reason, Report: f.report, Adopted: f.spec.Adopted, Class: f.spec.Class, Validating: f.validatingHead}
 	if f.stepErr != nil {
 		s.StepError = f.stepErr.Error()
 	}

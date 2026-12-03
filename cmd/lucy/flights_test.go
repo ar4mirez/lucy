@@ -2,10 +2,15 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/spec"
@@ -23,7 +28,7 @@ func TestFlightsAsBacklogTasks(t *testing.T) {
 			"airspace.yaml": "apiVersion: lucy/v1alpha1\nkind: Airspace\nmetadata: { name: acme, namespace: acme }\nspec: {}\n",
 			"runway.yaml":   "apiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: { name: web, namespace: acme }\nspec: {}\n",
 			"ready.yaml": "apiVersion: lucy/v1alpha1\nkind: Flight\nmetadata: { name: fix-login, namespace: acme }\n" +
-				"spec: { shape: ship, goal: fix the login page, runway: web, delivery: pull-request, autonomy: owner, acceptance: the login test passes }\n",
+				"spec: { class: web-fix, shape: ship, goal: fix the login page, runway: web, delivery: pull-request, autonomy: owner, acceptance: the login test passes }\n",
 			"draft.yaml": "apiVersion: lucy/v1alpha1\nkind: Flight\nmetadata: { name: draft, namespace: acme }\nspec: { goal: someday }\n",
 		} {
 			if err := os.WriteFile(filepath.Join(res, name), []byte(doc), 0o600); err != nil {
@@ -57,9 +62,15 @@ func TestFlightsAsBacklogTasks(t *testing.T) {
 	if draft["status"] != "not ready" || draft["dispatchable"] != false || draft["dispatchableReason"] == nil {
 		t.Errorf("the draft Flight: %v", draft)
 	}
+	if ready["class"] != "web-fix" || draft["class"] != "" {
+		t.Errorf("the classes: %v and %v", ready["class"], draft["class"])
+	}
 	code, out, _ = lucy("flights", "--socket", sock)
 	if code != 0 || !strings.Contains(out, "flights[2]") || !strings.Contains(out, "acme/fix-login,ship,True (Ready)") {
 		t.Errorf("the table: %d %q", code, out)
+	}
+	if !strings.Contains(out, "cost,class,goal}") || !strings.Contains(out, "$0.0000,web-fix,fix the login page\n") || !strings.Contains(out, "$0.0000,,someday\n") {
+		t.Errorf("the table's classes: %q", out)
 	}
 }
 
@@ -124,8 +135,60 @@ func TestFlightsAdopt(t *testing.T) {
 			t.Errorf("%q: exit %d, want 2", args, code)
 		}
 	}
-	code, _, errOut := lucy("flights", "adopt", "--socket", sock, "acme/web", "5")
-	if code == 0 || !strings.Contains(errOut, "--dispatch") {
-		t.Fatalf("adopt on a daemon that dispatches nothing: exit %d, %q", code, errOut)
+	for _, class := range []string{"", "Deps", "-deps", "de ps", strings.Repeat("a", 33)} {
+		code, _, errOut := lucy("flights", "adopt", "--socket", sock, "--class", class, "acme/web", "5")
+		if code != 2 || !strings.Contains(errOut, spec.ClassRule) {
+			t.Errorf("--class %q: exit %d, %q; want it refused with the rule", class, code, errOut)
+		}
+	}
+	for _, args := range [][]string{
+		{"flights", "adopt", "--socket", sock, "acme/web", "5"},
+		{"flights", "adopt", "--socket", sock, "--class", "deps", "acme/web", "5"},
+	} {
+		if code, _, errOut := lucy(args...); code == 0 || !strings.Contains(errOut, "--dispatch") {
+			t.Fatalf("%q on a daemon that dispatches nothing: exit %d, %q", args, code, errOut)
+		}
+	}
+}
+
+// lucy flights adopt --class sends the class with the adoption and prints it; without the flag it
+// sends and prints none (D17).
+func TestFlightsAdoptSendsTheClass(t *testing.T) {
+	sock := filepath.Join(shortTempDir(t), "s.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := make(chan string, 1)
+	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var req struct {
+			ID     int64           `json:"id"`
+			Params json.RawMessage `json:"params"`
+		}
+		_ = json.Unmarshal(body, &req)
+		sent <- string(req.Params)
+		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"flight":"adopt-acme-web-5","state":"review","pr":5,"author":"bot","head":"abc"}}`, req.ID)
+	})}
+	go srv.Serve(ln) //nolint:errcheck // returns ErrServerClosed at cleanup
+	t.Cleanup(func() { _ = srv.Close() })
+	for class, want := range map[string]string{
+		"deps": `{"org":"acme","runway":"web","pr":5,"class":"deps"}`,
+		"":     `{"org":"acme","runway":"web","pr":5}`,
+	} {
+		args := []string{"flights", "adopt", "--socket", sock}
+		if class != "" {
+			args = append(args, "--class", class)
+		}
+		code, out, errOut := lucy(append(args, "acme/web", "5")...)
+		if code != 0 {
+			t.Fatalf("exit %d: %s", code, errOut)
+		}
+		if got := <-sent; got != want {
+			t.Errorf("sent %s, want %s", got, want)
+		}
+		if strings.Contains(out, "class:") != (class != "") || (class != "" && !strings.Contains(out, "class: deps\n")) {
+			t.Errorf("class %q: printed %q", class, out)
+		}
 	}
 }

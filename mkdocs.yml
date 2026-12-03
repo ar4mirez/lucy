@@ -83,6 +83,7 @@ nav:
           - Configuration reference: reference/configuration/index.md
           - Airspace: reference/configuration/airspace.md
           - Runway: reference/configuration/runway.md
+          - Flight: reference/configuration/flight.md
           - AgentRole: reference/configuration/agent-role.md
           - AdapterBinding: reference/configuration/adapter-binding.md
   - Limitations: limitations.md

@@ -68,7 +68,7 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(io.Discard)
 	sock := fs.String("socket", "", "")
 	org := fs.String("org", "", "")
-	class := fs.String("class", "", "")
+	class := classFlag(fs)
 	limit := fs.Int("limit", 0, "")
 	retryFailed := fs.Bool("retry-failed", false, "")
 	if code, ok := parseFlagsAllowingArgs(fs, args[1:], benchUsage, "lucy bench --help", stdout, stderr); !ok {

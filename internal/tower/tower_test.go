@@ -303,7 +303,9 @@ func TestAdoptHoldsABotsPullRequest(t *testing.T) {
 		t.Fatal("Dispatch dispatched a holder flight; only Adopt may")
 	}
 	w.Runtime.RefuteValidation("hold") // lucy check fails on the bot's head: nothing proves it
-	if err := w.Tower.Adopt(ctx, hold("hold"), bot, bots); err != nil {
+	classed := hold("hold")
+	classed.Class = "deps"
+	if err := w.Tower.Adopt(ctx, classed, bot, bots); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.Tower.Adopt(ctx, hold("hold-again"), bot, bots); !errors.Is(err, tower.ErrNotAdoptable) {
@@ -320,6 +322,9 @@ func TestAdoptHoldsABotsPullRequest(t *testing.T) {
 	check := func() {
 		t.Helper()
 		st, _ := w.Tower.Flight("hold")
+		if st.Class != "deps" {
+			t.Fatalf("the holder flight's class: %q, want deps", st.Class)
+		}
 		if st.State != tower.StateHolding || st.Rule != "merge.proof" || st.PR != bot {
 			t.Fatalf("the holder flight after its checks passed: %+v; want it held by merge.proof, with no Pilot", st)
 		}
