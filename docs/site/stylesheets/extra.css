@@ -1,0 +1,5 @@
+/* Every page's front matter carries lucy's doc status (the doc rules require it). Material reads
+   the same key as a navigation badge, which means nothing to a reader: hide it. */
+.md-status--active {
+  display: none;
+}
