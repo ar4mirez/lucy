@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -61,7 +60,12 @@ func (x *simExecution) Poll() runner.Update {
 		}
 	case tower.PilotDone:
 		branch, commit := fmt.Sprintf("lucy/%s-%d", x.lease.Flight, x.lease.Generation), fmt.Sprintf("%040x", x.lease.Fence)
-		if err := x.w.broker.ClearPush(context.Background(), x.lease.Runner, x.lease.Run, x.lease.Fence, commit, branch, 1); err != nil {
+		ctx := context.Background()
+		decision, err := x.w.sim.RecordPushDecision(ctx, x.lease.Org, x.lease.Project, branch, commit, x.lease.Base)
+		if err == nil {
+			err = x.w.broker.ClearPush(ctx, x.lease.Runner, x.lease.Run, x.lease.Fence, commit, branch, decision)
+		}
+		if err != nil {
 			u.Result = &runner.Result{Outcome: runner.OutcomeFailed, Reason: err.Error()}
 			break
 		}
@@ -79,7 +83,6 @@ func (x *simExecution) Stop() { _ = x.rt.Stop(context.Background(), x.session) }
 type world struct {
 	t       *testing.T
 	sim     *sim.World
-	dir     string
 	store   *eventstore.Store
 	broker  *runner.Broker
 	tower   *tower.Tower
@@ -97,7 +100,7 @@ func newWorld(t *testing.T, runners int) *world {
 	}
 	t.Cleanup(func() { sw.Close() })
 	sw.Forge.AddRepo("acme/web", "ci")
-	w := &world{t: t, sim: sw, dir: t.TempDir(), silent: map[int]bool{}}
+	w := &world{t: t, sim: sw, silent: map[int]bool{}}
 	w.open()
 	for i := range runners {
 		r, err := runner.New(runner.Config{ID: []string{"alpha", "bravo"}[i], Org: "acme", Protocol: socket{w},
@@ -111,27 +114,16 @@ func newWorld(t *testing.T, runners int) *world {
 	return w
 }
 
-// open opens the daemon's side: the store, the broker and a Tower on them.
+// open starts the broker and its Tower on the simulation's store.
 func (w *world) open() {
 	w.t.Helper()
-	reg, err := eventstore.NewRegistry(append(append(tower.Payloads(), policy.DecisionRecord{}), runner.Payloads()...)...)
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	st, err := eventstore.Open(context.Background(), filepath.Join(w.dir, "lucy", "lucy.db"), eventstore.Options{
-		Registry: reg, Projectors: []eventstore.Projector{runner.Projector{}, audit.Projector{}}, Now: w.sim.Clock.Now,
-		SnapshotDir: filepath.Join(w.dir, "lucy", "state"),
-	})
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	w.t.Cleanup(func() { st.Close() })
+	st := w.sim.Store
 	w.store, w.broker = st, runner.NewBroker(st, w.sim.Clock.Now)
 	if _, err := w.broker.Resume(context.Background(), w.stopped); err != nil { // as the daemon does on start
 		w.t.Fatal(err)
 	}
 	tw, err := tower.New(context.Background(), tower.Config{Store: st, Runtime: runner.Runtime{Broker: w.broker},
-		Forge: w.sim.Forge, Clock: w.sim.Clock, ForgeIdentity: w.sim.Forge.Identity, Proofs: w.sim.Proofs})
+		Forge: w.sim.Forge, Clock: w.sim.Clock, Proofs: w.sim.Proofs})
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -161,7 +153,7 @@ func (s socket) Finish(ctx context.Context, id, run string, fence int64, res run
 // carry on.
 func (w *world) restart() {
 	w.t.Helper()
-	if err := w.store.Close(); err != nil {
+	if err := w.sim.Restart(context.Background()); err != nil {
 		w.t.Fatal(err)
 	}
 	if w.stopped.IsZero() {

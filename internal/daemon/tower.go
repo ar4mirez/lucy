@@ -38,11 +38,10 @@ import (
 // errNoForge is the stub forge's answer to every call.
 var errNoForge = errors.New("daemon: no forge is connected yet: lucy reads no pull request and merges nothing until the validation slice")
 
-// stubIdentity is the forge identity the hosted Tower is configured with: no merge is ever lucy's.
-const stubIdentity = "lucy-no-forge"
-
 // stubForge is the hosted Tower's forge: it refuses every call.
 type stubForge struct{}
+
+func (stubForge) Identity(string) string { return "" }
 
 func (stubForge) PullRequest(context.Context, string, int) (tower.PullRequest, error) {
 	return tower.PullRequest{}, errNoForge
@@ -50,7 +49,7 @@ func (stubForge) PullRequest(context.Context, string, int) (tower.PullRequest, e
 
 func (stubForge) Merge(context.Context, tower.MergeOrder) (string, error) { return "", errNoForge }
 
-func (stubForge) OpenPullRequest(context.Context, string, string, string, string, string, string) (int, error) {
+func (stubForge) OpenPullRequest(context.Context, string, string, string, string, string, string, int64) (int, error) {
 	return 0, errNoForge
 }
 
@@ -60,9 +59,9 @@ func (stubForge) Texts(context.Context, string, int) (string, []string, error) {
 
 func (stubForge) ClosedIssues(context.Context, string, int) ([]int, error) { return nil, errNoForge }
 
-func (stubForge) ReopenIssue(context.Context, string, int) error { return errNoForge }
+func (stubForge) ReopenIssue(context.Context, string, int, int64) error { return errNoForge }
 
-func (stubForge) UpdateBranch(context.Context, string, int, string) (string, error) {
+func (stubForge) UpdateBranch(context.Context, string, int, string, int64) (string, error) {
 	return "", errNoForge
 }
 
@@ -251,7 +250,7 @@ func fixturePath(remote string) (string, error) {
 func startTower(ctx context.Context, store *eventstore.Store, broker *runner.Broker, set *spec.Set, pipelines *pipeline.Catalog, poll time.Duration, log *slog.Logger,
 	dispatch bool, gate func(org, project string) error, sup *supervise.Supervisor, proofs tower.Proofs) (*hostedTower, error) {
 	cfg := tower.Config{Store: store, Runtime: runner.Runtime{Broker: broker}, Forge: stubForge{}, Proofs: proofs,
-		Clock: wallClock{}, ForgeIdentity: stubIdentity, PollInterval: poll,
+		Clock: wallClock{}, PollInterval: poll,
 		Refusal: func(err error) bool { return errors.Is(err, errNoForge) }}
 	async := &asyncSupervisor{ctx: ctx, sup: sup}
 	cfg.Supervisor = async

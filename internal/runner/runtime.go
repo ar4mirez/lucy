@@ -77,7 +77,7 @@ func (r Runtime) Poll(ctx context.Context, session string) (tower.PilotReport, e
 			return tower.PilotReport{State: tower.PilotDone, Report: ri.Report}, nil
 		}
 		if ri.PR <= 0 && ri.Pushed {
-			return tower.PilotReport{State: tower.PilotDone, Branch: ri.PushBranch, Commit: ri.PushCommit}, nil
+			return tower.PilotReport{State: tower.PilotDone, Branch: ri.PushBranch, Commit: ri.PushCommit, PushDecisionSeq: ri.PushDecisionSeq}, nil
 		}
 		if ri.PR <= 0 {
 			return tower.PilotReport{State: tower.PilotFailed, Reason: "the run finished without a pull request"}, nil

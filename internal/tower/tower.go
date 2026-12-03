@@ -76,7 +76,7 @@ const (
 	MaxGateErrors       = 3    // consecutive unavailable merge gates before the Tower stops checking them again on its own
 )
 
-// Config is what a Tower runs with. Store, Runtime, Forge, Clock and ForgeIdentity are required;
+// Config is what a Tower runs with. Store, Runtime, Forge and Clock are required;
 // the store's registry must hold Payloads() and policy.DecisionRecord.
 type Config struct {
 	// Supervisor proposes answers to Pilot questions (LUCY-RUN-010); nil leaves every question to
@@ -87,9 +87,8 @@ type Config struct {
 	Forge      Forge
 	// Proofs checks the proof of a pull request's head before a merge (LUCY-VAL-007). Nil checks
 	// none, so every merge holds.
-	Proofs        Proofs
-	Clock         Clock
-	ForgeIdentity string // the forge account lucy merges as: a merge by any other is not lucy's
+	Proofs Proofs
+	Clock  Clock
 
 	PollInterval time.Duration // how often a driver should Step while a flight is active
 	PilotTimeout time.Duration // a Pilot with no activity for this long is stopped and the flight grounded
@@ -297,8 +296,8 @@ type Tower struct {
 
 // New returns a Tower on cfg's store, with every flight rebuilt from the log.
 func New(ctx context.Context, cfg Config) (*Tower, error) {
-	if cfg.Store == nil || cfg.Runtime == nil || cfg.Forge == nil || cfg.Clock == nil || cfg.ForgeIdentity == "" {
-		return nil, errors.New("tower: Config needs a Store, a Runtime, a Forge, a Clock and a ForgeIdentity")
+	if cfg.Store == nil || cfg.Runtime == nil || cfg.Forge == nil || cfg.Clock == nil {
+		return nil, errors.New("tower: Config needs a Store, a Runtime, a Forge and a Clock")
 	}
 	if cfg.PollInterval <= 0 {
 		cfg.PollInterval = DefaultPollInterval
@@ -672,7 +671,7 @@ func (t *Tower) watchPilot(ctx context.Context, f *flight) error {
 				base = "main"
 			}
 			title, body := PullRequestText(f.spec.Goal, f.spec.Acceptance, rep.Commit, f.spec.Closes)
-			pr, err := t.cfg.Forge.OpenPullRequest(ctx, f.repo(), rep.Branch, rep.Commit, base, title, body)
+			pr, err := t.cfg.Forge.OpenPullRequest(ctx, f.repo(), rep.Branch, rep.Commit, base, title, body, rep.PushDecisionSeq)
 			if err != nil {
 				return err
 			}
@@ -734,7 +733,8 @@ func (t *Tower) watchPR(ctx context.Context, f *flight) error {
 		// A merge the Tower was cleared for but did not record (the forge merged, then the call
 		// failed or the daemon stopped) is the takeoff only when the forge says lucy's account
 		// merged the cleared head; any other merge happened outside lucy and cites no clearance.
-		if d := f.decision; pr.MergedBy == t.cfg.ForgeIdentity && d.Outcome == policy.Cleared && d.HeadSHA == pr.HeadSHA {
+		if d := f.decision; pr.MergedBy != "" && pr.MergedBy == t.cfg.Forge.Identity(f.repo()) &&
+			d.Outcome == policy.Cleared && d.HeadSHA == pr.HeadSHA {
 			return t.record(ctx, f, ActorDaemon, Takeoff{PR: f.pr, HeadSHA: pr.HeadSHA, MergeSHA: pr.MergeSHA, DecisionSeq: d.DecisionSeq})
 		}
 		attribution := AttributionExternal
@@ -802,21 +802,14 @@ func (t *Tower) updateBranch(ctx context.Context, f *flight, pr PullRequest) err
 		Target: policy.Target{Org: f.spec.Org, Project: f.spec.Project, Resource: "pr/" + strconv.Itoa(f.pr)},
 		Inputs: []policy.Input{{Source: policy.SourceTask, Ref: f.stream}}}
 	facts := policy.Facts{Adopted: true, HeadSHA: pr.HeadSHA, BaseRef: pr.BaseRef, BaseSHA: pr.BaseSHA}
-	d := policy.Evaluate(req, facts)
-	var seq int64
-	if err := t.cfg.Store.Update(ctx, func(tx *eventstore.Tx) error {
-		evs, err := tx.Append(ctx, policy.Stream, eventstore.AnyVersion, ActorDaemon, policy.NewRecord(req, facts, d))
-		if err == nil {
-			seq = evs[0].Seq
-		}
-		return err
-	}); err != nil {
+	d, seq, err := t.Request(ctx, ActorDaemon, req, facts)
+	if err != nil {
 		return err
 	}
 	u := BranchUpdated{PR: f.pr, Head: pr.HeadSHA, BaseSHA: pr.BaseSHA, DecisionSeq: seq}
 	if d.Outcome != policy.Cleared {
 		u.Error = capText("the policy engine did not clear it: " + d.Reason)
-	} else if head, err := t.cfg.Forge.UpdateBranch(ctx, f.repo(), f.pr, pr.HeadSHA); err != nil {
+	} else if head, err := t.cfg.Forge.UpdateBranch(ctx, f.repo(), f.pr, pr.HeadSHA, seq); err != nil {
 		refused := errors.Is(err, ErrHeadMoved) || errors.Is(err, ErrConflict) || (t.cfg.Refusal != nil && t.cfg.Refusal(err))
 		if !refused {
 			return err // transient: the step is retried, and nothing is recorded
@@ -947,6 +940,9 @@ func (f *flight) mergeRequest() (policy.Request, policy.Facts) {
 		Posture: posture, Checks: f.observed.Checks, RequiredUnreported: f.observed.RequiredUnreported,
 		Exceptions: f.spec.Exceptions, HeadSHA: f.observed.HeadSHA, BaseRef: f.observed.BaseRef,
 		BaseSHA: f.observed.BaseSHA, Approvals: f.approvals,
+	}
+	if f.observed.WorkflowChanged && !slices.Contains(facts.Exceptions, policy.ExceptionSecurity) {
+		facts.Exceptions = append(slices.Clone(facts.Exceptions), policy.ExceptionSecurity)
 	}
 	return req, facts
 }
@@ -1396,15 +1392,8 @@ func (t *Tower) checkIssues(ctx context.Context, f *flight) error {
 			Target: policy.Target{Org: f.spec.Org, Project: f.spec.Project, Resource: name},
 			Inputs: []policy.Input{{Source: policy.SourceTask, Ref: f.stream}}}
 		facts := policy.Facts{ClosingIssues: names[:min(len(names), policy.MaxFactItems)]}
-		d := policy.Evaluate(req, facts)
-		var seq int64
-		if err := t.cfg.Store.Update(ctx, func(tx *eventstore.Tx) error {
-			evs, err := tx.Append(ctx, policy.Stream, eventstore.AnyVersion, ActorDaemon, policy.NewRecord(req, facts, d))
-			if err == nil {
-				seq = evs[0].Seq
-			}
-			return err
-		}); err != nil {
+		d, seq, err := t.Request(ctx, ActorDaemon, req, facts)
+		if err != nil {
 			return err
 		}
 		r := IssueReopened{PR: f.pr, Issue: n, DecisionSeq: seq}
@@ -1412,7 +1401,7 @@ func (t *Tower) checkIssues(ctx context.Context, f *flight) error {
 		case d.Outcome != policy.Cleared:
 			r.Error = capText("the policy engine did not clear reopening it: " + d.Reason)
 		default:
-			if err := t.cfg.Forge.ReopenIssue(ctx, f.repo(), n); err != nil {
+			if err := t.cfg.Forge.ReopenIssue(ctx, f.repo(), n, seq); err != nil {
 				r.Error = capText(err.Error())
 			}
 		}

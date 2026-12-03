@@ -58,10 +58,11 @@ type PilotReport struct {
 	Activity time.Time // when the session last did something (output, a tool call); zero when unknown
 	Question string    // when asking: the question, untrusted agent output
 	PR       int       // when done: the pull request the Pilot opened (a fake Pilot's; a real run pushes instead)
-	// Branch and Commit, when done without a pull request: what lucy pushed for the run, after its
-	// push gate cleared it; the Tower then opens the pull request (LUCY-VAL-005).
-	Branch, Commit string
-	Reason         string // when failed: why, untrusted agent output
+	// Branch and Commit, when done without a pull request: what lucy pushed for the run, with the
+	// decision sequence that cleared the push. The Tower uses it to open the pull request (LUCY-VAL-005).
+	Branch, Commit  string
+	PushDecisionSeq int64
+	Reason          string // when failed: why, untrusted agent output
 	// Report, when a research flight's Pilot is done: what it found, untrusted agent output. The
 	// Tower keeps at most MaxReportBytes of it.
 	Report string
@@ -89,38 +90,43 @@ type PullRequest struct {
 	RequiredUnreported bool              `json:"required_unreported,omitempty"` // a required check has not reported
 	Conflict           bool              `json:"conflict,omitempty"`            // the head does not merge cleanly into the base
 	Merged             bool              `json:"merged,omitempty"`
-	MergeSHA           string            `json:"merge_sha,omitempty"` // when merged
-	MergedBy           string            `json:"merged_by,omitempty"` // when merged: the forge account that merged it; empty when the forge cannot say
-	Author             string            `json:"author,omitempty"`    // the forge account that opened it; empty when the forge cannot say
-	Behind             bool              `json:"behind,omitempty"`    // the base has moved on since the head was made: the head lacks the base's head
+	MergeSHA           string            `json:"merge_sha,omitempty"`        // when merged
+	MergedBy           string            `json:"merged_by,omitempty"`        // when merged: the forge account that merged it; empty when the forge cannot say
+	Author             string            `json:"author,omitempty"`           // the forge account that opened it; empty when the forge cannot say
+	Behind             bool              `json:"behind,omitempty"`           // the base has moved on since the head was made: the head lacks the base's head
+	WorkflowChanged    bool              `json:"workflow_changed,omitempty"` // the diff changes a path under .github/workflows
 }
 
-// Forge errors a Merge returns.
+// Errors returned by a Forge.
 var (
-	ErrConflict  = errors.New("forge: the pull request does not merge cleanly")
-	ErrHeadMoved = errors.New("forge: the pull request's head is not the commit that was cleared")
+	ErrConflict   = errors.New("forge: the pull request does not merge cleanly")
+	ErrHeadMoved  = errors.New("forge: the pull request's head is not the commit that was cleared")
+	ErrNoDecision = errors.New("forge: the write has no matching cleared decision")
 )
 
-// Forge reads pull requests and merges them: the GitHub client (m1). repo is "org/project".
+// Forge reads pull requests and makes writes on cleared policy decisions. repo is "org/project".
 // Merge merges only if the pull request's head is still head, so a push after the clearance can
 // never land unreviewed code; it returns ErrHeadMoved or ErrConflict otherwise.
 type Forge interface {
+	// Identity returns the account lucy uses for the repository's org, or "" if none is known.
+	Identity(repo string) string
 	PullRequest(ctx context.Context, repo string, number int) (PullRequest, error)
 	// Merge merges the pull request an order names, only at its head; it refuses an order the Tower
 	// did not make (LUCY-VAL-009).
 	Merge(ctx context.Context, order MergeOrder) (mergeSHA string, err error)
 	// OpenPullRequest opens a pull request of branch, at head, onto base, or returns the one
 	// already open for that branch: calling it again never opens a second (LUCY-VAL-005).
-	OpenPullRequest(ctx context.Context, repo, branch, head, base, title, body string) (number int, err error)
+	// decisionSeq names the push decision for that branch and head.
+	OpenPullRequest(ctx context.Context, repo, branch, head, base, title, body string, decisionSeq int64) (number int, err error)
 	// Texts returns the pull request's body and every commit message on it (LUCY-VAL-009).
 	Texts(ctx context.Context, repo string, number int) (body string, commits []string, err error)
 	// ClosedIssues returns the repository's issues the pull request's merge closed.
 	ClosedIssues(ctx context.Context, repo string, number int) ([]int, error)
 	// ReopenIssue reopens one of the repository's issues.
-	ReopenIssue(ctx context.Context, repo string, issue int) error
+	ReopenIssue(ctx context.Context, repo string, issue int, decisionSeq int64) error
 	// UpdateBranch merges the pull request's base into its branch, only if its head is still head
 	// (ErrHeadMoved otherwise), and returns the new head (D15).
-	UpdateBranch(ctx context.Context, repo string, number int, head string) (newHead string, err error)
+	UpdateBranch(ctx context.Context, repo string, number int, head string, decisionSeq int64) (newHead string, err error)
 }
 
 // Proofs checks, before the Tower merges a pull request, lucy's signed proof of its exact head

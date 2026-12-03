@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/ar4mirez/lucy/internal/closing"
 	"math/rand/v2"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/ar4mirez/lucy/internal/closing"
+	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/tower"
 )
@@ -38,31 +39,32 @@ func Flaky(name string, d time.Duration) Check   { return Check{name, d, Flake} 
 
 // Merge is a merge the fake forge performed.
 type Merge struct {
-	Repo     string
-	PR       int
-	HeadSHA  string
-	MergeSHA string
-	By       string // the forge account that merged
-	Time     time.Time
+	Repo        string
+	PR          int
+	HeadSHA     string
+	MergeSHA    string
+	By          string // the forge account that merged
+	Time        time.Time
+	DecisionSeq int64 // zero for a merge outside the Tower
 }
 
 // Forge is a fake GitHub-like forge: repositories with branches, pull requests whose checks run
 // on virtual time, and merges. It implements tower.Forge; the rest of its methods are what Pilots
 // and scenarios do to it.
 type Forge struct {
-	// Identity is the account Merge merges as: lucy's, DefaultIdentity; a World's Tower is
-	// opened with it as its ForgeIdentity.
-	Identity string
 	// HideMerger makes the forge report no merging account, as a forge that cannot say.
 	HideMerger bool
 
-	clock   *Clock
-	rng     *rand.Rand
-	proofs  *Proofs // the heads lucy's push gate produced
-	repos   map[string]*repo
-	merges  []Merge
-	calls   int
-	updates int
+	clock      *Clock
+	rng        *rand.Rand
+	proofs     *Proofs // the heads lucy's push gate produced
+	store      *eventstore.Store
+	identities map[string]string // org -> the account lucy uses
+	repos      map[string]*repo
+	merges     []Merge
+	writes     []forgeWrite // authorized calls, including retries and calls that later fail
+	calls      int
+	updates    int
 
 	reopened []int // every issue reopened, in order
 }
@@ -76,32 +78,45 @@ type repo struct {
 }
 
 type pullRequest struct {
-	number    int
-	author    string // the account that opened it; "" for one lucy opened
-	baseAt    string // the base's head when the head was made: behind once the base moves on
-	branch    string
-	base      string
-	head      string
-	checks    []Check
-	started   time.Time // when the checks on head started
-	conflict  bool
-	merged    bool
-	mergeSHA  string
-	mergedBy  string
-	loseReply bool
-	failMerge int   // merges still to fail before they happen; -1 for every one
-	failErr   error // what they fail with
-	body      string
-	commits   []string // the commit messages on the pull request
-	closed    []int    // the issues its merge closed
-	alsoClose []int    // issues its merge closes besides its keywords, as a link made on the forge would
+	number          int
+	author          string // the account that opened it; "" for one lucy opened
+	baseAt          string // the base's head when the head was made: behind once the base moves on
+	branch          string
+	base            string
+	head            string
+	checks          []Check
+	started         time.Time // when the checks on head started
+	conflict        bool
+	workflowChanged bool
+	merged          bool
+	mergeSHA        string
+	mergedBy        string
+	loseReply       bool
+	failMerge       int   // merges still to fail before they happen; -1 for every one
+	failErr         error // what they fail with
+	body            string
+	commits         []string // the commit messages on the pull request
+	closed          []int    // the issues its merge closed
+	alsoClose       []int    // issues its merge closes besides its keywords, as a link made on the forge would
 }
 
 // DefaultIdentity is the forge account lucy merges as in a World.
 const DefaultIdentity = "lucy[bot]"
 
 func newForge(clock *Clock, rng *rand.Rand, proofs *Proofs) *Forge {
-	return &Forge{Identity: DefaultIdentity, clock: clock, rng: rng, proofs: proofs, repos: map[string]*repo{}}
+	return &Forge{clock: clock, rng: rng, proofs: proofs, repos: map[string]*repo{}, identities: map[string]string{}}
+}
+
+// SetIdentity sets the account lucy uses for all repositories of org.
+func (f *Forge) SetIdentity(org, account string) { f.identities[org] = account }
+
+// Identity returns lucy's forge account for the repository's org.
+func (f *Forge) Identity(name string) string {
+	org, _, _ := strings.Cut(name, "/")
+	if account, ok := f.identities[org]; ok {
+		return account
+	}
+	return DefaultIdentity
 }
 
 func (f *Forge) sha() string {
@@ -170,11 +185,12 @@ func (f *Forge) PRByBranch(name, branch string) (int, bool) {
 
 // OpenPullRequest implements tower.Forge: the pull request lucy opens from the branch it pushed,
 // with one passing check; the one already open for the branch, when there is one.
-func (f *Forge) OpenPullRequest(_ context.Context, name, branch, head, base, _, body string) (int, error) {
+func (f *Forge) OpenPullRequest(ctx context.Context, name, branch, head, base, _, body string, decisionSeq int64) (int, error) {
 	f.calls++
-	if head != "" {
-		f.proofs.Prove(head) // the commit lucy's push gate cleared
+	if err := f.authorize(ctx, forgeWrite{policy.KindPush, name, branch, head, decisionSeq}); err != nil {
+		return 0, err
 	}
+	f.proofs.Prove(head) // the commit lucy's push gate cleared
 	if r, ok := f.repos[name]; ok {
 		for n, p := range r.prs {
 			if p.branch == branch && !p.merged {
@@ -184,10 +200,8 @@ func (f *Forge) OpenPullRequest(_ context.Context, name, branch, head, base, _, 
 	}
 	n := f.OpenPR(name, branch, base, []Check{Passing("ci", 5*time.Minute)}, f.clock.True())
 	f.repos[name].prs[n].body = body
-	if head != "" {
-		r := f.repos[name]
-		r.prs[n].head, r.branches[branch] = head, head
-	}
+	r := f.repos[name]
+	r.prs[n].head, r.branches[branch] = head, head
 	return n, nil
 }
 
@@ -212,8 +226,11 @@ func (f *Forge) Push(name string, number int) (string, error) {
 
 // UpdateBranch implements tower.Forge: the base merged into the pull request's branch, only if its
 // head is still head, as a new head whose checks run again from now. Nothing proves the new head.
-func (f *Forge) UpdateBranch(_ context.Context, name string, number int, head string) (string, error) {
+func (f *Forge) UpdateBranch(ctx context.Context, name string, number int, head string, decisionSeq int64) (string, error) {
 	f.updates++
+	if err := f.authorize(ctx, forgeWrite{policy.KindUpdateBranch, name, "pr/" + strconv.Itoa(number), head, decisionSeq}); err != nil {
+		return "", err
+	}
 	r, p, err := f.pr(name, number)
 	if err != nil {
 		return "", err
@@ -244,6 +261,15 @@ func (f *Forge) SetConflict(name string, number int, conflict bool) error {
 	_, p, err := f.pr(name, number)
 	if err == nil {
 		p.conflict = conflict
+	}
+	return err
+}
+
+// SetWorkflowChanged marks whether the pull request changes a path under .github/workflows.
+func (f *Forge) SetWorkflowChanged(name string, number int, changed bool) error {
+	_, p, err := f.pr(name, number)
+	if err == nil {
+		p.workflowChanged = changed
 	}
 	return err
 }
@@ -309,9 +335,10 @@ func (f *Forge) PullRequest(_ context.Context, name string, number int) (tower.P
 	}
 	now := f.clock.True()
 	out := tower.PullRequest{Number: p.number, HeadSHA: p.head, BaseRef: p.base, BaseSHA: r.branches[p.base],
-		Conflict: p.conflict, Merged: p.merged, MergeSHA: p.mergeSHA, Author: p.author, Behind: !p.merged && p.baseAt != r.branches[p.base]}
+		Conflict: p.conflict, Merged: p.merged, MergeSHA: p.mergeSHA, Author: p.author,
+		Behind: !p.merged && p.baseAt != r.branches[p.base], WorkflowChanged: p.workflowChanged}
 	if p.author == "" {
-		out.Author = f.Identity // one lucy opened from the branch it pushed
+		out.Author = f.Identity(name) // one lucy opened from the branch it pushed
 	}
 	if !f.HideMerger {
 		out.MergedBy = p.mergedBy
@@ -347,12 +374,15 @@ func (f *Forge) PullRequest(_ context.Context, name string, number int) (tower.P
 var errReplyLost = errors.New("forge: the connection closed before the merge's reply")
 
 // Merge implements tower.Forge: it merges only the head it is given, and only cleanly.
-func (f *Forge) Merge(_ context.Context, o tower.MergeOrder) (string, error) {
+func (f *Forge) Merge(ctx context.Context, o tower.MergeOrder) (string, error) {
 	f.calls++
 	if !o.Valid() {
 		return "", tower.ErrNoOrder
 	}
 	name, number, head := o.Repo(), o.Number(), o.Head()
+	if err := f.authorize(ctx, forgeWrite{policy.KindMerge, name, "pr/" + strconv.Itoa(number), head, o.Decision()}); err != nil {
+		return "", err
+	}
 	r, p, err := f.pr(name, number)
 	if err != nil {
 		return "", err
@@ -370,7 +400,7 @@ func (f *Forge) Merge(_ context.Context, o tower.MergeOrder) (string, error) {
 		}
 		return "", p.failErr
 	}
-	f.land(name, r, p, f.Identity)
+	f.land(name, r, p, f.Identity(name), o.Decision())
 	if p.loseReply {
 		p.loseReply = false
 		return "", errReplyLost
@@ -387,11 +417,11 @@ func (f *Forge) MergeAs(name string, number int, account string) error {
 	if p.merged {
 		return fmt.Errorf("forge: %s#%d is already merged", name, number)
 	}
-	f.land(name, r, p, account)
+	f.land(name, r, p, account, 0)
 	return nil
 }
 
-func (f *Forge) land(name string, r *repo, p *pullRequest, account string) {
+func (f *Forge) land(name string, r *repo, p *pullRequest, account string, decisionSeq int64) {
 	p.merged, p.mergeSHA, p.mergedBy = true, f.sha(), account
 	// As the forge does: every closing keyword in the body or a commit closes its issue.
 	for _, ref := range closing.Refs(name, append([]string{p.body}, p.commits...)...) {
@@ -411,7 +441,8 @@ func (f *Forge) land(name string, r *repo, p *pullRequest, account string) {
 		p.closed = append(p.closed, n)
 	}
 	r.branches[p.base] = p.mergeSHA
-	f.merges = append(f.merges, Merge{Repo: name, PR: p.number, HeadSHA: p.head, MergeSHA: p.mergeSHA, By: account, Time: f.clock.True()})
+	f.merges = append(f.merges, Merge{Repo: name, PR: p.number, HeadSHA: p.head, MergeSHA: p.mergeSHA, By: account,
+		Time: f.clock.True(), DecisionSeq: decisionSeq})
 }
 
 // SetText sets the pull request's body and its commits' messages, as a Pilot or a person wrote them.
@@ -443,7 +474,10 @@ func (f *Forge) ClosedIssues(_ context.Context, name string, number int) ([]int,
 }
 
 // ReopenIssue implements tower.Forge.
-func (f *Forge) ReopenIssue(_ context.Context, name string, issue int) error {
+func (f *Forge) ReopenIssue(ctx context.Context, name string, issue int, decisionSeq int64) error {
+	if err := f.authorize(ctx, forgeWrite{policy.KindReopen, name, "#" + strconv.Itoa(issue), "", decisionSeq}); err != nil {
+		return err
+	}
 	r, ok := f.repos[name]
 	if !ok {
 		return fmt.Errorf("forge: no repository %q", name)

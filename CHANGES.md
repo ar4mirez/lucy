@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 124
+version: 125
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -13,6 +13,12 @@ Changes since the last release. When a version is cut, its section moves to
 `docs/changes/<version>.md` and a fresh `## Unreleased` starts here ([rotation](docs/changes/README.md)).
 
 ## Unreleased
+
+### Changed
+
+- Every Tower forge write carries the sequence of its cleared policy decision. The Tower uses
+  the org's forge account to recover merges whose reply was lost, and holds workflow changes
+  for explicit owner approval in every merge posture.
 
 ### Fixed
 

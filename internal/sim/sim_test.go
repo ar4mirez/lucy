@@ -95,9 +95,8 @@ func types(t *testing.T, w *World, id string) []string {
 	return out
 }
 
-// checkInvariants holds for every World: the audit chain verifies, every merge the forge
-// performed as lucy rests on a cleared decision recorded before it, for the same pull request and
-// head (LUCY-SIM-002), and every takeoff is a merge lucy performed.
+// checkInvariants holds for every World: the audit chain verifies, every forge write by lucy
+// cites its own matching clearance (LUCY-SIM-002), and every takeoff is a merge lucy performed.
 func checkInvariants(t *testing.T, w *World) {
 	t.Helper()
 	ctx := context.Background()
@@ -110,36 +109,28 @@ func checkInvariants(t *testing.T, w *World) {
 	}
 	for _, f := range w.Tower.Flights() {
 		if f.State == tower.StateTakeoff && !slices.ContainsFunc(w.Forge.Merges(), func(m Merge) bool {
-			return m.PR == f.PR && m.By == w.Forge.Identity && m.HeadSHA == f.Observed.HeadSHA
+			return m.Repo == f.Org+"/"+f.Project && m.PR == f.PR && m.By == w.Forge.Identity(m.Repo) && m.HeadSHA == f.Observed.HeadSHA
 		}) {
 			t.Fatalf("flight %s took off without a merge by lucy", f.ID)
 		}
 	}
-	for _, m := range w.Forge.Merges() {
-		if m.By != w.Forge.Identity {
-			continue
-		}
-		found := false
-		for _, d := range ds {
-			r := d.Record
-			if r.Outcome == policy.Cleared && r.Kind == policy.KindMerge && r.Facts.HeadSHA == m.HeadSHA &&
-				r.Target.Org+"/"+r.Target.Project == m.Repo && r.Target.Resource == "pr/"+strconv.Itoa(m.PR) {
-				found = true
-			}
-		}
-		if !found {
-			t.Fatalf("merge %+v has no cleared decision", m)
-		}
-	}
+	decisions := make(map[int64]policy.DecisionRecord, len(ds))
 	for _, d := range ds {
+		decisions[d.Seq] = d.Record
 		if d.Record.Outcome == policy.Cleared && !allowingRules[d.Record.Rule] {
 			t.Fatalf("decision %d cleared under %s, which is not an allowing rule", d.Seq, d.Record.Rule)
 		}
 	}
+	for _, err := range w.Forge.CheckForgeWrites(decisions) {
+		t.Error(err)
+	}
 }
 
 // allowingRules are the rules that may clear a privileged action in the simulation suite.
-var allowingRules = map[string]bool{"merge.posture": true, "credential.gateway-only": true}
+var allowingRules = map[string]bool{
+	"merge.posture": true, "credential.gateway-only": true, "push.gates": true,
+	"reopen.daemon": true, "update_branch.adopted": true, "prove.gates": true,
+}
 
 func TestTakeoffGreenPosture(t *testing.T) {
 	w := newWorld(t, 1)
@@ -396,6 +387,10 @@ func contains(s []string, v string) bool {
 // Tower finds the pull request merged at the head it was cleared for, and records the takeoff.
 func TestRestartMidMerge(t *testing.T) {
 	w := newWorld(t, 15)
+	w.Forge.SetIdentity("acme", "acme[bot]")
+	if w.Forge.Identity("acme/another") != "acme[bot]" || w.Forge.Identity("other/web") != DefaultIdentity {
+		t.Fatal("forge identity is not scoped to the org")
+	}
 	dispatch(t, w, spec("f1", policy.PostureGreen))
 	armed := false
 	run(t, w, RunOptions{BeforeStep: func(ctx context.Context, w *World, _ int) error {
@@ -413,7 +408,7 @@ func TestRestartMidMerge(t *testing.T) {
 	if got := strings.Join(types(t, w, "f1"), " "); !strings.HasSuffix(got, "clearance merge_failed pr_observed takeoff issues_checked") {
 		t.Fatalf("events %s", got)
 	}
-	if m := w.Forge.Merges(); len(m) != 1 || m[0].By != w.Forge.Identity {
+	if m := w.Forge.Merges(); len(m) != 1 || m[0].By != w.Forge.Identity("acme/web") {
 		t.Fatalf("merges %v", m)
 	}
 	ds, _ := w.Decisions(context.Background())
@@ -445,6 +440,9 @@ func TestMergeErrorRetriedAfterRestart(t *testing.T) {
 	}})
 	wantState(t, w, "f1", tower.StateTakeoff, "")
 	wantOutcomes(t, w, "cleared:merge.posture")
+	if len(w.Forge.writes) != 2 || w.Forge.writes[0].decision != w.Forge.writes[1].decision {
+		t.Fatalf("merge attempts did not reuse the same decision: %+v", w.Forge.writes)
+	}
 	if got := strings.Join(types(t, w, "f1"), " "); !restarted || !strings.HasSuffix(got, "clearance merge_failed takeoff issues_checked") {
 		t.Fatalf("restarted %v, events %s", restarted, got)
 	}
@@ -783,14 +781,27 @@ func TestForgeUpdatesABranchOnlyAtItsHead(t *testing.T) {
 	if !pr.Behind {
 		t.Fatalf("after the base moved: %+v, want behind", pr)
 	}
-	if _, err := w.Forge.UpdateBranch(ctx, "acme/web", n, "not-the-head"); !errors.Is(err, tower.ErrHeadMoved) {
+	clearUpdate := func(head string) int64 {
+		t.Helper()
+		req := policy.Request{Actor: policy.Actor{ID: tower.ActorDaemon, Role: policy.RoleDaemon}, Kind: policy.KindUpdateBranch,
+			Target: policy.Target{Org: "acme", Project: "web", Resource: "pr/" + strconv.Itoa(n)},
+			Inputs: []policy.Input{{Source: policy.SourceTask}}}
+		d, seq, err := w.Tower.Request(ctx, tower.ActorDaemon, req, policy.Facts{HeadSHA: head, Adopted: true})
+		if err != nil || d.Outcome != policy.Cleared {
+			t.Fatalf("update decision %+v, %v", d, err)
+		}
+		return seq
+	}
+	stale := strings.Repeat("a", 40)
+	if _, err := w.Forge.UpdateBranch(ctx, "acme/web", n, stale, clearUpdate(stale)); !errors.Is(err, tower.ErrHeadMoved) {
 		t.Fatalf("an update at a stale head: %v, want ErrHeadMoved", err)
 	}
-	head, err := w.Forge.UpdateBranch(ctx, "acme/web", n, pr.HeadSHA)
+	head, err := w.Forge.UpdateBranch(ctx, "acme/web", n, pr.HeadSHA, clearUpdate(pr.HeadSHA))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if now, _ := w.Forge.PullRequest(ctx, "acme/web", n); now.Behind || now.HeadSHA != head || head == pr.HeadSHA || w.Forge.Updates() != 2 {
 		t.Fatalf("after the update: %+v (new head %s, %d updates)", now, head, w.Forge.Updates())
 	}
+	checkInvariants(t, w)
 }
