@@ -65,6 +65,7 @@ lucy will not:
 
 | Doc | What it holds |
 |---|---|
+| [User docs](docs/site/index.md) | For people installing and using lucy: status, getting started and concepts |
 | [PRODUCT.md](PRODUCT.md) | What lucy is, who it serves, goals and the milestone plan |
 | [TECH.md](TECH.md) | Architecture, state layout, dependencies, repository layout |
 | [AGENTIC.md](AGENTIC.md) | How agents work in and with lucy, and the documentation rules |

@@ -34,6 +34,19 @@ run = "go test ./internal/api -run TestOpenRPCDocument -update"
 description = "Build ./bin/lucy with a version stamp"
 run = "go build -ldflags \"-X main.version=${LUCY_VERSION:-dev}\" -o bin/lucy ./cmd/lucy"
 
+[tasks.docs-build]
+description = "Build the user docs site (docs/site) strictly, into dist/docs-site"
+run = [
+  "python3 -m venv dist/docs-venv",
+  "dist/docs-venv/bin/pip install --quiet --require-hashes -r tools/docs/requirements.txt",
+  "dist/docs-venv/bin/mkdocs build --strict",
+]
+
+[tasks.docs-serve]
+description = "Preview the user docs site locally, rebuilding on change"
+depends = ["docs-build"]
+run = "dist/docs-venv/bin/mkdocs serve"
+
 [tasks.security]
 description = "lucy's own security scans for this OS, as CI's security workflow runs them"
 run = [

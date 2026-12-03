@@ -1,0 +1,63 @@
+# The user docs site: built from docs/site/ with MkDocs Material, pinned with hashes in
+# tools/docs/requirements.txt. Build it the way CI can: mise run docs-build.
+# The rest of docs/ is for contributors and is not part of the site.
+site_name: lucy
+site_description: A headless supervisor for autonomous coding agents
+site_url: https://ar4mirez.github.io/lucy/
+repo_url: https://github.com/ar4mirez/lucy
+repo_name: ar4mirez/lucy
+edit_uri: edit/main/docs/site/
+docs_dir: docs/site
+site_dir: dist/docs-site
+strict: true
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+    - search.suggest
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle: { icon: material/brightness-7, name: Dark mode }
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle: { icon: material/brightness-4, name: Light mode }
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.superfences
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.tabbed:
+      alternate_style: true
+
+extra_css:
+  - stylesheets/extra.css
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+nav:
+  - Home: index.md
+  - Get started:
+      - Overview: get-started/index.md
+      - Install and preflight: get-started/install.md
+      - First start and first decision: get-started/first-start.md
+      - Answer the Pilot: get-started/answer.md
+      - A coding Flight on a fixture: get-started/fixture-flight.md
+      - Check the record and clean up: get-started/finish.md
+  - Concepts: concepts.md
+  - How-to: how-to.md
+  - Security: security.md
+  - Reference: reference.md
+  - Limitations: limitations.md
+  - FAQ: faq.md
