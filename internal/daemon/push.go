@@ -182,7 +182,8 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 	case fixture:
 		target.FixtureRemote = remote
 	case resolved && own && gates[policy.GateTakeover].Passed && !ri.Validation():
-		// Embedded daemons can point a Runway's repository at a local test fixture.
+		// Embedded daemons can point a Runway's repository at a local test fixture; the runner pushes
+		// to this checked path itself, as for a fixture lease.
 		if local, err := fixturePath(remote); err == nil {
 			target.FixtureRemote = local
 			break

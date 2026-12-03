@@ -149,6 +149,73 @@ func TestFixtureFlightPushesOnlyItsBranch(t *testing.T) {
 	}
 }
 
+// An embedded daemon may point a non-fixture Runway's repository at a local path; the runner
+// delivers the cleared commit there, to the run's own branch only.
+func TestAnEmbeddedRunwayOnALocalPathDeliversItsPush(t *testing.T) {
+	f := newPushFixture(t, true)
+	if f.lease.Fixture {
+		t.Fatalf("the lease is a fixture lease: %+v", f.lease)
+	}
+	main := f.git("--git-dir="+f.remote, "rev-parse", "main")
+	script := filepath.Join(f.dir, "pilot")
+	if err := os.WriteFile(script, []byte(localPilotScript), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	rm := runner.Remote{Client: f.c}
+	executor := &runner.ProcessExecutor{
+		Root: filepath.Join(f.dir, "runner"), Home: f.dir, Command: []string{"sh", script},
+		Harness: struct{ harness.Adapter }{claudecode.Adapter{}},
+		Checks:  fixtureChecks{f.c}, Reviewer: rm, Pusher: rm,
+		Log: slog.New(slog.DiscardHandler),
+	}
+	e, err := executor.Start(ctx, f.lease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.Stop)
+	var events []runner.Event
+	var result runner.Result
+	for {
+		u := e.Poll()
+		events = append(events, u.Events...)
+		if u.Result != nil {
+			result = *u.Result
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("the Pilot did not finish: %+v", events)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	if result.Outcome != runner.OutcomeDone || result.Branch != f.branch || result.Commit == "" {
+		t.Fatalf("the run did not deliver its branch: %+v\n%+v", result, events)
+	}
+	if got := f.git("--git-dir="+f.remote, "rev-parse", "refs/heads/"+f.branch); got != result.Commit {
+		t.Errorf("the local repository's branch points at %s, want %s", got, result.Commit)
+	}
+	if got := f.git("--git-dir="+f.remote, "rev-parse", "main"); got != main {
+		t.Errorf("main moved to %s, want %s", got, main)
+	}
+}
+
+const localPilotScript = `
+set -eu
+if [ "${1-}" = --version ]; then
+    echo '` + claudecode.Pinned + ` (Claude Code)'
+    exit 0
+fi
+IFS= read -r initialize
+IFS= read -r goal
+echo ok > ok.txt
+git -c user.name=Pilot -c user.email=pilot@example.invalid add ok.txt
+git -c user.name=Pilot -c user.email=pilot@example.invalid -c commit.gpgSign=false commit --quiet -m "fix login"
+echo '{"type":"result","subtype":"success","is_error":false,"result":"changed"}'
+while IFS= read -r line; do :; done
+`
+
 // The replay refuses the original Bash tool even when the runner carries out the request.
 const fixturePilotScript = `
 set -eu

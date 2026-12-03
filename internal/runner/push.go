@@ -3,8 +3,10 @@ package runner
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/ar4mirez/lucy/internal/api"
@@ -73,12 +75,16 @@ func (pe *processExecution) pushTurn() (next string, prompt string) {
 	// An explicit refspec without '+': git refuses anything but a fast-forward of the branch.
 	ref := "refs/heads/" + dec.Branch
 	switch {
-	case pe.fixture != nil && dec.FixtureRemote != "" && dec.Push == nil:
-		err = pe.fixture.push(pe.ctx, dec.FixtureRemote, head, ref)
-	case pe.fixture != nil || dec.FixtureRemote != "":
-		return pe.held2("the lease and push gate disagree about the fixture")
+	case dec.Push != nil && (pe.fixture != nil || dec.FixtureRemote != ""):
+		return pe.held2("the lease and push gate disagree about the push destination")
 	case dec.Push != nil:
 		err = pe.pushGitHub(dec, ref)
+	case pe.fixture != nil && dec.FixtureRemote != "":
+		err = pe.fixture.push(pe.ctx, dec.FixtureRemote, head, ref)
+	case pe.fixture != nil:
+		return pe.held2("the lease and push gate disagree about the fixture")
+	case dec.FixtureRemote != "":
+		err = pe.pushLocal(dec.FixtureRemote, head, ref)
 	default:
 		return pe.held2("the push gate returned no push destination")
 	}
@@ -90,6 +96,17 @@ func (pe *processExecution) pushTurn() (next string, prompt string) {
 	pe.pushedCommit, pe.pushedBranch = head, dec.Branch
 	pe.mu.Unlock()
 	return "done", ""
+}
+
+// pushLocal pushes commit to ref of the local repository the push gate checked and returned, with
+// no hooks on either side.
+func (pe *processExecution) pushLocal(remote, commit, ref string) error {
+	if p, err := filepath.EvalSymlinks(remote); err != nil || !filepath.IsAbs(remote) || p != remote {
+		return errors.New("the cleared local destination no longer matches")
+	}
+	_, err := runGitWithEnv(pe.ctx, pe.work, pe.env, []string{"GIT_ALLOW_PROTOCOL=file"}, "push", "--quiet", "--no-verify",
+		"--receive-pack=git -c core.hooksPath=/dev/null receive-pack", "--", remote, commit+":"+ref)
+	return err
 }
 
 // held notes why nothing was pushed and keeps it as the run's reason.

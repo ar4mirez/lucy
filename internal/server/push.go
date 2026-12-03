@@ -85,6 +85,10 @@ func (s *Server) pushRequest(ctx context.Context, p *api.PushParams) (api.PushDe
 			out.Reason = "the repository has no unique GitHub push route"
 			return out, nil
 		}
+		if ri.Placement != runner.PlacementContainer || ri.Placed == "" {
+			out.Reason = "a GitHub push needs a run placed in a proven container"
+			return out, nil
+		}
 	}
 	if s.opts.Proofs == nil {
 		out.Reason = "this daemon signs no proofs, so it clears no push"

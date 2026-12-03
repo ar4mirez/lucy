@@ -114,3 +114,38 @@ func TestOnlyTheClearedPushResponseCarriesItsCapability(t *testing.T) {
 		t.Fatalf("issued %d push capabilities, want one", gen)
 	}
 }
+
+func TestAHostRunsClearedGitHubPushIsRefusedWithAReason(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", shortTempDir(t))
+	const repo, branch = "fixture/repository", "lucy/run"
+	head := strings.Repeat("a", 40)
+	push := gateway.Route{Name: "push", For: gateway.PushOnly, Upstream: "https://github.com", Credential: "git",
+		Scope: "repo:" + repo, Allow: []gateway.Rule{{Methods: []string{http.MethodPost}, Path: gitpush.Path(repo)}}}
+	f := start(t, os.Geteuid(), 0, func(o *Options) {
+		o.Gateways = &gateway.StoreRecorder{Store: o.Store}
+		if err := o.Gateways.SetRoutes(map[string][]gateway.Route{"acme": {push}}); err != nil {
+			t.Fatal(err)
+		}
+		withCapabilities(o)
+		o.Proofs = pushTestProofs{}
+		o.PushFacts = func(context.Context, runner.RunInfo, string) (PushTarget, policy.Facts, error) {
+			facts := policy.Facts{HeadSHA: head, BaseRef: "main", DefaultBranch: "main"}
+			for _, g := range policy.PushGates {
+				facts.Gates = append(facts.Gates, policy.Gate{Name: g, Passed: true})
+			}
+			return PushTarget{Branch: branch, Repository: repo, OldSHA: strings.Repeat("0", 40)}, facts, nil
+		}
+	})
+	if err := f.srv.opts.Runs.Submit(ctx, runner.Task{Run: "f1#1", Org: "acme", Project: "web", Flight: "f1", Generation: 1, Goal: "g"}); err != nil {
+		t.Fatal(err)
+	}
+	remote := runner.Remote{Client: f.client}
+	l, ok, err := remote.Lease(ctx, "r1", runner.PlacementHost, "acme", time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("lease: %v, %v", ok, err)
+	}
+	d, err := remote.RequestPush(ctx, "r1", l.Run, l.Fence, head)
+	if err != nil || d.Cleared || d.Push != nil || !strings.Contains(d.Reason, "proven container") {
+		t.Fatalf("a host run's GitHub push: %+v, %v; want a refusal with its reason", d, err)
+	}
+}
