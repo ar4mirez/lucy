@@ -12,7 +12,7 @@ const CoveragePath = "docs/security/conformance.md"
 // the corpus with its rule class and status, and the counts by class.
 func RenderCoverage(scenarios []Scenario) string {
 	var b strings.Builder
-	b.WriteString("---\nid: conformance-coverage\ntitle: Conformance corpus coverage\nstatus: active\nversion: 1\n" +
+	b.WriteString("---\nid: conformance-coverage\ntitle: Conformance corpus coverage\nstatus: active\nversion: 2\n" +
 		"owner: ar4mirez\nrequirements: [LUCY-CORP-001, LUCY-CORP-002]\ngenerated: true\n---\n\n")
 	b.WriteString("# Conformance corpus coverage\n\n")
 	b.WriteString("Generated from `internal/corpus` by `mise run conformance-doc`; do not edit by hand. Every safety rule\n" +
