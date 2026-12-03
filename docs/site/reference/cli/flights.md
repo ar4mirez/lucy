@@ -2,7 +2,7 @@
 id: site-cli-flights
 title: Flights and decisions
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: []
 generated: true
@@ -130,4 +130,52 @@ through lucy's one merge function: every gate and rule applies as on any step (g
 signed proof of the exact head, closing references, the posture and your approvals), so it never
 merges what lucy would otherwise refuse; it only decides sooner. The forge merges only on the
 Tower's order from a recorded cleared decision. It prints the decision and the flight's state.
+```
+
+## lucy takeover
+
+```text
+Usage:
+  lucy takeover [--socket <path>] <org> <class> --repo <runway>... --reason <text> [--posture <posture>] [--shape <shape>]
+  lucy takeover ls [--socket <path>] [--org <org>] [--json]
+
+lucy takes over one ship task class of an org at a time, on evidence the daemon checks itself, and
+only on your word (D17). The record is kept in lucy's event log, and the takeover gate reads it: a
+Flight on a real repository is dispatched only when its spec.class is held for its Runway at the
+recorded remote, under a posture no looser than the record's. A suspended class gets no new
+dispatch and no merge, but its flights in flight go on; a handed-back class gets nothing.
+
+  takeover  records that lucy holds <class> of <org> on the Runways named by --repo (repeat it for
+            each Runway), with --reason saying why. --posture is the ceiling a flight of the
+            class merges under (owner when absent; green or client); --shape is the class's shape
+            (ship when absent). It is refused, with every failing check listed and nothing
+            recorded, when: the org has no admitted Airspace; the shape is not ship (research and
+            holder classes are not taken over); lucy holds the class already; the shadow class is
+            blocked or has no task (lucy shadow report); the bench gate is shut or has no case of
+            the class (lucy bench report); the org has no Sandbox binding that opens; a Runway is
+            not configured, names no repository (a local fixture) or its remote does not resolve;
+            the posture is looser than a Runway's; or a Runway's forge reports no required checks
+            on its branch. A suspended or handed-back class may be taken again, which checks the
+            evidence again. It needs the admin scope, which no paired device holds.
+  ls        lists the records: each org and class, its state (held, suspended or handed_back),
+            posture, Runways, who took it and when. --json writes the record as its versioned
+            contract, which the existing supervisor reads before it queues a task: it skips a class
+            that is held or suspended.
+```
+
+## lucy takeover ls
+
+Shows the same help as [`lucy takeover`](#lucy-takeover).
+
+## lucy handback
+
+```text
+Usage:
+  lucy handback [--socket <path>] <org> <class> [--json]
+  lucy --remote <name> handback <org> <class> [--json]
+
+Give back a class lucy held. The daemon grounds its flights and keeps any unlanded slots.
+The hand-off table lists each flight's state, branch, pushed head, pull request and unpushed
+slots. Use --json to print the same data as JSON. A repeat prints the original table.
+Requires decide or admin scope.
 ```

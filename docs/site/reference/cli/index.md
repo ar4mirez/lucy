@@ -2,7 +2,7 @@
 id: site-cli-index
 title: CLI reference
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: []
 generated: true
@@ -65,6 +65,8 @@ Usage:
   lucy worktree ls | discard <org>/<repo>/<slot> --confirm <org>/<repo>/<slot>
   lucy shadow import <file> | ls [--org <org>]
   lucy bench import <file> | ls [--org <org>] | run [--org <org>] [--class <c>] | report [--org <org>]
+  lucy handback <org> <class> [--json]
+  lucy takeover <org> <class> --repo <runway>... --reason <text> | ls [--org <org>] [--json]
   lucy check <org>/<runway> [<dir>]
   lucy runner --org <org> [--socket <path>] [--id <name>] [--root <dir>] -- <command> [<args>...]
 
@@ -97,6 +99,8 @@ Selected commands:
   proof          show and verify the signed proofs of pushes; list and revoke an org's proof keys
   shadow         import the existing supervisor's tasks from an offline file, and list them
   bench          replay validation on past pull requests and compare with baseline findings
+  handback       hand back a task class and show where to pick up its work
+  takeover       take over one ship task class of an org on checked evidence; list the records
   check          run a Runway's build, test and lint as plain processes, showing only failures
   worktree       list the worktree pool's slots; discard a quarantined or broken one
 
