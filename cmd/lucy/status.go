@@ -28,8 +28,8 @@ const eventsUsage = `Usage:
 
 Lists events from the daemon's log with a sequence number greater than --after (default 0),
 oldest first, at most --limit (default 100, at most 500). With --run, only that run's events, for
-example lucy events --run acme/f1#2, each with what it reported: its kind and text (a failing check
-stage and the end of its output, a note, the agent's output), escaped as untrusted.
+example lucy events --run 'example-org/example-flight#2'. Each event shows its kind and text
+(a failing check stage and the end of its output, a note, the agent's output), escaped as untrusted.
 `
 
 func runStatus(args []string, stdout, stderr io.Writer) int {

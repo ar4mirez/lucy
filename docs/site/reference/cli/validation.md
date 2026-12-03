@@ -2,7 +2,7 @@
 id: site-cli-validation
 title: Checks, bench and shadow
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: []
 generated: true
@@ -36,8 +36,6 @@ each binding's Checks condition.
 
 ## lucy bench
 
-A benchmark report can show that a class meets its benchmark thresholds. The release still [gates real repositories](../../limitations.md#repositories-and-flights).
-
 ```text
 Usage:
   lucy bench import [--socket <path>] <file>
@@ -45,10 +43,10 @@ Usage:
   lucy bench run [--socket <path>] [--org <org>] [--class <class>] [--limit <n>] [--retry-failed]
   lucy bench report [--socket <path>] [--org <org>]
 
-The validation benchmark (LUCY-VAL-008): past pull requests, with their recorded findings, replayed through lucy's own pipeline before lucy takes a task class over. You produce the
-file (docs/tech/bench.md); lucy fetches nothing for it, pushes nothing, opens no pull request and
-touches no working copy. It reads each case's commits only from its own bare clone of the Runway's
-repository, and refuses a case whose commits that clone does not hold.
+The validation benchmark compares lucy's replay findings with recorded baseline findings from
+past pull requests. You provide the import file. lucy reads the commits from its bare clone of
+the Runway's repository and refuses cases with missing commits. Replay runs locally without
+fetching commits, pushing, opening pull requests or changing working copies.
 
   import   checks the file and records each case once: the same case again changes nothing, and
            a case id imported before with other contents is refused.
@@ -69,10 +67,12 @@ repository, and refuses a case whose commits that clone does not hold.
            caught, each miss, each of lucy's extra blockers, failed and pending cases, and whether
            the class matches: every case replayed, some blocking catch to measure, and every one
            caught.
-           Each class also shows whether its org's takeover gate is open: every case replayed, at
-           least the gate's share of its blocking catches caught (100% by default) and at least its
-           minimum (3 by default). An org's Airspace sets its gate (spec.bench: caughtPercent,
-           minCaught); each change is recorded, and the report lists each org's gate.
+           The gate_open field reports whether a class meets the benchmark criteria. Every case
+           must replay and every baseline blocking finding must be measurable. The replay must
+           catch the required share of those findings (100% by default) and reach the minimum
+           count (3 by default). The org's Airspace sets these thresholds
+           (spec.bench.caughtPercent and spec.bench.minCaught). This release blocks dispatch,
+           checkout and push for real repositories regardless of the benchmark result.
 ```
 
 ## lucy bench import

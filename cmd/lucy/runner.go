@@ -43,13 +43,13 @@ const runnerUsage = `Usage:
 Runs a runner in the foreground: it leases runs from the daemon over the runner protocol,
 runs <command> once per leased run, streams each line of its output into the daemon's event
 log, renews the lease at a third of its life and reports the outcome (exit status 0 is done;
-a line "lucy:pr=<n>" is ignored and noted: only lucy's push gate delivers work). A runner on the host (the default placement)
-needs --org, which every runner does, and leases only that org's local fixture runs, including
-validation. Every process on the host runs as one uid and can reach the others' sockets, so the
-daemon serves one host org: the first host lease sets it, and a runner for any other org is
-refused (host_org) and exits. lucy
-runner host-org <org> changes the host org, recorded, and is refused while any host run is live.
-With --placement container (D16) the runner stays on the host and runs each run's Pilot in its
+a line "lucy:pr=<n>" is ignored and noted because only lucy's push gate delivers work).
+Every runner requires --org. A host runner (the default placement) leases that org's local
+fixture runs, including validation, as well as runs that have no repository. The daemon serves
+one host org because runs on the host share one user ID and can reach each other's sockets.
+The first host lease sets the org. A runner for any other org is refused (host_org) and exits.
+Use lucy runner host-org <org> to change the host org when no host runs are live.
+With --placement container the runner stays on the host and runs each run's Pilot in its
 org's berth container: lucy pilot-io there as a supervised process, started through berth's API on
 --berth-socket, with a placement token the daemon verifies (runner.placed) before anything else.
 The run's I/O, git and gateway sockets are made in --runs-dir, a host directory the owner mounted
@@ -59,15 +59,17 @@ processes that connect by accident or naively; a deliberate process of the daemo
 stopped by it, and is inside the trust boundary already. The Pilot works in a checkout under --container-work (/workspace by default) in the
 container. lucy is pinned in the container as an org tool, and the harness program there is claude
 unless one follows --. It needs --harness and Linux, where a socket peer's mount namespace can be
-read; elsewhere it refuses to start. --id defaults to one
-unique to the process, built from the org, the host name and the pid. Each run gets a fresh directory under --root ($XDG_DATA_HOME/lucy/runner/<org> by default) as its
-working directory and TMPDIR, as HOME the org's own home, home/ under --root (0700, kept and
-shared by the org's runs, never your home), and an environment of only PATH, HOME, TMPDIR and
+read; elsewhere it refuses to start. --id defaults to a name built from the org, host name and
+process ID. On the host, each run gets a fresh scratch directory under --root
+($XDG_DATA_HOME/lucy/runner/<org> by default) as its TMPDIR. A run with a local repository works
+in its leased checkout once it is ready. A run without a repository works in its scratch
+directory. HOME is the org's home/ under --root (0700 and shared by the org's runs).
+The environment contains only PATH, HOME, TMPDIR and
 LUCY_RUN, LUCY_RUN_ORG, LUCY_RUN_PROJECT, LUCY_RUN_FLIGHT, LUCY_RUN_GENERATION, LUCY_RUN_GOAL
-and LUCY_RUN_BASE; the directory is deleted when the command exits, the home is kept. A --root
-is bound to the org of the first runner that uses it (.org in it), and a runner for another org
-refuses it. A lease not renewed within --ttl (60 s by default) expires: the run is lost and the
-daemon refuses anything sent under its fence afterwards.
+and LUCY_RUN_BASE. lucy removes the scratch directory when the command exits and keeps the org's
+home. A --root is bound to the org of the first runner that uses it (.org in it), and a runner
+for another org refuses it. A lease not renewed within --ttl (60 s by default) expires: the run
+is lost and the daemon refuses anything sent under its fence afterwards.
 
 SIGTERM drains the runner: it leases nothing more, lets each run it holds carry on to its end
 and then exits 0, so a planned restart or upgrade loses no work. lucy runner drain sends that
@@ -100,13 +102,13 @@ MCP servers, no settings file but lucy's own (so neither the user's nor a reposi
 slash commands are off) and no saved transcript. Each lifecycle hook the session fires is recorded
 as a hook event and never acted on. lucy reads the run directory's CLAUDE.md (or AGENTS.md) and the files it
 imports with @path inside that directory, one level deep and size-capped, and appends them to the
-system prompt as repository text, which grants no permission; until the worktree pool (m1 slice
-6) checks the repository out there, the run directory is empty and nothing is injected. Its
-question to the owner is streamed as asking and answered only with what the Tower relays. A
-prompted file tool (read, edit or write) on a path inside the run's directory, a shell command
-(Bash) and a fetch or search (WebFetch, WebSearch) are decided by the daemon's policy engine, as
-the Pilot, and recorded; no rule allows a command or a fetch yet, so those are refused. Every
-other permission prompt is refused.
+system prompt as repository text, which grants no permission. Only the owner answers a Pilot's
+questions through lucy.
+
+The daemon checks and records permission requests for file tools, shell commands and web tools.
+In a ready host fixture checkout, the runner can stage one literal file at a time or commit
+with a literal message after policy approval. General shell commands, web fetches and web
+searches are refused. Every other permission prompt is refused.
 `
 
 // runnerSignals delivers the signals a runner acts on to c until the returned stop: SIGINT,

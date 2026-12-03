@@ -2,7 +2,7 @@
 id: site-cli-index
 title: CLI reference
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: []
 generated: true
@@ -66,13 +66,13 @@ Usage:
   lucy shadow import <file> | ls [--org <org>]
   lucy bench import <file> | ls [--org <org>] | run [--org <org>] [--class <c>] | report [--org <org>]
   lucy check <org>/<runway> [<dir>]
-  lucy runner [--socket <path>] [--id <name>] [--root <dir>] -- <command> [<args>...]
+  lucy runner --org <org> [--socket <path>] [--id <name>] [--root <dir>] -- <command> [<args>...]
 
 Flags:
   -h, --help       show this help
   -v, --version    print the version
 
-Commands:
+Selected commands:
   version        print the version
   self-update    update lucy through mise, which installed it
   daemon         run the daemon: the API on a unix socket, over the event store
@@ -96,12 +96,13 @@ Commands:
   capability     list and revoke the runs' gateway capability tokens
   proof          show and verify the signed proofs of pushes; list and revoke an org's proof keys
   shadow         import the existing supervisor's tasks from an offline file, and list them
-  bench          import the validation benchmark: past pull requests and their findings
+  bench          replay validation on past pull requests and compare with baseline findings
   check          run a Runway's build, test and lint as plain processes, showing only failures
   worktree       list the worktree pool's slots; discard a quarantined or broken one
 
 Run `lucy <command> --help` for a command's flags.
-Docs: https://github.com/ar4mirez/lucy
+
+Full command reference: https://ar4mirez.github.io/lucy/reference/cli/
 ```
 
 ## lucy help

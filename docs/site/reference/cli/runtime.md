@@ -2,7 +2,7 @@
 id: site-cli-runtime
 title: Container runtime helpers
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: []
 generated: true
@@ -19,7 +19,7 @@ using these commands.
 Usage:
   lucy pilot-io --socket <path> -- <program> [args...]
 
-Runs inside an org's berth container as a run's Pilot process (D16): the runner on the host starts
+Runs inside an org's berth container as a run's Pilot process: the runner on the host starts
 it through berth, never by hand. It dials the run's I/O socket, mounted into the container, sends
 its berth placement token (the file BERTH_PLACEMENT_FILE names) and waits. Only once the runner
 verified where it runs does it start the program, and it relays the program's stdin, stdout and
@@ -34,7 +34,7 @@ Usage:
   lucy pilot-checkout --git <socket> --dir <dir> -- <program> [args...]
 
 Runs inside an org's berth container, as the program lucy pilot-io starts once the runner verified
-the Pilot process's placement (D16): the runner names it, never by hand. It clones the run's base
+the Pilot process's placement: the runner names it, never by hand. It clones the run's base
 from the run's git socket, mounted into the container, into dir, which must not exist yet. The
 checkout's remote is that socket, through lucy git-relay, so the Pilot fetches the base and pushes
 its branch there and nowhere else. Then it becomes the program, working in the checkout.
@@ -46,7 +46,7 @@ its branch there and nowhere else. Then it becomes the program, working in the c
 Usage:
   lucy git-relay <socket> <service>
 
-git's ext:: transport command for a run's Pilot in its org's container (D16): the run's checkout
+git's ext:: transport command for a run's Pilot in its org's container: the run's checkout
 names its remote as
   ext::lucy git-relay /run/berth-mounts/lucy/<process>.git %S
 with protocol.ext.allow=always, and git runs this to fetch or push. It dials the run's git socket,
@@ -63,7 +63,7 @@ Usage:
   lucy check-stages --root <dir> --fresh
 
 Runs inside an org's berth container, as the program lucy pilot-checkout starts in a fresh
-checkout of the commit to check (D16): the runner names it, never by hand. The checkout is named
+checkout of the commit to check: the runner names it, never by hand. The checkout is named
 src, in the check's own directory, which must be a real directory, not a symlink, holding only the
 checkout; otherwise nothing runs. There it makes the check's own home, temporary and cache
 directories, each new and empty, beside the checkout. It reads a run's check stages as JSON on

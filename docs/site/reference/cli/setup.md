@@ -2,7 +2,7 @@
 id: site-cli-setup
 title: Installation and daemon
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: []
 generated: true
@@ -87,8 +87,8 @@ Usage:
   lucy daemon [--socket <path>] [--db <path>] [--resources <dir>] [--dispatch] [--supervise]   run the daemon in the foreground
   lucy daemon stop [--socket <path>]                                                           ask the running daemon to stop
 
-The daemon serves lucy's API on a unix socket only ($XDG_RUNTIME_DIR/lucy/lucy.sock by
-default; 0600, in a 0700 directory, refusing other users). It opens the event store at
+By default, the daemon serves lucy's API on a Unix socket ($XDG_RUNTIME_DIR/lucy/lucy.sock,
+0600 in a 0700 directory, refusing other users). It opens the event store at
 $XDG_DATA_HOME/lucy/lucy.db unless --db names another file. At start it loads the spec
 resources in $XDG_CONFIG_HOME/lucy/resources (or --resources) the way `lucy config validate`
 does and records their status in the event store; refused resources are recorded, not
@@ -97,18 +97,18 @@ admitted. Stop it with Ctrl-C, SIGTERM or `lucy daemon stop`.
 The daemon hosts the Tower and steps the flights in its log, but dispatches a Ready Flight only
 when started with --dispatch. Without it, a Ready Flight that nothing flies shows Dispatched
 False / DispatchDisabled, and a flight the Tower is already flying from its log shows InFlight.
-Even with --dispatch, a Flight whose Runway names a repository is dispatched only when its remote
-is a local fixture under lucy's data directory or the system temp directory: a real repository
-is refused at the takeover gate (TakeoverGate), whatever Sandbox the org binds, in this release. Host runners lease only local fixture work; no run gets a checkout of a real
-repository or clears the push gate for one.
+When a Flight's Runway names a repository, --dispatch accepts only a local fixture under lucy's
+data directory or the system temp directory. In this release, lucy refuses dispatch, checkout
+and push for real repositories on both host and container runners.
 
 An org whose Airspace opts in with spec.supervisor gets lucy's built-in safety rules and its own
 rules (spec.supervisor.rules) with no flag: they call nothing and spend nothing. --supervise arms
 its models too, when it names them (its gateway route for model calls, a small and a large model,
 and a daily token budget); off by default, and both are needed. It only suggests answers to a Pilot's questions, shown in
 `lucy questions`; only you answer them. Its model calls go through the org's credential gateway
-($XDG_RUNTIME_DIR/lucy/gateway/<org>.sock, run with `lucy gateway`), which holds the key; the
-daemon holds none. A spent daily budget, a refused call or an error leaves the question to you.
+at $XDG_RUNTIME_DIR/lucy/gateway/<org>.sock. For example, start the gateway with
+`lucy gateway --org example-org`. The gateway holds the key. A spent daily budget, a refused
+call or an error leaves the question to you.
 `lucy status` shows each org's tokens today against its budget.
 ```
 
@@ -135,8 +135,8 @@ Usage:
 
 Lists events from the daemon's log with a sequence number greater than --after (default 0),
 oldest first, at most --limit (default 100, at most 500). With --run, only that run's events, for
-example lucy events --run example-org/example-flight#2, each with what it reported: its kind and text (a failing check
-stage and the end of its output, a note, the agent's output), escaped as untrusted.
+example lucy events --run 'example-org/example-flight#2'. Each event shows its kind and text
+(a failing check stage and the end of its output, a note, the agent's output), escaped as untrusted.
 ```
 
 ## lucy config

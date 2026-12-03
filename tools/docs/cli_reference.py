@@ -1,4 +1,4 @@
-"""Capture lucy's release help for the user documentation site."""
+"""Capture lucy's CLI help for the user documentation site."""
 
 import argparse
 import re
@@ -53,36 +53,6 @@ USAGE_ERRORS = {
     "git-limit": "error: gitsock: git-limit takes ",
 }
 
-# Keep the released syntax while removing internal references and correcting stale prose.
-HELP_EDITS = {
-    "": (
-        ("import the validation benchmark: past pull requests and what no-mistakes caught",
-         "import the validation benchmark: past pull requests and their findings"),
-        ("\nStatus: m1 in progress; only these commands exist so far.\n", ""),
-    ),
-    "daemon": (
-        ("until step 13's\ntakeover record opens its class after the Pilot isolation acceptance test "
-         "passes and the owner\napproves it.", "in this release."),
-    ),
-    "events": (("acme/f1#2", "example-org/example-flight#2"),),
-    "runner": (
-        (" (D16)", ""),
-        ("; until the worktree pool (m1 slice\n6) checks the repository out there, the run directory "
-         "is empty and nothing is injected.", "."),
-        ("; no rule allows a command or a fetch yet, so those are refused.",
-         ". On a local coding fixture the runner can stage one literal file or commit it\n"
-         "with a literal message. General shell and web access are refused."),
-    ),
-    "sandbox": (
-        ("The daemon does not open the org's Sandbox binding yet (m1 slice 3), so in production nothing is\n"
-         "held and a confirmation is reported unavailable.",
-         "The daemon uses the org's Sandbox binding to verify placement. Starting, restarting and\n"
-         "stopping containers are not wired to the daemon in this release."),
-    ),
-    "bench": (("past pull requests, with the findings no-mistakes made on\nthem,",
-               "past pull requests, with their recorded findings,"),),
-}
-
 
 def capture(binary: Path, command: str) -> str:
     args = command.split(".") if command else []
@@ -132,12 +102,6 @@ using these commands.
 """
 
 
-def public_help(command: str, output: str) -> str:
-    for original, replacement in HELP_EDITS.get(command, ()):
-        output = output.replace(original, replacement)
-    return output
-
-
 def write_page(slug: str, content: str) -> None:
     path = OUTPUT / f"{slug}.md"
     if path.exists():
@@ -153,16 +117,22 @@ def write_page(slug: str, content: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version", help="Release version in MAJOR.MINOR.PATCH form")
-    version = parser.parse_args().version
+    parser.add_argument("--binary", type=Path, help="Capture help from a local lucy build")
+    args = parser.parse_args()
+    version = args.version
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         parser.error("use a release version in MAJOR.MINOR.PATCH form")
 
-    tool = f"github:ar4mirez/lucy@{version}"
-    subprocess.run(["mise", "install", tool], check=True)
-    install = subprocess.check_output(["mise", "where", tool], text=True).strip()
-    binary = Path(install) / "lucy"
+    binary = args.binary
+    if binary is None:
+        tool = f"github:ar4mirez/lucy@{version}"
+        subprocess.run(["mise", "install", tool], check=True)
+        install = subprocess.check_output(["mise", "where", tool], text=True).strip()
+        binary = Path(install) / "lucy"
+    else:
+        binary = binary.resolve()
     if subprocess.check_output([binary, "--version"], text=True) != f"lucy {version}\n":
-        raise SystemExit(f"Expected the lucy {version} release binary")
+        raise SystemExit(f"Expected a lucy binary with version {version}")
 
     root_help = capture(binary, "")
     help_alias = capture(binary, "help")
@@ -172,12 +142,12 @@ def main() -> None:
         intro += f"- [{title}]({slug}.md)\n"
     intro += "\n## Global help\n\n"
     intro += "See the topic pages for each command's flags and subcommands.\n\n"
-    intro += block(public_help("", root_help))
+    intro += block(root_help)
     intro += "\n## lucy help\n\n"
     if root_help == help_alias:
         intro += "Shows the same output as [`lucy --help`](#global-help).\n"
     else:
-        intro += block(public_help("", help_alias))
+        intro += block(help_alias)
     pages = {"index": intro}
 
     for slug, (title, commands) in GROUPS.items():
@@ -190,11 +160,6 @@ def main() -> None:
             if command == "version":
                 content += "`--help` prints the version banner.\n\n"
                 output = f"lucy {RELEASE_TOKEN}\n"
-            elif command == "bench":
-                content += (
-                    "A benchmark report can show that a class meets its benchmark thresholds. "
-                    "The release still [gates real repositories](../../limitations.md#repositories-and-flights).\n\n"
-                )
             elif command == "remote.ls" and output.startswith("error:"):
                 content += "See [`lucy remote`](#lucy-remote) for usage. The subcommand returns this when passed `--help`.\n\n"
             elif command == "git-limit" and output.startswith("error:"):
@@ -205,7 +170,7 @@ def main() -> None:
                 content += f"Shows the same help as [`{shared}`](#{anchor}).\n"
             else:
                 seen[output] = name
-                content += block(public_help(command, output))
+                content += block(output)
             content += "\n"
         pages[slug] = content
 

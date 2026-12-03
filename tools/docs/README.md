@@ -2,7 +2,7 @@
 id: tools-docs
 title: Documentation site tools
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-REPO-004]
 ---
@@ -29,9 +29,17 @@ It installs the named GitHub release with mise, checks the binary's version, cap
 `--help` output and writes the site's release pin. Commit the pin together with the generated
 pages.
 
+When changing help before a release, use the current site pin to build and capture the new help.
+
+```sh
+version=$(cat tools/docs/lucy-release.txt)
+LUCY_VERSION="$version" mise run build
+mise run docs-cli "$version" --binary bin/lucy
+```
+
 For a new release, check the command and subcommand list in the generator against the release's
 dispatchers. The top-level help can omit commands, and some subcommands share a help block.
-Review the generator's usage-error exceptions and edits to outdated help text. If you add or
+Review the generator's usage-error exceptions. If you add or
 remove a topic page, update the site navigation.
 
 Review the generated changes and run `mise run docs-build` before committing the Markdown.
