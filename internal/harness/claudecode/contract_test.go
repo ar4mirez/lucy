@@ -52,7 +52,7 @@ func fakePermit(tool string, access harness.Access, path string) (bool, string) 
 }
 
 // required are the transcripts every pinned version must have: the contract.
-var required = []string{"ask", "done", "drift", "error", "hooks", "permitted", "project", "refused"}
+var required = []string{"ask", "done", "drift", "error", "growing", "hooks", "permitted", "project", "refused", "totals"}
 
 // TestContract replays every recorded transcript of the pinned version through the adapter: what
 // the adapter writes must match each recorded input, and what it reports must match the golden
@@ -528,5 +528,75 @@ func TestContinueAfterASuccessfulTurn(t *testing.T) {
 	}
 	if err := conn.Continue("again"); err == nil {
 		t.Fatal("Continue after Close wrote to a closed input")
+	}
+}
+
+// A run's usage, the sum of its usage events, is the harness's final figures: each message once at
+// its last line's usage, topped up to each turn's result totals (LUCY-RUN-011).
+func TestUsageMatchesTheHarness(t *testing.T) {
+	for name, want := range map[string]harness.Tokens{
+		// A message's output count grows across its lines; the totals agree with the last ones.
+		"growing": {Input: 2500, Output: 229, CacheRead: 9000, CacheWrite: 600},
+		// Every line's output count stops short of what the result lines report, over two turns;
+		// a subagent's use, which no result total holds, is counted besides.
+		"totals": {Input: 3350, Output: 495, CacheRead: 12700, CacheWrite: 650},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, err := os.Open(filepath.Join("testdata", Pinned, name+".jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			tr, err := harnesstest.Parse(f)
+			_ = f.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := &conn{in: &capture{}}
+			var got harness.Tokens
+			for _, l := range tr.Lines {
+				if l.Out == nil {
+					continue
+				}
+				evs, _ := c.Decode(l.Out)
+				for _, e := range evs {
+					got = combine(got, e.Tokens, add)
+				}
+			}
+			if got != want {
+				t.Errorf("recorded %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+// Result totals below the messages' count lower nothing and are noted; a result without totals
+// changes nothing; totals past one event's bound are still added.
+func TestUsageReconciliationEdges(t *testing.T) {
+	line := []byte(`{"type":"assistant","message":{"id":"m1","content":[],"usage":{"input_tokens":100,"output_tokens":10}}}`)
+	for _, c := range []struct {
+		name, totals string
+		added        harness.Tokens
+		noted        bool
+	}{
+		{"lower", `{"input_tokens":90,"output_tokens":30}`, harness.Tokens{Output: 20}, true},
+		{"equal", `{"input_tokens":100,"output_tokens":10}`, harness.Tokens{}, false},
+		{"empty", `{}`, harness.Tokens{}, false},
+		{"absent", `null`, harness.Tokens{}, false},
+		{"huge", `{"input_tokens":100,"output_tokens":10,"cache_read_input_tokens":9000000000}`, harness.Tokens{CacheRead: maxTokens}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			conn := &conn{in: &capture{}}
+			conn.Decode(line)
+			evs, _ := conn.Decode([]byte(`{"type":"result","subtype":"success","num_turns":1,"usage":` + c.totals + `}`))
+			var added harness.Tokens
+			noted := false
+			for _, e := range evs {
+				added = combine(added, e.Tokens, add)
+				noted = noted || strings.Contains(e.Text, "fewer tokens")
+			}
+			if added != c.added || noted != c.noted {
+				t.Errorf("added %+v, noted %v, want %+v, %v: %+v", added, noted, c.added, c.noted, evs)
+			}
+		})
 	}
 }

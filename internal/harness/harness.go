@@ -25,7 +25,7 @@ const (
 	Activity Kind = "activity" // the Pilot did something: started, called a tool, was refused one
 	Asking   Kind = "asking"   // the Pilot asks a question and waits on the owner's answer
 	Hook     Kind = "hook"     // a harness lifecycle hook fired: Event.Hook names it
-	Usage    Kind = "usage"    // one turn's token use: Event.Usage holds it (LUCY-RUN-011)
+	Usage    Kind = "usage"    // token use to add to the session's: Event.Tokens holds it (LUCY-RUN-011)
 )
 
 // Tokens is token use as the harness reports it: input, output, and the input read from and
@@ -51,7 +51,7 @@ type Event struct {
 	Text     string // untrusted
 	Question string // when asking: the question's id, the same on every repeat of it; untrusted
 	Hook     string // when a hook: its event name, one of Hooks
-	Tokens   Tokens // when usage: the turn's tokens
+	Tokens   Tokens // when usage: the tokens to add
 }
 
 // Hooks are the lifecycle hook events a harness may report, by Claude Code's names. A hook event
