@@ -14,6 +14,7 @@ import (
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/api/client"
+	"github.com/ar4mirez/lucy/internal/testenv"
 	"github.com/ar4mirez/lucy/internal/vault"
 )
 
@@ -37,6 +38,7 @@ func startDaemon(t *testing.T) string {
 // database, which no daemon holds yet.
 func startDaemonWith(t *testing.T, seed func(db string)) string {
 	t.Helper()
+	testenv.Isolate(t)
 	dir := shortTempDir(t)
 	if seed != nil {
 		seed(filepath.Join(dir, "data", "lucy.db"))

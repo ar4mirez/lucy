@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ar4mirez/lucy/internal/testenv"
 )
 
 // The oracle is pairing as decided (LUCY-VIEW-006): the owner offers a one-time code with lucy
@@ -18,6 +20,7 @@ import (
 // calls as that device, with its scopes only; lucy devices ls shows it with its pairing time and
 // last use; revoking it ends its access at once.
 func TestPairAndUseARemoteDaemon(t *testing.T) {
+	testenv.Isolate(t)
 	dir := shortTempDir(t)
 	sock := filepath.Join(dir, "run", "lucy.sock")
 	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))

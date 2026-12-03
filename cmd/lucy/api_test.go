@@ -6,12 +6,16 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/api"
+	"github.com/ar4mirez/lucy/internal/daemon"
 	"github.com/ar4mirez/lucy/internal/runner"
+	"github.com/ar4mirez/lucy/internal/testenv"
 )
 
 func shortTempDir(t *testing.T) string {
@@ -34,18 +38,32 @@ func lucy(args ...string) (int, string, string) {
 }
 
 func TestClientCommandsWithoutADaemon(t *testing.T) {
+	testenv.Isolate(t)
 	sock := filepath.Join(shortTempDir(t), "none.sock")
-	for _, cmd := range [][]string{{"status"}, {"events"}, {"daemon", "stop"}, {"questions"}, {"answer", "f1", "yes"},
-		{"sandbox", "held"}, {"capability", "ls"}, {"worktree", "ls"}, {"flights"}} {
-		code, out, errOut := lucy(append(cmd, "--socket", sock)...)
-		if code != 1 || out != "" || !strings.Contains(errOut, "lucy daemon is not running") ||
+	// --socket comes before a command's free text: lucy answer takes every word after the flight
+	// as the answer, a later --socket included.
+	for _, cmd := range [][]string{{"status"}, {"events"}, {"daemon", "stop"}, {"questions"}, {"answer", "--socket", sock, "f1", "yes"},
+		{"sandbox", "held"}, {"sandbox", "confirm", "--socket", sock, "acme", "restart", "7"}, {"capability", "ls"}, {"worktree", "ls"}, {"flights"}} {
+		if !slices.Contains(cmd, "--socket") {
+			cmd = append(cmd, "--socket", sock)
+		}
+		code, out, errOut := lucy(cmd...)
+		if code != 1 || out != "" || !strings.Contains(errOut, "lucy daemon is not running (no daemon at "+sock+")") ||
 			!strings.Contains(errOut, "help: start it with `lucy daemon`") {
 			t.Errorf("%v: code %d stdout %q stderr %q", cmd, code, out, errOut)
 		}
 	}
-	code, out, errOut := lucy("sandbox", "confirm", "--socket", sock, "acme", "restart", "7")
-	if code != 1 || out != "" || !strings.Contains(errOut, "lucy daemon is not running") {
-		t.Errorf("sandbox confirm: code %d stdout %q stderr %q", code, out, errOut)
+}
+
+// A client command that falls back to the default socket is refused the user's own under go test.
+// Only commands that read: should the guard break, this test must change nothing.
+func TestClientCommandsRefuseTheUsersSocketUnderTest(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join("/run/user", strconv.Itoa(os.Getuid())))
+	for _, args := range [][]string{{"status"}, {"questions"}} {
+		code, out, errOut := lucy(args...)
+		if code != 1 || out != "" || !strings.Contains(errOut, daemon.ErrUserRuntimeDirUnderTest.Error()) {
+			t.Errorf("%v: code %d stdout %q stderr %q", args, code, out, errOut)
+		}
 	}
 }
 
@@ -85,6 +103,7 @@ func TestUsageErrors(t *testing.T) {
 // TestDaemonAndClients runs `lucy daemon` in the background and drives it with the client
 // commands, all over a real socket in a temp dir.
 func TestDaemonAndClients(t *testing.T) {
+	testenv.Isolate(t)
 	version = "7.7.7-test"
 	t.Cleanup(func() { version = "dev" })
 	dir := shortTempDir(t)
@@ -206,6 +225,7 @@ func TestDaemonAndClients(t *testing.T) {
 }
 
 func TestConfigStatusSaysWhatAFlightLacks(t *testing.T) {
+	testenv.Isolate(t)
 	dir := shortTempDir(t)
 	sock := filepath.Join(dir, "run", "lucy.sock")
 	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
