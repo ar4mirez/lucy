@@ -2,7 +2,7 @@
 id: security-checklist
 title: Security checklist mapped to milestones
 status: active
-version: 18
+version: 19
 owner: ar4mirez
 requirements: [LUCY-EVT-005, LUCY-POL-001, LUCY-POL-004, LUCY-POL-006, LUCY-POL-007, LUCY-API-003, LUCY-API-004, LUCY-API-005, LUCY-API-006, LUCY-API-008, LUCY-VIEW-006, LUCY-SEC-001, LUCY-SEC-002, LUCY-SEC-003, LUCY-SEC-004, LUCY-SEC-005, LUCY-SEC-006, LUCY-SEC-007, LUCY-SEC-008, LUCY-SEC-009, LUCY-SEC-010, LUCY-SEC-011, LUCY-SEC-012, LUCY-SEC-013]
 ---
@@ -196,7 +196,7 @@ never to any other address, with no proxy from the environment and no redirect f
   with an eighth trust boundary for lucy's own build and release pipeline and an m0 check of every
   row m0 lands (LUCY-SEC-003).
 - **Supply chain posture:** OpenSSF Scorecard runs weekly and on `main`, uploading to code scanning
-  only; its job holds the only write scope outside the release job (`security-events`), which
-  `internal/workflowcheck` enforces.
+  with `security-events: write`. `internal/workflowcheck` also limits the documentation workflow's
+  `pages: write` and `id-token: write` scopes to the deployment job on pushes to `main`.
 - **A repository setting:** a red check stops a merge because the ruleset for `main` requires the
   scans ([repository settings](../runbooks/repository-settings.md)).
