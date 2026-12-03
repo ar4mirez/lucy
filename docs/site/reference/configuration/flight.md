@@ -2,7 +2,7 @@
 id: site-config-flight
 title: Flight
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-SPEC-012, LUCY-POL-005, LUCY-RUN-012]
 ---
@@ -31,8 +31,10 @@ See the [shared resource fields](index.md#shared-resource-fields) for the rest o
 `lucy flights` shows each Flight's class, empty when it has none. For a Flight the daemon already
 flies, it shows the class recorded at dispatch: editing `class` afterwards does not change it.
 `lucy flights adopt --class <class>` gives a class to a holder Flight, which has no resource.
-A class changes nothing about dispatch, and the
-[takeover gate](../../limitations.md#repositories-and-flights) stays closed to real repositories.
+From the next release, the takeover gate flies a Flight on a real repository only in a class lucy
+holds for its Runway; a Flight with no class runs only on a local fixture. In lucy
+{{ lucy_release }} the [takeover gate](../../limitations.md#repositories-and-flights) stays closed
+to real repositories.
 
 ```yaml
 apiVersion: lucy/v1alpha1
