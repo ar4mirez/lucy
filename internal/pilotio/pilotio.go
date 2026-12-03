@@ -220,7 +220,7 @@ func cleanWhileAlive(cn *conn, every time.Duration, cleanup func() error) error 
 
 func sendExit(cn *conn, kind byte, code int) error {
 	var b [4]byte
-	binary.BigEndian.PutUint32(b[:], uint32(int32(code)))
+	binary.BigEndian.PutUint32(b[:], uint32(int32(code))) // #nosec G115 -- an exit code, sent as its int32 bits
 	return cn.send(kind, b[:])
 }
 
