@@ -146,7 +146,9 @@ returned repository, permissions and expiry before use. An authentication failur
 audit record with a fixed error and the request is refused.
 
 The gateway caches the token in memory per App entry pair and repository, with one refresh at
-a time for that entry. Reuse ends at least five minutes before expiry. GitHub REST and GraphQL
+a time for that entry. It accepts up to one minute of clock skew from GitHub: a token may
+report up to one hour and one minute of life, the local reuse window is capped at one hour, and
+reuse ends at least five minutes before expiry within that skew. GitHub REST and GraphQL
 receive a bearer token. Git HTTPS receives it as the password of `x-access-token` using Basic
 authentication. The gateway scrubs both the raw token and the Basic encoding from echoed
 response headers and bodies. The App JWT is used only for the two authentication calls.

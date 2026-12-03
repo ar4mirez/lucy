@@ -98,8 +98,14 @@ type fakeGitHubApp struct {
 	mints   atomic.Int32
 	forward atomic.Int32
 	status  atomic.Int32
+	offset  atomic.Int64
 	issued  sync.Map
 	broader bool
+}
+
+type appIssued struct {
+	token   string
+	expires time.Time
 }
 
 func appTestToken(repository string, n int32) string {
@@ -198,8 +204,9 @@ func (f *fakeGitHubApp) mint(w http.ResponseWriter, r *http.Request, id string) 
 		permissions["checks"] = "write"
 	}
 	token := appTestToken(repo, mint)
-	f.issued.Store(repo, token)
-	reply := map[string]any{"token": token, "expires_at": f.now().Add(8 * time.Minute),
+	expires := f.now().Add(time.Hour)
+	f.issued.Store(repo, appIssued{token, expires})
+	reply := map[string]any{"token": token, "expires_at": expires,
 		"repositories": []map[string]string{{"full_name": repo}}, "permissions": permissions}
 	w.WriteHeader(http.StatusCreated)
 	_ = json.MarshalWrite(w, reply)
@@ -238,10 +245,13 @@ func (f *fakeGitHubApp) serveForge(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	want, issued := f.issued.Load(repo)
-	if !issued || token != want || r.Header.Get(CapabilityHeader) != "" {
+	if !issued || token != want.(appIssued).token || r.Header.Get(CapabilityHeader) != "" {
 		f.t.Error("forge received a missing or wrong-scope installation token")
 		http.Error(w, "token refused", http.StatusUnauthorized)
 		return
+	}
+	if f.now().After(want.(appIssued).expires.Add(-appRefreshLead)) {
+		f.t.Error("the gateway reused a token within five minutes of GitHub's expiry")
 	}
 	w.Header().Set("X-Echo", r.Header.Get("Authorization"))
 	w.Header().Set(token, "echoed header name")
@@ -253,7 +263,8 @@ func appFixture(t *testing.T, keyPEM []byte, pub *rsa.PublicKey, refuse, broader
 	start := time.Now().UTC().Truncate(time.Second)
 	elapsed := &atomic.Int64{}
 	now := func() time.Time { return start.Add(time.Duration(elapsed.Load())) }
-	fake := &fakeGitHubApp{t: t, now: now, pub: pub, broader: broader}
+	fake := &fakeGitHubApp{t: t, pub: pub, broader: broader}
+	fake.now = func() time.Time { return now().Add(time.Duration(fake.offset.Load())) }
 	server := httptest.NewTLSServer(fake)
 	t.Cleanup(server.Close)
 	pool := x509.NewCertPool()
@@ -334,7 +345,7 @@ func TestGitHubAppRepositoryTokens(t *testing.T) {
 	push := fmt.Sprintf("%04x%s0000PACK", 4+len(refUpdate), refUpdate)
 	check(http.MethodPost, "/push"+gitpush.Path(firstAppRepo), strings.NewReader(push), "Basic")
 	check(http.MethodGet, rest, nil, "Bearer")
-	elapsed.Store(int64(3*time.Minute - time.Nanosecond))
+	elapsed.Store(int64(54*time.Minute - time.Nanosecond))
 	check(http.MethodGet, rest, nil, "Bearer")
 	identity, _ := json.Marshal(map[string]string{"query": "query ForgeIdentity { viewer { login } }"})
 	check(http.MethodPost, "/forge/graphql", bytes.NewReader(identity), "Bearer")
@@ -342,8 +353,8 @@ func TestGitHubAppRepositoryTokens(t *testing.T) {
 		t.Fatalf("REST, viewer and push should share one token, minted %d", got)
 	}
 
-	// At exactly five minutes remaining, concurrent requests refresh the same entry once.
-	elapsed.Store(int64(3 * time.Minute))
+	// At six minutes remaining (five plus the skew allowance), concurrent requests refresh once.
+	elapsed.Store(int64(54 * time.Minute))
 	var requests sync.WaitGroup
 	goTogether := make(chan struct{})
 	for range 12 {
@@ -423,12 +434,39 @@ func TestGitHubAppRefusesAuthenticationFailure(t *testing.T) {
 		if w := appRequest(t, g, http.MethodGet, path, nil); w.Code != http.StatusOK {
 			t.Fatalf("initial request returned %d", w.Code)
 		}
-		elapsed.Store(int64(4 * time.Minute))
+		elapsed.Store(int64(55 * time.Minute))
 		fake.status.Store(http.StatusForbidden)
 		if w := appRequest(t, g, http.MethodGet, path, nil); w.Code != http.StatusBadGateway || fake.forward.Load() != 1 {
 			t.Fatal("the gateway forwarded after a failed refresh")
 		}
 	})
+}
+
+func TestGitHubAppToleratesClockSkew(t *testing.T) {
+	key, pub := appTestKey(t)
+	const path = "/forge/repos/" + firstAppRepo
+	for _, tc := range []struct {
+		name   string
+		offset time.Duration
+		reuse  time.Duration
+	}{
+		{name: "GitHub one minute ahead", offset: time.Minute, reuse: 55 * time.Minute},
+		{name: "GitHub one minute behind", offset: -time.Minute, reuse: 53 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g, fake, elapsed, _ := appFixture(t, key, pub, false, false)
+			fake.offset.Store(int64(tc.offset))
+			for _, step := range []struct {
+				at    time.Duration
+				mints int32
+			}{{0, 1}, {tc.reuse - time.Nanosecond, 1}, {tc.reuse, 2}} {
+				elapsed.Store(int64(step.at))
+				if w := appRequest(t, g, http.MethodGet, path, nil); w.Code != http.StatusOK || fake.mints.Load() != step.mints {
+					t.Fatalf("at %v: status %d after %d mints, want %d", step.at, w.Code, fake.mints.Load(), step.mints)
+				}
+			}
+		})
+	}
 }
 
 func TestGitHubAppBindingNeedsBothVaultEntries(t *testing.T) {

@@ -39,6 +39,7 @@ type GitHubApp struct {
 const (
 	githubAPI       = "api.github.com"
 	appRefreshLead  = 5 * time.Minute
+	appClockSkew    = time.Minute
 	appAuthTimeout  = 15 * time.Second
 	maxAppReplySize = 128 << 10
 )
@@ -257,10 +258,10 @@ func (g *Gateway) mintAppToken(ctx context.Context, app GitHubApp, repo string, 
 	}
 	now := g.now()
 	lifetime := reply.ExpiresAt.Sub(now)
-	if lifetime <= 0 || lifetime > time.Hour || ctx.Err() != nil {
+	if lifetime <= appClockSkew || lifetime > time.Hour+appClockSkew || ctx.Err() != nil {
 		return nil, time.Time{}, errAppAuth
 	}
-	return []byte(reply.Token), now.Add(lifetime - appRefreshLead), nil
+	return []byte(reply.Token), now.Add(min(lifetime-appClockSkew, time.Hour) - appRefreshLead), nil
 }
 
 func (g *Gateway) signAppJWT(ctx context.Context, app GitHubApp) (string, error) {

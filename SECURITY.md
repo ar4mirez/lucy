@@ -128,7 +128,7 @@ GitHub App authentication keeps the private key encrypted at rest in lucy's vaul
 uses it to sign a short-lived JWT and exchanges that JWT for an installation token scoped to
 one repository and the [D18 permissions](docs/decisions/D18-forge-client.md#github-app-authentication-11c6).
 Tokens live for at most one hour. The gateway keeps them in memory and stops reusing them five
-minutes before expiry. Logs, run tokens and Pilot processes carry no App credential.
+minutes before expiry, allowing for up to one minute of clock skew from GitHub. Logs, run tokens and Pilot processes carry no App credential.
 
 The gateway process and GitHub are trusted to handle these credentials. A gateway compromise
 can read the unlocked vault and mint tokens for repositories where the App is installed. A
