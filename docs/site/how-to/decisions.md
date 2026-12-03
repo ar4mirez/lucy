@@ -2,7 +2,7 @@
 id: site-how-to-decisions
 title: Answer questions and handle approvals
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: []
 ---
@@ -24,9 +24,9 @@ answers and use the [vault](vault.md) for credentials.
 
 ## Approve a held merge
 
-The [takeover gate](../limitations.md#repositories-and-flights) prevents a Flight on a real
-repository from reaching merge in this release. This command applies to a Flight that already has
-a held merge.
+Use this command when a Flight has a merge waiting for approval. Merging on a real repository
+also requires a held class on the Flight's Runway and remote.
+[Take over and hand back a task class](takeover.md)
 
 ```sh
 lucy decisions

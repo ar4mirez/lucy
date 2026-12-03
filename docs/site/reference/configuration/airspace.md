@@ -2,7 +2,7 @@
 id: site-config-airspace
 title: Airspace
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-RUN-010, LUCY-VAL-008, LUCY-VAL-011]
 ---
@@ -16,7 +16,7 @@ With the [shared resource fields](index.md#shared-resource-fields) in place, eac
 | Field under `spec` | Type and bounds | Meaning |
 |---|---|---|
 | `displayName` | String, up to 128 characters | Display name in lucy. |
-| `bench` | Object | Takeover benchmark thresholds. The [takeover gate](../../limitations.md#repositories-and-flights) remains closed in {{ lucy_release }}. |
+| `bench` | Object | Benchmark thresholds used when you [take over a task class](../../how-to/takeover.md). |
 | `bench.caughtPercent` | Integer, 1–100 | Percentage of blocking benchmark findings lucy must catch. Default 100. |
 | `bench.minCaught` | Integer, 1–10,000 | Minimum number of blocking benchmark findings lucy must catch. Default 3. |
 | `public` | Object | Public-text lint settings. |

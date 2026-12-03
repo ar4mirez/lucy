@@ -2,7 +2,7 @@
 id: site-how-to-containers
 title: Run Pilots in containers
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: []
 ---
@@ -50,5 +50,5 @@ lucy events --run 'example-org/example-flight#1'
 Each org container handles one live run at a time. lucy serves the run's sockets only to peers in
 that container's mount namespace and keeps the daemon socket, host home and vault out of the mounts
 it provides. The container boundary depends on the mounts and network access you configure in berth.
-The daemon's own user is trusted. The [takeover gate](../limitations.md#repositories-and-flights)
-blocks Flights on real repositories in this release.
+The daemon's own user is trusted. For Flights on real repositories, the owner must also
+[take over the task class](takeover.md).

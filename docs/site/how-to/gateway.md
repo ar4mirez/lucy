@@ -2,7 +2,7 @@
 id: site-how-to-gateway
 title: Run an org gateway
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: []
 ---
@@ -49,9 +49,9 @@ socket and adds the credential after the daemon grants [Clearance](../concepts.m
 
 ## Configure the GitHub forge route
 
-lucy {{ lucy_release }} does not take over real repositories. The takeover gate prevents dispatch, checkout
-and push on a real repository and blocks live forge operations for Flights. Startup can verify
-the App's bot identity.
+Startup can verify the App's bot identity. Live forge work for Flights depends on a class
+covering the Runway and its recorded remote.
+[Take over and hand back a task class](takeover.md)
 
 Install a GitHub App on a throwaway repository using the permissions in the live test runbook
 linked below. Import its two credentials into the vault from private input files. Set the shell

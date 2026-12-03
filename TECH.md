@@ -2,7 +2,7 @@
 id: tech
 title: "lucy: technical specification"
 status: active
-version: 52
+version: 53
 owner: ar4mirez
 requirements: [LUCY-EVT-001, LUCY-EVT-002, LUCY-EVT-003, LUCY-EVT-004, LUCY-EVT-005, LUCY-EVT-006, LUCY-API-001, LUCY-API-002, LUCY-API-003, LUCY-API-004, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-001, LUCY-POL-002, LUCY-POL-003, LUCY-POL-004, LUCY-POL-005, LUCY-POL-006, LUCY-POL-007, LUCY-SPEC-004, LUCY-SPEC-009, LUCY-SIM-001, LUCY-SIM-002, LUCY-RUN-001, LUCY-RUN-002, LUCY-RUN-003, LUCY-RUN-013, LUCY-CRED-001, LUCY-OPS-001, LUCY-REPO-007, LUCY-SEC-002]
 ---
@@ -264,3 +264,8 @@ seeded generator; a test holds a seed to one log, including across restarts. The
 checks each write against the recorded decision for its operation, target and expected head
 (LUCY-SIM-001, LUCY-SIM-002).
 `internal/corpus` runs the conformance corpus on it ([coverage](docs/security/conformance.md)).
+
+For real repositories, the [takeover gate](docs/tech/takeover-gate.md) reads event-sourced
+ownership by org and task class. The [ownership contract](docs/tech/takeover.md#listing-the-contract)
+lets an existing supervisor check that record before queuing work. The
+[runbook](docs/runbooks/takeover.md) covers the owner's takeover, handback and recovery steps.

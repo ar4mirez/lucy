@@ -2,7 +2,7 @@
 id: site-home
 title: Home
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: []
 ---
@@ -23,13 +23,18 @@ is a **Flight**, a worker agent is a **Pilot**. [Concepts](concepts.md) explains
 
 ## Status
 
-!!! warning "Early software: you can try lucy, you cannot yet give it real work"
+!!! warning "Early software with limited live use"
 
-    In **{{ lucy_release }}**, lucy can fly end to end on a local practice repository. The GitHub forge client,
-    GitHub App sign-in, cleared merges and cleared pushes are built. An owner-run live test on a
-    throwaway GitHub repository verified the client, App sign-in and a cleared merge. That test
-    used ordinary Git credentials for its pushes. The takeover gate still prevents lucy from
-    taking over real repositories in this release.
+    The walkthrough for **{{ lucy_release }}** flies end to end on a local practice repository.
+    An owner-run test on a throwaway GitHub repository verified App sign-in and a cleared merge.
+    That test used ordinary Git credentials for pushes.
+
+lucy supports takeover and handback by ship task class. No class is taken over by default.
+Live takeover requires your explicit approval, unblocked shadow evidence, an open benchmark
+gate with cases replayed using a Runway's review binding, and a Sandbox binding that opens.
+Each Runway must name a repository with required checks reported by the forge, and the
+takeover posture must be at least as strict as the Runway's.
+[Take over and hand back a task class](how-to/takeover.md)
 
 ### What works today
 
@@ -50,8 +55,6 @@ Verified on Linux x86_64 with lucy {{ lucy_release }} and a Claude Code Pilot.
 
 ### What does not work yet
 
-- **Real repository takeover is closed.** Host runners accept research without a repository and
-  local fixture work. Linux supports [container placement](how-to/containers.md).
 - **The walkthrough uses a stand-in reviewer.** The push gate requires a review through a
   `lucy-review` binding. lucy's tests and this walkthrough exercise that path with stand-ins.
 - **macOS is not verified.** lucy releases macOS builds and tests them in CI, but the steps in these
