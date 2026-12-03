@@ -2,7 +2,7 @@
 id: tech-layout
 title: "lucy: repository layout"
 status: active
-version: 9
+version: 10
 owner: ar4mirez
 requirements: []
 ---
@@ -14,7 +14,7 @@ size cap: what each directory of the repository holds.
 
 | Path | Contents |
 |---|---|
-| `cmd/lucy/` | The binary's entrypoint: version, help, self-update, `daemon`, `status`, `events`, `config`, `audit`, `runner`, `questions`, `answer`, `decisions`, `flights`, `approve`, `merge`, `sandbox`, `gateway`, `vault`, `capability`, `proof`, `worktree`, `shadow`, `bench`, `takeover`, `attach`, `mcp`, `tui`, `devices`, `remote`, `check`, `backup`, `preflight`, `replay` |
+| `cmd/lucy/` | The binary's entrypoint: version, help, self-update, `daemon`, `status`, `events`, `config`, `audit`, `runner`, `questions`, `answer`, `decisions`, `flights`, `approve`, `merge`, `sandbox`, `gateway`, `vault`, `capability`, `proof`, `worktree`, `shadow`, `bench`, `takeover`, `handback`, `attach`, `mcp`, `tui`, `devices`, `remote`, `check`, `backup`, `preflight`, `replay` |
 | `internal/api/` | The API's method table, wire format, errors and generated OpenRPC schema (section 4) |
 | `internal/api/client/` | The Go client of the API |
 | `internal/server/` | The API's HTTP handler, peer-credential listener and authorizer seam |
