@@ -2,7 +2,7 @@
 id: site-how-to-gateway
 title: Run an org gateway
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: []
 ---
@@ -49,7 +49,7 @@ socket and adds the credential after the daemon grants [Clearance](../concepts.m
 
 ## Configure the GitHub forge route
 
-lucy 0.17.0 does not take over real repositories. The takeover gate prevents dispatch, checkout
+lucy {{ lucy_release }} does not take over real repositories. The takeover gate prevents dispatch, checkout
 and push on a real repository and blocks live forge operations for Flights. Startup can verify
 the App's bot identity.
 
@@ -91,6 +91,6 @@ allowlist before restarting both processes.
 
 A [Runway](../concepts.md#the-terms) can set `spec.mergeMethod` to `squash` (the default) or
 `merge`. A cleared Git push uses a separate
-[push-only route](https://github.com/ar4mirez/lucy/blob/v0.17.0/docs/tech/gateway.md#cleared-git-pushes).
+[push-only route](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/tech/gateway.md#cleared-git-pushes).
 To exercise the forge client, App authentication and a cleared merge on the throwaway repository,
-follow the [live forge test runbook](https://github.com/ar4mirez/lucy/blob/v0.17.0/docs/runbooks/github-forge-live.md).
+follow the [live forge test runbook](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/runbooks/github-forge-live.md).

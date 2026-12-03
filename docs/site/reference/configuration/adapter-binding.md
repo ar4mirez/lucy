@@ -2,7 +2,7 @@
 id: site-config-adapter-binding
 title: AdapterBinding
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-003, LUCY-SPEC-016]
 ---
@@ -10,7 +10,7 @@ requirements: [LUCY-CRED-001, LUCY-CRED-003, LUCY-SPEC-016]
 # AdapterBinding
 
 An AdapterBinding selects an implementation of an interface in its Airspace. This table follows
-the [AdapterBinding schema](https://github.com/ar4mirez/lucy/blob/v0.17.0/internal/spec/schemas/ai-sdlc/v1alpha1/adapter-binding.schema.json).
+the [AdapterBinding schema](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/internal/spec/schemas/ai-sdlc/v1alpha1/adapter-binding.schema.json).
 Adapter-specific validation applies to the contents of `config`. See the
 [shared resource fields](index.md#shared-resource-fields) for the rest of the document.
 
@@ -22,23 +22,23 @@ Adapter-specific validation applies to the contents of `config`. See the
 | `config` | Optional | Object. The selected adapter defines its keys and required fields. |
 | `source` | Optional | String. Standard schema field for an adapter location. |
 | `soulOverrides` | Optional | List of mappings with a required `soul` string and `config` object in each. |
-| `healthCheck` | Optional | Object with optional duration strings `interval` and `timeout` using `s`, `m`, `h`, `d` or `w`. |
+| `healthCheck` | Optional | Object with optional duration strings `interval` and `timeout`. Use shorthand such as `30s` or ISO 8601 such as `PT30S`. |
 
 Use the fields in the adapter's configuration instructions. The optional schema fields
 `source`, `soulOverrides` and `healthCheck` do not enable adapter discovery, overrides or probing
-in 0.17.0. An adapter can reject an otherwise schema-valid binding.
+in {{ lucy_release }}. An adapter can reject an otherwise schema-valid binding.
 
 | Interface | Type | Configuration |
 |---|---|---|
 | `SecretStore` | `lucy-gateway` | [Gateway configuration](#gateway-configuration) below. |
-| `Sandbox` | `berth` | Binds the org's container provider for placement verification. See [sandbox configuration](https://github.com/ar4mirez/lucy/blob/v0.17.0/docs/tech/sandbox.md) and [Run Pilots in containers](../../how-to/containers.md). |
-| `CodeAnalysis` | `lucy-check` | Names a Runway and its check stages. See [check configuration](https://github.com/ar4mirez/lucy/blob/v0.17.0/docs/tech/check.md#config). |
-| `CodeAnalysis` | `lucy-review` | Names a Runway, gateway route, review model, model family and daily token budget. See [review configuration](https://github.com/ar4mirez/lucy/blob/v0.17.0/docs/tech/check.md#review). |
+| `Sandbox` | `berth` | Binds the org's container provider for placement verification. See [sandbox configuration](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/tech/sandbox.md) and [Run Pilots in containers](../../how-to/containers.md). |
+| `CodeAnalysis` | `lucy-check` | Names a Runway and its check stages. See [check configuration](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/tech/check.md#config). |
+| `CodeAnalysis` | `lucy-review` | Names a Runway, gateway route, review model, model family and daily token budget. See [review configuration](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/tech/check.md#review). |
 
 ## Gateway configuration
 
 Use one `SecretStore` binding of type `lucy-gateway` per Airspace. lucy reads these keys under
-`spec.config`. The [gateway configuration parser](https://github.com/ar4mirez/lucy/blob/v0.17.0/internal/gateway/config.go)
+`spec.config`. The [gateway configuration parser](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/internal/gateway/config.go)
 defines these fields because the schema leaves `config` open.
 
 | Field under `config` | Required | Value |

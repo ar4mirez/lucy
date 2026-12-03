@@ -2,7 +2,7 @@
 id: site-config-agent-role
 title: AgentRole
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-SPEC-015]
 ---
@@ -13,9 +13,9 @@ lucy bundles the roles `supervisor`, `worker`, `researcher` and `reviewer`. To a
 to one of them, give your AgentRole that `metadata.name` in your Airspace. lucy combines its
 built-in blocked paths with the role's additions. Restart the daemon to apply a changed list.
 
-These fields come from the [AgentRole schema](https://github.com/ar4mirez/lucy/blob/v0.17.0/internal/spec/schemas/ai-sdlc/v1alpha1/agent-role.schema.json).
+These fields come from the [AgentRole schema](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/internal/spec/schemas/ai-sdlc/v1alpha1/agent-role.schema.json).
 See the [shared resource fields](index.md#shared-resource-fields) for the rest of the document.
-The schema accepts portability fields as well as lucy's active setting. In 0.17.0, lucy uses
+The schema accepts portability fields as well as lucy's active setting. In {{ lucy_release }}, lucy uses
 `constraints.blockedPaths` for role policy. The other fields cannot grant tools or change merge policy.
 
 | Field under `spec` | Required | Schema value |

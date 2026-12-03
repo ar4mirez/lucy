@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 136
+version: 137
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -13,6 +13,11 @@ Changes since the last release. When a version is cut, its section moves to
 `docs/changes/<version>.md` and a fresh `## Unreleased` starts here ([rotation](docs/changes/README.md)).
 
 ## Unreleased
+
+### Fixed
+
+- Use one release pin for the documentation site's examples, downloads and reference links.
+- Correct installation, CLI, configuration and release-limit guidance across the site.
 
 ### Added
 

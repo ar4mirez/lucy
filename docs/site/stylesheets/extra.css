@@ -3,3 +3,8 @@
 .md-status--active {
   display: none;
 }
+
+/* The site shows the release its examples document. The repository badge fetches a live tag. */
+.md-source__fact--version {
+  display: none;
+}

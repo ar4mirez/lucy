@@ -7,6 +7,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = ROOT / "docs/site/reference/cli"
+RELEASE_FILE = Path(__file__).with_name("lucy-release.txt")
+RELEASE_TOKEN = "{{ lucy_release }}"
 
 # Top-level help omits some commands and uses several alternate usage formats.
 # Check the release's dispatchers when updating this list for a new release.
@@ -45,10 +47,40 @@ GROUPS = {
     ),
 }
 
-# 0.17.0 returns usage errors for these invocations. Keep their actual output.
+# The release returns usage errors for these invocations. Keep their actual output.
 USAGE_ERRORS = {
     "remote.ls": "error: lucy remote ls takes no arguments\n",
     "git-limit": "error: gitsock: git-limit takes ",
+}
+
+# Keep the released syntax while removing internal references and correcting stale prose.
+HELP_EDITS = {
+    "": (
+        ("import the validation benchmark: past pull requests and what no-mistakes caught",
+         "import the validation benchmark: past pull requests and their findings"),
+        ("\nStatus: m1 in progress; only these commands exist so far.\n", ""),
+    ),
+    "daemon": (
+        ("until step 13's\ntakeover record opens its class after the Pilot isolation acceptance test "
+         "passes and the owner\napproves it.", "in this release."),
+    ),
+    "events": (("acme/f1#2", "example-org/example-flight#2"),),
+    "runner": (
+        (" (D16)", ""),
+        ("; until the worktree pool (m1 slice\n6) checks the repository out there, the run directory "
+         "is empty and nothing is injected.", "."),
+        ("; no rule allows a command or a fetch yet, so those are refused.",
+         ". On a local coding fixture the runner can stage one literal file or commit it\n"
+         "with a literal message. General shell and web access are refused."),
+    ),
+    "sandbox": (
+        ("The daemon does not open the org's Sandbox binding yet (m1 slice 3), so in production nothing is\n"
+         "held and a confirmation is reported unavailable.",
+         "The daemon uses the org's Sandbox binding to verify placement. Starting, restarting and\n"
+         "stopping containers are not wired to the daemon in this release."),
+    ),
+    "bench": (("past pull requests, with the findings no-mistakes made on\nthem,",
+               "past pull requests, with their recorded findings,"),),
 }
 
 
@@ -81,35 +113,46 @@ def block(output: str) -> str:
     return f"{fence}text\n{output}{end}{fence}\n"
 
 
-def page(slug: str, title: str, version: str) -> str:
-    path = OUTPUT / f"{slug}.md"
-    revision = 1
-    if path.exists():
-        old = path.read_text(encoding="utf-8").split("---", 2)[1]
-        revision = int(re.search(r"^version: (\d+)$", old, re.MULTILINE)[1])
-        if f"release: {version}\n" not in old:
-            revision += 1
+def page(slug: str, title: str) -> str:
     return f"""---
 id: site-cli-{slug}
 title: {title}
 status: active
-version: {revision}
+version: 1
 owner: ar4mirez
 requirements: []
 generated: true
-release: {version}
 ---
 
 # {title}
 
-Captured from lucy {version}. See the [release limits](../../limitations.md) before using these commands.
+Usage captured from lucy {RELEASE_TOKEN}. See the [release limits](../../limitations.md) before
+using these commands.
 
 """
 
 
+def public_help(command: str, output: str) -> str:
+    for original, replacement in HELP_EDITS.get(command, ()):
+        output = output.replace(original, replacement)
+    return output
+
+
+def write_page(slug: str, content: str) -> None:
+    path = OUTPUT / f"{slug}.md"
+    if path.exists():
+        old = path.read_text(encoding="utf-8")
+        old_header = old.split("---", 2)[1]
+        revision = int(re.search(r"^version: (\d+)$", old_header, re.MULTILINE)[1])
+        if content.replace("\nversion: 1\n", f"\nversion: {revision}\n", 1) == old:
+            return
+        content = content.replace("\nversion: 1\n", f"\nversion: {revision + 1}\n", 1)
+    path.write_text(content, encoding="utf-8")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("version", help="Release version, for example 0.17.0")
+    parser.add_argument("version", help="Release version in MAJOR.MINOR.PATCH form")
     version = parser.parse_args().version
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         parser.error("use a release version in MAJOR.MINOR.PATCH form")
@@ -123,20 +166,22 @@ def main() -> None:
 
     root_help = capture(binary, "")
     help_alias = capture(binary, "help")
-    intro = page("index", "CLI reference", version)
+    intro = page("index", "CLI reference")
     intro += "## Commands by topic\n\n"
     for slug, (title, _) in GROUPS.items():
         intro += f"- [{title}]({slug}.md)\n"
-    intro += "\n## Global help\n\n" + block(root_help)
+    intro += "\n## Global help\n\n"
+    intro += "See the topic pages for each command's flags and subcommands.\n\n"
+    intro += block(public_help("", root_help))
     intro += "\n## lucy help\n\n"
     if root_help == help_alias:
         intro += "Shows the same output as [`lucy --help`](#global-help).\n"
     else:
-        intro += block(help_alias)
+        intro += block(public_help("", help_alias))
     pages = {"index": intro}
 
     for slug, (title, commands) in GROUPS.items():
-        content = page(slug, title, version)
+        content = page(slug, title)
         seen: dict[str, str] = {}
         for command in commands.split():
             name = "lucy " + command.replace(".", " ")
@@ -144,6 +189,12 @@ def main() -> None:
             output = capture(binary, command)
             if command == "version":
                 content += "`--help` prints the version banner.\n\n"
+                output = f"lucy {RELEASE_TOKEN}\n"
+            elif command == "bench":
+                content += (
+                    "A benchmark report can show that a class meets its benchmark thresholds. "
+                    "The release still [gates real repositories](../../limitations.md#repositories-and-flights).\n\n"
+                )
             elif command == "remote.ls" and output.startswith("error:"):
                 content += "See [`lucy remote`](#lucy-remote) for usage. The subcommand returns this when passed `--help`.\n\n"
             elif command == "git-limit" and output.startswith("error:"):
@@ -154,7 +205,7 @@ def main() -> None:
                 content += f"Shows the same help as [`{shared}`](#{anchor}).\n"
             else:
                 seen[output] = name
-                content += block(output)
+                content += block(public_help(command, output))
             content += "\n"
         pages[slug] = content
 
@@ -162,7 +213,8 @@ def main() -> None:
         if len(content.splitlines()) > 400 or len(content.encode()) > 24 * 1024:
             raise SystemExit(f"{slug}.md exceeds the repository's Markdown size cap")
     for slug, content in pages.items():
-        (OUTPUT / f"{slug}.md").write_text(content.rstrip() + "\n", encoding="utf-8")
+        write_page(slug, content.rstrip() + "\n")
+    RELEASE_FILE.write_text(version + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

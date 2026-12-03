@@ -2,23 +2,23 @@
 id: site-cli-setup
 title: Installation and daemon
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: []
 generated: true
-release: 0.17.0
 ---
 
 # Installation and daemon
 
-Captured from lucy 0.17.0. See the [release limits](../../limitations.md) before using these commands.
+Usage captured from lucy {{ lucy_release }}. See the [release limits](../../limitations.md) before
+using these commands.
 
 ## lucy version
 
 `--help` prints the version banner.
 
 ```text
-lucy 0.17.0
+lucy {{ lucy_release }}
 ```
 
 ## lucy self-update
@@ -99,9 +99,7 @@ when started with --dispatch. Without it, a Ready Flight that nothing flies show
 False / DispatchDisabled, and a flight the Tower is already flying from its log shows InFlight.
 Even with --dispatch, a Flight whose Runway names a repository is dispatched only when its remote
 is a local fixture under lucy's data directory or the system temp directory: a real repository
-is refused at the takeover gate (TakeoverGate), whatever Sandbox the org binds, until step 13's
-takeover record opens its class after the Pilot isolation acceptance test passes and the owner
-approves it. Host runners lease only local fixture work; no run gets a checkout of a real
+is refused at the takeover gate (TakeoverGate), whatever Sandbox the org binds, in this release. Host runners lease only local fixture work; no run gets a checkout of a real
 repository or clears the push gate for one.
 
 An org whose Airspace opts in with spec.supervisor gets lucy's built-in safety rules and its own
@@ -137,7 +135,7 @@ Usage:
 
 Lists events from the daemon's log with a sequence number greater than --after (default 0),
 oldest first, at most --limit (default 100, at most 500). With --run, only that run's events, for
-example lucy events --run acme/f1#2, each with what it reported: its kind and text (a failing check
+example lucy events --run example-org/example-flight#2, each with what it reported: its kind and text (a failing check
 stage and the end of its output, a note, the agent's output), escaped as untrusted.
 ```
 

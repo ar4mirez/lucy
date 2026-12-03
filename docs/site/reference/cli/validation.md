@@ -2,16 +2,16 @@
 id: site-cli-validation
 title: Checks, bench and shadow
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: []
 generated: true
-release: 0.17.0
 ---
 
 # Checks, bench and shadow
 
-Captured from lucy 0.17.0. See the [release limits](../../limitations.md) before using these commands.
+Usage captured from lucy {{ lucy_release }}. See the [release limits](../../limitations.md) before
+using these commands.
 
 ## lucy check
 
@@ -36,6 +36,8 @@ each binding's Checks condition.
 
 ## lucy bench
 
+A benchmark report can show that a class meets its benchmark thresholds. The release still [gates real repositories](../../limitations.md#repositories-and-flights).
+
 ```text
 Usage:
   lucy bench import [--socket <path>] <file>
@@ -43,8 +45,7 @@ Usage:
   lucy bench run [--socket <path>] [--org <org>] [--class <class>] [--limit <n>] [--retry-failed]
   lucy bench report [--socket <path>] [--org <org>]
 
-The validation benchmark (LUCY-VAL-008): past pull requests, with the findings no-mistakes made on
-them, replayed through lucy's own pipeline before lucy takes a task class over. You produce the
+The validation benchmark (LUCY-VAL-008): past pull requests, with their recorded findings, replayed through lucy's own pipeline before lucy takes a task class over. You produce the
 file (docs/tech/bench.md); lucy fetches nothing for it, pushes nothing, opens no pull request and
 touches no working copy. It reads each case's commits only from its own bare clone of the Runway's
 repository, and refuses a case whose commits that clone does not hold.

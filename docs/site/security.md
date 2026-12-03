@@ -2,7 +2,7 @@
 id: site-security
 title: Security
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-002, LUCY-CRED-003, LUCY-CRED-004, LUCY-CRED-005, LUCY-POL-001, LUCY-POL-003, LUCY-POL-004, LUCY-POL-005, LUCY-RUN-012, LUCY-SBX-001, LUCY-SEC-004, LUCY-SPEC-009, LUCY-VAL-005, LUCY-VAL-009]
 ---
@@ -15,9 +15,9 @@ lucy keeps its credentials outside the Pilot, puts policy checks in front of rep
 and uses a container boundary to protect access to your machine. The daemon's policy uses the
 source of each input to determine its trust. Text from a Pilot or an external source cannot
 grant permission, even if it claims you approved an action.
-[Threat model](https://github.com/ar4mirez/lucy/blob/v0.17.0/docs/decisions/D12-threat-model.md)
+[Threat model](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/decisions/D12-threat-model.md)
 
-!!! warning "The takeover gate is closed in 0.17.0"
+!!! warning "The takeover gate is closed in {{ lucy_release }}"
 
     lucy blocks Flights from dispatching against, checking out or pushing to real repositories.
     The gate also blocks their live forge operations. Dispatch can run tasks without a repository
@@ -25,7 +25,7 @@ grant permission, even if it claims you approved an action.
     Setting up a container, enabling dispatch or verifying a GitHub App's identity leaves that
     gate closed. Opening it for a class of work requires evidence and your approval. To try a
     coding Flight, use the [local fixture walkthrough](get-started/fixture-flight.md).
-    [Takeover design](https://github.com/ar4mirez/lucy/blob/v0.17.0/docs/decisions/D17-takeover-by-task-class.md#the-gate)
+    [Takeover design](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/decisions/D17-takeover-by-task-class.md#the-gate)
 
 ## Where credentials live
 
@@ -34,7 +34,7 @@ The vault encrypts those keys with a key derived from your passphrase. lucy keep
 passphrase nor the derived key on disk. Enter the passphrase at the hidden terminal prompt or
 supply `--passphrase-file` with a file readable only by its owner and kept outside lucy's data
 directory. The flag takes the file's location. `lucy vault set` reads the credential value from
-standard input. lucy 0.17.0 has no passphrase reset or change command. Losing the passphrase means
+standard input. lucy {{ lucy_release }} has no passphrase reset or change command. Losing the passphrase means
 losing access to the sealed credentials. [Store secrets in the vault](how-to/vault.md)
 
 When using a stored credential, the org's gateway reads it outside the Pilot's container. lucy
@@ -43,7 +43,7 @@ logs. The runner keeps its run token in memory and adds it to gateway requests o
 behalf. The Pilot gets a socket, with no token in its process, environment or files. A run token
 carries permission to use the gateway. It contains no upstream credential. Anyone running code
 as your user can open the local daemon socket and may be able to read the unlocked gateway's
-memory or a passphrase file. [Vault design](https://github.com/ar4mirez/lucy/blob/v0.17.0/docs/tech/vault.md)
+memory or a passphrase file. [Vault design](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/tech/vault.md)
 
 ## What the gateway authorizes
 
@@ -53,17 +53,17 @@ revocation and stores a hash of the token. A run token expires within five minut
 replace it and invalidate the previous token, up to four hours from when the lease's first
 token was issued. Access ends when the run stops, finishes or loses its lease. You can list and
 revoke capabilities by ID with `lucy capability ls` and `lucy capability revoke`. Any process in
-the run that can use its socket can exercise the permissions the run still holds. In 0.17.0,
+the run that can use its socket can exercise the permissions the run still holds. In {{ lucy_release }},
 lucy scopes run tokens to configured routes. It has no narrower per-task action list and does
 not automatically configure the Pilot's tools to use the socket.
-[Capability scope and lifetime](https://github.com/ar4mirez/lucy/blob/v0.17.0/docs/tech/capability.md)
+[Capability scope and lifetime](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/tech/capability.md)
 
 The gateway checks the capability before reading a credential or resolving the upstream and
 checks it again when authorizing use. A route limits requests to an allowlisted HTTPS host,
 methods and paths. The gateway refuses private, link-local and metadata addresses, follows no
-redirects, and scrubs echoed credentials from responses. Requests without a recorded clearance
-are refused. These controls apply to traffic through the gateway.
-[Gateway checks](https://github.com/ar4mirez/lucy/blob/v0.17.0/docs/tech/gateway.md)
+redirects, and scrubs echoed credentials from responses. Requests forwarded to upstream routes require a recorded clearance. The gateway also has a
+separate administrative path for proof signing.
+[Gateway checks](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/tech/gateway.md)
 
 - **Daemon-only GitHub routes.** The daemon uses its own two-minute capability, which Pilots
   and runners cannot obtain. Every forge write on these routes requires a recorded clearance
@@ -71,7 +71,7 @@ are refused. These controls apply to traffic through the gateway.
   the expected head commit to GitHub. Pull request creation checks the observed head but sends
   a branch name to GitHub, so that branch can move after lucy's check. GraphQL is query-only on
   these routes.
-  [Forge decisions](https://github.com/ar4mirez/lucy/blob/v0.17.0/docs/tech/gateway.md#forge-decisions)
+  [Forge decisions](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/tech/gateway.md#forge-decisions)
 - **Single-use Git pushes.** A placed Pilot can send a proposed commit to quarantine. For a
   cleared GitHub push, the host runner gets a separate, revocable capability that lasts up to
   two minutes. It allows one update for the current clearance and lease, bound to the repository,
@@ -80,13 +80,13 @@ are refused. These controls apply to traffic through the gateway.
   the capability before forwarding. GitHub validates the pack and checks the old tip. Revocation
   cannot recall a transfer already authorized. A lost reply can leave the result unknown, and
   the spent capability cannot repeat the request.
-  [Cleared Git pushes](https://github.com/ar4mirez/lucy/blob/v0.17.0/docs/tech/gateway.md#cleared-git-pushes)
+  [Cleared Git pushes](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/tech/gateway.md#cleared-git-pushes)
 - **GitHub App sign-in.** The gateway reads the App's private key from the vault to sign a
   short-lived assertion and exchanges it for a GitHub installation token restricted to one repository.
   GitHub issues one-hour tokens. The gateway keeps them in memory, verifies scope and expiry,
   and stops reusing them before expiry. The App's credentials stay out of run tokens, Pilot
   processes and logs.
-  [GitHub App authentication](https://github.com/ar4mirez/lucy/blob/v0.17.0/docs/tech/gateway.md#github-app-authentication)
+  [GitHub App authentication](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/tech/gateway.md#github-app-authentication)
 
 ## What the Pilot's container isolates
 
@@ -102,14 +102,14 @@ per org container, including validation runs.
 
 The runtime and your own mounts and network configuration set the boundary. lucy does not
 verify what else you mount or where the container can connect. A rootless container escape can
-reach the daemon's user account. Host Pilots run on fixtures only and share that account, which
-can use the entire daemon API and read host credentials. Within a container, the Pilot can
+reach the daemon's user account. Host Pilots run local fixture or repository-free research Flights. They share that account,
+which can use the entire daemon API and read host credentials. Within a container, the Pilot can
 still interfere with a check running as the same user, even with fresh homes, temporary
 directories and caches for checks. A check may read a tool or file the Pilot changed. The plan
 for the first takeover requires owner approval and green GitHub checks. Checks need a stronger
 boundary before autonomous merges or a second class of work. A Pilot's checkout also remains
 available to later runs in the same container.
-[Isolation limits](https://github.com/ar4mirez/lucy/blob/v0.17.0/SECURITY.md#pilot-isolation)
+[Isolation limits](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/SECURITY.md#pilot-isolation)
 
 ## What waits for your approval
 
@@ -122,7 +122,7 @@ an incomplete file list, lucy also requires workflow approval. Silence or a time
 nothing. Approval applies to the action and the facts you approved, including the head and
 base of a merge. A merge still requires green, reported checks, verified proof of the exact
 head and no unintended issue closures.
-[Merge policy](https://github.com/ar4mirez/lucy/blob/v0.17.0/docs/tech/merge.md)
+[Merge policy](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/tech/merge.md)
 
 ## What the audit trail records
 
@@ -132,7 +132,7 @@ host, run and capability IDs, policy decision and outcome. Vault changes record 
 operation and result. These records omit credential values and raw capability tokens. Gateway
 records omit query strings and bodies. For shell and fetch requests, policy records keep a
 redacted, truncated description and a digest in place of the original input. Run
-`lucy audit verify` to check the chain. [Audit and log data](https://github.com/ar4mirez/lucy/blob/v0.17.0/SECURITY.md#audit-and-log-data)
+`lucy audit verify` to check the chain. [Audit and log data](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/SECURITY.md#audit-and-log-data)
 
 ## Limit what a compromise can reach
 
@@ -141,12 +141,12 @@ redacted, truncated description and a digest in place of the original input. Run
   read access to Checks, Commit statuses and Metadata. Keep the App off ruleset bypass lists so
   GitHub enforces required checks at merge. A compromised daemon can issue forge capabilities.
   Recorded clearances constrain those writes while the policy log remains trusted.
-  [GitHub App permissions](https://github.com/ar4mirez/lucy/blob/v0.17.0/docs/decisions/D18-forge-client.md#github-app-authentication-11c6)
+  [GitHub App permissions](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/decisions/D18-forge-client.md#github-app-authentication-11c6)
 - Rotate the App private key. Store the replacement in the vault and restart the gateway to use
   it immediately. A compromised gateway can read its unlocked credentials and mint tokens for
   repositories where the App is installed. A copied installation token retains its GitHub
   permissions until expiry or revocation. Replacing the key in the vault leaves GitHub in control
-  of tokens already issued. [Vault key handling](https://github.com/ar4mirez/lucy/blob/v0.17.0/docs/tech/vault.md)
+  of tokens already issued. [Vault key handling](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/tech/vault.md)
 - Use throwaway repositories and test credentials for experiments. Use a local fixture to run a
   Flight and a throwaway GitHub repository for the opt-in live forge test.
   [Run an org gateway](how-to/gateway.md#configure-the-github-forge-route)

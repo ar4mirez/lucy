@@ -2,7 +2,7 @@
 id: site-config-runway
 title: Runway
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-POL-005, LUCY-RUN-012]
 ---
@@ -11,12 +11,12 @@ requirements: [LUCY-POL-005, LUCY-RUN-012]
 
 A Runway defines a project or research workspace in an Airspace. All fields inside `spec` are
 optional. Use `spec: {}` for research without a repository. The table follows the
-[Runway schema](https://github.com/ar4mirez/lucy/blob/v0.17.0/internal/spec/schemas/lucy/v1alpha1/runway.schema.json).
+[Runway schema](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/internal/spec/schemas/lucy/v1alpha1/runway.schema.json).
 See the [shared resource fields](index.md#shared-resource-fields) for the rest of the document.
 
 | Field under `spec` | Type and bounds | Meaning |
 |---|---|---|
-| `repository` | String, up to 512 characters | Project repository on the forge, for example `<org>/<repo>`. The 0.17.0 takeover gate blocks real repositories. |
+| `repository` | String, up to 512 characters | Project repository on the forge, for example `<org>/<repo>`. The {{ lucy_release }} takeover gate blocks real repositories. |
 | `fixtureRemote` | String, 1–4,096 characters | Absolute path or hostless `file://` URL for a local fixture remote beneath lucy's data directory or the system temporary directory. |
 | `defaultBranch` | String, up to 255 characters | Target branch for changes. Default `main`. |
 | `mergeMethod` | `squash` or `merge` | Forge merge method. Default `squash`. |

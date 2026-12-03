@@ -2,7 +2,7 @@
 id: site-get-started
 title: Get started
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: []
 ---
@@ -16,10 +16,10 @@ Pilot do two things:
 - a **ship** Flight on a local fixture repository that writes a file, commits it through lucy's
   runner and has it pushed into the fixture by lucy's push gate.
 
-Everything runs in a throwaway directory, `~/lucy-demo`, with its own home, socket, database, vault
-and Claude login. It does not touch any other lucy data or vault on your machine, and lucy pushes
-nothing outside a bare repository you create there. The network is used to install lucy and its two
-pinned tools, and to call Claude for the two Flights.
+The Linux walkthrough runs in a fresh temporary directory with its own home directories, socket,
+database and vault. The Pilot uses a separate Claude login. lucy pushes to a bare repository you
+create there. The network is used to install lucy and its pinned tools and to call Claude for the
+two Flights.
 
 !!! danger "The review in the coding Flight is fake"
 
@@ -31,7 +31,8 @@ pinned tools, and to call Claude for the two Flights.
 
 ## You need
 
-- [mise](https://mise.jdx.dev), `git`, `curl` and `python3`;
+- [mise](https://mise.jdx.dev) 2026.10.19 or newer, `git`, `curl` and `python3`;
+- a container runtime for the preflight inventory check;
 - a Claude subscription or Console account you can log in with;
 - about 600 MB of disk;
 - five terminals: **A** daemon, **B** gateway, **C** runner, **D** your commands, **E** the stand-in
@@ -43,26 +44,22 @@ Your home directory must not itself be a git work tree: lucy refuses a database 
 
 !!! warning "macOS: not yet verified"
 
-    These steps were run on Linux x86_64 with lucy 0.16.1. **None of them has been run on macOS.**
-    The commands are written to work on both; read the macOS note before the
-    [Claude login](answer.md#log-the-pilot-in) in particular.
+    The walkthrough was exercised on Linux x86_64 with lucy {{ lucy_release }}. macOS binaries
+    are available for install, and the Pilot login and walkthrough are verified on Linux only.
 
 | | Linux | macOS (not verified) |
 |---|---|---|
-| Install | `mise use -g github:ar4mirez/lucy@0.16.1` | the same |
+| Install | [mise install instructions](install.md) | the same |
 | lucy's default data | `~/.local/share/lucy` | `~/Library/Application Support/lucy` |
 | lucy's default config | `~/.config/lucy` | `~/Library/Application Support/lucy` |
-| lucy's default socket | `$XDG_RUNTIME_DIR/lucy/lucy.sock` | `$TMPDIR/lucy-<uid>/lucy.sock` |
-| In this walkthrough | all under `~/lucy-demo` | the same |
-| Container placement | exists, not used here | not available (Linux only) |
-| Claude login | a file inside `~/lucy-demo` | may use your login Keychain |
+| lucy's default socket | [Runtime directory](../faq.md#where-does-lucy-keep-its-data) | the same |
+| Container placement | available | Linux only |
+| Claude login | Pilot home in the demo directory | may use your login Keychain |
 
 ## What it costs
 
-The two Flights cost US$0.26 when measured, as Claude Code reported it with model
-`claude-opus-5-5` (141,446 tokens). On a subscription that is a notional list price, not a charge.
-Your account's default model may differ, and a run without a warm prompt cache would likely cost
-more.
+Claude Code reports estimated costs for the two Flights. Your account's model, prompt cache and
+billing can change the cost. Use your provider's billing records for actual charges.
 
 ## Reading the examples
 

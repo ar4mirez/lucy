@@ -2,16 +2,16 @@
 id: site-cli-index
 title: CLI reference
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: []
 generated: true
-release: 0.17.0
 ---
 
 # CLI reference
 
-Captured from lucy 0.17.0. See the [release limits](../../limitations.md) before using these commands.
+Usage captured from lucy {{ lucy_release }}. See the [release limits](../../limitations.md) before
+using these commands.
 
 ## Commands by topic
 
@@ -24,6 +24,8 @@ Captured from lucy 0.17.0. See the [release limits](../../limitations.md) before
 - [Container runtime helpers](runtime.md)
 
 ## Global help
+
+See the topic pages for each command's flags and subcommands.
 
 ```text
 lucy: a headless supervisor for autonomous coding agents.
@@ -94,13 +96,11 @@ Commands:
   capability     list and revoke the runs' gateway capability tokens
   proof          show and verify the signed proofs of pushes; list and revoke an org's proof keys
   shadow         import the existing supervisor's tasks from an offline file, and list them
-  bench          import the validation benchmark: past pull requests and what no-mistakes caught
+  bench          import the validation benchmark: past pull requests and their findings
   check          run a Runway's build, test and lint as plain processes, showing only failures
   worktree       list the worktree pool's slots; discard a quarantined or broken one
 
 Run `lucy <command> --help` for a command's flags.
-
-Status: m1 in progress; only these commands exist so far.
 Docs: https://github.com/ar4mirez/lucy
 ```
 

@@ -10,6 +10,8 @@ edit_uri: edit/main/docs/site/
 docs_dir: docs/site
 site_dir: dist/docs-site
 strict: true
+hooks:
+  - tools/docs/release.py
 
 theme:
   name: material
