@@ -197,6 +197,10 @@ type Facts struct {
 	Adopted         bool             `json:"adopted,omitempty"`          // the pull request is a holder flight's: a bot's, adopted by the owner (D15)
 	Validation      bool             `json:"validation,omitempty"`       // the run is a validation-only run of a holder flight's head: it never pushes (D15)
 	Approvals       []Approval       `json:"approvals,omitempty"`
+	// Takeover is the takeover gate's answer for a merge (D17), named GateTakeover: whether the
+	// takeover record lets the flight's class merge on its Runway's remote under its posture. A merge
+	// whose facts lack it never merges.
+	Takeover *Gate `json:"takeover,omitempty"`
 	// Gates are the gates the daemon checked itself on the exact commit: a push is cleared only when
 	// every push gate passed (LUCY-VAL-005), a merge only when every merge gate did (LUCY-VAL-007).
 	Gates []Gate `json:"gates,omitempty"`
@@ -218,7 +222,7 @@ const (
 	GateBlockedPaths     = "blocked-paths"     // the final diff touches no path the role blocks
 	GateOwnBranch        = "own-branch"        // the target is the run's own branch, never the base or default branch
 	GateFastForward      = "fast-forward"      // the commit descends from the run's base, so the push is a fast-forward
-	GateTakeover         = "takeover-gate"     // the takeover gate allows the Runway's remote
+	GateTakeover         = "takeover-gate"     // the takeover gate allows the flight's class on the Runway's remote (D17)
 	GateScansConfigured  = "scans-configured"  // the Runway's checks hold a SAST and a dependency scan stage (LUCY-SEC-008)
 	GateReviewPassed     = "review-passed"     // a review the daemon recorded of the exact commit found no blocker (LUCY-VAL-003)
 	GateProofSignable    = "proof-signable"    // the org's gateway can sign the push's proof with a key not revoked (LUCY-VAL-007)

@@ -32,9 +32,9 @@ type Source struct {
 	// ResolveFixture checks and canonicalizes an explicit local fixture remote. Without it no
 	// fixture remote can be opened.
 	ResolveFixture func(remote string) (string, error)
-	// Gate, when set, is applied to every remote before a slot of it is reserved: a remote it
-	// refuses gives the run no checkout, and nothing is reserved or cloned.
-	Gate func(remote string) error
+	// Gate, when set, is asked about every run's checkout before a slot of its remote is
+	// reserved: a checkout it refuses gives the run none, and nothing is reserved or cloned.
+	Gate func(ctx context.Context, org, project, run, remote string) error
 	// Context is the daemon's: every background preparation and release runs under it, and stops
 	// only when it ends. context.Background when nil.
 	Context context.Context
@@ -186,7 +186,7 @@ func (s *Source) Acquire(ctx context.Context, org, project, run, base, head stri
 		return Lease{}, ok, err
 	}
 	if s.Gate != nil {
-		if err := s.Gate(repo.Remote); err != nil {
+		if err := s.Gate(ctx, org, project, run, repo.Remote); err != nil {
 			return Lease{}, true, err
 		}
 	}

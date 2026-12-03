@@ -692,7 +692,8 @@ func TestTheMergeGatesNeedTheHeadsProof(t *testing.T) {
 	req := policy.Request{Actor: policy.Actor{ID: "daemon", Role: policy.RoleDaemon}, Kind: policy.KindMerge,
 		Target: policy.Target{Org: "acme", Project: "web", Resource: "pr/1"}, Inputs: []policy.Input{{Source: policy.SourceTask, Ref: "task/acme/f1"}}}
 	gs, _ := f.proofs.MergeGates(ctx, "acme", "web", commit)
-	if d := policy.Evaluate(req, policy.Facts{Posture: policy.PostureGreen, Checks: policy.ChecksGreen, HeadSHA: commit, Gates: gs}); d.Outcome != policy.Holding || d.Rule != "merge.proof" {
+	held := &policy.Gate{Name: policy.GateTakeover, Passed: true}
+	if d := policy.Evaluate(req, policy.Facts{Posture: policy.PostureGreen, Checks: policy.ChecksGreen, HeadSHA: commit, Gates: gs, Takeover: held}); d.Outcome != policy.Holding || d.Rule != "merge.proof" {
 		t.Fatalf("the merge decision: %+v", d)
 	}
 }

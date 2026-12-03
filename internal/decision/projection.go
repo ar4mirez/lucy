@@ -12,11 +12,12 @@ import (
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/sandbox"
+	"github.com/ar4mirez/lucy/internal/takeover"
 	"github.com/ar4mirez/lucy/internal/tower"
 )
 
-// Projector maintains the decision_catalog table from the Tower's flight streams (task/<org>/<id>)
-// and the org container streams (sandbox/<org>). Register it with the store the daemon uses. It
+// Projector maintains the decision_catalog table from the Tower's flight streams (task/<org>/<id>),
+// the org container streams (sandbox/<org>) and the takeover records (takeover/<org>/<class>). Register it with the store the daemon uses. It
 // opens a decision exactly when the Tower or the sandbox starts waiting on the owner, and closes
 // it when they stop.
 type Projector struct{}
@@ -25,7 +26,7 @@ type Projector struct{}
 func (Projector) Name() string { return "decision_catalog" }
 
 // Version implements eventstore.Projector.
-func (Projector) Version() int { return 5 }
+func (Projector) Version() int { return 6 }
 
 // Reset implements eventstore.Projector.
 func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
@@ -48,7 +49,8 @@ func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
 			proposal_id   TEXT NOT NULL DEFAULT '',
 			proposed_by   TEXT NOT NULL DEFAULT '',
 			proposed      TEXT NOT NULL DEFAULT '',
-			proposal_cut  INTEGER NOT NULL DEFAULT 0
+			proposal_cut  INTEGER NOT NULL DEFAULT 0,
+			answered_option TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE INDEX decision_catalog_open ON decision_catalog (lifecycle, kind, org, subject)`,
 		`DROP TABLE IF EXISTS decision_merge_errors`,
@@ -95,6 +97,34 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		return err
 	}
 
+	if rest, ok := strings.CutPrefix(e.Stream, takeover.StreamPrefix); ok {
+		// A suspended class waits on the owner (D17): taking it over again or handing it back is
+		// the owner's word, which settles it.
+		org, class, ok := strings.Cut(rest, "/")
+		if !ok {
+			return nil
+		}
+		settle := func(option string) error {
+			_, err := tx.ExecContext(ctx, `UPDATE decision_catalog SET lifecycle = ?, answered_by = ?, answered_ns = ?, updated_ns = ?,
+				answered_option = ? WHERE lifecycle = ? AND kind = ? AND org = ? AND subject = ?`, Answered, e.Actor, at, at, option, Open,
+				KindTakeover, org, class)
+			return err
+		}
+		switch e.Type {
+		case takeover.SuspendedEvent{}.EventType():
+			var p takeover.SuspendedEvent
+			if err := decode(&p); err != nil {
+				return err
+			}
+			return open(KindTakeover, org, class, 0,
+				fmt.Sprintf("lucy suspended class %s of org %s: its evidence regressed, so no new dispatch and no merge until the owner takes it over again or hands it back", class, org), p.Why)
+		case takeover.Taken{}.EventType():
+			return settle("retake")
+		case takeover.HandedBackEvent{}.EventType():
+			return settle("handback")
+		}
+		return nil
+	}
 	if org, ok := strings.CutPrefix(e.Stream, sandbox.StreamPrefix); ok {
 		switch e.Type {
 		case sandbox.Requested{}.EventType():
@@ -223,7 +253,7 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 }
 
 const rowColumns = `seq, kind, org, subject, ref, summary, body, lifecycle, answered_by, answered_ns, superseded_by, opened_ns, updated_ns,
-	proposal_id, proposed_by, proposed, proposal_cut`
+	proposal_id, proposed_by, proposed, proposal_cut, answered_option`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -231,7 +261,7 @@ func scan(r rowScanner) (Row, error) {
 	var d Row
 	var answered, opened, updated int64
 	err := r.Scan(&d.Seq, &d.Kind, &d.Org, &d.Subject, &d.Ref, &d.Summary, &d.Body, &d.Lifecycle, &d.AnsweredBy, &answered,
-		&d.SupersededBy, &opened, &updated, &d.ProposalID, &d.ProposedBy, &d.Proposed, &d.ProposalTruncated)
+		&d.SupersededBy, &opened, &updated, &d.ProposalID, &d.ProposedBy, &d.Proposed, &d.ProposalTruncated, &d.AnsweredOption)
 	if err != nil {
 		return Row{}, err
 	}

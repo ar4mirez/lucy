@@ -39,7 +39,7 @@ func TestHostedForgeVerifiesEachOrgBeforeUse(t *testing.T) {
 		Metadata: spec.Metadata{Namespace: "matched", Name: "web"}, Spec: map[string]any{"repository": "example/test"}}})
 	issuer := &capability.Issuer{Store: store}
 	var calls atomic.Int64
-	forge := newHostedForge(bindings, source, issuer, func(org string) http.RoundTripper {
+	forge := newHostedForge(bindings, source, newTakeoverGates(store, source).forge, issuer, func(org string) http.RoundTripper {
 		return identityTransport(func(r *http.Request) (*http.Response, error) {
 			calls.Add(1)
 			body, err := io.ReadAll(r.Body)
@@ -95,7 +95,7 @@ func TestHostedForgeReprobesAnOrgWhoseGatewayCameUpLate(t *testing.T) {
 	issuer := &capability.Issuer{Store: store}
 	var up atomic.Bool
 	calls := map[string]*atomic.Int64{"late": {}, "wrong": {}}
-	forge := newHostedForge(bindings, source, issuer, func(org string) http.RoundTripper {
+	forge := newHostedForge(bindings, source, newTakeoverGates(store, source).forge, issuer, func(org string) http.RoundTripper {
 		return identityTransport(func(r *http.Request) (*http.Response, error) {
 			calls[org].Add(1)
 			if org == "late" && !up.Load() {

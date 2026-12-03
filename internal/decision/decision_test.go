@@ -12,6 +12,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/sandbox"
 	"github.com/ar4mirez/lucy/internal/spec"
+	"github.com/ar4mirez/lucy/internal/takeover"
 	"github.com/ar4mirez/lucy/internal/tower"
 )
 
@@ -24,7 +25,7 @@ var ctx = context.Background()
 func open(t *testing.T) *eventstore.Store {
 	t.Helper()
 	dir := t.TempDir()
-	reg, err := eventstore.NewRegistry(append(append(tower.Payloads(), sandbox.Payloads()...), policy.DecisionRecord{})...)
+	reg, err := eventstore.NewRegistry(append(append(append(tower.Payloads(), sandbox.Payloads()...), takeover.Payloads()...), policy.DecisionRecord{})...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,5 +300,40 @@ func TestReopenedIssuesAreReportedToTheOwner(t *testing.T) {
 	}
 	if got, ok, err := Get(ctx, st, s10); err != nil || !ok || got.Subject != "f1#10" {
 		t.Fatalf("get %+v %v %v", got, ok, err)
+	}
+}
+
+// A suspended class waits on the owner (D17): its decision opens with why, and closes only on the
+// owner's word, a new takeover (retake) or a handback, never on its own.
+func TestASuspensionAsksTheOwner(t *testing.T) {
+	st := open(t)
+	stream := takeover.Stream("acme", "ship-web")
+	appendAs(t, st, stream, "local/uid/1000", takeover.Taken{Org: "acme", Class: "ship-web", Shape: "ship", Posture: "owner"})
+	if got := list(t, st, true); len(got) != 0 {
+		t.Fatalf("a takeover opened decisions: %+v", got)
+	}
+	seq := appendAs(t, st, stream, "daemon", takeover.SuspendedEvent{Why: "the bench gate is shut"})
+	id := Row{Seq: seq}.ID()
+	d, ok := list(t, st, false)[id]
+	if !ok || d.Kind != KindTakeover || d.Org != "acme" || d.Subject != "ship-web" || d.Body != "the bench gate is shut" ||
+		d.Scope() != "takeover:acme/ship-web" || !strings.Contains(d.Summary, "suspended class ship-web") {
+		t.Fatalf("the decision %+v", d)
+	}
+	opts := Options(d.Kind, d.Org, d.Subject)
+	if len(opts) != 2 || opts[0].ID != "retake" || !strings.Contains(opts[0].Description, "lucy takeover acme ship-web") || opts[1].ID != "handback" {
+		t.Fatalf("options %+v", opts)
+	}
+	validResource(t, d)
+	appendAs(t, st, stream, "local/uid/1000", takeover.Taken{Org: "acme", Class: "ship-web", Shape: "ship", Posture: "owner"})
+	d = list(t, st, true)[id]
+	if d.Lifecycle != Answered || d.AnsweredBy != "local/uid/1000" || d.AnsweredOption != "retake" {
+		t.Fatalf("after a new takeover: %+v", d)
+	}
+	validResource(t, d)
+	seq = appendAs(t, st, stream, "daemon", takeover.SuspendedEvent{Why: "the shadow class is blocked"})
+	appendAs(t, st, stream, "local/uid/1000", takeover.HandedBackEvent{})
+	d = list(t, st, true)[Row{Seq: seq}.ID()]
+	if d.Lifecycle != Answered || d.AnsweredOption != "handback" || *d.Resource().Status.AnsweredOptionID != "handback" {
+		t.Fatalf("after a handback: %+v", d)
 	}
 }

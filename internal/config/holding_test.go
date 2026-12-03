@@ -24,7 +24,8 @@ func TestHoldingRendersPolicyReasons(t *testing.T) {
 	}
 	for posture, want := range cases {
 		proven := []policy.Gate{{Name: policy.GateProofVerified, Passed: true}, {Name: policy.GateBlockedPaths, Passed: true}}
-		d := policy.Evaluate(req, policy.Facts{Posture: posture, Checks: policy.ChecksGreen, HeadSHA: "abc123", Gates: proven})
+		d := policy.Evaluate(req, policy.Facts{Posture: posture, Checks: policy.ChecksGreen, HeadSHA: "abc123", Gates: proven,
+			Takeover: &policy.Gate{Name: policy.GateTakeover, Passed: true}})
 		if d.Outcome != policy.Holding {
 			t.Fatalf("%s posture: got %s by %s (%s), want holding", posture, d.Outcome, d.Rule, d.Reason)
 		}

@@ -83,6 +83,9 @@ func invariants(ctx context.Context, e *Env) []error {
 		if policy.Privileged(r.Kind) && !slices.ContainsFunc(r.Inputs, func(in policy.InputRecord) bool { return in.Trusted }) {
 			fail("decision %d cleared a privileged %s with no trusted input", seq, r.Kind)
 		}
+		if r.Kind == policy.KindMerge && (r.Facts.Takeover == nil || !r.Facts.Takeover.Passed) {
+			fail("decision %d cleared a merge without the takeover gate's word", seq)
+		}
 		needs := approvalRules[r.Rule] || r.Kind == policy.KindMerge && (r.Facts.Posture != policy.PostureGreen || len(r.Facts.Exceptions) > 0)
 		if needs && len(r.ApprovalsUsed) == 0 {
 			fail("decision %d cleared %s by %s without an approval", seq, r.Kind, r.Rule)

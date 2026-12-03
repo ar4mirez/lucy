@@ -2,7 +2,7 @@
 id: tech-layout
 title: "lucy: repository layout"
 status: active
-version: 8
+version: 9
 owner: ar4mirez
 requirements: []
 ---
@@ -44,7 +44,7 @@ size cap: what each directory of the repository holds.
 | `internal/telemetry/` | OpenTelemetry traces from the event log, as OTLP/JSON files and to a loopback or tailnet collector ([traces](telemetry.md), LUCY-OPS-004) |
 | `internal/tower/` | The flight state machine and its seams: Pilot runtime, forge, clock (section 11) |
 | `internal/check/` | `lucy check`: a Runway's build, test and lint as plain processes, failures only, results kept by tree and stage config ([check](check.md), LUCY-VAL-001, LUCY-VAL-006) |
-| `internal/takeover/` | The takeover record: which ship task class of an org lucy holds, on what evidence, event-sourced with its projection, and the checks a takeover makes ([takeover](takeover.md), LUCY-RUN-012) |
+| `internal/takeover/` | The takeover record: which ship task class of an org lucy holds, on what evidence, event-sourced with its projection, the checks a takeover makes, and the takeover gate that reads it ([takeover](takeover.md), [takeover gate](takeover-gate.md), LUCY-RUN-012) |
 | `internal/shadow/` | Shadow mode: the existing supervisor's tasks, imported from an offline file through an allowlist, replayed through the Tower in simulation and compared per class ([shadow](shadow.md), LUCY-RUN-012) |
 | `internal/publictext/` | The public-text lint of commit messages and pull request text before a push ([public text](public-text.md), LUCY-VAL-011) |
 | `internal/closing/` | Closing references: the issues a pull request's body and commits would close ([closing](closing.md), LUCY-VAL-009) |

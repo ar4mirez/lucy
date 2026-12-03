@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -18,6 +19,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/review"
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/server"
+	"github.com/ar4mirez/lucy/internal/takeover"
 	"github.com/ar4mirez/lucy/internal/worktree"
 )
 
@@ -32,6 +34,7 @@ type pushGate struct {
 	worktrees *worktree.Source
 	checks    *checkSet
 	blocked   func(org string) []string // the worker role's blocked paths
+	gates     *takeoverGates            // the takeover gate (D17)
 }
 
 // Facts checks every push gate for ri's commit and returns the branch to push to and the facts.
@@ -165,9 +168,18 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 	own := slot.Branch != "" && !strings.EqualFold(slot.Branch, f.BaseRef) && !strings.EqualFold(slot.Branch, defaultBranch)
 	set(policy.GateOwnBranch, own, "the run's branch is the base or the default branch")
 
+	// The takeover gate (D17): a push, or a validation run's proof, of a flight in flight.
+	stage := takeover.StagePush
+	if ri.Validation() {
+		stage = takeover.StageProof
+	}
+	closed := errors.New("this daemon has no takeover gate")
+	if g.gates != nil {
+		closed = g.gates.run(ctx, ri.Org, ri.Project, ri.Flight, remote, stage)
+	}
 	switch {
-	case takeoverGate(remote) != nil:
-		set(policy.GateTakeover, false, "the takeover gate is closed for the Runway's remote")
+	case closed != nil:
+		set(policy.GateTakeover, false, strings.TrimPrefix(closed.Error(), ErrTakeoverGate.Error()+": "))
 	default:
 		set(policy.GateTakeover, ri.Placement != runner.PlacementContainer || ri.Placed != "", "the Pilot has not proven container placement")
 	}

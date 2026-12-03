@@ -137,6 +137,14 @@ type Proofs interface {
 	MergeGates(ctx context.Context, org, project, head string) ([]policy.Gate, error)
 }
 
+// Takeover is the takeover gate's merge check (D17): why the takeover record refuses a merge of a
+// flight of class on org's Runway project under posture, "" when it lets it through. A local
+// fixture passes. The Tower records its answer as the merge's takeover fact (rule merge.takeover):
+// a merge without it never merges.
+type Takeover interface {
+	MergeRefusal(ctx context.Context, org, project, class string, posture policy.Posture) (string, error)
+}
+
 // Supervisor proposes how to settle what the Tower's rules leave to a person (LUCY-RUN-010). It
 // proposes only and never acts: the Tower records every proposal and shows it beside the question,
 // and under every posture only the owner's words answer it and close the decision (corpus rule

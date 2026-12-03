@@ -15,9 +15,14 @@
 //     (task.approved).
 //   - container: an operation on an org's container holds until the owner confirms the sessions it
 //     stops (sandbox.requested, needing the owner); lucy sandbox confirm (sandbox.confirmed).
+//   - takeover: a held class's evidence regressed when it was checked again at a dispatch, and the
+//     class is suspended (takeover.suspended, D17): no new dispatch and no merge, while in-flight
+//     work continues. The owner settles it by taking the class over again with lucy takeover
+//     (takeover.taken) or by handing it back (takeover.handed_back).
 package decision
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
@@ -29,6 +34,7 @@ const (
 	KindMerge     = "merge"
 	KindContainer = "container"
 	KindReopened  = "reopened" // lucy reopened an issue a flight's merge closed though the flight did not name it (LUCY-VAL-009)
+	KindTakeover  = "takeover" // a held class was suspended: its evidence regressed (D17)
 )
 
 // Lifecycles, the spec's (RFC-0035 4.2): lucy uses open, answered, superseded and archived.
@@ -41,19 +47,22 @@ const (
 
 // Row is a decision as the catalog's projection holds it.
 type Row struct {
-	Seq          int64 // the event that opened it; its id is DEC-<Seq>
-	Kind         string
-	Org          string
-	Subject      string // the flight, or the container operation
-	Ref          int64  // the policy decision a merge or container decision is about
-	Summary      string
-	Body         string // untrusted text where the opener carried some (a Pilot's question)
-	Lifecycle    string
-	AnsweredBy   string
-	AnsweredAt   time.Time
-	SupersededBy int64
-	Opened       time.Time
-	Updated      time.Time
+	Seq        int64 // the event that opened it; its id is DEC-<Seq>
+	Kind       string
+	Org        string
+	Subject    string // the flight, or the container operation
+	Ref        int64  // the policy decision a merge or container decision is about
+	Summary    string
+	Body       string // untrusted text where the opener carried some (a Pilot's question)
+	Lifecycle  string
+	AnsweredBy string
+	AnsweredAt time.Time
+	// AnsweredOption is the option the owner's word chose, when the kind has more than one way to
+	// settle it (a takeover: retake or handback); empty otherwise.
+	AnsweredOption string
+	SupersededBy   int64
+	Opened         time.Time
+	Updated        time.Time
 	// ProposalID, ProposedBy and Proposed are a supervisor's suggested answer to an open question:
 	// a suggestion only, which never closes it (LUCY-RUN-010). ProposalTruncated is set when
 	// Proposed was cut short, and so cannot be accepted as it is.
@@ -66,10 +75,14 @@ type Row struct {
 // ID is the decision's id in the spec's form, DEC-NNNN.
 func (r Row) ID() string { return fmt.Sprintf("DEC-%04d", r.Seq) }
 
-// Scope is the spec's free-form scope: flight:<org>/<flight> or container:<org>.
+// Scope is the spec's free-form scope: flight:<org>/<flight>, container:<org> or
+// takeover:<org>/<class>.
 func (r Row) Scope() string {
 	if r.Kind == KindContainer {
 		return "container:" + r.Org
+	}
+	if r.Kind == KindTakeover {
+		return "takeover:" + r.Org + "/" + r.Subject
 	}
 	if r.Kind == KindReopened {
 		flight, _, _ := strings.Cut(r.Subject, "#")
@@ -94,6 +107,9 @@ func Options(k, org, subject string) []Option {
 		return []Option{{ID: "approve", Description: "approve the merge as the owner: lucy approve " + subject}}
 	case KindReopened:
 		return []Option{{ID: "ack", Description: "acknowledge the report as the owner: lucy decisions ack <id>; it changes nothing else"}}
+	case KindTakeover:
+		return []Option{{ID: "retake", Description: "take the class over again once its evidence holds, which checks it again: lucy takeover " + org + " " + subject + " --repo <runway>... --reason <text>"},
+			{ID: "handback", Description: "hand the class back, which ends lucy's hold on it"}}
 	default:
 		return []Option{{ID: "confirm", Description: "confirm stopping the sessions it names: lucy sandbox confirm " + org + " " + subject + " <decision>"}}
 	}
@@ -101,7 +117,7 @@ func Options(k, org, subject string) []Option {
 
 // answeredOption is the option an answered decision of kind k was settled with.
 func answeredOption(k string) string {
-	return map[string]string{KindQuestion: "answer", KindMerge: "approve", KindContainer: "confirm", KindReopened: "ack"}[k]
+	return map[string]string{KindQuestion: "answer", KindMerge: "approve", KindContainer: "confirm", KindReopened: "ack", KindTakeover: "retake"}[k]
 }
 
 // Resource is a decision in the spec's Decision shape (decision.v1.schema.json).
@@ -168,7 +184,7 @@ func (r Row) Resource() Resource {
 		res.Spec.ContextRef = fmt.Sprintf("policy.decision:%d", r.Ref)
 	}
 	if r.Lifecycle == Answered {
-		opt, by, at := answeredOption(r.Kind), r.AnsweredBy, ts(r.AnsweredAt)
+		opt, by, at := cmp.Or(r.AnsweredOption, answeredOption(r.Kind)), r.AnsweredBy, ts(r.AnsweredAt)
 		res.Status.AnsweredOptionID, res.Status.AnsweredBy, res.Status.AnsweredAt = &opt, &by, &at
 	}
 	if r.Lifecycle == Superseded && r.SupersededBy > 0 {

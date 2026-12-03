@@ -2,7 +2,7 @@
 id: tech-gateway
 title: The credential gateway
 status: active
-version: 18
+version: 19
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-004, LUCY-CRED-005, LUCY-SPEC-016, LUCY-VAL-007, LUCY-VAL-009]
 ---
@@ -91,7 +91,7 @@ credential. It strips the capability and all inbound headers except the Git cont
 The daemon spends the capability in the same transaction that records the credential decision
 and `gateway.forwarded`. The latter names the original push decision. Once spent, the token
 cannot be used again, even if the upstream rejects the update or the response is lost. The
-takeover gate allows only local fixtures until step 13. See [capability tokens](capability.md).
+[takeover gate](takeover-gate.md) allows a real remote only for a class lucy holds. See [capability tokens](capability.md).
 
 ## Forge decisions
 

@@ -226,7 +226,7 @@ func TestTheTakeoverGate(t *testing.T) {
 		t.Fatalf("%d runs queued for a real repository", n)
 	}
 	if d := dispatched(t, c, "acme", "fix-login"); d.Status != "False" || d.Reason != ReasonTakeoverGate ||
-		!strings.Contains(d.Message, "step 13") || !strings.Contains(d.Message, "https://github.com/acme/web.git") {
+		!strings.Contains(d.Message, "takeover gate is closed") || !strings.Contains(d.Message, "has no class") {
 		t.Fatalf("the Dispatched condition: %+v", d)
 	}
 
@@ -275,7 +275,7 @@ func writeTakeoverSandbox(t *testing.T, o Options) {
 	}
 }
 
-func TestTakeoverGateRemotes(t *testing.T) {
+func TestFixtureGateRemotes(t *testing.T) {
 	root := t.TempDir()
 	tmp := filepath.Join(root, "temp")
 	data := filepath.Join(root, "data")
@@ -298,14 +298,14 @@ func TestTakeoverGateRemotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, ok := range []string{"file://" + fixture, fixture, dataFixture, alias} {
-		if err := takeoverGate(ok); err != nil {
+		if err := fixtureGate(ok); err != nil {
 			t.Errorf("%s: %v", ok, err)
 		}
 	}
 	for _, bad := range []string{"https://github.com/acme/web.git", "ssh://git@github.com/acme/web.git", "git@github.com:acme/web.git",
 		"file://" + escape, escape, outside, "file:///", "/", tmp, "relative/web.git", "file://host" + fixture,
 		"file://localhost" + fixture, "file://" + fixture + "?x=y", filepath.Join(tmp, "missing")} {
-		if err := takeoverGate(bad); !errors.Is(err, ErrTakeoverGate) {
+		if err := fixtureGate(bad); !errors.Is(err, ErrTakeoverGate) {
 			t.Errorf("%s: %v, want ErrTakeoverGate", bad, err)
 		}
 	}

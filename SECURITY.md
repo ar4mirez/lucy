@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 34
+version: 35
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -169,15 +169,28 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
 
 - **Host runs are fixtures.** A runner on the host leases only runs, validation runs included,
   whose Runway names no repository or explicitly names a local fixture under lucy's data directory
-  or the system temporary directory. The takeover gate also keeps real repositories closed in containers:
-  no dispatch (`daemon.ErrTakeoverGate`), no checkout, no push (`takeover-gate`). A container
-  run's push also needs its Pilot's proven placement. Opening the gate for a class of work is m1
-  step 13, with the owner's approval.
-- **A takeover is recorded, not yet obeyed.** `lucy takeover` records that lucy holds a ship class
-  only on evidence the daemon checks itself, and needs the admin scope, which no paired device
-  holds ([takeover](docs/tech/takeover.md)). A host Pilot, holding every scope through the socket,
-  could call it too; the gate does not read the record yet, and before it does (step 13.3) a
-  takeover must not be taken by a run's process.
+  or the system temporary directory. A real repository is reached only in a container, and only
+  through the takeover gate.
+- **The takeover gate is one function at every stage.** `takeover.Gate.Check` is asked at a
+  Flight's dispatch and adoption (`daemon.ErrTakeoverGate`), a run's checkout, its push and a
+  validation run's proof (`takeover-gate`), each merge (rule `merge.takeover`) and every forge call
+  ([takeover gate](docs/tech/takeover-gate.md)). A real remote passes only for a Flight whose class
+  lucy holds on that Runway, at the remote recorded when the class was taken, under a posture no
+  looser than the record's; a Flight with no class is not flown there. A suspended class keeps
+  only its in-flight checkouts, pushes and proofs; a class handed back, or never taken, nothing.
+  `merge.takeover` refuses a merge without the gate's word whatever the proof, checks and
+  approvals, and the Tower asks again before it retries a cleared merge, so a clearance does not
+  outlast a handback. A container run's push also needs its Pilot's proven placement.
+- **Regressed evidence suspends, never hands back.** At every new dispatch of a held class the gate
+  checks the shadow report and the bench gate again. A regression records `takeover.suspended`
+  with the failing evidence and asks the owner; only the owner takes the class again or hands it
+  back.
+- **A takeover is the local owner's.** `lucy takeover` records that lucy holds a ship class only on
+  evidence the daemon checks itself, and needs the admin scope, which no paired device holds
+  ([takeover](docs/tech/takeover.md)). A host Pilot holds every scope through the socket, so
+  `takeover.take` is refused while any run is live on the host (check `host`). A host Pilot runs as
+  the daemon's user and could still write lucy's database directly; that is the standing risk of
+  host placement, which already reaches the daemon user's Git and SSH credentials (above), not a new one.
 - **Fixture Git operations are mediated.** With an active host lease and a ready fixture checkout,
   a worker can request a literal file stage or commit. The runner records policy clearance before it
   performs the operation with fixed Git arguments, a separate configuration for staging and creating

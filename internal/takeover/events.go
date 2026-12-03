@@ -4,8 +4,8 @@
 // takeover.handed_back), and a projection rebuilt from the log.
 //
 // A record is held, suspended (with why) or handed back. Taking a suspended or handed-back class
-// again is a new takeover, which checks the evidence again. Nothing here opens the takeover gate:
-// the gate reading the record is a later step.
+// again is a new takeover, which checks the evidence again. The takeover gate (Gate) reads the
+// record at a Flight's dispatch, a run's checkout, push and proof, a merge and every forge call.
 package takeover
 
 import (
@@ -90,10 +90,13 @@ type Taken struct {
 	Reason   string   `json:"reason"` // the owner's, why
 }
 
-// SuspendedEvent records that a held class's evidence regressed: no new dispatch until it is
-// taken again. In-flight work continues.
+// SuspendedEvent records that a held class's evidence regressed, checked again at a dispatch: no
+// new dispatch and no merge until it is taken again. In-flight work continues, and the owner is
+// asked.
 type SuspendedEvent struct {
 	Why string `json:"why"`
+	// Evidence is the class's evidence as it stood when it failed; absent when not recorded.
+	Evidence *Evidence `json:"evidence,omitempty"`
 }
 
 // HandedBackEvent records that the owner handed the class back: lucy holds it no longer.

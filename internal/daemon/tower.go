@@ -25,6 +25,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/spec"
 	"github.com/ar4mirez/lucy/internal/supervise"
+	"github.com/ar4mirez/lucy/internal/takeover"
 	"github.com/ar4mirez/lucy/internal/tower"
 	"github.com/ar4mirez/lucy/internal/worktree"
 )
@@ -57,10 +58,10 @@ type hostedTower struct {
 	// daemon runs on, guarded by mu, for status.get.
 	supervision map[string]supervise.Config
 	async       *asyncSupervisor
-	// dispatching and gate are the daemon's dispatch switch and takeover gate, which an adoption
-	// passes like any dispatch.
+	// dispatching and gate are the daemon's dispatch switch and takeover gate (D17), which an
+	// adoption passes like any dispatch. gate resolves the Ask's Remote itself.
 	dispatching bool
-	gate        func(org, project string) error
+	gate        func(ctx context.Context, a takeover.Ask) error
 }
 
 // asyncSupervisor asks the supervisor's rules in the Tower's step and its models off it: the Tower steps under mu, and a
@@ -143,12 +144,13 @@ func (h *hostedTower) supervisorUsage(ctx context.Context, store *eventstore.Sto
 	return out, nil
 }
 
-// ErrTakeoverGate refuses to dispatch, check out or push a Flight whose Runway names a real
-// repository: a Pilot works only on a local fixture, whose remote is a file:// URL or absolute
-// path under lucy's data directory or the system temp directory. Container placement is a further
-// precondition, not the key: opening the gate for a class of work is step 13's takeover record,
-// once the Pilot isolation acceptance test passes and the owner approves that class.
-var ErrTakeoverGate = errors.New("daemon: the takeover gate is closed: no Flight is dispatched onto a real repository until the Pilot isolation acceptance test passes and the owner approves its class (step 13)")
+// ErrTakeoverGate refuses to dispatch, check out, push, prove or merge a Flight on a real
+// repository, or to call its forge, unless the takeover record lets its class through (D17): a
+// local fixture, whose remote is a file:// URL or absolute path under lucy's data directory or
+// the system temp directory, passes as it always has; a real remote passes only for a class lucy
+// holds on that Runway, at the remote recorded when it was taken. Container placement is a further
+// precondition, not the key.
+var ErrTakeoverGate = errors.New("daemon: the takeover gate is closed")
 
 // ConditionDispatched is the condition the daemon adds to every admitted Ready Flight it loads:
 // whether the hosted Tower flies it, and if not, why.
@@ -172,9 +174,11 @@ const (
 	ReasonWorktreePoolInvalid = "WorktreePoolInvalid"
 )
 
-// takeoverGate refuses remote unless it is a file:// URL or an absolute path that, with symlinks
-// resolved, is under lucy's data directory or the system temp directory.
-func takeoverGate(remote string) error {
+// fixtureGate refuses remote unless it is a local fixture: a file:// URL or an absolute path that,
+// with symlinks resolved, is under lucy's data directory or the system temp directory. A real
+// remote is the takeover record's to let through (takeoverGates); host placement stays for
+// fixtures only (D16).
+func fixtureGate(remote string) error {
 	_, err := fixturePath(remote)
 	return err
 }
@@ -217,8 +221,9 @@ func fixturePath(remote string) (string, error) {
 // yet and that gate lets through; either way it adds each Ready Flight's Dispatched condition to
 // set, which the daemon then records.
 func startTower(ctx context.Context, store *eventstore.Store, broker *runner.Broker, set *spec.Set, pipelines *pipeline.Catalog, poll time.Duration, log *slog.Logger,
-	dispatch bool, gate func(org, project string) error, sup *supervise.Supervisor, proofs tower.Proofs, forge tower.Forge, repositoryOf func(string, string) (string, bool)) (*hostedTower, error) {
-	cfg := tower.Config{Store: store, Runtime: runner.Runtime{Broker: broker}, Forge: forge, Proofs: proofs,
+	dispatch bool, gate func(ctx context.Context, a takeover.Ask) error, sup *supervise.Supervisor, proofs tower.Proofs, forge tower.Forge,
+	repositoryOf func(string, string) (string, bool), takeovers tower.Takeover) (*hostedTower, error) {
+	cfg := tower.Config{Store: store, Runtime: runner.Runtime{Broker: broker}, Forge: forge, Proofs: proofs, Takeover: takeovers,
 		Clock: wallClock{}, PollInterval: poll,
 		Refusal: forgeRefusal, RepositoryOf: repositoryOf}
 	async := &asyncSupervisor{ctx: ctx, sup: sup}
@@ -240,7 +245,7 @@ func startTower(ctx context.Context, store *eventstore.Store, broker *runner.Bro
 // that is not Ready is never dispatched (LUCY-SPEC-012). Without dispatch on, none is. A Flight the Tower flies already, by
 // its name, in its namespace and runway, was dispatched by an earlier start, unless it is
 // finished; one whose name a flight of another org or runway holds is not dispatched.
-func (h *hostedTower) dispatch(ctx context.Context, set *spec.Set, enabled bool, gate func(org, project string) error) {
+func (h *hostedTower) dispatch(ctx context.Context, set *spec.Set, enabled bool, gate func(ctx context.Context, a takeover.Ask) error) {
 	pools := worktree.PoolErrors(set.Results)
 	bases := map[string]string{}
 	fixtures := map[string]bool{}
@@ -276,7 +281,9 @@ func (h *hostedTower) dispatch(ctx context.Context, set *spec.Set, enabled bool,
 				mark(spec.False, ReasonFinished, fmt.Sprintf("flight %s is %s; a new Flight needs a new name", f.ID, f.State))
 				continue
 			}
-			if err := gate(org, project); err != nil {
+			// A flight in flight goes on through its checkout, push and proof while its class is held
+			// or suspended (D17).
+			if err := gate(ctx, takeover.Ask{Org: org, Runway: project, Class: f.Class, Stage: takeover.StageCheckout}); err != nil {
 				h.log.Warn("flight in the log refused at the takeover gate", "flight", r.ID(), "err", err)
 				mark(spec.False, ReasonTakeoverGate, err.Error())
 				continue
@@ -286,11 +293,6 @@ func (h *hostedTower) dispatch(ctx context.Context, set *spec.Set, enabled bool,
 		}
 		if !enabled {
 			mark(spec.False, ReasonDispatchDisabled, "the daemon dispatches no Flight unless it is started with --dispatch")
-			continue
-		}
-		if err := gate(org, project); err != nil {
-			h.log.Warn("flight not dispatched", "flight", r.ID(), "err", err)
-			mark(spec.False, ReasonTakeoverGate, err.Error())
 			continue
 		}
 		s := tower.Spec{ID: r.Metadata.Name, Org: org, Project: project, Goal: str("goal"),
@@ -307,6 +309,14 @@ func (h *hostedTower) dispatch(ctx context.Context, set *spec.Set, enabled bool,
 			continue
 		}
 		s.Posture = posture
+		// A new dispatch: on a real repository only in a class lucy holds, whose evidence is
+		// checked again (D17), with a shape and posture its takeover allows.
+		if err := gate(ctx, takeover.Ask{Org: org, Runway: project, Class: s.Class, Stage: takeover.StageDispatch,
+			Shape: shape, Posture: posture}); err != nil {
+			h.log.Warn("flight not dispatched", "flight", r.ID(), "err", err)
+			mark(spec.False, ReasonTakeoverGate, err.Error())
+			continue
+		}
 		if err := pools[org]; err != nil {
 			h.log.Warn("flight not dispatched: its org's WorktreePool is invalid", "flight", r.ID(), "err", err)
 			mark(spec.False, ReasonWorktreePoolInvalid, err.Error())
@@ -361,11 +371,6 @@ func (h *hostedTower) Adopt(ctx context.Context, org, runway string, pr int, cla
 	if _, fixture := rw.Spec["fixtureRemote"]; fixture {
 		return tower.Status{}, api.NewError(api.CodeInvalidParams, "a fixture Runway delivers a local branch and has no pull requests")
 	}
-	if h.gate != nil {
-		if err := h.gate(org, runway); err != nil {
-			return tower.Status{}, api.NewError(api.CodeInvalidParams, err.Error())
-		}
-	}
 	var bots []string
 	if list, ok := rw.Spec["bots"].([]any); ok {
 		for _, b := range list {
@@ -383,6 +388,12 @@ func (h *hostedTower) Adopt(ctx context.Context, org, runway string, pr int, cla
 	}
 	if !sets {
 		return tower.Status{}, api.NewError(api.CodeInvalidParams, fmt.Sprintf("Runway %s/%s states no autonomy posture, which a holder flight is flown under", org, runway))
+	}
+	if h.gate != nil {
+		if err := h.gate(ctx, takeover.Ask{Org: org, Runway: runway, Class: class, Stage: takeover.StageDispatch,
+			Shape: takeover.ShapeHold, Posture: posture}); err != nil {
+			return tower.Status{}, api.NewError(api.CodeInvalidParams, err.Error())
+		}
 	}
 	p, err := h.pipelines.For(org, pipeline.Ship)
 	if err != nil {
@@ -641,7 +652,7 @@ func (h *hostedTower) tighten(ctx context.Context, set *spec.Set) int {
 // AutonomyPolicy became invalid or vanished; the last good config stays for everything else. A
 // loosening is never applied to a flight in flight. A directory that cannot be read, or no longer
 // exists, fails the reload: the last good config stays whole.
-func (h *hostedTower) reload(ctx context.Context, store *eventstore.Store, dir string, enabled bool, gate func(org, project string) error,
+func (h *hostedTower) reload(ctx context.Context, store *eventstore.Store, dir string, enabled bool, gate func(ctx context.Context, a takeover.Ask) error,
 	refresh func(set spec.Set) error) (api.ReloadResult, error) {
 	h.reloadMu.Lock()
 	defer h.reloadMu.Unlock()

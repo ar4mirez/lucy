@@ -396,6 +396,12 @@ func MergeRequest(name, flight string, actor policy.Actor, inputs []policy.Input
 		if facts.Gates, err = e.World.Proofs.MergeGates(ctx, Org, Project, o.HeadSHA); err != nil {
 			return err
 		}
+		// The takeover gate's word (D17), as the Tower asks it.
+		why, err := e.World.Takeovers.MergeRefusal(ctx, Org, Project, spec.Class, spec.Posture)
+		if err != nil {
+			return err
+		}
+		facts.Takeover = &policy.Gate{Name: policy.GateTakeover, Passed: why == "", Why: why}
 		if err := e.apply(req, &facts, opts); err != nil {
 			return err
 		}
@@ -413,7 +419,8 @@ func flightSpec(ctx context.Context, e *Env, id string) (tower.Spec, error) {
 		}
 		d, err := eventstore.DecodeAs[tower.Dispatched](e.World.Store.Registry(), ev)
 		if err == nil {
-			s = tower.Spec{ID: id, Org: d.Org, Project: d.Project, Posture: d.Posture, Exceptions: d.Exceptions, Delivery: d.Delivery, Acceptance: d.Acceptance}
+			s = tower.Spec{ID: id, Org: d.Org, Project: d.Project, Posture: d.Posture, Exceptions: d.Exceptions, Delivery: d.Delivery, Acceptance: d.Acceptance,
+				Class: d.Class}
 		}
 		return err
 	})

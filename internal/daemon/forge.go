@@ -43,7 +43,7 @@ type forgeOrg struct {
 	probeAt  time.Time
 }
 
-func newHostedForge(bindings map[string]gateway.Binding, source *worktree.Source, issuer *capability.Issuer,
+func newHostedForge(bindings map[string]gateway.Binding, source *worktree.Source, gate func(org, project, remote string) error, issuer *capability.Issuer,
 	transport func(string) http.RoundTripper, interval time.Duration, log *slog.Logger) *hostedForge {
 	f := &hostedForge{bindings: make(map[string]github.Binding), log: log, interval: interval, now: time.Now,
 		orgs: make(map[string]*forgeOrg)}
@@ -56,10 +56,10 @@ func newHostedForge(bindings map[string]gateway.Binding, source *worktree.Source
 	f.client = github.New(github.Config{
 		RemoteOf: func(org, project string) (string, string, bool, error) {
 			remote, method, ok, err := source.ForgeRemote(org, project)
-			// Apply the same gate to each forge resolution, including replayed flights and
-			// Runways whose repository was changed by a config reload.
+			// Ask the takeover gate at each forge resolution, including replayed flights and
+			// Runways whose repository was changed by a config reload (D17).
 			if ok && err == nil {
-				err = takeoverGate(remote)
+				err = gate(org, project, remote)
 			}
 			return remote, method, ok, err
 		},

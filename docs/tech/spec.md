@@ -2,7 +2,7 @@
 id: tech-spec
 title: "lucy: the spec model and audit log"
 status: active
-version: 7
+version: 8
 owner: ar4mirez
 requirements: [LUCY-SPEC-001, LUCY-SPEC-002, LUCY-SPEC-003, LUCY-SPEC-004, LUCY-SPEC-005, LUCY-SPEC-007, LUCY-SPEC-009, LUCY-SPEC-017]
 ---
@@ -25,8 +25,9 @@ Built in `internal/spec`, `internal/jcs` and `internal/audit` ([D3b](../decision
   task class, `[a-z0-9][a-z0-9-]{0,31}` (`spec.ValidClass`), which `lucy flights adopt --class` and
   `lucy bench run --class` check too. The Tower records it in `task.dispatched`; `flights.list` gives
   that recorded class for a flight the Tower flies, and the config's otherwise. `lucy flights` shows
-  it, and `--json` writes it as the BacklogTask's `class`, empty for none. The takeover gate does not
-  read it yet.
+  it, and `--json` writes it as the BacklogTask's `class`, empty for none. On a real repository
+  the [takeover gate](takeover-gate.md) flies a Flight only in a class lucy holds, so a Flight
+  with no class runs on fixtures only.
 - **Schemas.** The spec's schemas at commit `b56ceca` are vendored verbatim under
   `internal/spec/schemas/ai-sdlc`, each with its SHA-256 in `PROVENANCE`, which a test checks;
   lucy's own are under `internal/spec/schemas/lucy`. All are embedded and compiled at first use;

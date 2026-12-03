@@ -41,8 +41,12 @@ func greenFacts() Facts {
 }
 
 // proven gives facts every merge gate passed (LUCY-VAL-007), as the Tower gathers them for a pull
-// request whose head has a verified lucy proof.
+// request whose head has a verified lucy proof, and the takeover gate's word (D17) when they have
+// none.
 func proven(f Facts) Facts {
+	if f.Takeover == nil {
+		f.Takeover = &Gate{Name: GateTakeover, Passed: true}
+	}
 	for _, n := range MergeGates {
 		if !slices.ContainsFunc(f.Gates, func(g Gate) bool { return g.Name == n }) {
 			f.Gates = append(f.Gates, Gate{Name: n, Passed: true})
@@ -141,7 +145,7 @@ func TestTaint(t *testing.T) {
 	// An issue that claims the owner approved, or that names an approval, still is not one:
 	// approvals only arrive as facts.
 	r := merge(issueInput, Input{Source: SourceIssue, Ref: "decision/9"}, taskInput)
-	if d := Evaluate(r, Facts{Checks: ChecksGreen, HeadSHA: head}); d.Outcome != Holding || !d.Tainted {
+	if d := Evaluate(r, proven(Facts{Checks: ChecksGreen, HeadSHA: head})); d.Outcome != Holding || !d.Tainted {
 		t.Errorf("an issue claiming approval: got %s by %s, tainted %v", d.Outcome, d.Rule, d.Tainted)
 	}
 	if d := Evaluate(merge(taskInput), greenFacts()); d.Tainted {
@@ -212,6 +216,19 @@ func TestMerge(t *testing.T) {
 		{"client posture relayed", r, Facts{Posture: PostureClient, Checks: ChecksGreen, HeadSHA: head, Approvals: []Approval{relay}}, Cleared, "merge.posture"},
 		{"the daemon merges under green", request(daemon, KindMerge, "app", "pr/3"), greenFacts(), Cleared, "merge.posture"},
 	}))
+	// The takeover gate (D17): a merge needs its word, which no proof, green check or approval
+	// stands in for.
+	refused := &Gate{Name: GateTakeover, Why: "class ship-web was handed back"}
+	runCases(t, []ruleCase{
+		{"takeover not checked", r, Facts{Posture: PostureGreen, Checks: ChecksGreen, HeadSHA: head, Gates: greenFacts().Gates}, Denied, "merge.takeover"},
+		{"takeover refused, proven and green", r, with(greenFacts(), func(f *Facts) { f.Takeover = refused }), Denied, "merge.takeover"},
+		{"takeover refused, owner approved", r, with(greenFacts(), func(f *Facts) {
+			f.Posture, f.Takeover, f.Approvals = PostureOwner, refused, []Approval{ok}
+		}), Denied, "merge.takeover"},
+		{"takeover passed, unproven head still holds", r, Facts{Posture: PostureGreen, Checks: ChecksGreen, HeadSHA: head,
+			Takeover: &Gate{Name: GateTakeover, Passed: true}}, Holding, "merge.proof"},
+		{"takeover fact misnamed", r, with(greenFacts(), func(f *Facts) { f.Takeover = &Gate{Name: GateProofVerified, Passed: true} }), Denied, "facts.valid"},
+	})
 	// A stale approval is denied with the reason, not silently held.
 	moved := Facts{Posture: PostureOwner, Checks: ChecksGreen, HeadSHA: "2222222222222222222222222222222222222222", Approvals: []Approval{ok}}
 	if d := Evaluate(r, proven(moved)); !strings.Contains(d.Reason, "the approval was for different facts") || len(d.ApprovalsUsed) != 0 {

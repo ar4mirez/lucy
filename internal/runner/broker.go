@@ -189,6 +189,28 @@ func (b *Broker) LiveInContainer(ctx context.Context, org string) ([]string, err
 	return out, rows.Err()
 }
 
+// LiveOnHost returns the runs leased by a runner on the host, of any org, sorted. A Pilot on the
+// host runs as the daemon's uid, which the socket grants every scope; a takeover is never taken
+// while one could make the call (D17). A lease that has run out but is not yet recorded as expired
+// still counts.
+func (b *Broker) LiveOnHost(ctx context.Context) ([]string, error) {
+	rows, err := b.store.QueryContext(ctx, `SELECT run FROM runner_runs WHERE state = ? AND placement = ? ORDER BY run`,
+		string(StateLeased), string(PlacementHost))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // read-only
+	var out []string
+	for rows.Next() {
+		var run string
+		if err := rows.Scan(&run); err != nil {
+			return nil, err
+		}
+		out = append(out, run)
+	}
+	return out, rows.Err()
+}
+
 // HoldContainer holds org's container for an operation that stops it, if the runs live in it are
 // exactly live (sorted, as LiveInContainer returns them): the check and the hold are one
 // transaction, so no run is placed in the container between them. Until ReleaseContainer or ttl
