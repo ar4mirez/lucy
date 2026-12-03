@@ -1006,7 +1006,7 @@ func (t *Tower) merge(ctx context.Context, f *flight, c Cleared) error {
 	}
 	mergeSHA, err := t.cfg.Forge.Merge(ctx, MergeOrder{repo: f.repo(), number: f.pr, head: c.HeadSHA, decision: c.DecisionSeq})
 	if err != nil {
-		if ctx.Err() != nil || errors.Is(err, ErrMergeRetry) || (t.cfg.Refusal != nil && t.cfg.Refusal(err)) {
+		if ctx.Err() != nil || errors.Is(err, ErrMergeRetry) {
 			return err
 		}
 		reason := MergeError

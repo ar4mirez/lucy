@@ -13,7 +13,9 @@ requirements: [LUCY-CRED-001, LUCY-CRED-003, LUCY-VAL-009]
 [gateway binding](gateway.md#the-gateway-process-and-its-config) names the daemon-only `forge` route and
 the expected GitHub App bot `identity`. At start the daemon queries the authenticated GitHub
 GraphQL viewer through the gateway. It enables the real forge only when the login matches the
-declared bot. A mismatch or a failed probe leaves that org's forge disabled. An org with no forge
+declared bot. A mismatch or a refused probe leaves that org's forge disabled until restart. A probe
+that could not reach the gateway is retried on the org's next use, at most once per poll
+interval. An org with no forge
 route uses the stub. Changes to the binding take effect on daemon restart.
 
 The adapter resolves the Runway's remote and accepts `https://github.com/<owner>/<name>.git`.

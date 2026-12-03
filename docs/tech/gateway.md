@@ -147,8 +147,10 @@ their names or values reaches the Pilot (LUCY-CRED-005).
   route must point to `https://api.github.com` and allow `POST /graphql` for the startup identity
   check and closing-issue reads. Allow repository paths for the repositories the org serves.
   The daemon's API starts first so the gateway can fetch its routes. The daemon gives the gateway
-  15 seconds to answer the startup probe. An org whose probe fails keeps its forge offline until
-  restart. The same binding can carry other routes.
+  15 seconds to answer the startup probe. An org whose probe failed only to reach the gateway is
+  probed again on its next use, at most once per Tower poll interval, under the same identity
+  check. An identity mismatch or any other refusal keeps the org's forge offline until restart.
+  The same binding can carry other routes.
 - **`lucy gateway --org <org>`** fetches the org's routes from the daemon, listens on a Unix socket
   (`gateway/<org>.sock` in lucy's runtime directory by default: a 0700 directory that must not be
   a symlink, the socket 0600; a socket still answering is refused, a stale one replaced) and serves

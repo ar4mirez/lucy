@@ -67,7 +67,7 @@ func newContract(t *testing.T, useGitHub bool) *contract {
 	c.merges = &mergeCalls{Forge: c.forge}
 	cfg := tower.Config{Store: c.store, Runtime: w.Runtime, Forge: c.merges, Clock: c.clock, Proofs: c.proofs}
 	if c.source != nil {
-		cfg.RepositoryOf = c.source.RepositoryOf
+		cfg.RepositoryOf, cfg.Refusal = c.source.RepositoryOf, github.Refusal
 	}
 	c.Tower, err = tower.New(t.Context(), cfg)
 	if err != nil {
@@ -333,6 +333,34 @@ func TestMergeRateLimitDoesNotCountAsAFailedAttempt(t *testing.T) {
 	for _, order := range c.merges.orders {
 		if order.Decision() != c.merges.orders[0].Decision() {
 			t.Fatal("rate-limited merge did not reuse its clearance")
+		}
+	}
+}
+
+func TestMergeRefusalHoldsAfterTheStrikes(t *testing.T) {
+	c := newContract(t, true)
+	c.seed(false)
+	c.adopt()
+	c.merges.before = func() {
+		c.github.edit(func(f *fakeGitHub) {
+			f.fault["PUT "+pullPath+"/merge"] = []fakeReply{{status: http.StatusForbidden}}
+		})
+	}
+	var status tower.Status
+	for range tower.MaxMergeErrors {
+		c.clock.Advance(time.Hour)
+		if err := c.Step(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		status, _ = c.Flight("holder")
+	}
+	c.counts("PUT "+pullPath+"/merge", tower.MaxMergeErrors)
+	if status.State != tower.StateHolding {
+		t.Fatalf("a refused merge did not hold after %d strikes: %+v", tower.MaxMergeErrors, status)
+	}
+	for _, err := range c.merges.errs {
+		if !github.Refusal(err) {
+			t.Fatalf("merge error %v is not a permanent refusal", err)
 		}
 	}
 }

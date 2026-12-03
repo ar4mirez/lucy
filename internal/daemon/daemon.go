@@ -398,7 +398,7 @@ func Run(ctx context.Context, opts Options) error {
 	if opts.onBenches != nil {
 		opts.onBenches(benchRuns)
 	}
-	forge := newHostedForge(gatewayBindings, worktrees, caps, supervise.GatewayTransport(gwDir))
+	forge := newHostedForge(gatewayBindings, worktrees, caps, supervise.GatewayTransport(gwDir), poll, log)
 	defer forge.client.Close()
 	hosted, err := startTower(ctx, store, broker, &set, pipelines, poll, log, opts.Dispatch, gate, sup, prfs, forge, worktrees.RepositoryOf)
 	if err == nil {
@@ -516,7 +516,7 @@ func Run(ctx context.Context, opts Options) error {
 	forgeStarted := make(chan struct{})
 	go func() {
 		defer close(forgeStarted)
-		forge.verify(ctx, log)
+		forge.verify(ctx)
 	}()
 	var remotes []*http.Server
 	for _, rl := range remoteLns {

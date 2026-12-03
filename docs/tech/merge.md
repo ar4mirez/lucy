@@ -42,8 +42,9 @@ the configured App bot identity. The takeover gate still closes real repositorie
 hosted Tower.
 
 The Tower retries an errored merge with the same decision. Rate-limit refusals back off as
-transient step errors without spending a merge attempt. Permanent forge refusals also leave the
-attempt count alone. If the forge merged and the reply
+transient step errors without spending a merge attempt. Permanent forge refusals (401, 403, 404,
+410 or a configuration error) spend attempts like any errored merge and hold the flight after
+three. If the forge merged and the reply
 was lost, the Tower records takeoff on its next watch when the merged head matches the cleared
 head and the merger matches the account returned by `Forge.Identity(repo)` for that org.
 

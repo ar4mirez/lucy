@@ -19,7 +19,8 @@ Changes since the last release. When a version is cut, its section moves to
 - A GitHub forge client for the Tower, with decision-bound writes through each org's gateway,
   check mapping, conditional reads and rate-limit recovery.
 - Daemon forge configuration for a per-org gateway route and verified GitHub App bot identity.
-  Each Runway can choose squash or merge. The owner can test the integration on a throwaway
+  Each Runway can choose squash or merge. An org whose gateway starts late is verified on its next
+  use. The owner can test the integration on a throwaway
   repository using the [live forge runbook](docs/runbooks/github-forge-live.md).
 
 ### Changed
