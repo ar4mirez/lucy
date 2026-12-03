@@ -18,8 +18,8 @@ const sandboxUsage = `Usage:
   lucy sandbox held [--socket <path>]
   lucy sandbox confirm [--socket <path>] <org> <op> <decision>
 
-Starting, restarting or stopping an org's container (up, restart, down) stops every session
-running in it, so while a session is live there lucy holds the operation for you.
+The daemon opens the org's Sandbox binding to verify placement. In this release it does not
+start, restart or stop org containers, so there are no container operations to confirm.
 
   held      lists each container operation that waits on you: the org, the operation, the
             decision that waits, the sessions it would stop and when it was decided, oldest first.
@@ -27,9 +27,6 @@ running in it, so while a session is live there lucy holds the operation for you
             the operation is then cleared, once, while those sessions are unchanged; if a session
             starts or ends first, the confirmation lapses and the operation waits on you again.
             A newer decision replaces the one you confirm: run held again and confirm that one.
-
-The daemon does not open the org's Sandbox binding yet (m1 slice 3), so in production nothing is
-held and a confirmation is reported unavailable.
 `
 
 func runSandbox(args []string, stdout, stderr io.Writer) int {

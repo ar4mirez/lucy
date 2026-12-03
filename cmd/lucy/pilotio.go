@@ -24,7 +24,7 @@ import (
 const pilotIOUsage = `Usage:
   lucy pilot-io --socket <path> -- <program> [args...]
 
-Runs inside an org's berth container as a run's Pilot process (D16): the runner on the host starts
+Runs inside an org's berth container as a run's Pilot process: the runner on the host starts
 it through berth, never by hand. It dials the run's I/O socket, mounted into the container, sends
 its berth placement token (the file BERTH_PLACEMENT_FILE names) and waits. Only once the runner
 verified where it runs does it start the program, and it relays the program's stdin, stdout and
@@ -80,7 +80,7 @@ const pilotCheckoutUsage = `Usage:
   lucy pilot-checkout --git <socket> --dir <dir> -- <program> [args...]
 
 Runs inside an org's berth container, as the program lucy pilot-io starts once the runner verified
-the Pilot process's placement (D16): the runner names it, never by hand. It clones the run's base
+the Pilot process's placement: the runner names it, never by hand. It clones the run's base
 from the run's git socket, mounted into the container, into dir, which must not exist yet. The
 checkout's remote is that socket, through lucy git-relay, so the Pilot fetches the base and pushes
 its branch there and nowhere else. Then it becomes the program, working in the checkout.

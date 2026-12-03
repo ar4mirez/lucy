@@ -35,7 +35,7 @@ description = "Build ./bin/lucy with a version stamp"
 run = "go build -ldflags \"-X main.version=${LUCY_VERSION:-dev}\" -o bin/lucy ./cmd/lucy"
 
 [tasks.docs-cli]
-description = "Capture CLI help from a lucy release (pass MAJOR.MINOR.PATCH)"
+description = "Capture CLI help from a lucy release or local build (pass MAJOR.MINOR.PATCH)"
 run = "python3 tools/docs/cli_reference.py"
 
 [tasks.docs-build]

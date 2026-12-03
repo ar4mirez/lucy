@@ -11,7 +11,7 @@ import (
 const gitRelayUsage = `Usage:
   lucy git-relay <socket> <service>
 
-git's ext:: transport command for a run's Pilot in its org's container (D16): the run's checkout
+git's ext:: transport command for a run's Pilot in its org's container: the run's checkout
 names its remote as
   ext::lucy git-relay /run/berth-mounts/lucy/<process>.git %S
 with protocol.ext.allow=always, and git runs this to fetch or push. It dials the run's git socket,

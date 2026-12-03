@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 137
+version: 138
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,8 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Fixed
 
+- Correct the CLI help for fixture checkouts, container placement and benchmark reports, and
+  link to the full command reference.
 - Use one release pin for the documentation site's examples, downloads and reference links.
 - Correct installation, CLI, configuration and release-limit guidance across the site.
 
