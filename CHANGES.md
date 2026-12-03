@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 144
+version: 145
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -46,6 +46,11 @@ Changes since the last release. When a version is cut, its section moves to
   When either regressed it records `takeover.suspended` with the failing evidence, refuses the
   dispatch and asks the owner through a new `takeover` decision in `lucy decisions`; taking the
   class over again answers it. A class is never handed back automatically.
+- The conformance corpus has a handback scenario, flow-17: a holder's approved merge is withdrawn,
+  and its pull request and issue are left as they were. A new CI test kills the daemon before
+  each grounding write of `lucy handback` and checks the result after restart. The gate stays
+  closed, every flight ends in the expected state and the hand-off table is complete. Unlanded
+  slots stay in quarantine, and a second handback changes nothing.
 
 ### Changed
 

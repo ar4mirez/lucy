@@ -26,16 +26,31 @@ import (
 // recoverable from the log. Seed a real lease and checkout, an orphaned queued run,
 // an adopted PR in holding, and a Ready Flight.
 func TestHandbackGroundsFromTheLog(t *testing.T) {
-	for _, crash := range []bool{false, true} {
-		name := "command"
-		if crash {
-			name = "restart_after_record"
-		}
-		t.Run(name, func(t *testing.T) { testHandbackGrounds(t, crash) })
+	t.Run("command", func(t *testing.T) { testHandbackGrounds(t, "") })
+	// Each cut is before the named write commits, so the preceding transactions
+	// survive and the current transaction must be replayed or rolled back.
+	for _, cut := range []string{
+		"task.merge_withdrawn@task/acme/adopted",
+		"task.grounded@task/acme/adopted",
+		"run.push_withdrawn@run/acme/live#1",
+		"run.stop_requested@run/acme/live#1",
+		"task.grounded@task/acme/live",
+		"worktree.handback_quarantined@worktree/acme/web",
+		"task.merge_withdrawn@task/acme/merge",
+		"task.grounded@task/acme/merge",
+		"run.stop_requested@run/acme/queued#1",
+		"run.finished@run/acme/queued#1",
+		"task.grounded@task/acme/queued",
+		"config.loaded@config",
+		"takeover.handback_flight@takeover/acme/ship-web",
+		"takeover.handback_completed@takeover/acme/ship-web",
+	} {
+		t.Run(cut, func(t *testing.T) { testHandbackGrounds(t, cut) })
 	}
 }
 
-func testHandbackGrounds(t *testing.T, crash bool) {
+func testHandbackGrounds(t *testing.T, cut string) {
+	t.Helper()
 	ctx := context.Background()
 	// A fixture remote is a canonical path (ResolveFixture does this in production);
 	// macOS temp dirs sit behind the /var -> /private/var symlink.
@@ -74,6 +89,8 @@ func testHandbackGrounds(t *testing.T, crash bool) {
 	held.Adopted = &tower.Adoption{PR: 7, Author: "test-bot", Head: gotHead, Branch: "bot-update"}
 	appendEvent("task/acme/adopted", held, tower.Cleared{Outcome: policy.Holding, Rule: "merge.owner", DecisionSeq: 20, HeadSHA: gotHead})
 	appendEvent("task/acme/live", dispatch, tower.PilotStarted{Session: "live#1", Generation: 1})
+	appendEvent("task/acme/merge", dispatch, tower.PilotExited{Exit: tower.ExitDone, PR: 9, Branch: "feature", Commit: gotHead},
+		tower.Cleared{Outcome: policy.Cleared, Rule: "merge.posture", DecisionSeq: 21, HeadSHA: gotHead})
 	appendEvent("task/acme/queued", dispatch) // the daemon had not recorded this run's start
 	other := dispatch
 	other.Class = "another-class"
@@ -116,35 +133,47 @@ func testHandbackGrounds(t *testing.T, crash bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if crash {
-		// The durable cut: the gate closed, but no run, flight or slot has been grounded.
-		if _, err := takeover.BeginHandback(ctx, st, "acme", "ship-web", "local/uid/1000"); err != nil {
-			t.Fatal(err)
-		}
-		err := st.Update(ctx, func(tx *eventstore.Tx) error { return issuer.ConsumePush(ctx, tx, pushCap) })
-		if !errors.Is(err, capability.ErrRunEnded) {
-			t.Fatalf("a previously cleared push passed the closed gate: %v", err)
-		}
-		before, err := broker.Run(ctx, lease.Run)
-		if err != nil || before.Stop || before.PushWithdrawn {
-			t.Fatalf("the simulated crash must precede grounding: %+v %v", before, err)
-		}
-	}
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
+	if cut != "" {
+		killDuringHandback(t, dir, cut)
+	}
+	if cut != "" {
+		st, err = openStore(ctx, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec, ok, err := takeover.Get(ctx, st, "acme", "ship-web")
+		if err != nil || !ok || rec.State != takeover.HandedBack || rec.HandbackComplete {
+			t.Fatalf("record at the cut: %+v %v", rec, err)
+		}
+		checkHandbackGate(t, &takeover.Gate{Store: st})
+		issuer.Store = st
+		err = st.Update(ctx, func(tx *eventstore.Tx) error { return issuer.ConsumePush(ctx, tx, pushCap) })
+		if !errors.Is(err, capability.ErrRunEnded) {
+			t.Fatalf("a previously cleared push passed the closed gate: %v", err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
 
+	o.Dispatch = cut != ""
+	var gate *takeover.Gate
+	o.onTakeoverGate = func(g *takeover.Gate) { gate = g }
 	r := startDaemon(t, o)
 	c := client.New(r.sock, "test", "0")
 	t.Cleanup(func() { c.Close() })
 	params := api.HandbackParams{Org: "acme", Class: "ship-web"}
 	var first api.HandbackResult
-	if !crash {
+	if cut == "" {
 		first, err = c.Handback(ctx, params)
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
+	checkHandbackGate(t, gate)
 	// In the restart case these must already hold before any handback RPC.
 	beat, err := c.RunnerHeartbeat(ctx, api.HeartbeatParams{Runner: lease.Runner, Run: lease.Run, Fence: lease.Fence})
 	if err != nil || !beat.Stop {
@@ -183,10 +212,12 @@ func testHandbackGrounds(t *testing.T, crash bool) {
 		{Flight: "adopted", State: "grounded", Branch: "bot-update", PushedHead: gotHead,
 			PullRequest: "https://github.com/acme/web/pull/7", UnpushedSlots: []api.HandbackSlot{}},
 		{Flight: "live", State: "grounded", Branch: slot.Branch, UnpushedSlots: []api.HandbackSlot{{Repo: "web", Slot: slot.Slot}}},
+		{Flight: "merge", State: "grounded", Branch: "feature", PushedHead: gotHead,
+			PullRequest: "https://github.com/acme/web/pull/9", UnpushedSlots: []api.HandbackSlot{}},
 		{Flight: "queued", State: "grounded", UnpushedSlots: []api.HandbackSlot{}},
 		{Flight: "ready", State: "ready", UnpushedSlots: []api.HandbackSlot{}},
 	}}
-	if crash {
+	if cut != "" {
 		first, err = c.Handback(ctx, params)
 		if err != nil {
 			t.Fatal(err)
@@ -219,6 +250,16 @@ func testHandbackGrounds(t *testing.T, crash bool) {
 	verifyHandbackEvents(t, o)
 }
 
+func checkHandbackGate(t *testing.T, g *takeover.Gate) {
+	t.Helper()
+	for _, stage := range []takeover.Stage{takeover.StageDispatch, takeover.StageCheckout, takeover.StagePush, takeover.StageProof, takeover.StageMerge} {
+		why, err := g.Check(t.Context(), takeover.Ask{Org: "acme", Runway: "web", Class: "ship-web", Remote: webRemote, Stage: stage})
+		if err != nil || !strings.Contains(why, "handed back") {
+			t.Errorf("%s gate after handback: %q %v", stage, why, err)
+		}
+	}
+}
+
 func verifyHandbackEvents(t *testing.T, o Options) {
 	t.Helper()
 	ctx := context.Background()
@@ -232,8 +273,8 @@ func verifyHandbackEvents(t *testing.T, o Options) {
 		t.Fatal(err)
 	}
 	want := map[string]int{"takeover.handed_back": 1, "run.stop_requested": 2, "run.push_withdrawn": 1,
-		"task.merge_withdrawn": 1, "task.grounded": 3, "worktree.handback_quarantined": 1,
-		"takeover.handback_flight": 4, "takeover.handback_completed": 1}
+		"task.merge_withdrawn": 2, "task.grounded": 4, "worktree.handback_quarantined": 1,
+		"takeover.handback_flight": 5, "takeover.handback_completed": 1}
 	var handback int64
 	counts := map[string]int{}
 	for _, e := range events {

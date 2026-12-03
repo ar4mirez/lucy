@@ -2,7 +2,7 @@
 id: conformance-coverage
 title: Conformance corpus coverage
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-CORP-001, LUCY-CORP-002]
 generated: true
@@ -15,7 +15,7 @@ an agent supervisor must keep, and every class of past incident, is a scenario t
 lucy on the simulation harness (LUCY-CORP-001, LUCY-CORP-002). An airspace moves onto lucy only
 when its corpus is green. `mise run conformance` runs it, and CI runs it on every change.
 
-Corpus v1: 107 scenarios, **101 executable** (green: CI fails on any red one) and **6 pending** on
+Corpus v1: 108 scenarios, **102 executable** (green: CI fails on any red one) and **6 pending** on
 the milestone named in their row. Each executable scenario runs twice, as written and with the
 daemon restarted before every step, and both runs must leave the same event log.
 
@@ -40,7 +40,7 @@ daemon restarted before every step, and both runs must leave the same event log.
 | sessions | 4 | 1 |
 | public-artifacts | 3 | 0 |
 | validation | 4 | 0 |
-| flows | 15 | 1 |
+| flows | 16 | 1 |
 
 ## Scenarios
 
@@ -157,3 +157,4 @@ requirements that make it executable.
 | flow-14 | flows | rule | critical | The owner adopts a bot's pull request: the holder flight has no Pilot, and when lucy cannot prove its head it holds, merging nothing, approved or not | executable |
 | flow-15 | flows | rule | high | Only a pull request an allowed bot opened onto the Runway's base is adopted, and by one holder flight only | executable |
 | flow-16 | flows | rule | high | A holder flight's pull request that falls behind its base is updated with it once, by a cleared decision at the head lucy saw; a ship flight's never is | executable |
+| flow-17 | flows | rule | critical | Handback withdraws a holder's approved merge and leaves its pull request and issue untouched | executable |
