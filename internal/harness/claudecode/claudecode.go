@@ -268,7 +268,8 @@ type message struct {
 	Model   string `json:"model"`
 
 	// assistant, user
-	Message struct {
+	ParentToolUseID string `json:"parent_tool_use_id"` // set on a subagent's messages
+	Message         struct {
 		ID      string          `json:"id"`
 		Content json.RawMessage `json:"content"`
 		Usage   *usage          `json:"usage"`
@@ -289,9 +290,11 @@ type message struct {
 	Result       string   `json:"result"`
 	NumTurns     int      `json:"num_turns"`
 	Errors       []string `json:"errors"`
+	Usage        *usage   `json:"usage"` // the turn's totals for the main loop; no subagent's use
 }
 
-// usage is a turn's token use, as Claude Code reports it on an assistant message.
+// usage is token use as Claude Code reports it: of one message on an assistant line, of one turn
+// on a result line.
 type usage struct {
 	Input      int64 `json:"input_tokens"`
 	Output     int64 `json:"output_tokens"`
@@ -299,22 +302,91 @@ type usage struct {
 	CacheWrite int64 `json:"cache_creation_input_tokens"`
 }
 
-// maxTokens bounds one turn's reported tokens of each kind; more is not believed.
-const maxTokens = 1 << 30
+// maxTokens bounds the tokens of each kind that one message, or one usage event, reports; more is
+// not believed. maxTotalTokens bounds each kind of a result line's totals, which sum many messages.
+const (
+	maxTokens      = 1 << 30
+	maxTotalTokens = 1 << 50
+)
 
-// usageEvent is the usage event of an assistant turn, or false when it reports none.
-func usageEvent(u *usage) (harness.Event, bool) {
-	if u == nil {
-		return harness.Event{}, false
-	}
-	clamp := func(n int64) int64 { return max(0, min(n, maxTokens)) }
-	t := harness.Tokens{Input: clamp(u.Input), Output: clamp(u.Output), CacheRead: clamp(u.CacheRead), CacheWrite: clamp(u.CacheWrite)}
+// tokens is u with each count held from 0 to limit.
+func (u usage) tokens(limit int64) harness.Tokens {
+	clamp := func(n int64) int64 { return max(0, min(n, limit)) }
+	return harness.Tokens{Input: clamp(u.Input), Output: clamp(u.Output), CacheRead: clamp(u.CacheRead), CacheWrite: clamp(u.CacheWrite)}
+}
+
+// combine applies f to each kind of a and b.
+func combine(a, b harness.Tokens, f func(x, y int64) int64) harness.Tokens {
+	return harness.Tokens{Input: f(a.Input, b.Input), Output: f(a.Output, b.Output),
+		CacheRead: f(a.CacheRead, b.CacheRead), CacheWrite: f(a.CacheWrite, b.CacheWrite)}
+}
+
+func add(x, y int64) int64    { return x + y }
+func excess(x, y int64) int64 { return max(0, x-y) }
+
+func describe(t harness.Tokens) string {
+	return fmt.Sprintf("%d input, %d output, %d cache read, %d cache written", t.Input, t.Output, t.CacheRead, t.CacheWrite)
+}
+
+// usageEvent is the usage event adding t to the run's count, or false when t adds nothing.
+func usageEvent(t harness.Tokens) (harness.Event, bool) {
+	t = usage{t.Input, t.Output, t.CacheRead, t.CacheWrite}.tokens(maxTokens)
 	if t.Zero() {
 		return harness.Event{}, false
 	}
-	e := ev(harness.Usage, fmt.Sprintf("tokens: %d input, %d output, %d cache read, %d cache written", t.Input, t.Output, t.CacheRead, t.CacheWrite))
+	e := ev(harness.Usage, "tokens: "+describe(t))
 	e.Tokens = t
 	return e, true
+}
+
+// count is the usage event of one assistant line. Claude Code writes a message's content blocks as
+// separate lines that share its id, each with the message's usage so far, so a line adds only what
+// its message's usage has grown by since the lines before it: each message is counted once, at its
+// final figures. A line with no id is a message of its own.
+func (c *conn) count(m message) (harness.Event, bool) {
+	if m.Message.Usage == nil {
+		return harness.Event{}, false
+	}
+	now := m.Message.Usage.tokens(maxTokens)
+	var before harness.Tokens
+	if id := capped(m.Message.ID, 200); id != "" {
+		before = c.messages[id]
+		if c.messages == nil {
+			c.messages = map[string]harness.Tokens{}
+		}
+		c.messages[id] = combine(before, now, func(x, y int64) int64 { return max(x, y) })
+	}
+	grown := combine(now, before, excess)
+	if m.ParentToolUseID == "" {
+		c.turn = combine(c.turn, grown, add)
+	}
+	return usageEvent(grown)
+}
+
+// reconcile settles a turn's count against the totals on its result line, which are the harness's
+// final figures for the turn's main loop: an assistant line's output count is taken before its
+// message is complete. What the totals hold beyond the lines' count is added to the run. A run's
+// usage is only ever added to, so a total below the lines' count lowers nothing: both are noted in
+// the run's events. A result line with no totals leaves the count as it is.
+func (c *conn) reconcile(totals *usage) []harness.Event {
+	counted := c.turn
+	c.turn = harness.Tokens{}
+	if totals == nil {
+		return nil
+	}
+	final := totals.tokens(maxTotalTokens)
+	if final.Zero() {
+		return nil
+	}
+	var out []harness.Event
+	if e, ok := usageEvent(combine(final, counted, excess)); ok {
+		out = append(out, e)
+	}
+	if !combine(counted, final, excess).Zero() {
+		out = append(out, ev(harness.Activity, "the result reports fewer tokens than its messages did; the higher count is kept. result: "+
+			describe(final)+"; messages: "+describe(counted)))
+	}
+	return out
 }
 
 // costMicros is a reported cost in US dollars as millionths, 0 when none or not believable.
@@ -343,10 +415,10 @@ type conn struct {
 	permit         harness.Permit // nil refuses every prompted file tool
 	mediateCommand func(string) (bool, string)
 
-	// usageID is the id of the assistant message whose usage was last counted. Claude Code
-	// streams a turn's content blocks as consecutive messages that share an id and repeat its
-	// usage, so the turn is counted once. Only Decode touches it.
-	usageID string
+	// messages is the usage counted so far of each assistant message, by its id, and turn what
+	// the main loop's messages added since the last result line. Only Decode touches them.
+	messages map[string]harness.Tokens
+	turn     harness.Tokens
 }
 
 // actionTools are the prompted tools the policy engine decides as a shell command or a network
@@ -483,9 +555,10 @@ func (c *conn) decode(line []byte) ([]harness.Event, *harness.Exit) {
 		return []harness.Event{ev(harness.Activity, fmt.Sprintf("session started: claude-code %s, model %s", capped(m.Version, 32), capped(m.Model, 64)))}, nil
 	case "assistant", "user":
 		evs := contentEvents(m.Type, m.Message.Content)
-		if u, ok := usageEvent(m.Message.Usage); ok && m.Type == "assistant" && (m.Message.ID == "" || m.Message.ID != c.usageID) {
-			c.usageID = m.Message.ID
-			evs = append(evs, u)
+		if m.Type == "assistant" {
+			if u, ok := c.count(m); ok {
+				evs = append(evs, u)
+			}
 		}
 		return evs, nil
 	case "control_request":
@@ -655,7 +728,7 @@ func (c *conn) result(m message) ([]harness.Event, *harness.Exit) {
 	c.qmu.Lock()
 	c.pending = nil
 	c.qmu.Unlock()
-	evs := []harness.Event{ev(harness.Activity, fmt.Sprintf("session ended: %s after %d turns", capped(m.Subtype, 64), m.NumTurns))}
+	evs := append(c.reconcile(m.Usage), ev(harness.Activity, fmt.Sprintf("session ended: %s after %d turns", capped(m.Subtype, 64), m.NumTurns)))
 	cost := costMicros(m.TotalCostUSD)
 	if m.Subtype == "success" && !m.IsError {
 		// The turn is over; the session stays open for the caller to Close or Continue.
