@@ -94,12 +94,13 @@ func DefaultScript() []Step {
 // implements tower.Runtime. Sessions live in the Runtime, outside the Tower, so they survive a
 // daemon restart and the new Tower reattaches to them.
 type Runtime struct {
-	clock    *Clock
-	rng      *rand.Rand
-	forge    *Forge
-	scripts  map[string][][]Step // flight -> the script of each generation
-	sessions map[string]*session
-	next     int
+	recordPush func(ctx context.Context, org, project, branch, head, base string) (int64, error)
+	clock      *Clock
+	rng        *rand.Rand
+	forge      *Forge
+	scripts    map[string][][]Step // flight -> the script of each generation
+	sessions   map[string]*session
+	next       int
 
 	Started []tower.PilotRequest // every Start that started a Pilot's session, in order
 	// Validations is every validation-only run started (D15), in order: no Pilot works in one.
@@ -191,12 +192,19 @@ func (r *Runtime) Start(_ context.Context, req tower.PilotRequest) (string, erro
 }
 
 // Poll implements tower.Runtime.
-func (r *Runtime) Poll(_ context.Context, id string) (tower.PilotReport, error) {
+func (r *Runtime) Poll(ctx context.Context, id string) (tower.PilotReport, error) {
 	s, ok := r.sessions[id]
 	if !ok {
 		return tower.PilotReport{State: tower.PilotLost}, nil
 	}
 	r.advance(s)
+	if s.report.Branch != "" && s.report.PushDecisionSeq == 0 && r.recordPush != nil && s.req.Delivery != tower.DeliveryReport {
+		seq, err := r.recordPush(ctx, s.req.Org, s.req.Project, s.report.Branch, s.report.Commit, s.req.Base)
+		if err != nil {
+			return tower.PilotReport{}, err
+		}
+		s.report.PushDecisionSeq = seq
+	}
 	return s.report, nil
 }
 

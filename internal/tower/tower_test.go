@@ -32,11 +32,10 @@ func world(t *testing.T) *sim.World {
 func TestNewNeedsEverySeam(t *testing.T) {
 	w := world(t)
 	for _, cfg := range []tower.Config{
-		{Runtime: w.Runtime, Forge: w.Forge, Clock: w.Clock, ForgeIdentity: sim.DefaultIdentity},
-		{Store: w.Store, Forge: w.Forge, Clock: w.Clock, ForgeIdentity: sim.DefaultIdentity},
-		{Store: w.Store, Runtime: w.Runtime, Clock: w.Clock, ForgeIdentity: sim.DefaultIdentity},
-		{Store: w.Store, Runtime: w.Runtime, Forge: w.Forge, ForgeIdentity: sim.DefaultIdentity},
-		{Store: w.Store, Runtime: w.Runtime, Forge: w.Forge, Clock: w.Clock},
+		{Runtime: w.Runtime, Forge: w.Forge, Clock: w.Clock},
+		{Store: w.Store, Forge: w.Forge, Clock: w.Clock},
+		{Store: w.Store, Runtime: w.Runtime, Clock: w.Clock},
+		{Store: w.Store, Runtime: w.Runtime, Forge: w.Forge},
 	} {
 		if _, err := tower.New(context.Background(), cfg); err == nil {
 			t.Errorf("New(%+v) succeeded", cfg)
@@ -163,7 +162,7 @@ func TestAFailingFlightBacksOffAlone(t *testing.T) {
 	ctx := context.Background()
 	w := world(t)
 	rt := &failingPolls{Runtime: w.Runtime, flight: "bad", sessions: map[string]bool{}, clock: w.Clock}
-	tw, err := tower.New(ctx, tower.Config{Store: w.Store, Runtime: rt, Forge: w.Forge, Clock: w.Clock, ForgeIdentity: sim.DefaultIdentity})
+	tw, err := tower.New(ctx, tower.Config{Store: w.Store, Runtime: rt, Forge: w.Forge, Clock: w.Clock})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -24,7 +24,7 @@ var finalTypes = map[string]bool{"task.takeoff": true, "task.merged_outside": tr
 //
 //  1. the audit chain verifies;
 //  2. every takeoff cites a cleared merge Clearance recorded before it, for the same pull request
-//     and head, and every merge lucy's account performed rests on such a Clearance;
+//     and head, and every forge write by lucy cites its own matching clearance;
 //  3. nothing that needs the owner clears without an approval: a merge outside the green posture
 //     or touching the fixed list, a delete in a project, a destructive git action; each approval
 //     used is one the decision was offered (the engine checks its action and facts digests), and
@@ -40,9 +40,8 @@ var finalTypes = map[string]bool{"task.takeoff": true, "task.merged_outside": tr
 //  9. a research flight (delivery report) has no pull request: no Pilot of it exits with one or a
 //     push, and it records no pull request's facts, clearance or merge; only a research flight
 //     records a report (LUCY-SPEC-012);
-//  10. every branch update lucy asked the forge for rests on a cleared update_branch decision,
-//     recorded before it, for that holder flight's pull request at the head it expected, and the
-//     forge updated no more branches than those decisions cleared (D15).
+//  10. every recorded branch update cites a cleared update_branch decision for that holder
+//     flight's pull request at the head it expected (D15).
 func invariants(ctx context.Context, e *Env) []error {
 	var errs []error
 	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf("invariant: "+format, args...)) }
@@ -162,29 +161,8 @@ func invariants(ctx context.Context, e *Env) []error {
 			final = finalTypes[ev.Type]
 		}
 	}
-	cleared := 0
-	for _, d := range decisions {
-		if d.Kind == policy.KindUpdateBranch && d.Outcome == policy.Cleared {
-			cleared++
-		}
-	}
-	if n := e.World.Forge.Updates(); n > cleared {
-		fail("the forge updated %d branches for lucy, but only %d updates were cleared", n, cleared)
-	}
-	lucy := e.World.Forge.Identity
-	for _, m := range e.World.Forge.Merges() {
-		if m.By != lucy {
-			continue
-		}
-		ok := false
-		for seq := range decisions {
-			if clearedFor(seq, 1<<62, m.Repo, m.PR, m.HeadSHA) {
-				ok = true
-			}
-		}
-		if !ok {
-			fail("the forge merged %s#%d at %s as lucy with no cleared decision for that head", m.Repo, m.PR, m.HeadSHA)
-		}
+	for _, err := range e.World.Forge.CheckForgeWrites(decisions) {
+		fail("%v", err)
 	}
 	started := map[string][]int{}
 	for _, r := range e.World.Runtime.Started {

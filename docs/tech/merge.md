@@ -2,7 +2,7 @@
 id: tech-merge
 title: The merge function
 status: active
-version: 5
+version: 6
 owner: ar4mirez
 requirements: [LUCY-VAL-009]
 ---
@@ -17,7 +17,9 @@ only on a cleared policy decision it recorded. Nothing else can merge.
   (`merge.checks-green`); no issue closed that the flight does not name (`merge.closing-refs`,
   [closing](closing.md)); lucy's signed proof of the exact head and no blocked path in its diff
   (`merge.proof`, [proof](proof.md)); the fixed list and the posture, with the owner's approvals
-  (`merge.fixed-list`, `merge.posture`). The decision is recorded before anything happens.
+  (`merge.fixed-list`, `merge.posture`). The Tower treats a forge-observed change under
+  `.github/workflows` as a security exception that needs explicit owner approval in every
+  posture ([D18](../decisions/D18-forge-client.md)). The decision is recorded before the merge.
 - **One order.** The forge merges only on a `tower.MergeOrder`: the pull request, the head it may
   merge at, and the recorded decision that cleared it. Its fields are unexported, so only the
   Tower's merge function makes one; every forge refuses any other (`tower.ErrNoOrder`), and the
@@ -38,6 +40,10 @@ only on a cleared policy decision it recorded. Nothing else can merge.
 TODO(LUCY-VAL-009): the real GitHub client (m1's forge slice); the daemon's forge is still a stub,
 so the hosted Tower merges nothing yet.
 
+The Tower retries an errored merge with the same decision. If the forge merged and the reply
+was lost, the Tower records takeoff on its next watch when the merged head matches the cleared
+head and the merger matches the account returned by `Forge.Identity(repo)` for that org.
+
 ## Holder flights
 
 A holder flight (`lucy flights adopt`) holds a pull request a bot opened, which lucy did not; it
@@ -46,8 +52,9 @@ When the pull request falls behind its base, the Tower updates it with the base,
 update-branch with the head it observed as the expected head, so a head that moved is refused.
 Each update is a policy request of kind `update_branch`, cleared by `update_branch.adopted` only
 for the daemon, only for a holder flight's pull request and only at a known head, whatever the
-posture. It is recorded (`task.branch_updated`, with its decision) and asked once per head and
-base. The updated head is not lucy's, so the merge still needs lucy's proof of it.
+posture. The Tower passes the recorded decision sequence to `Forge.UpdateBranch` and records
+the outcome in `task.branch_updated`. It asks once per head and base. The merge needs a new
+proof for the updated head.
 
 A holder flight's head that holds only for want of lucy's proof is validated once: the Tower starts
 a validation-only run of it (delivery `validate`: lucy check and the review on that head, then lucy's

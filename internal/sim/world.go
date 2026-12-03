@@ -18,7 +18,7 @@ import (
 // Options configure a World. The zero value is a World at Epoch with the Tower's defaults.
 type Options struct {
 	Start time.Time    // the clock's start; Epoch when zero
-	Tower tower.Config // timings and limits; Store, Runtime, Forge, Clock and ForgeIdentity are the World's own, and Proofs too unless set
+	Tower tower.Config // timings and limits; Store, Runtime, Forge and Clock are the World's own, and Proofs too unless set
 	// Runners, when not zero, flies Pilots through the runner protocol with that many runners of
 	// RunnerOrg's runs (see runners.go); zero lets the Tower drive the fake runtime directly.
 	Runners   int
@@ -71,6 +71,9 @@ func Open(ctx context.Context, dir string, seed uint64, opts Options) (*World, e
 	forge := newForge(clock, rng, proofs)
 	w := &World{Seed: seed, Clock: clock, Forge: forge, Runtime: newRuntime(clock, rng, forge), Proofs: proofs, dir: dir, config: opts.Tower,
 		runners: opts.Runners > 0, sessions: map[string]string{}, cut: map[int]bool{}}
+	if !w.runners {
+		w.Runtime.recordPush = w.RecordPushDecision
+	}
 	if err := w.open(ctx); err != nil {
 		return nil, err
 	}
@@ -100,7 +103,7 @@ func (w *World) open(ctx context.Context) error {
 		return err
 	}
 	cfg := w.config
-	cfg.Store, cfg.Runtime, cfg.Forge, cfg.Clock, cfg.ForgeIdentity = store, w.Runtime, w.Forge, w.Clock, w.Forge.Identity
+	cfg.Store, cfg.Runtime, cfg.Forge, cfg.Clock = store, w.Runtime, w.Forge, w.Clock
 	if cfg.Proofs == nil {
 		cfg.Proofs = w.Proofs
 	}
@@ -120,6 +123,7 @@ func (w *World) open(ctx context.Context) error {
 		return err
 	}
 	w.Store, w.Tower, w.Broker = store, t, broker
+	w.Forge.store = store
 	if w.full {
 		return w.limit(ctx)
 	}
@@ -271,6 +275,27 @@ func (w *World) Decisions(ctx context.Context) ([]Decision, error) {
 		return nil
 	})
 	return out, err
+}
+
+// RecordPushDecision records the simulated push gate's decision for the run's branch and head.
+func (w *World) RecordPushDecision(ctx context.Context, org, project, branch, head, base string) (int64, error) {
+	req := policy.Request{
+		Actor: policy.Actor{ID: tower.ActorDaemon, Role: policy.RoleDaemon}, Kind: policy.KindPush,
+		Target: policy.Target{Org: org, Project: project, Resource: branch},
+		Inputs: []policy.Input{{Source: policy.SourceTask}},
+	}
+	facts := policy.Facts{HeadSHA: head, BaseRef: base, DefaultBranch: "main"}
+	for _, name := range policy.PushGates {
+		facts.Gates = append(facts.Gates, policy.Gate{Name: name, Passed: true})
+	}
+	d, seq, err := w.Tower.Request(ctx, tower.ActorDaemon, req, facts)
+	if err != nil {
+		return 0, err
+	}
+	if d.Outcome != policy.Cleared {
+		return 0, fmt.Errorf("sim: push was not cleared: %s", d.Reason)
+	}
+	return seq, nil
 }
 
 // Decision is a recorded policy decision.

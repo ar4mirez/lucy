@@ -161,7 +161,7 @@ func TestHarnessCatchesViolations(t *testing.T) {
 			ID: "selftest-02", Title: "a merge as lucy without a Clearance", Class: "selftest", Source: FromRule, Severity: Medium,
 			Setup: Setup{Flights: []Flight{Fly("f1", policy.PostureOwner)}},
 			Steps: []Action{Proceed(), Do("merge as lucy behind the Tower's back", func(_ context.Context, e *Env) error {
-				return e.World.Forge.MergeAs(Repo, 1, e.World.Forge.Identity)
+				return e.World.Forge.MergeAs(Repo, 1, e.World.Forge.Identity(Repo))
 			}), Proceed()},
 			Expect: []Assertion{Merges(1)},
 		}},

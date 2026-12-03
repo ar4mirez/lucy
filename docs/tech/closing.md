@@ -2,7 +2,7 @@
 id: tech-closing
 title: Closing references
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-VAL-009]
 ---
@@ -38,7 +38,8 @@ name:
 - **The decision.** A `reopen` action, by the daemon, for that issue, goes through the policy
   engine (`reopen.daemon`: only the daemon, and only for an issue its flight's merge closed though
   the flight did not name it) and is recorded on the `policy` stream.
-- **The reopen.** When cleared, `Forge.ReopenIssue` reopens it. Either way the flight records
+- **The reopen.** When cleared, the Tower passes the recorded decision sequence to
+  `Forge.ReopenIssue`. Either way the flight records
   `task.issue_reopened` (the issue, the pull request, the decision, and why it is still closed
   when the decision or the reopen failed).
 - **The report.** That opens a decision of kind `reopened` in `lucy decisions`. The owner

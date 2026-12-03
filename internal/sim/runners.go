@@ -127,7 +127,12 @@ func (x *execution) pushed(rep tower.PilotReport) *runner.Result {
 	if x.w.Broker == nil {
 		return nil // the daemon is down: the session's end is reported once it is back
 	}
-	if err := x.w.Broker.ClearPush(context.Background(), x.lease.Runner, x.lease.Run, x.lease.Fence, commit, branch, 1); err != nil {
+	ctx := context.Background()
+	seq, err := x.w.RecordPushDecision(ctx, x.lease.Org, x.lease.Project, branch, commit, x.lease.Base)
+	if err != nil {
+		return &runner.Result{Outcome: runner.OutcomeFailed, Reason: err.Error()}
+	}
+	if err := x.w.Broker.ClearPush(ctx, x.lease.Runner, x.lease.Run, x.lease.Fence, commit, branch, seq); err != nil {
 		return &runner.Result{Outcome: runner.OutcomeFailed, Reason: err.Error()}
 	}
 	x.w.Proofs.Prove(commit)

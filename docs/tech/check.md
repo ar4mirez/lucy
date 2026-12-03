@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 17
+version: 18
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007, LUCY-VAL-011]
 ---
@@ -154,9 +154,10 @@ cleared decision clears the push on the run (`run.push_cleared`) only once its s
 recorded ([proof](proof.md)); a proof that cannot be signed clears nothing. The runner then pushes exactly that commit to that
 branch with an explicit refspec and no `+` or `--force`, so git refuses anything but a fast-forward,
 and reports it; the broker accepts a run's pushed commit only when it is the one cleared under the
-same lease. The Tower then opens the pull request from that branch through its forge (once per
-branch), and watches its checks by polling the forge: no model, no tokens. The daemon's forge is
-still a stub, so against a real forge this waits for the forge slice.
+same lease. The Tower receives the sequence from `run.push_cleared` in the runtime's `PilotReport`
+and passes it to the forge when opening the pull request (once per branch). It watches the
+pull request's checks by polling the forge. The daemon uses a stub until the real forge client
+is connected.
 
 When a gate does not pass, or the push itself is refused, nothing is pushed: each failing gate and
 why is in the run's events, and the run ends `needs_owner` with the need `push_held`. The Tower asks

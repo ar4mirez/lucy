@@ -36,9 +36,10 @@ type RunInfo struct {
 	Reason     string // when failed, stopped or lost
 	Tokens     Tokens // the tokens its usage events reported, summed (LUCY-RUN-011)
 	CostMicros int64  // its cost as its harness reported it, in millionths of a US dollar
-	// PushCommit and PushBranch are what the daemon last cleared the run to push, under Fence;
+	// PushCommit, PushBranch and PushDecisionSeq are the run's last push clearance, under Fence;
 	// Pushed is set when the run finished done having pushed exactly that (LUCY-VAL-005).
 	PushCommit, PushBranch string
+	PushDecisionSeq        int64
 	Pushed                 bool
 	Report                 string // when a research run is done: its report, untrusted (LUCY-SPEC-012)
 	Proven                 string // a validation run's commit the daemon proved under Fence (ProofCleared, D15)
@@ -56,7 +57,7 @@ type Projector struct{}
 func (Projector) Name() string { return "runner_runs" }
 
 // Version implements eventstore.Projector.
-func (Projector) Version() int { return 14 }
+func (Projector) Version() int { return 15 }
 
 // Reset implements eventstore.Projector.
 func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
@@ -99,6 +100,7 @@ func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
 			cost_micros        INTEGER NOT NULL DEFAULT 0,
 			push_commit        TEXT NOT NULL DEFAULT '',
 			push_branch        TEXT NOT NULL DEFAULT '',
+			push_decision_seq  INTEGER NOT NULL DEFAULT 0,
 			pushed             INTEGER NOT NULL DEFAULT 0,
 			report             TEXT NOT NULL DEFAULT '',
 			proven             TEXT NOT NULL DEFAULT '',
@@ -186,7 +188,7 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		}
 		q = `UPDATE runner_runs SET version = ?, state = ?, runner = ?, placement = ?, fence = ?, expires_ns = ?, earned_ns = ?,
 			accepted = 0, activity_ns = ?, asking = 0, question = '', question_id = '', given = '', answered = '',
-			push_commit = '', push_branch = '', placed = '' WHERE run = ?`
+			push_commit = '', push_branch = '', push_decision_seq = 0, placed = '' WHERE run = ?`
 		exp := p.ExpiresAt.UnixNano()
 		args = []any{e.StreamVersion, string(StateLeased), p.Runner, string(p.Placement), e.Seq, exp, exp, at, run}
 	case Resumed{}.EventType():
@@ -244,8 +246,8 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		if err := decode(&p); err != nil {
 			return err
 		}
-		q = `UPDATE runner_runs SET version = ?, push_commit = ?, push_branch = ? WHERE run = ? AND fence = ?`
-		args = []any{e.StreamVersion, p.Commit, p.Branch, run, p.Fence}
+		q = `UPDATE runner_runs SET version = ?, push_commit = ?, push_branch = ?, push_decision_seq = ? WHERE run = ? AND fence = ?`
+		args = []any{e.StreamVersion, p.Commit, p.Branch, p.DecisionSeq, run, p.Fence}
 	case ProofCleared{}.EventType():
 		var p ProofCleared
 		if err := decode(&p); err != nil {
@@ -299,7 +301,7 @@ func finalState(o Outcome) State {
 
 const runColumns = `run, version, queued_seq, org, project, flight, generation, goal, base, delivery, head, adopted_pr, state, runner, placement,
 	fence, expires_ns, earned_ns, accepted, activity_ns, asking, question, question_id, given, answered, stop, pr, reason,
-	input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_micros, push_commit, push_branch, pushed, report, proven, placed`
+	input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_micros, push_commit, push_branch, push_decision_seq, pushed, report, proven, placed`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -311,7 +313,8 @@ func scanRun(r rowScanner) (RunInfo, error) {
 	err := r.Scan(&ri.Run, &ri.Version, &ri.QueuedSeq, &ri.Org, &ri.Project, &ri.Flight, &ri.Generation, &ri.Goal,
 		&ri.Base, &ri.Delivery, &ri.Head, &ri.PullRequest, &state, &ri.Runner, &placement, &ri.Fence, &expires, &earned, &ri.Accepted, &activity, &asking,
 		&ri.Question, &ri.QuestionID, &ri.Given, &ri.Answered, &stop, &ri.PR, &ri.Reason,
-		&ri.Tokens.Input, &ri.Tokens.Output, &ri.Tokens.CacheRead, &ri.Tokens.CacheWrite, &ri.CostMicros, &ri.PushCommit, &ri.PushBranch, &pushed, &ri.Report, &ri.Proven, &ri.Placed)
+		&ri.Tokens.Input, &ri.Tokens.Output, &ri.Tokens.CacheRead, &ri.Tokens.CacheWrite, &ri.CostMicros,
+		&ri.PushCommit, &ri.PushBranch, &ri.PushDecisionSeq, &pushed, &ri.Report, &ri.Proven, &ri.Placed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RunInfo{}, ErrNoRun
 	}
