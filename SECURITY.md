@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 31
+version: 32
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -112,8 +112,8 @@ forwards it. A Pilot reaches the gateway through a socket its runner fronts, whi
 Pilot's behalf, so the runner never puts a token in a Pilot's process, environment or files
 ([D13](docs/decisions/D13-run-gateway-socket.md)). A run placed in a container has no token until
 its Pilot is placed there. Any process of the run can still act with its token, through that
-socket, for the run's life and within its org, routes and lease. The gateway refuses git push
-(`git-receive-pack`).
+socket, for the run's life and within its org, routes and lease. A Pilot's token cannot use a
+push-only route.
 
 ### Forge access
 
@@ -133,6 +133,21 @@ A compromised daemon can mint a forge capability. Its writes are constrained by 
 clearances while the policy stream remains trusted. At merge, GitHub enforces its ruleset again
 for an App without bypass permission. Pull-request creation checks the daemon's observed head and
 sends a branch ref to the upstream, so the branch can move after the observation.
+
+### Cleared Git pushes
+
+The host runner's single-use push capability expires within two minutes and can be revoked before
+use. It is tied to the current clearance and a placed run's live lease. Only the cleared
+repository, ref and object IDs can pass the gateway. The GitHub credential stays with the
+gateway. The runner keeps the push capability out of Git's arguments, configuration and
+environment and out of the Pilot's container. See [cleared Git pushes](docs/tech/gateway.md#cleared-git-pushes).
+
+A process that controls the host runner is inside the host trust boundary. The runner exposes a
+loopback HTTP listener for the duration of the push and guards its path with a random per-push
+value held by the runner and its Git process. The gateway checks the update command and leaves
+pack validation and the atomic old-tip check to GitHub. Revocation cannot recall an already
+authorized transfer, and a lost response can leave the runner uncertain whether GitHub updated
+the branch. The spent token cannot repeat the request.
 
 ## Pilot isolation
 

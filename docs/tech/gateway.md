@@ -2,7 +2,7 @@
 id: tech-gateway
 title: The credential gateway
 status: active
-version: 16
+version: 17
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-004, LUCY-CRED-005, LUCY-SPEC-016, LUCY-VAL-007, LUCY-VAL-009]
 ---
@@ -30,7 +30,7 @@ How a worker reaches a service without ever holding its credential (TECH.md sect
   6to4, Teredo) or a private one (`fc00::/7`, `fe80::/10`). The connection goes only to the
   addresses that were checked, rechecked at dial time, so an answer that changes in between (DNS
   rebinding) is never used. Environment proxies are ignored.
-- **Capability.** Every request carries the run's capability token in `X-Lucy-Capability`
+- **Capability.** Every request carries a capability token in `X-Lucy-Capability`
   ([capabilities](capability.md)); one without is refused before any credential is read, the
   daemon checks the token in `gateway.verify` before the credential is read or the upstream looked
   up, and again in `gateway.use` before the credential's use is decided. A research run's token
@@ -40,7 +40,7 @@ How a worker reaches a service without ever holding its credential (TECH.md sect
   gateway verifies it the same way, with no lease to check. A proof capability (`proof/<org>`) is
   the daemon's own for the gateway's proof signing ([proof](proof.md)), bound to the reserved route
   `_proof` alone. A `for: daemon` route requires the org's `forge/<org>` capability at both
-  verification and use.
+  verification and use. A `for: push` route requires the org's `push/<org>` capability.
 - **Headers.** The worker's own credential and forwarding headers (`Authorization`, `Cookie`,
   `X-Api-Key`, `Proxy-Authorization`, `Forwarded`, `X-Forwarded-*` and the like) and hop-by-hop
   headers are removed before the route's credential is added. The gateway also consumes
@@ -70,18 +70,28 @@ How a worker reaches a service without ever holding its credential (TECH.md sect
   an error; none of it reaches the worker.
 - **Fails closed.** An unknown route, a refused path or address, a credential that cannot be read,
   or a decision that cannot be recorded is a refusal; nothing is forwarded without its record.
-- **No git push through the gateway.** A request whose path ends in `/git-receive-pack` or whose
-  query asks for
-  `git-receive-pack` (as `info/refs?service=git-receive-pack` does) is refused with a 403 and
-  recorded as `gateway.denied` with a fixed reason naming the gateway, whatever the route allows,
-  and a route whose allow rule names `git-receive-pack` is refused at load (`gateway.ErrPush`).
-  For a ship run's token, fetches (`git-upload-pack`) and API reads are not affected. A research
-  run's token is read-only and refused any method but GET and HEAD, so a fetch's POST to
-  `git-upload-pack` and reads sent as POST (such as `POST /graphql`) are refused too; a research
-  run reads the code from the worktree slot the daemon prepares for it, so it needs no fetch.
-  A container Pilot's commit leaves only through its run's git socket, quarantined; delivering it
-  is the daemon's push gate's call, and that gate refuses every real repository while the
-  takeover gate is closed.
+- Ordinary routes refuse `git-receive-pack`, including smart HTTP discovery. A container Pilot
+  can send its commit to the runner's quarantine through its run's git socket. The daemon decides
+  whether the host runner can deliver it. See [the push gate](check.md#push).
+
+## Cleared Git pushes
+
+A `for: push` route names `https://github.com` and allows only `POST` to exact
+`/<owner>/<repo>.git/git-receive-pack` paths. The daemon requires a unique such route for the
+cleared repository. The runner handles smart HTTP discovery on the host from the expected old
+object ID in the clearance.
+
+The gateway inspects the bounded command packet before reading a credential or resolving the
+upstream. It requires a single complete branch update followed by the flush packet and the pack
+header. Deletion, extra commands, push certificates and push options are refused. The daemon
+matches the route, upstream, repository, ref and both object IDs against the capability's
+recorded scope. The gateway sends the checked bytes and streams the pack with the route's
+credential. It strips the capability and all inbound headers except the Git content type.
+
+The daemon spends the capability in the same transaction that records the credential decision
+and `gateway.forwarded`. The latter names the original push decision. Once spent, the token
+cannot be used again, even if the upstream rejects the update or the response is lost. The
+takeover gate allows only local fixtures until step 13. See [capability tokens](capability.md).
 
 ## Forge decisions
 
@@ -129,7 +139,7 @@ their names or values reaches the Pilot (LUCY-CRED-005).
 - **Config.** An org's routes are an ai-sdlc `AdapterBinding` with `interface: SecretStore` and
   `type: lucy-gateway` in the org's namespace (LUCY-SPEC-016), version 1.x, with `config.routes`:
   each a `name`, `upstream`, `credential` (its name, never its value), optional `scope`, `header`
-  and `prefix`, optional `for: daemon`, and `allow` rules of `methods` (GET, HEAD, POST, PUT,
+  and `prefix`, optional `for: daemon` or `for: push`, and `allow` rules of `methods` (GET, HEAD, POST, PUT,
   PATCH, DELETE, OPTIONS) and a
   `path`. The daemon reads it when it loads config (`gateway.Bindings`). An unknown or misspelt
   key, a value of the wrong type, a route that does not check, or a second gateway binding for the
@@ -140,7 +150,7 @@ their names or values reaches the Pilot (LUCY-CRED-005).
   (check a request's capability first), `gateway.use` (decide and record a credential use before
   forwarding), `gateway.deny` and `gateway.complete`, all under
   the `gateway` scope. The daemon decides from its own routes. It checks the route name and
-  upstream host for every use, plus the operation metadata for daemon-only routes. Each call is an
+  upstream host for every use, plus the checked operation metadata for dedicated routes. Each call is an
   `api.command` holding only its parameters' digest.
 - **Forge binding.** Set `config.forge` to the name of a route marked `for: daemon` and
   `config.identity` to the installed App's bot login, including `[bot]`. Set them together. The

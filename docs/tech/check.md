@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 18
+version: 19
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007, LUCY-VAL-011]
 ---
@@ -128,8 +128,8 @@ checks could not run, lucy's note there says why.
 
 ## Push
 
-A Pilot never pushes and never opens a pull request: it commits on the run's branch and ends its
-turn (LUCY-VAL-005). When the checks pass, or the Runway has none, the runner asks the daemon's push
+A Pilot commits on the run's branch and ends its turn (LUCY-VAL-005). The host runner delivers
+the push and the Tower opens the pull request. After the checks, the runner asks the daemon's push
 gate to clear the work tree's HEAD (`push.request`), named as a full object id: anything but 40 or
 64 lowercase hex digits is refused before git sees it. The daemon checks every gate itself, on the
 run's own worktree slot and its own records, never on what a runner or Pilot says:
@@ -145,22 +145,24 @@ run's own worktree slot and its own records, never on what a runner or Pilot say
 | `review-passed` | a review the daemon recorded of the exact commit ran and found no blocker ([review](#review)) |
 | `blocked-paths` | the diff from the run's base touches no path the worker role's AgentRole blocks, so a write made through the shell to a protected path fails |
 | `own-branch` | the target is the run's own branch, never the base or the default branch |
-| `fast-forward` | the commit descends from the run's base |
+| `fast-forward` | the commit descends from the run's base and, for GitHub, from the last fetched tip of the run's branch if it exists |
 | `takeover-gate` | the takeover gate allows the Runway's remote (only local fixtures until step 13's takeover record), and a container run's Pilot proved its placement |
 | `proof-signable` | the org's gateway can sign the push's proof with a key the owner has not revoked ([proof](proof.md)) |
 
 The push policy decision (kind `push`, only the daemon's) is recorded with every gate's result. A
 cleared decision clears the push on the run (`run.push_cleared`) only once its signed proof is
-recorded ([proof](proof.md)); a proof that cannot be signed clears nothing. The runner then pushes exactly that commit to that
-branch with an explicit refspec and no `+` or `--force`, so git refuses anything but a fast-forward,
-and reports it; the broker accepts a run's pushed commit only when it is the one cleared under the
-same lease. The Tower receives the sequence from `run.push_cleared` in the runtime's `PilotReport`
-and passes it to the forge when opening the pull request (once per branch). It watches the
-pull request's checks by polling the forge. The daemon uses a stub until the real forge client
-is connected.
+recorded. For GitHub, the decision returns a one-shot capability and the expected remote tip
+(or the null object ID for a new branch). A stale tip is refused by receive-pack upstream. The
+runner pushes the cleared commit using an explicit refspec without force, then reports the result
+to the broker. The broker accepts only the commit cleared under that lease. See [proofs](proof.md)
+and [cleared Git pushes](gateway.md#cleared-git-pushes).
 
-When a gate does not pass, or the push itself is refused, nothing is pushed: each failing gate and
-why is in the run's events, and the run ends `needs_owner` with the need `push_held`. The Tower asks
+The Tower receives the sequence from `run.push_cleared` in the runtime's `PilotReport` and
+passes it to the forge when opening the pull request. It polls the forge for the pull request's
+checks. See [the forge client](forge.md).
+
+When a gate fails or Git cannot confirm the push, the run ends `needs_owner` with the need
+`push_held`. The run's events name each failing gate and its reason. The Tower asks
 the owner in its own words; the owner's answer starts a new Pilot. The one exception is a
 `public-text` finding only in the run's commit messages, which goes back to the Pilot within the fix
 rounds first ([public text](public-text.md)). A run with no repository

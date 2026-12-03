@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/harness/claudecode"
 )
 
@@ -16,6 +17,7 @@ import (
 // never with force; otherwise nothing is pushed and the run ends for the owner (push_held).
 
 type fakePusher struct {
+	push    *api.PushTransport
 	cleared bool
 	branch  string
 	reason  string     // when set and not cleared: no gate failed, and this is why
@@ -36,7 +38,7 @@ func (p *fakePusher) RequestPush(_ context.Context, _, _ string, _ int64, commit
 	if !p.cleared {
 		return PushDecision{Failed: []string{"checks-passed: no pass a runner recorded on this tree for: test"}}, nil
 	}
-	return PushDecision{Cleared: true, Branch: p.branch, Commit: commit}, nil
+	return PushDecision{Cleared: true, Branch: p.branch, Commit: commit, Push: p.push}, nil
 }
 
 func gitIn(t *testing.T, dir string, args ...string) string {
@@ -62,6 +64,7 @@ func runWithPush(t *testing.T, p *fakePusher, remoteHas string) (Result, []strin
 	pf.ex.Harness = claudecode.Adapter{}
 	pf.ex.Checks = &fakeChecks{counter: filepath.Join(t.TempDir(), "runs"), passAfter: 1}
 	pf.ex.Pusher = p
+	servePushFixture(t, pf.ex, p, remote)
 	var head string
 	pf.ex.prepare = func(dir string) error {
 		gitIn(t, dir, "init", "--quiet")
@@ -75,6 +78,7 @@ func runWithPush(t *testing.T, p *fakePusher, remoteHas string) (Result, []strin
 		if remoteHas != "" { // the branch already moved on, elsewhere: a push would not be a fast-forward
 			gitIn(t, dir, "commit", "--quiet", "--allow-empty", "-m", "elsewhere")
 			gitIn(t, dir, "push", "--quiet", "origin", "HEAD:refs/heads/"+remoteHas)
+			p.push.OldSHA = gitIn(t, dir, "rev-parse", "HEAD")
 			gitIn(t, dir, "reset", "--quiet", "--hard", head)
 			gitIn(t, dir, "commit", "--quiet", "--allow-empty", "-m", "diverged")
 			head = gitIn(t, dir, "rev-parse", "HEAD")

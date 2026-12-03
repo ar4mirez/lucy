@@ -2,7 +2,7 @@
 id: tech-worktree
 title: The worktree pool
 status: active
-version: 7
+version: 8
 owner: ar4mirez
 requirements: [LUCY-RUN-007, LUCY-SPEC-017]
 ---
@@ -41,6 +41,11 @@ Where a run's checkout of its repository comes from (TECH.md section 6). The cod
   the first 8 hex digits of the SHA-256 of the run id, so two runs never share a branch). Ready is
   recorded with the base commit. Only a slot whose work landed, or never started, is free, so the
   reset loses nothing.
+- **The tip a GitHub push expects.** The daemon reads the exact run branch under
+  `refs/remotes/origin/` in the pool clone. An absent ref means the clearance only permits
+  creating the branch. For an existing ref the new commit must descend from the last fetched
+  tip. Git's upstream checks that the old object ID still matches before updating the ref.
+  See [the push gate](check.md#push).
 - **A validation run's slot.** A lease that names a pull request's head (`Source.Acquire`'s head
   and pr, a validation run: [merge](merge.md#holder-flights)) is prepared the same way, except that
   the daemon fetches the remote's `refs/pull/<n>/head` into `base.git` at `refs/lucy/validate/<n>`

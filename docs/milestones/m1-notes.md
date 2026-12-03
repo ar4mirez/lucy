@@ -2,7 +2,7 @@
 id: m1-notes
 title: "m1: notes per slice"
 status: active
-version: 94
+version: 95
 owner: ar4mirez
 requirements: []
 ---
@@ -48,7 +48,7 @@ status](m1-status.md).
   it dispatch the Ready Flights it loads (by name, once), each recorded with a `Dispatched`
   condition (InFlight for one it flies from its log; DispatchDisabled, TakeoverGate, NameInUse, Finished, PipelineInvalid, DispatchFailed when not). A Runway
   whose remote is not a local fixture is refused, at dispatch, lease and push, until step 13's
-  takeover record; host runners lease fixtures only. The gateway refuses git push.
+  takeover record. Host runners lease fixtures only.
   Decisions (LUCY-SPEC-013):
   `internal/decision` projects every decision waiting on the owner from the log (the
   `decision_catalog` projection) into the spec's Decision resource, vendored with the regexp shim

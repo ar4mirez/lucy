@@ -66,6 +66,7 @@ func runWithReview(t *testing.T, transcript string, rv Reviewer, p *fakePusher) 
 	pf.ex.Harness = claudecode.Adapter{}
 	pf.ex.Checks = &fakeChecks{counter: filepath.Join(t.TempDir(), "runs"), passAfter: 1}
 	pf.ex.Pusher, pf.ex.Reviewer = p, rv
+	servePushFixture(t, pf.ex, p, remote)
 	pf.ex.CheckBackoff = converge.Options{MinBackoff: time.Millisecond, MaxBackoff: time.Millisecond}
 	pf.ex.prepare = func(dir string) error {
 		gitIn(t, dir, "init", "--quiet")

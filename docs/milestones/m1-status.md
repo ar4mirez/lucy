@@ -2,7 +2,7 @@
 id: m1-status
 title: "m1: requirement status"
 status: active
-version: 35
+version: 36
 owner: ar4mirez
 requirements: []
 ---
@@ -46,14 +46,14 @@ Slices 1 to 7a. "Built" means merged with its tests; "partial" names what is sti
 | LUCY-SPEC-014 | Partial: lucy bundles a `ship` and a `research` Pipeline and an org replaces one; only the FailurePolicy and the merge ApprovalPolicy are flown, every other field is refused by name, a timeout never approves a merge, and an invalid org Pipeline holds that org's Flights ([notes](m1-notes.md), 7a) |
 | LUCY-SPEC-015 | Partial: lucy bundles an ai-sdlc AgentRole for each of its roles (supervisor, worker, researcher, reviewer), each admitted against the vendored schema; an org adds to a role with an AgentRole of that name in its namespace, and the role's blockedPaths (the built-in's and the org's) feed the policy engine (`role.blocked-paths`, rule set version 7), which denies a Pilot's file-write and delete tools on a blocked path, relative to its checkout and ignoring case, whatever else allows it; the path guard's delete executor refuses, deleting nothing, a blocked target or a directory holding one. A Pilot's shell commands go to the engine as exec requests, refused by default. The push gate checks blocked paths on the final diff, the backstop for shell writes. TODO(LUCY-SPEC-015): the roles' other constraints and tools. A Pilot's session gets its role's instructions (worker, or researcher) in lucy's system prompt |
 | LUCY-SPEC-017 | Built: lucy passes the spec's Core conformance level (vendored Core fixtures, `TestCoreConformance`), and the worktree pool and backlog use the spec's `WorktreePool` and `BacklogTask` schemas ([notes](m1-notes.md), 7a) |
-| LUCY-RUN-012 | First half built: `lucy shadow import`, replay in simulation and `lucy shadow report` ([shadow](../tech/shadow.md)). Takeover (step 13, [D17](../decisions/D17-takeover-by-task-class.md)) waits for the owner's approval of each class; slice 18's Pilot isolation test runs in CI. Shadow mode runs no Pilot. Enforced: no dispatch without `lucy daemon --dispatch`, no Flight dispatched against a real repository, no run given a checkout of one or cleared to push to one (`daemon.ErrTakeoverGate`, checked at dispatch, every lease and push), whatever Sandbox the org binds; host runners lease fixture work only; and no git push through the gateway |
+| LUCY-RUN-012 | First half built: `lucy shadow import`, replay in simulation and `lucy shadow report` ([shadow](../tech/shadow.md)). Takeover (step 13, [D17](../decisions/D17-takeover-by-task-class.md)) waits for the owner's approval of each class; slice 18's Pilot isolation test runs in CI. Shadow mode runs no Pilot. Enforced: no dispatch without `lucy daemon --dispatch`, no Flight dispatched against a real repository, no run given a checkout of one or cleared to push to one (`daemon.ErrTakeoverGate`, checked at dispatch, every lease and push), whatever Sandbox the org binds; host runners lease fixture work only |
 | LUCY-RUN-013 | Partial: the harness starts with no messaging servers or user hooks; a Pilot's question reaches the owner only as the Tower's record, and the owner's answer reaches it only through the Tower and the runner's heartbeat, kept in the log as a digest. The owner's question surface is `lucy questions` and `lucy answer` over the Tower's records. The daemon hosts the Tower, so the surface answers the flights it flies; TODO(LUCY-RUN-013): the remaining surfaces (slice 14) |
 | LUCY-VAL-001 | Built: `lucy check` and the runner run a Runway's stages ([check](../tech/check.md)) |
 | LUCY-VAL-002 | Built: two fix rounds in the warm session, then the owner |
 | LUCY-VAL-003 | Built: daemon review ([check](../tech/check.md#review)) |
 | LUCY-VAL-004 | Built: the docs check, part of the review ([check](../tech/check.md#docs-check)) |
 | LUCY-VAL-007 | Built: signed per push, verified at merge ([proof](../tech/proof.md)) |
-| LUCY-VAL-005 | Partial: the push gate ([check](../tech/check.md#push)). TODO(LUCY-VAL-005): the cleared push to real remotes ([D18](../decisions/D18-forge-client.md)) |
+| LUCY-VAL-005 | The [push gate](../tech/check.md#push) and single-use [GitHub push capability](../tech/gateway.md#cleared-git-pushes) are built. GitHub App authentication and takeover are still pending. |
 | LUCY-VAL-006 | Built: results kept by tree and stage config hash |
 | LUCY-VAL-008 | Partial: the import, the replay, the per-class report and the takeover gate ([bench](../tech/bench.md)). Check catches are recorded and count as missed until check stages run in bench. TODO(LUCY-VAL-008): lucy-check stages in a bench run (step 12b) |
 | LUCY-VAL-009 | Built: one merge function ([merge](../tech/merge.md)), closing references ([closing](../tech/closing.md)) |

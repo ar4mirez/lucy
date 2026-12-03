@@ -32,35 +32,24 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ar4mirez/lucy/internal/gitpush"
 	"github.com/ar4mirez/lucy/internal/policy"
 )
 
 // Methods are the HTTP methods the gateway forwards; any other is refused before anything else.
 var Methods = []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 
-// ErrPush refuses a route that names git-receive-pack: Pilots get no push capability through the
-// gateway. A container Pilot's commit leaves only through its run's git socket, and delivering it
-// is the daemon's push gate's call, which refuses every real repository while the takeover gate
-// is closed (D16).
-var ErrPush = errors.New("gateway: git push is refused: the gateway never carries a push; a run's commit leaves only through its git socket and the push gate")
-
-// pushReason is why a git push request is refused.
-const pushReason = "git push is refused: the gateway never carries a push; a run's commit leaves only through its git socket and the push gate"
-
-// gitPush is the git service a push calls.
-const gitPush = "git-receive-pack"
-
 // pushes reports whether r asks for a git push: a path that ends in /git-receive-pack, or a
 // query that asks for that service, as info/refs?service=git-receive-pack does.
 func pushes(r *http.Request) bool {
-	if strings.HasSuffix(strings.ToLower(r.URL.Path), "/"+gitPush) {
+	if strings.HasSuffix(strings.ToLower(r.URL.Path), "/"+gitpush.Service) {
 		return true
 	}
 	q, err := url.QueryUnescape(r.URL.RawQuery)
 	if err != nil {
 		q = r.URL.RawQuery
 	}
-	return strings.Contains(strings.ToLower(q), gitPush)
+	return strings.Contains(strings.ToLower(q), gitpush.Service)
 }
 
 // MaxMethod is the longest method a refusal records; a longer one is recorded clipped.
@@ -74,7 +63,7 @@ type Route struct {
 	Scope      string // what the credential grants, as the policy engine records it
 	Header     string // the header the credential goes in; Authorization when empty
 	Prefix     string // put before the credential in the header, for example "Bearer "
-	For        string // DaemonOnly restricts the route to the daemon's forge capability
+	For        string // DaemonOnly or PushOnly restricts the route to a dedicated capability
 	Allow      []Rule // what a worker may ask for; nothing else is forwarded
 }
 
@@ -181,8 +170,8 @@ func checkRoute(r Route) (route, error) {
 	if e := nameLabel(r.Name); e != "" {
 		return route{}, fmt.Errorf("gateway: route name %q %s", r.Name, e)
 	}
-	if r.For != "" && r.For != DaemonOnly {
-		return route{}, fmt.Errorf("gateway: route %s: for must be empty or %q", r.Name, DaemonOnly)
+	if r.For != "" && r.For != DaemonOnly && r.For != PushOnly {
+		return route{}, fmt.Errorf("gateway: route %s: for must be empty, %q or %q", r.Name, DaemonOnly, PushOnly)
 	}
 	u, err := url.Parse(r.Upstream)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
@@ -192,6 +181,12 @@ func checkRoute(r Route) (route, error) {
 		return route{}, fmt.Errorf("gateway: route %s: upstream base path %q is not clean", r.Name, u.Path)
 	}
 	u.Path = strings.TrimSuffix(u.Path, "/")
+	if r.For == PushOnly && (u.Path != "" || u.ForceQuery) {
+		return route{}, fmt.Errorf("%w: route %s needs an upstream without a base path or query", ErrPush, r.Name)
+	}
+	if r.For != PushOnly && strings.Contains(strings.ToLower(u.Path), gitpush.Service) {
+		return route{}, fmt.Errorf("%w: route %s names receive-pack in its upstream base path", ErrPush, r.Name)
+	}
 	if r.Credential == "" {
 		return route{}, fmt.Errorf("gateway: route %s names no credential", r.Name)
 	}
@@ -211,7 +206,11 @@ func checkRoute(r Route) (route, error) {
 		if len(rule.Methods) == 0 || rule.Path == "" || rule.Path != path.Clean(rule.Path) || !strings.HasPrefix(rule.Path, "/") {
 			return route{}, fmt.Errorf("gateway: route %s: rule %+v needs methods and a clean absolute path", r.Name, rule)
 		}
-		if strings.Contains(strings.ToLower(rule.Path), gitPush) {
+		_, pushPath := gitPushRepository(rule.Path)
+		if r.For == PushOnly && (!pushPath || len(rule.Methods) != 1 || rule.Methods[0] != http.MethodPost) {
+			return route{}, fmt.Errorf("%w: route %s must allow only POST to exact receive-pack paths", ErrPush, r.Name)
+		}
+		if r.For != PushOnly && strings.Contains(strings.ToLower(rule.Path), gitpush.Service) {
 			return route{}, fmt.Errorf("%w: route %s allows %s", ErrPush, r.Name, rule.Path)
 		}
 	}
@@ -303,11 +302,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		deny(http.StatusBadRequest, "", err.Error())
 		return
 	}
-	if pushes(r) {
-		deny(http.StatusForbidden, "", pushReason)
+	rt, ok := g.routes[name]
+	if rt.For != PushOnly && pushes(r) {
+		deny(http.StatusForbidden, "", "the gateway never carries a push on an ordinary route")
 		return
 	}
-	rt, ok := g.routes[name]
 	if !ok {
 		deny(http.StatusNotFound, "", "no such route")
 		return
@@ -331,6 +330,16 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if use.Capability == "" {
 		deny(http.StatusUnauthorized, name, "the request carries no capability")
 		return
+	}
+	if rt.For == PushOnly {
+		deadline := http.NewResponseController(w)
+		_ = deadline.SetReadDeadline(time.Now().Add(10 * time.Second))
+		use.Push = inspectPush(r, rest)
+		_ = deadline.SetReadDeadline(time.Time{})
+		if use.Push == nil {
+			deny(http.StatusForbidden, name, pushReason)
+			return
+		}
 	}
 	verified, err := g.cfg.Recorder.Verify(ctx, g.cfg.Org, use)
 	if err != nil {
@@ -432,11 +441,17 @@ func (g *Gateway) outgoing(ctx context.Context, r *http.Request, rt route, rest 
 	for _, h := range slices.Concat(hopHeaders, workerCredentialHeaders, workerShapeHeaders) {
 		out.Header.Del(h)
 	}
-	if rt.For == DaemonOnly {
+	if rt.For == DaemonOnly || rt.For == PushOnly {
 		out.Trailer = nil
 		for _, h := range []string{"X-Http-Method", "X-Http-Method-Override", "X-Method-Override"} {
 			out.Header.Del(h)
 		}
+	}
+	if rt.For == PushOnly {
+		// Only Git's media type and transport framing are needed. Drop method overrides,
+		// request shaping, and arbitrary extensions before adding the upstream credential.
+		out.Header = http.Header{"Content-Type": {gitpush.RequestType}}
+		out.GetBody = nil // never replay a spent push
 	}
 	out.Header.Set("Accept-Encoding", "identity")
 	out.Header.Del(rt.header)

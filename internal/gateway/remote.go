@@ -38,6 +38,9 @@ func useParams(org string, u Use) api.GatewayUseParams {
 	if u.Forge != nil {
 		p.ForgePath, p.ForgeDecision, p.ForgeHeadSHA, p.ForgeBranch = u.Forge.Path, u.Forge.Decision, u.Forge.HeadSHA, u.Forge.Branch
 	}
+	if u.Push != nil {
+		p.PushRepository, p.PushRef, p.PushOldSHA, p.PushNewSHA = u.Push.Repository, u.Push.Ref, u.Push.OldSHA, u.Push.NewSHA
+	}
 	return p
 }
 

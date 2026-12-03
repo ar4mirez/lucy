@@ -87,8 +87,10 @@ func BindingFrom(r spec.Resource) (org string, binding Binding, ok bool, err err
 		if err != nil {
 			return fail("config.routes[%d]: %v", i, err)
 		}
-		if _, err := checkRoute(rt); err != nil {
+		if checked, err := checkRoute(rt); err != nil {
 			return fail("config.routes[%d]: %w", i, err)
+		} else if rt.For == PushOnly && checked.upstream.Host != "github.com" {
+			return fail("config.routes[%d]: a push-only route must point to https://github.com", i)
 		}
 		if slices.ContainsFunc(binding.Routes, func(o Route) bool { return o.Name == rt.Name }) {
 			return fail("config.routes[%d]: route %q is defined twice", i, rt.Name)

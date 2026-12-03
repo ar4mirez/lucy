@@ -139,7 +139,12 @@ func (b *Broker) Submit(ctx context.Context, t Task) error {
 
 // Run returns one run.
 func (b *Broker) Run(ctx context.Context, run string) (RunInfo, error) {
-	return scanRun(b.store.QueryRowContext(ctx, `SELECT `+runColumns+` FROM runner_runs WHERE run = ?`, run))
+	return ReadRun(ctx, b.store, run)
+}
+
+// ReadRun reads a run from the broker's projection, including inside a store transaction.
+func ReadRun(ctx context.Context, q rowQuerier, run string) (RunInfo, error) {
+	return scanRun(q.QueryRowContext(ctx, `SELECT `+runColumns+` FROM runner_runs WHERE run = ?`, run))
 }
 
 // Runs returns up to limit runs queued after the run whose queued sequence number is after,
@@ -947,9 +952,19 @@ func isCheckProcess(pilot, process string) bool {
 }
 
 func (b *Broker) ClearPush(ctx context.Context, runner, run string, fence int64, commit, branch string, decisionSeq int64) error {
+	return b.ClearPushWith(ctx, runner, run, fence, commit, branch, decisionSeq, nil)
+}
+
+// ClearPushWith records the clearance and, when supplied, records its one-shot capability
+// in the same transaction.
+func (b *Broker) ClearPushWith(ctx context.Context, runner, run string, fence int64, commit, branch string, decisionSeq int64,
+	issue func(*eventstore.Tx) error) error {
 	return b.held(ctx, runner, run, fence, func(tx *eventstore.Tx, ri RunInfo) error {
 		_, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, "daemon",
 			PushCleared{Fence: fence, Commit: commit, Branch: branch, DecisionSeq: decisionSeq})
+		if err == nil && issue != nil {
+			return issue(tx)
+		}
 		return err
 	})
 }

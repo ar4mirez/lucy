@@ -2,7 +2,7 @@
 id: tech-capability
 title: Capability tokens
 status: active
-version: 10
+version: 11
 owner: ar4mirez
 requirements: [LUCY-CRED-003, LUCY-RUN-010]
 ---
@@ -17,7 +17,7 @@ is `internal/capability`; the gateway checks tokens through the daemon
   returns it in the lease, to that runner only: `lcap_` and 32 random bytes, base64url. It is
   scoped to (org, run, actions, expiry): the run's org, the run and the lease's fencing token, the
   org's gateway routes that are available to runs, and an expiry five minutes after issue. Routes
-  marked `for: daemon` are excluded. A research run's token (its
+  marked `for: daemon` or `for: push` are excluded. A research run's token (its
   delivery is `report`) is read-only: recorded so on `capability.issued` (`read_only`), it may use
   the org's routes only with GET or HEAD, so a fetch's POST to `git-upload-pack` or a read sent
   as POST (`POST /graphql`) is refused; it reads the code from its worktree slot and needs no
@@ -59,6 +59,14 @@ is `internal/capability`; the gateway checks tokens through the daemon
   id and metadata. The token stays in the daemon and its gateway requests. It is never issued
   through the API or handed to a runner. The gateway checks the principal and route on every
   request, including when the token predates a route's restriction.
+- **Push capabilities.** The daemon issues `push/<org>` for two minutes after it records a signed
+  push clearance for a placed container run. Its scope is the org, live run and fence, current
+  clearance, gateway route and host, repository, full branch ref, and old and new object IDs.
+  `push.request` returns the token in `PushDecision` to the host runner. Heartbeats continue to
+  refresh the Pilot proxy's ordinary capability independently. The runner keeps the push token
+  in memory and attaches it only to the receive-pack POST to the org gateway. The gateway's
+  approval consumes it atomically and records `capability.revoked` with reason `push used`.
+  See [cleared Git pushes](gateway.md#cleared-git-pushes).
 - **Revoke.** The owner revokes one by its id (`capability.revoke`, `lucy capability revoke`),
   recorded as `capability.revoked`; the gateway refuses it from then on. `capabilities.list` and
   `lucy capability ls` show ids, org, run, routes and times, never a token.

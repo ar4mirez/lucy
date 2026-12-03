@@ -153,7 +153,7 @@ var methods = []Method{
 	{MethodChConfig, "A Runway's checks, as its CodeAnalysis AdapterBinding of type lucy-check sets them: each stage's name, argv, timeout and enforcement. Refused with invalid_params on runway when the Runway has none, whose pull requests then wait for the owner.", "query", ScopeRead, false, typeOf[ChecksParams](), typeOf[ChecksConfig]()},
 	{MethodChLookup, "The kept results of a Runway's check stages, by their keys: a stage's result is kept by the work tree's hash and the stage's config hash, so the same stage on the same tree is not run again.", "query", ScopeRun, false, typeOf[ChecksLookupParams](), typeOf[ChecksResults]()},
 	{MethodChRecord, "Keep check stage results (check.stage_ran), by whoever ran them: only a pass or a fail, each for a stage the Runway's checks name with that exact config, its key matching its tree and config.", "command", ScopeRun, true, typeOf[ChecksRecordParams](), typeOf[ChecksRecorded]()},
-	{MethodPushReq, "Ask the push gate to clear pushing a leased run's commit to the run's own branch (LUCY-VAL-005). The daemon checks every gate itself, on the run's own worktree slot and its own records: the Runway has checks; the work tree is exactly the commit's tree; every hard stage has a pass a runner recorded on that tree; no dirty submodule, unregistered nested repository or unstaged gitlink; the diff from the run's base touches no path the worker role blocks; the commit descends from the base; the branch is the run's own, never the base or default branch; and the takeover gate allows the Runway's remote. The push policy decision is recorded with each gate's result, and a cleared push is recorded on the run (run.push_cleared): only that commit, pushed to that branch, counts as the run's work.", "command", ScopeRun, true, typeOf[PushParams](), typeOf[PushDecision]()},
+	{MethodPushReq, "Ask the push gate to clear pushing a leased run's commit to the run's own branch (LUCY-VAL-005). The daemon checks every gate itself, on the run's own worktree slot and its own records: the Runway has checks; the work tree is exactly the commit's tree; every hard stage has a pass a runner recorded on that tree; no dirty submodule, unregistered nested repository or unstaged gitlink; the diff from the run's base touches no path the worker role blocks; the commit descends from the base; the branch is the run's own, never the base or default branch; and the takeover gate allows the Runway's remote. The push policy decision is recorded with each gate's result, and a cleared push is recorded on the run (run.push_cleared): only that commit, pushed to that branch, counts as the run's work. A cleared GitHub push returns a single-use gateway capability to the host runner.", "command", ScopeRun, true, typeOf[PushParams](), typeOf[PushDecision]()},
 	{MethodProofReq, "Ask the daemon to prove a validation run's commit, a holder flight's pull request head, with no push (D15). The commit must be the run's head, which its slot was checked out at. The daemon checks, itself on the run's slot and its own records, every gate about the commit (checks configured with a SAST and a dependency scan, the tree exactly the commit's, every hard stage passed as a runner recorded it, the tree covered, no blocked path in the diff from the head's merge-base, lucy's review passed, the takeover gate, a proof signable), records the decision (policy kind prove, rule prove.gates), and when it clears signs and records lucy's proof of the commit, a validation proof. Nothing is ever pushed.", "command", ScopeRun, true, typeOf[ProofReqParams](), typeOf[PushDecision]()},
 	{MethodRevReq, "Ask the daemon to review a leased run's commit (LUCY-VAL-003, LUCY-SEC-008): diff-scoped, from a context pack it builds itself from the run's worktree slot (redacted; secret-like files only named), by the Runway's lucy-review model through the org's gateway, with a security lens when the diff touches a security-sensitive path. It runs in the background: the answer is the review's state (running, or done with its findings). The push gate needs a done review of the exact commit with no blocker.", "command", ScopeRun, true, typeOf[PushParams](), typeOf[ReviewInfo]()},
 	{MethodProofShow, "A run's latest signed proof (LUCY-VAL-007): its Sigstore bundle, the commit it proves, the key that signed it, and whether it verifies now with the org's recorded keys.", "query", ScopeRead, false, typeOf[ProofShowParams](), typeOf[ProofInfo]()},
@@ -659,7 +659,7 @@ type GatewayRoute struct {
 	Scope      string        `json:"scope,omitempty" doc:"What the credential grants, as policy records it."`
 	Header     string        `json:"header,omitempty" doc:"The header the credential goes in; Authorization when empty."`
 	Prefix     string        `json:"prefix,omitempty" doc:"Put before the credential in the header."`
-	For        string        `json:"for,omitempty" doc:"Daemon marks a route restricted to the org's forge capability."`
+	For        string        `json:"for,omitempty" doc:"Daemon and push mark routes reserved for their dedicated capabilities."`
 	Allow      []GatewayRule `json:"allow" doc:"What a worker may ask for."`
 }
 
@@ -671,16 +671,20 @@ type GatewayRule struct {
 
 // GatewayUseParams is a credential use an org's gateway asks to have decided.
 type GatewayUseParams struct {
-	Org           string `json:"org" lucy:"required,maxlen=63" doc:"The org."`
-	Route         string `json:"route" lucy:"required,maxlen=32" doc:"The route, which must be in the daemon's config for the org."`
-	Method        string `json:"method" lucy:"required,maxlen=16" doc:"The worker's HTTP method."`
-	Path          string `json:"path" lucy:"required,maxlen=600" doc:"The path the worker sent, in the form the gateway records it: redacted, capped, with the SHA-256 of the whole path."`
-	Upstream      string `json:"upstream" lucy:"required,maxlen=300" doc:"The host the gateway will call, which must be the route's."`
-	Capability    string `json:"capability" lucy:"maxlen=128" doc:"The capability token the worker presented. The daemon verifies it first and records only its id; a request without a valid one is refused."`
-	ForgePath     string `json:"forge_path,omitempty" lucy:"maxlen=512" doc:"The checked upstream path on a daemon-only route, without query parameters. Checked by gateway.use and never logged raw."`
-	ForgeDecision int64  `json:"forge_decision,omitempty" lucy:"min=0" doc:"The policy decision named by X-Lucy-Decision on a forge write."`
-	ForgeHeadSHA  string `json:"forge_head_sha,omitempty" lucy:"maxlen=64" doc:"The checked forge write's head commit, when it names one."`
-	ForgeBranch   string `json:"forge_branch,omitempty" lucy:"maxlen=255" doc:"The checked head branch for a pull request creation."`
+	Org            string `json:"org" lucy:"required,maxlen=63" doc:"The org."`
+	Route          string `json:"route" lucy:"required,maxlen=32" doc:"The route, which must be in the daemon's config for the org."`
+	Method         string `json:"method" lucy:"required,maxlen=16" doc:"The worker's HTTP method."`
+	Path           string `json:"path" lucy:"required,maxlen=600" doc:"The path the worker sent, in the form the gateway records it: redacted, capped, with the SHA-256 of the whole path."`
+	Upstream       string `json:"upstream" lucy:"required,maxlen=300" doc:"The host the gateway will call, which must be the route's."`
+	Capability     string `json:"capability" lucy:"maxlen=128" doc:"The capability token the worker presented. The daemon verifies it first and records only its id; a request without a valid one is refused."`
+	ForgePath      string `json:"forge_path,omitempty" lucy:"maxlen=512" doc:"The checked upstream path on a daemon-only route, without query parameters. Checked by gateway.use and never logged raw."`
+	ForgeDecision  int64  `json:"forge_decision,omitempty" lucy:"min=0" doc:"The policy decision named by X-Lucy-Decision on a forge write."`
+	ForgeHeadSHA   string `json:"forge_head_sha,omitempty" lucy:"maxlen=64" doc:"The checked forge write's head commit, when it names one."`
+	ForgeBranch    string `json:"forge_branch,omitempty" lucy:"maxlen=255" doc:"The checked head branch for a pull request creation."`
+	PushRepository string `json:"push_repository,omitempty" lucy:"maxlen=480" doc:"The checked GitHub repository, owner/name."`
+	PushRef        string `json:"push_ref,omitempty" lucy:"maxlen=255" doc:"The full branch ref in the receive-pack command."`
+	PushOldSHA     string `json:"push_old_sha,omitempty" lucy:"maxlen=64" doc:"The old object ID in the receive-pack command."`
+	PushNewSHA     string `json:"push_new_sha,omitempty" lucy:"maxlen=64" doc:"The new object ID in the receive-pack command."`
 }
 
 // GatewayVerified answers gateway.verify.
@@ -1106,13 +1110,22 @@ type PushParams struct {
 
 // PushDecision answers push.request.
 type PushDecision struct {
-	Cleared       bool       `json:"cleared" doc:"Whether every push gate passed: only then may the runner push."`
-	Branch        string     `json:"branch,omitempty" doc:"When cleared, the run's own branch to push to, as a fast-forward."`
-	Commit        string     `json:"commit,omitempty" doc:"When cleared, the full commit cleared."`
-	FixtureRemote string     `json:"fixture_remote,omitempty" doc:"For a cleared fixture push, the resolved local destination approved by the push gate."`
-	Decision      int64      `json:"decision" doc:"The sequence number of the recorded push policy decision."`
-	Reason        string     `json:"reason" doc:"Why, as the policy engine decided."`
-	Gates         []PushGate `json:"gates" doc:"Each push gate's result."`
+	Push          PushTransport `json:"push,omitzero" doc:"For a cleared GitHub push, single-use transport instructions for the host runner."`
+	Cleared       bool          `json:"cleared" doc:"Whether every push gate passed: only then may the runner push."`
+	Branch        string        `json:"branch,omitempty" doc:"When cleared, the run's own branch to push to, as a fast-forward."`
+	Commit        string        `json:"commit,omitempty" doc:"When cleared, the full commit cleared."`
+	FixtureRemote string        `json:"fixture_remote,omitempty" doc:"For a cleared fixture push, the resolved local destination approved by the push gate."`
+	Decision      int64         `json:"decision" doc:"The sequence number of the recorded push policy decision."`
+	Reason        string        `json:"reason" doc:"Why, as the policy engine decided."`
+	Gates         []PushGate    `json:"gates" doc:"Each push gate's result."`
+}
+
+// PushTransport is returned only by push.request for a cleared GitHub push.
+type PushTransport struct {
+	Route      string `json:"route" doc:"The org gateway's push-only route."`
+	Repository string `json:"repository" doc:"The cleared GitHub repository, owner/name."`
+	OldSHA     string `json:"old_sha" doc:"The expected branch tip, or the null object ID when absent."`
+	Capability string `json:"capability" doc:"The short-lived single-use capability for this push. Keep in host runner memory."`
 }
 
 // PushGate is one push gate's result.
