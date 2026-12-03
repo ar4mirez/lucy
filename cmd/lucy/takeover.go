@@ -18,8 +18,10 @@ const takeoverUsage = `Usage:
   lucy takeover ls [--socket <path>] [--org <org>] [--json]
 
 lucy takes over one ship task class of an org at a time, on evidence the daemon checks itself, and
-only on your word (D17). The record is kept in lucy's event log. The takeover gate does not read it
-yet: no Flight is flown on a real repository because of it.
+only on your word (D17). The record is kept in lucy's event log, and the takeover gate reads it: a
+Flight on a real repository is dispatched only when its spec.class is held for its Runway at the
+recorded remote, under a posture no looser than the record's. A suspended class gets no new
+dispatch and no merge, but its flights in flight go on; a handed-back class gets nothing.
 
   takeover  records that lucy holds <class> of <org> on the Runways named by --repo (repeat it for
             each Runway), with --reason saying why. --posture is the ceiling a flight of the
