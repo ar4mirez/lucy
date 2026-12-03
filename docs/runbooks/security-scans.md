@@ -2,7 +2,7 @@
 id: runbook-security-scans
 title: lucy's own security scans
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-SEC-002, LUCY-REPO-008]
 ---
@@ -58,8 +58,9 @@ host's OS. Dependency review and Scorecard run only on GitHub.
   line number, a path or a pattern wider than that value, so it cannot drift when the line moves
   and allows nothing else. Check it with a full-history `gitleaks git` run and say so in the pull
   request.
-- **dependency review:** pick another version or module. Widening `allow-licenses` is a reviewed
-  change to `security.yml`.
+- **dependency review:** pick another version or module. Widening `allow-licenses` or the
+  per-package exceptions in `allow-dependencies-licenses` (today three indirect dependencies of the
+  docs site build) is a reviewed change to `security.yml`.
 
 ## Bump a scanner
 
