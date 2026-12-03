@@ -105,3 +105,18 @@ func takeoverRecord(r takeover.Record) api.TakeoverRecord {
 	}
 	return out
 }
+
+func (s *Server) takeoverHandback(ctx context.Context, p *api.HandbackParams) (api.HandbackResult, error) {
+	if s.opts.Handback == nil {
+		return api.HandbackResult{}, api.NewError(api.CodeUnavailable, "this daemon cannot hand back a class")
+	}
+	if !spec.ValidClass(p.Class) {
+		return api.HandbackResult{}, api.FieldError(api.CodeInvalidParams, "class", spec.ClassRule)
+	}
+	caller, _ := api.CallerFrom(ctx)
+	out, err := s.opts.Handback(ctx, p.Org, p.Class, caller.Actor())
+	if errors.Is(err, takeover.ErrNeverHeld) {
+		return api.HandbackResult{}, api.FieldError(api.CodeInvalidParams, "class", err.Error())
+	}
+	return out, err
+}

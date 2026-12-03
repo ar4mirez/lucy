@@ -128,7 +128,7 @@ func (s *Server) runnerHeartbeat(ctx context.Context, p *api.HeartbeatParams) (a
 		return api.HeartbeatResult{}, runnerError(err)
 	}
 	res := api.HeartbeatResult{ExpiresAt: beat.Expires, Stop: beat.Stop, Accepted: beat.Accepted, Answer: beat.Answer, Question: beat.Question, Asking: beat.Asking}
-	if s.opts.Worktrees != nil {
+	if s.opts.Worktrees != nil && !beat.Stop {
 		ri, err := b.Run(ctx, p.Run)
 		if err != nil {
 			return api.HeartbeatResult{}, err
@@ -169,6 +169,10 @@ func (s *Server) runnerSlot(ctx context.Context, p *api.SlotParams) (api.SlotRes
 	ri, err := b.Holds(ctx, p.Runner, p.Run, p.Fence)
 	if err != nil {
 		return api.SlotResult{}, runnerError(err)
+	}
+	if ri.Stop {
+		// Keep the runner from starting the checkout until its heartbeat carries the stop.
+		return api.SlotResult{WorktreeState: worktree.PrepPreparing}, nil
 	}
 	if s.opts.Worktrees == nil {
 		return api.SlotResult{}, nil

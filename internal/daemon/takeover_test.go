@@ -124,7 +124,7 @@ func TestTheDaemonsTakeoverGate(t *testing.T) {
 		t.Fatalf("the forge of a suspended class: %v", err)
 	}
 
-	// Handed back (written directly; the command is a later step): nothing passes.
+	// Once the handback is recorded, nothing passes.
 	recordTakeover(t, st, "ship-web", takeover.HandedBackEvent{})
 	for _, stage := range []takeover.Stage{takeover.StageCheckout, takeover.StagePush, takeover.StageProof} {
 		closed(string(stage)+" of a class handed back", gates.run(ctx, "acme", "web", "f1", webRemote, stage), "was handed back")

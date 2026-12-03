@@ -26,6 +26,7 @@ type pull struct {
 	Number int `json:"number"`
 	Head   struct {
 		SHA string `json:"sha"`
+		Ref string `json:"ref"`
 	} `json:"head"`
 	Base struct {
 		Ref string `json:"ref"`
@@ -81,7 +82,7 @@ func (c *Client) PullRequest(ctx context.Context, name string, number int) (towe
 		return tower.PullRequest{}, err
 	}
 	out := tower.PullRequest{
-		Number: number, HeadSHA: p.Head.SHA, BaseRef: p.Base.Ref, Conflict: p.conflict(),
+		Number: number, HeadSHA: p.Head.SHA, HeadRef: p.Head.Ref, BaseRef: p.Base.Ref, Conflict: p.conflict(),
 		Author: p.User.Login, Merged: p.Merged,
 	}
 	if p.Merged {

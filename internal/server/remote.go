@@ -229,8 +229,10 @@ func (o OwnerAndDevices) Scopes(ctx context.Context, c api.Caller) []api.Scope {
 
 // Authorize implements Authorizer.
 func (o OwnerAndDevices) Authorize(ctx context.Context, c api.Caller, m api.Method) *api.Error {
-	if slices.Contains(o.Scopes(ctx, c), m.Scope) {
-		return nil
+	for _, scope := range o.Scopes(ctx, c) {
+		if m.AcceptsScope(scope) {
+			return nil
+		}
 	}
 	return api.NewError(api.CodeForbidden, "this caller lacks the "+string(m.Scope)+" scope")
 }

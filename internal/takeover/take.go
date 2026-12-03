@@ -113,6 +113,9 @@ func Take(ctx context.Context, src Sources, actor string, req Request) (Record, 
 	if err != nil {
 		return Record{}, nil, err
 	}
+	if had && prev.State == HandedBack && !prev.HandbackComplete {
+		refuse(CheckHeld, "", "the class is still being handed back; finish the handback before taking the class again")
+	}
 	if had && prev.State == Held {
 		refuse(CheckHeld, "", "lucy holds the class already, taken at %s by %s", prev.TakenAt.Format("2006-01-02T15:04:05Z"), prev.TakenBy)
 	}

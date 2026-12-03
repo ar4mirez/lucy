@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 143
+version: 144
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -15,6 +15,10 @@ Changes since the last release. When a version is cut, its section moves to
 ## Unreleased
 
 ### Added
+
+- `lucy handback <org> <class> [--json]` returns a held task class, grounds its flights and keeps
+  unlanded work in quarantine. The daemon resumes interrupted grounding on restart. Repeating
+  the command returns the same hand-off table. A paired device can use it with decide scope.
 
 - A Flight can carry a task class, `spec.class` (`[a-z0-9][a-z0-9-]{0,31}`), and
   `lucy flights adopt --class` gives one to a holder flight. `lucy flights` shows it in a new

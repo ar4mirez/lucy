@@ -129,5 +129,14 @@ func (Discarded) EventVersion() int     { return 1 }
 
 // Payloads returns a sample of every pool event, for an eventstore.Registry.
 func Payloads() []eventstore.Payload {
-	return []eventstore.Payload{Added{}, Leased{}, Prepared{}, PrepareFailed{}, Released{}, Quarantined{}, Broken{}, Discarded{}}
+	return []eventstore.Payload{Added{}, Leased{}, Prepared{}, PrepareFailed{}, Released{}, Quarantined{}, HandbackQuarantined{}, Broken{}, Discarded{}}
 }
+
+// HandbackQuarantined keeps a grounded Flight's slot until the owner discards it.
+type HandbackQuarantined struct {
+	Quarantined
+	HandbackSeq int64 `json:"handback_seq"`
+}
+
+func (HandbackQuarantined) EventType() string { return "worktree.handback_quarantined" }
+func (HandbackQuarantined) EventVersion() int { return 1 }

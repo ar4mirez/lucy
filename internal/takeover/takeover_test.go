@@ -312,6 +312,17 @@ func TestRetakeChecksTheEvidenceAgain(t *testing.T) {
 	if rec, _, _ := takeover.Get(ctx, w.store, org, class); rec.State != takeover.HandedBack || rec.Why != "done" {
 		t.Fatalf("suspended after a handback %+v", rec)
 	}
+	// Retaking is refused while grounding is incomplete.
+	if _, refused, err := takeover.Take(ctx, w.sources(), "owner", request()); err != nil || !slices.Equal(checksOf(refused), []string{"held/"}) {
+		t.Fatalf("a handback still grounding: %+v %v", refused, err)
+	}
+	rec, _, err = takeover.Get(ctx, w.store, org, class)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := takeover.CompleteHandback(ctx, w.store, rec, nil); err != nil {
+		t.Fatal(err)
+	}
 	// Handed back, the class is taken again only on evidence checked again.
 	w.checks = nil
 	if _, refused, err := takeover.Take(ctx, w.sources(), "owner", request()); err != nil || !slices.Equal(checksOf(refused), []string{"required_checks/lucy"}) {

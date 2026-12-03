@@ -34,7 +34,7 @@ func (o OwnerOnly) Scopes(_ context.Context, c api.Caller) []api.Scope {
 // Authorize implements Authorizer.
 func (o OwnerOnly) Authorize(ctx context.Context, c api.Caller, m api.Method) *api.Error {
 	for _, s := range o.Scopes(ctx, c) {
-		if s == m.Scope {
+		if m.AcceptsScope(s) {
 			return nil
 		}
 	}

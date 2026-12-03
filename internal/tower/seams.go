@@ -83,6 +83,7 @@ type Runtime interface {
 // merge clearance rests on.
 type PullRequest struct {
 	Number             int               `json:"number"`
+	HeadRef            string            `json:"head_ref,omitempty"`
 	HeadSHA            string            `json:"head_sha"`
 	BaseRef            string            `json:"base_ref"`
 	BaseSHA            string            `json:"base_sha"`

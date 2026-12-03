@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 35
+version: 36
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -191,6 +191,9 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
   `takeover.take` is refused while any run is live on the host (check `host`). A host Pilot runs as
   the daemon's user and could still write lucy's database directly; that is the standing risk of
   host placement, which already reaches the daemon user's Git and SSH credentials (above), not a new one.
+- **Handback narrows authority.** Decide or admin scope can hand a class back. The recorded
+  handback closes the gate before grounding. Unused push capabilities check it at consumption.
+  Unlanded slots stay quarantined until owner discard ([handback](docs/tech/takeover.md#handing-a-class-back)).
 - **Fixture Git operations are mediated.** With an active host lease and a ready fixture checkout,
   a worker can request a literal file stage or commit. The runner records policy clearance before it
   performs the operation with fixed Git arguments, a separate configuration for staging and creating

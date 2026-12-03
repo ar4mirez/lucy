@@ -941,3 +941,32 @@ func TestValidationSlotIsAtThePullRequestsHead(t *testing.T) {
 		t.Fatalf("the refused slot: %+v", s)
 	}
 }
+
+func TestHandbackQuarantineNeedsOwnerDiscardAfterWorkLands(t *testing.T) {
+	f := open(t)
+	l, err := f.pool.Acquire(ctx, f.repo, "handed-back", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.commit(l.Path, "README.md", "unlanded\n")
+	slot, err := f.pool.Held(ctx, f.repo, "handed-back")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := f.pool.SettleHandback(ctx, slot, false, "", 1)
+	if err != nil || s.State != StateQuarantined {
+		t.Fatalf("handback: %+v %v", s, err)
+	}
+	f.must(f.g.run(ctx, l.Path, "push", "--quiet", "origin", "HEAD:main"))
+	f.reopen()
+	next, err := f.pool.Acquire(ctx, f.repo, "next", "main")
+	if err != nil || next.Slot == l.Slot {
+		t.Fatalf("another run must leave the quarantined slot alone: %+v %v", next, err)
+	}
+	if err := f.pool.Release(ctx, f.repo, l.Slot, "handed-back", Proof{}); !errors.Is(err, ErrNotHeld) {
+		t.Fatalf("a normal release should leave the quarantine in place: %v", err)
+	}
+	if s, err := f.pool.Discard(ctx, f.repo.Org, f.repo.Name, l.Slot, "owner"); err != nil || s.State != StateDiscarded {
+		t.Fatalf("owner discard: %+v %v", s, err)
+	}
+}

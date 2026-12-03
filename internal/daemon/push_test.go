@@ -211,6 +211,9 @@ func startPushFixture(t *testing.T, withChecks, fixtureFlight bool) pushFixture 
 		seedPushRun(t, ctx, o)
 	}
 	c := clientFor(t, startDaemon(t, o))
+	if fixtureFlight && queued(t, c, 1) != 1 {
+		t.Fatal("the Tower did not queue the fixture flight's run")
+	}
 	rm := runner.Remote{Client: c}
 	l, leased, err := rm.Lease(ctx, "acme-host-1", runner.PlacementHost, "acme", 0)
 	if err != nil || !leased || l.Run != run {

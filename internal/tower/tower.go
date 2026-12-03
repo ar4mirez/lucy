@@ -213,26 +213,27 @@ type Status struct {
 	// IssuesPending is set after its takeoff until the issues its merge closed are checked.
 	IssuesPending bool
 	// Outcome, Rule and Why are its last merge decision's (LUCY-VAL-009): empty before one.
-	Outcome    policy.Outcome
-	Rule       string
-	Why        string
-	ID         string
-	Org        string
-	Project    string
-	Posture    policy.Posture // the posture it was dispatched under, as recorded in its task.dispatched
-	State      State
-	Session    string
-	Generation int
-	Question   string // when asking
-	PR         int
-	Observed   PullRequest // the pull request's last recorded facts
-	Reason     string      // when grounded; when holding after its merges failed, the last merge error, or its merge gates unavailable, why; when outside, the attribution
-	Report     string      // when reported: the research Pilot's report, untrusted, at most MaxReportBytes
-	Adopted    *Adoption   // a holder flight's adopted pull request; nil for a flight lucy's Pilot works
-	Class      string      // the task class its dispatch recorded; empty for none
-	Validating string      // a holder flight's head a validation-only run is proving now; empty when none
-	Since      time.Time   // when the flight entered its state
-	StepError  string      // why its last step failed; empty after a clean step
+	Outcome            policy.Outcome
+	Rule               string
+	Why                string
+	ID                 string
+	Org                string
+	Project            string
+	Posture            policy.Posture // the posture it was dispatched under, as recorded in its task.dispatched
+	State              State
+	Session            string
+	Generation         int
+	Question           string // when asking
+	PR                 int
+	Observed           PullRequest // the pull request's last recorded facts
+	Reason             string      // when grounded; when holding after its merges failed, the last merge error, or its merge gates unavailable, why; when outside, the attribution
+	Report             string      // when reported: the research Pilot's report, untrusted, at most MaxReportBytes
+	Adopted            *Adoption   // a holder flight's adopted pull request; nil for a flight lucy's Pilot works
+	Class              string      // the task class its dispatch recorded; empty for none
+	Branch, PushedHead string      // the last confirmed push recorded by a Pilot exit
+	Validating         string      // a holder flight's head a validation-only run is proving now; empty when none
+	Since              time.Time   // when the flight entered its state
+	StepError          string      // why its last step failed; empty after a clean step
 
 	// ProposalID, ProposedBy and Proposed are a supervisor's proposed answer to the open question:
 	// a suggestion, waiting on the owner's answer (LUCY-RUN-010). The id is "p" and the stream
@@ -269,16 +270,18 @@ type flight struct {
 	supervised                               bool           // the supervisor was asked about the current question, in memory: it is asked once
 	progress                                 time.Time      // the Pilot's last progress: started or answered
 	since                                    time.Time
+	branch, pushedHead                       string
 	pr                                       int
 	observed                                 PullRequest
 	observedAt                               time.Time // when the facts last changed
 	approvals                                []policy.Approval
 	cleared                                  string // the inputs the last clearance was decided on
 	decision                                 Cleared
-	unmerged                                 bool         // the last event is a cleared decision whose merge did not reach the forge, or failed with an error
-	mergeErrs                                int          // consecutive errored merges since the last clearance or observation
-	mergeAt                                  time.Time    // when the last errored merge was recorded
-	gateErrs                                 int          // consecutive clearances whose merge gates were unavailable
+	unmerged                                 bool      // the last event is a cleared decision whose merge did not reach the forge, or failed with an error
+	mergeErrs                                int       // consecutive errored merges since the last clearance or observation
+	mergeAt                                  time.Time // when the last errored merge was recorded
+	gateErrs                                 int       // consecutive clearances whose merge gates were unavailable
+	handedBack                               bool
 	checked                                  bool         // after its takeoff: the issues its merge closed were checked (LUCY-VAL-009)
 	reopened                                 map[int]bool // the issues lucy reopened, or tried to, after its merge
 	gateAt                                   time.Time    // when the last of them was recorded
@@ -353,7 +356,10 @@ const streamPrefix = "task/"
 // FlightClass reads, from store, the task class org's flight was dispatched with (D17): "" for
 // none, and false when the log holds no such flight. It reads the log, not a Tower, so it needs no
 // Tower's lock.
-func FlightClass(ctx context.Context, store *eventstore.Store, org, flight string) (string, bool, error) {
+func FlightClass(ctx context.Context, store interface {
+	ReadStream(context.Context, string, int64, int) ([]eventstore.Event, error)
+	Registry() *eventstore.Registry
+}, org, flight string) (string, bool, error) {
 	evs, err := store.ReadStream(ctx, streamPrefix+org+"/"+flight, 0, 1)
 	if err != nil || len(evs) == 0 {
 		return "", false, err
@@ -487,7 +493,7 @@ func (t *Tower) Adopt(ctx context.Context, s Spec, pr int, authors []string) err
 		s.Acceptance = "its checks pass on its head, and lucy's proof of that head verifies"
 	}
 	s.Delivery, s.Base = DeliveryPullRequest, base
-	s.Adopted = &Adoption{PR: pr, Author: facts.Author, Head: facts.HeadSHA}
+	s.Adopted = &Adoption{PR: pr, Author: facts.Author, Head: facts.HeadSHA, Branch: facts.HeadRef}
 	return t.dispatch(ctx, s)
 }
 
@@ -512,7 +518,7 @@ func (t *Tower) Flights() []Status {
 func (f *flight) status(b converge.Options) Status {
 	s := Status{Acceptance: f.spec.Acceptance, Closes: f.spec.Closes, ID: f.spec.ID, Org: f.spec.Org, Project: f.spec.Project, Posture: f.spec.Posture, State: f.state, Session: f.session, Generation: f.generation, Question: f.question,
 		PR: f.pr, Observed: f.observed, Reason: f.reason, Since: f.since, Failures: f.failures, RetryAt: f.stepAt, IssuesPending: f.issuesPending(),
-		Outcome: f.decision.Outcome, Rule: f.decision.Rule, Why: f.decision.Reason, Report: f.report, Adopted: f.spec.Adopted, Class: f.spec.Class, Validating: f.validatingHead}
+		Outcome: f.decision.Outcome, Rule: f.decision.Rule, Why: f.decision.Reason, Report: f.report, Adopted: f.spec.Adopted, Class: f.spec.Class, Validating: f.validatingHead, Branch: f.branch, PushedHead: f.pushedHead}
 	if f.stepErr != nil {
 		s.StepError = f.stepErr.Error()
 	}
@@ -1230,6 +1236,7 @@ func (f *flight) apply(e eventstore.Event, p eventstore.Payload) {
 	case PilotExited:
 		switch p.Exit {
 		case ExitDone:
+			f.branch, f.pushedHead = p.Branch, p.Commit
 			f.pr, f.observedAt = p.PR, e.Time
 			if f.spec.Delivery == DeliveryReport {
 				break // its task.reported follows, in the same step
@@ -1297,8 +1304,15 @@ func (f *flight) apply(e eventstore.Event, p eventstore.Payload) {
 	case MergedOutside:
 		f.reason = p.Attribution
 		enter(StateOutside)
+	case FinalFlightHandedBack:
+		f.handedBack = true
+	case MergeWithdrawn:
+		f.approvals, f.decision, f.cleared = nil, Cleared{}, ""
 	case Grounded:
 		f.reason = p.Reason
+		if p.Reason == GroundHandback {
+			f.question, f.need, f.stepErr, f.failures, f.stepAt = "", "", nil, 0, time.Time{}
+		}
 		enter(StateGrounded)
 	case Reported:
 		f.report = p.Report
@@ -1426,7 +1440,9 @@ func PullRequestText(goal, acceptance, commit string, closes []int) (title, body
 }
 
 // issuesPending reports whether f took off and the issues its merge closed are not checked yet.
-func (f *flight) issuesPending() bool { return f.state == StateTakeoff && !f.checked && f.pr != 0 }
+func (f *flight) issuesPending() bool {
+	return f.state == StateTakeoff && !f.checked && !f.handedBack && f.pr != 0
+}
 
 // checkIssues reads the issues the flight's merge closed and reopens each the flight did not name,
 // through the policy engine, recording the decision and the reopen on the flight, then records the

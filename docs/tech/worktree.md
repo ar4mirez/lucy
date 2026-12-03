@@ -2,7 +2,7 @@
 id: tech-worktree
 title: The worktree pool
 status: active
-version: 8
+version: 9
 owner: ar4mirez
 requirements: [LUCY-RUN-007, LUCY-SPEC-017]
 ---
@@ -108,6 +108,9 @@ Where a run's checkout of its repository comes from (TECH.md section 6). The cod
   against `Max`, so the pool grows a new slot and no repository deadlocks. A later release of it,
   or the next fresh preparation of the repository, frees it once its work has landed (its branch
   pushed, say). A release whose context ends records nothing and leaves the slot as it was.
+- **Handback.** The daemon keeps unlanded work and any prepared slot a stopped Pilot could
+  still be writing to. `worktree.handback_quarantined` records the slot, its run, head and
+  handback. These slots stay quarantined until the owner discards them.
 - **`lucy worktree ls [--org <org>]`** (`worktree.list`, read scope) shows each slot: its
   `<org>/<repo>/<number>`, state, preparation, run, branch, head, and why it is held when
   quarantined or broken.

@@ -105,7 +105,8 @@ const Version = 1
 // Revision 54 added the takeover record: takeover.take and takeover.list.
 // Revision 55 made the takeover gate read the takeover record, and added the takeover decision: a
 // class suspended at a dispatch.
-const SchemaRevision = 55
+// Revision 56 added takeover.handback and its hand-off table.
+const SchemaRevision = 56
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

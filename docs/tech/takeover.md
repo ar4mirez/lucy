@@ -2,7 +2,7 @@
 id: tech-takeover
 title: The takeover record
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-RUN-012]
 ---
@@ -12,11 +12,11 @@ requirements: [LUCY-RUN-012]
 lucy takes over one ship task class of an org at a time, on evidence the daemon checks itself, and
 only on the owner's word ([D17](../decisions/D17-takeover-by-task-class.md), LUCY-RUN-012, second
 half). The takeover record says which classes lucy holds. The code is `internal/takeover`; the
-API methods are `takeover.take` and `takeover.list`; the command is `lucy takeover`.
+API methods are `takeover.take`, `takeover.list` and `takeover.handback`.
 
 The [takeover gate](takeover-gate.md) reads the record at a Flight's dispatch, a run's checkout,
 push and proof, a merge and every forge call, and suspends a class whose evidence regressed.
-`lucy handback` is a later step of [m1 step 13](../milestones/m1.md#step-13s-pull-requests).
+`lucy handback` closes the gate and grounds the class.
 
 ## The record
 
@@ -33,8 +33,7 @@ rebuild gives the same projection.
 A suspension applies only to a held record, and a handback only to a held or suspended one; the
 projection ignores any other. `takeover.taken` replaces the record whole, so taking a suspended or
 handed-back class again is a new takeover. The takeover gate records a suspension, with the
-evidence that failed, when it finds the evidence regressed at a dispatch; nothing records a
-handback yet.
+evidence that failed, when it finds the evidence regressed at a dispatch.
 
 A record holds the org, the class, its shape (`ship`), the posture ceiling, each Runway as resolved
 at take time (its repository, remote, the branch changes land on, the posture its own config sets
@@ -113,6 +112,28 @@ every field name (`internal/api/takeover_test.go`).
  "changed_seq":41}]}
 ```
 
-## Not yet
+## Handing a class back
 
-- `lucy handback` (step 13.4), which records `takeover.handed_back`.
+```sh
+lucy handback <org> <class> [--json]
+lucy --remote <name> handback <org> <class> [--json]
+```
+
+`takeover.handback` accepts `decide` or `admin` scope. The daemon records
+`takeover.handed_back` in its own transaction, closing the gate before any flight is grounded.
+The run and Flight logs guide the remaining work. A queued run is stopped immediately and a
+leased run is told to stop on its next heartbeat. The Tower grounds active flights, releases
+holder flights from its care, withdraws pending merge decisions and push clearances, and
+records why Ready Flights of the class are withheld. A restart finishes the work before the
+Tower steps. Taking a class again requires its handback to have finished.
+
+Handback makes no forge writes and sends no push. It keeps slots with unlanded or uncertain
+work in quarantine until the owner discards them. If the daemon cannot start, leave it stopped
+as the fallback.
+
+The table is saved as `takeover.handback_flight` events with `takeover.handback_completed`.
+Repeated calls for that handback return the saved table, even after a slot is discarded. A
+class lucy never held is refused. The JSON result contains `org`, `class` and `flights`. Each
+flight has `flight`, `state`, `branch`, `pushed_head`, `pull_request` and `unpushed_slots`.
+Branch, pushed head and pull request are shown as recorded, with empty strings for unknown
+values. The slots are identified by `repo` and `slot` within the org.

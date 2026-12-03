@@ -32,7 +32,19 @@ func (s *Store) ReadAfter(ctx context.Context, afterSeq int64, limit int) ([]Eve
 
 // ReadStream returns up to limit events of one stream after afterVersion, in stream order.
 func (s *Store) ReadStream(ctx context.Context, stream string, afterVersion int64, limit int) ([]Event, error) {
-	rows, err := s.reader.QueryContext(ctx,
+	return readStream(ctx, s.reader, stream, afterVersion, limit)
+}
+
+// Registry returns the store's event registry.
+func (tx *Tx) Registry() *Registry { return tx.s.reg }
+
+// ReadStream reads a stream inside the write transaction.
+func (tx *Tx) ReadStream(ctx context.Context, stream string, afterVersion int64, limit int) ([]Event, error) {
+	return readStream(ctx, tx, stream, afterVersion, limit)
+}
+
+func readStream(ctx context.Context, q querier, stream string, afterVersion int64, limit int) ([]Event, error) {
+	rows, err := q.QueryContext(ctx,
 		`SELECT `+eventColumns+` FROM events WHERE stream = ? AND stream_version > ? ORDER BY stream_version LIMIT ?`,
 		stream, afterVersion, clampLimit(limit))
 	if err != nil {

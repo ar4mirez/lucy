@@ -84,9 +84,11 @@ type Leases interface {
 // Issuer issues, verifies and revokes tokens over the daemon's store. The store must register
 // Payloads() and the Projector.
 type Issuer struct {
-	Store  *eventstore.Store
-	Leases Leases
-	Now    func() time.Time // time.Now when nil
+	// Handback checks a push's class in the same transaction as token consumption.
+	Handback func(context.Context, *eventstore.Tx, runner.RunInfo) (bool, error)
+	Store    *eventstore.Store
+	Leases   Leases
+	Now      func() time.Time // time.Now when nil
 
 	forgeMu sync.Mutex
 	forge   map[string]forgeToken
@@ -379,7 +381,7 @@ func (i *Issuer) leased(ctx context.Context, c Capability, now time.Time, earned
 	if earned {
 		until = ri.Earned
 	}
-	return ri.Org == c.Org && ri.State == runner.StateLeased && ri.Fence == c.Fence && now.Before(until), nil
+	return ri.Org == c.Org && ri.State == runner.StateLeased && !ri.Stop && ri.Fence == c.Fence && now.Before(until), nil
 }
 
 // RevokeEnded revokes every token, not yet revoked or past its expiry, whose run is no longer

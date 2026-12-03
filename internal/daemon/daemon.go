@@ -289,6 +289,21 @@ func Run(ctx context.Context, opts Options) error {
 		ResolveFixture: fixturePath, Context: ctx, Timeout: opts.WorktreePrepareTimeout, Log: log}
 	// The takeover gate (D17): every path to a real remote asks it.
 	gates := newTakeoverGates(store, worktrees)
+	broker.Handback = handbackRun
+	caps.Handback = handbackRun
+	worktrees.Pool.Handback = func(ctx context.Context, tx *eventstore.Tx, run string, reserving bool) (bool, error) {
+		ri, err := runner.ReadRun(ctx, tx, run)
+		if errors.Is(err, runner.ErrNoRun) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if reserving && (ri.Stop || ri.State.Final()) {
+			return true, nil
+		}
+		return handbackRun(ctx, tx, ri)
+	}
 	if opts.onTakeoverGate != nil {
 		opts.onTakeoverGate(gates.gate)
 	}
@@ -327,18 +342,6 @@ func Run(ctx context.Context, opts Options) error {
 		return f
 	})
 	defer func() { stop(nil); worktrees.Wait() }()
-	// A preparation or release a stop cut short is settled before anything is leased: a slot left
-	// preparing is recorded as stopped, so its run fails and a retry gets a fresh one, and a
-	// finished run's slot is released (LUCY-RUN-007).
-	if err := worktrees.Recover(ctx, func(ctx context.Context, run string) (bool, error) {
-		ri, err := broker.Run(ctx, run)
-		if errors.Is(err, runner.ErrNoRun) {
-			return true, nil
-		}
-		return err == nil && ri.State.Final(), err
-	}); err != nil {
-		return fmt.Errorf("daemon: recover the worktree pool: %w", err)
-	}
 	gateways.Capabilities = caps
 	gateways.ForgeRepository = worktrees.RepositoryOf
 	poll := opts.TowerPollInterval
@@ -400,7 +403,7 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	forge := newHostedForge(gatewayBindings, worktrees, gates.forge, caps, supervise.GatewayTransport(gwDir), poll, log)
 	defer forge.client.Close()
-	hosted, err := startTower(ctx, store, broker, &set, pipelines, poll, log, opts.Dispatch, gate, sup, prfs, forge, worktrees.RepositoryOf, gates)
+	hosted, err := startTower(ctx, store, broker, &set, pipelines, poll, log, opts.Dispatch, gate, sup, prfs, forge, worktrees, gates)
 	if err == nil {
 		revs.acceptance = func(flight string) string {
 			hosted.mu.Lock()
@@ -439,6 +442,18 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	if err != nil {
 		return fmt.Errorf("daemon: start the tower: %w", err)
+	}
+	// A preparation or release a stop cut short is settled before anything is leased: a slot left
+	// preparing is recorded as stopped, so its run fails and a retry gets a fresh one, and a
+	// finished run's slot is released (LUCY-RUN-007).
+	if err := worktrees.Recover(ctx, func(ctx context.Context, run string) (bool, error) {
+		ri, err := broker.Run(ctx, run)
+		if errors.Is(err, runner.ErrNoRun) {
+			return true, nil
+		}
+		return err == nil && ri.State.Final(), err
+	}); err != nil {
+		return fmt.Errorf("daemon: recover the worktree pool: %w", err)
 	}
 	if err := recordResources(ctx, store, set, log); err != nil {
 		return err
@@ -504,6 +519,7 @@ func Run(ctx context.Context, opts Options) error {
 		},
 		Takeovers: &takeover.Sources{Store: store, Known: hosted.admitsOrg, Runway: hosted.takeoverRunway(worktrees),
 			Sandbox: placements.sandbox, RequiredChecks: forge.requiredChecks, HostRuns: broker.LiveOnHost},
+		Handback: hosted.handback,
 	})
 	if err != nil {
 		return err

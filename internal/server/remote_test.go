@@ -34,7 +34,7 @@ type remoteFixture struct {
 	fingerprint string
 }
 
-func startRemote(t *testing.T, now func() time.Time) *remoteFixture {
+func startRemote(t *testing.T, now func() time.Time, configure ...func(*Options)) *remoteFixture {
 	t.Helper()
 	dir := filepath.Join(shortTempDir(t), "remote")
 	cert, err := remote.LoadOrCreate(dir, []netip.Addr{netip.MustParseAddr("127.0.0.1")}, time.Now())
@@ -51,6 +51,9 @@ func startRemote(t *testing.T, now func() time.Time) *remoteFixture {
 			o.Now = now
 		}
 		o.Remote = func() *api.RemoteInfo { return info }
+		for _, set := range configure {
+			set(o)
+		}
 	})
 	rl := NewRemoteListener(ln, cert.TLS, 8)
 	hs := f.srv.HTTPServer()
