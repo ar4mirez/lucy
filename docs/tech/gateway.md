@@ -2,7 +2,7 @@
 id: tech-gateway
 title: The credential gateway
 status: active
-version: 14
+version: 15
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-004, LUCY-CRED-005, LUCY-SPEC-016, LUCY-VAL-007, LUCY-VAL-009]
 ---
@@ -106,7 +106,9 @@ subscription token. The gateway rejects all other methods and paths on a daemon-
 Inspected bodies are capped at 1 MiB. The gateway checks the path it will forward, including the
 upstream's base path. Each authorized forge write records `forge_decision_seq` on
 `gateway.forwarded` version 2, alongside the sequence for credential use. The policy decision can be
-reused to recover or retry a write.
+reused to recover or retry a write. The [GitHub forge client](forge.md) sends REST and GraphQL
+requests through this route. The gateway passes conditional-read and rate-limit headers between
+the client and GitHub with its usual response scrubbing.
 
 On regular routes, the gateway continues to refuse REST pull-request, auto-merge and branch
 merges, and POSTs to GraphQL that name a merge mutation. It also refuses writes to a pull request's

@@ -2,7 +2,7 @@
 id: tech-closing
 title: Closing references
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-VAL-009]
 ---
@@ -51,7 +51,5 @@ The check ends with `task.issues_checked` (the issues closed and those the fligh
 Until then the flight, though it took off, is still stepped (`Status.IssuesPending`); an issue
 already reopened is not reopened again after a restart.
 
-## Not yet
-
-- TODO(LUCY-VAL-009): the real GitHub client's `Texts`, `ClosedIssues` and `ReopenIssue`; the
-  daemon's forge is still a stub, so these run on the fake forge only.
+The [GitHub forge client](forge.md) implements these methods over the org's gateway.
+The daemon uses the stub until the client is wired in slice 11c.4.

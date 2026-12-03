@@ -2,7 +2,7 @@
 id: tech-merge
 title: The merge function
 status: active
-version: 6
+version: 7
 owner: ar4mirez
 requirements: [LUCY-VAL-009]
 ---
@@ -37,8 +37,8 @@ only on a cleared policy decision it recorded. Nothing else can merge.
   capability, which needs a cleared `merge` decision for that pull request and head
   ([gateway](gateway.md)). So no shell pipeline can turn a refused merge into a landing.
 
-TODO(LUCY-VAL-009): the real GitHub client (m1's forge slice); the daemon's forge is still a stub,
-so the hosted Tower merges nothing yet.
+The [GitHub forge client](forge.md) implements this order over the gateway. The hosted
+Tower uses the stub until the client is wired into the daemon in slice 11c.4.
 
 The Tower retries an errored merge with the same decision. If the forge merged and the reply
 was lost, the Tower records takeoff on its next watch when the merged head matches the cleared
