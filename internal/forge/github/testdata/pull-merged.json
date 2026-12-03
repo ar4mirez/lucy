@@ -1,0 +1,14 @@
+{
+  "number": 1,
+  "head": {"sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+  "base": {"ref": "main"},
+  "user": {"login": "fixture[bot]"},
+  "body": "Update the example file. Closes #7.",
+  "commits": 2,
+  "changed_files": 1,
+  "merged": true,
+  "mergeable": null,
+  "mergeable_state": "unknown",
+  "merge_commit_sha": "cccccccccccccccccccccccccccccccccccccccc",
+  "merged_by": {"login": "fixture[bot]"}
+}

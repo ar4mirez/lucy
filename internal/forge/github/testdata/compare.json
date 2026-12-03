@@ -1,6 +1,5 @@
 {
   "base_commit": {"sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
-  "merge_base_commit": {"sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
-  "behind_by": 0,
-  "files": [{"filename": "example.go", "status": "modified"}]
+  "behind_by": 1,
+  "files": [{"filename": "example.go"}]
 }

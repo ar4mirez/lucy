@@ -51,7 +51,6 @@ const (
 var (
 	initialHead = strings.Repeat("a", 40)
 	baseSHA     = strings.Repeat("b", 40)
-	mergeSHA    = strings.Repeat("c", 40)
 	newHead     = strings.Repeat("d", 40)
 )
 
@@ -85,7 +84,7 @@ type fakeGitHub struct {
 	openRace                                      bool
 	pinnedCheck                                   bool
 	linkedIssue, closed, graphPages               bool
-	head, mergedBy, body, base, mergeMethod       string
+	head, body, base, mergeMethod                 string
 }
 
 func newFake(t *testing.T) *fakeGitHub {
@@ -163,19 +162,19 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var fields map[string]any
-		f.decodeFixture("pull", &fields)
-		fields["head"] = map[string]string{"sha": f.head, "ref": branch}
-		fields["base"] = map[string]string{"sha": baseSHA, "ref": f.base}
+		if f.merged {
+			f.decodeFixture("pull-merged", &fields)
+		} else {
+			f.decodeFixture("pull", &fields)
+		}
+		fields["head"] = map[string]string{"sha": f.head}
+		fields["base"] = map[string]string{"ref": f.base}
 		fields["body"] = f.body
 		if f.dirty {
 			fields["mergeable"], fields["mergeable_state"] = false, "dirty"
 		}
 		if f.mergeableUnknown {
 			fields["mergeable"] = nil
-		}
-		if f.merged {
-			fields["merged"], fields["merge_commit_sha"] = true, mergeSHA
-			fields["merged_by"] = map[string]string{"login": f.mergedBy}
 		}
 		f.ok(w, r, f.encode(fields))
 		// One poll still sees the original head after GitHub accepts the update.
@@ -185,8 +184,8 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "GET " + repoPath + "/compare/" + f.base + "..." + f.head:
 		var fields map[string]any
 		f.decodeFixture("compare", &fields)
-		if f.behind {
-			fields["behind_by"] = 1
+		if !f.behind {
+			fields["behind_by"] = 0
 		}
 		f.ok(w, r, f.encode(fields))
 	case "GET " + repoPath + "/commits/" + f.head + "/check-runs":
@@ -222,7 +221,7 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case f.dirty || f.refuseMerge:
 			f.reply(w, r, fakeReply{status: http.StatusMethodNotAllowed})
 		default:
-			f.merged, f.mergedBy, f.closed = true, simIdentity, f.linkedIssue
+			f.merged, f.closed = true, f.linkedIssue
 			if f.loseMerge {
 				conn, _, err := http.NewResponseController(w).Hijack()
 				if err != nil {
@@ -272,7 +271,7 @@ func (f *fakeGitHub) graph(w http.ResponseWriter, r *http.Request) {
 	}
 	f.decodeBody(r, &q)
 	if q.Query == "query ForgeIdentity { viewer { login } }" {
-		f.ok(w, r, []byte(fmt.Sprintf(`{"data":{"viewer":{"login":%q}}}`, simIdentity)))
+		f.ok(w, r, []byte(fmt.Sprintf(`{"data":{"viewer":{"login":%q}}}`, bot)))
 		return
 	}
 	if !strings.HasPrefix(q.Query, "query ") || !strings.Contains(q.Query, "closingIssuesReferences") ||
@@ -305,10 +304,9 @@ func (f *fakeGitHub) graph(w http.ResponseWriter, r *http.Request) {
 		}
 		f.decodeFixture("closing-issues-1", &envelope)
 		refs := &envelope.Data.Repository.Pull.References
-		refs.PageInfo = map[string]bool{"hasNextPage": false}
+		refs.PageInfo = map[string]any{"hasNextPage": false, "endCursor": nil}
 		if f.linkedIssue && f.merged {
 			refs.Nodes = refs.Nodes[:1]
-			refs.Nodes[0]["closed"] = f.closed
 		} else {
 			refs.Nodes = refs.Nodes[:0]
 		}
@@ -485,7 +483,7 @@ func startGatewayFixture(t *testing.T, now func() time.Time, orgs ...string) *ga
 	client := github.New(github.Config{
 		RemoteOf: source.ForgeRemote, Issuer: issuer,
 		Binding: func(org string) (github.Binding, bool) {
-			return github.Binding{Route: "forge", Identity: simIdentity}, routes[org] != nil
+			return github.Binding{Route: "forge", Identity: bot}, routes[org] != nil
 		},
 		Transport: dial,
 	})
