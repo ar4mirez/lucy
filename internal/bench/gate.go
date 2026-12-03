@@ -156,24 +156,31 @@ func Judge(cr ClassReport, g Gate) (bool, string) {
 	return len(why) == 0, strings.Join(why, "; ")
 }
 
-// ErrNoCases is returned by Open for a class the benchmark holds no case of.
+// ErrNoCases is returned by Open and Judged for a class the benchmark holds no case of.
 var ErrNoCases = errors.New("bench: the benchmark holds no case of the class")
 
 // Open decides whether org's class may be taken over under its recorded gate (the default when
 // none is recorded), from the recorded cases and replays: the check takeover makes before it takes
 // a class over.
 func Open(ctx context.Context, q Querier, org, class string) (bool, string, error) {
+	_, _, open, why, err := Judged(ctx, q, org, class)
+	return open, why, err
+}
+
+// Judged is Open with the class report and the gate it judged: the gate is returned with
+// ErrNoCases too.
+func Judged(ctx context.Context, q Querier, org, class string) (ClassReport, Gate, bool, string, error) {
 	cases, err := List(ctx, q, org)
 	if err != nil {
-		return false, "", err
+		return ClassReport{}, Gate{}, false, "", err
 	}
 	replays, err := Replays(ctx, q, org)
 	if err != nil {
-		return false, "", err
+		return ClassReport{}, Gate{}, false, "", err
 	}
 	gates, err := RecordedGates(ctx, q, org)
 	if err != nil {
-		return false, "", err
+		return ClassReport{}, Gate{}, false, "", err
 	}
 	g := DefaultGate
 	if r, ok := gates[org]; ok {
@@ -182,8 +189,8 @@ func Open(ctx context.Context, q Querier, org, class string) (bool, string, erro
 	for _, cr := range Report(cases, replays) {
 		if cr.Class == class {
 			open, why := Judge(cr, g)
-			return open, why, nil
+			return cr, g, open, why, nil
 		}
 	}
-	return false, "no case of the class in the benchmark", ErrNoCases
+	return ClassReport{}, g, false, "no case of the class in the benchmark", ErrNoCases
 }

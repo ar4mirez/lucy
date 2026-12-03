@@ -8,6 +8,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/sandbox/berth"
 	"github.com/ar4mirez/lucy/internal/server"
 	"github.com/ar4mirez/lucy/internal/spec"
+	"github.com/ar4mirez/lucy/internal/takeover"
 )
 
 // sandboxProviders are the Sandbox provider types the daemon opens.
@@ -22,6 +23,8 @@ type placementSet struct {
 	log *slog.Logger
 	mu  sync.Mutex
 	by  map[string]server.PlacementSource
+	// bindings is the binding each org's provider in by was opened from, for a takeover's evidence.
+	bindings map[string]takeover.SandboxEvidence
 }
 
 // set opens the Sandbox bindings among rs.
@@ -43,6 +46,7 @@ func (p *placementSet) set(rs []spec.Resource) {
 		bindings[b.Namespace] = append(bindings[b.Namespace], binding{r.ID(), b})
 	}
 	by := map[string]server.PlacementSource{}
+	opened := map[string]takeover.SandboxEvidence{}
 	for org, bs := range bindings {
 		if len(bs) > 1 {
 			p.log.Warn("several Sandbox bindings for one org: none is used, and its container runs cannot be placed", "org", org)
@@ -60,10 +64,19 @@ func (p *placementSet) set(rs []spec.Resource) {
 			continue
 		}
 		by[org] = src
+		opened[org] = takeover.SandboxEvidence{Binding: id, Type: b.Type}
 	}
 	p.mu.Lock()
-	p.by = by
+	p.by, p.bindings = by, opened
 	p.mu.Unlock()
+}
+
+// sandbox is the org's Sandbox binding that opened, and false when it has none.
+func (p *placementSet) sandbox(org string) (takeover.SandboxEvidence, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	b, ok := p.bindings[org]
+	return b, ok
 }
 
 // get is the org's provider, or nil when it has none.

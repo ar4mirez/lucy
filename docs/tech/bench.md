@@ -2,7 +2,7 @@
 id: tech-bench
 title: The validation benchmark
 status: active
-version: 6
+version: 7
 owner: ar4mirez
 requirements: [LUCY-VAL-008]
 ---
@@ -129,7 +129,8 @@ spec:
 The daemon records the gate in force for each org (`bench.gate_set`, the default included) when it
 starts and on each reload that changes it. `lucy bench report` lists each org's recorded gate and,
 per class, whether the gate is open and why not. `bench.Open` gives the same verdict from the
-recorded cases, replays and gate, for takeover (step 13) to check before it takes a class over.
+recorded cases, replays and gate; `lucy takeover` checks the same before it takes a class over
+([takeover](takeover.md)).
 
 ## Not yet
 

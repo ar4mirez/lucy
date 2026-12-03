@@ -328,3 +328,32 @@ func TestForgeWriteDoesNotRetryOnServerError(t *testing.T) {
 		t.Fatalf("expected one read and one failed creation, got pull request %d, %v", n, err)
 	}
 }
+
+// A takeover reads the checks the forge requires on a Runway's branch, from the remote it resolved,
+// through the org's gateway; it refuses a remote or branch it would not put in a path, and an org
+// with no route, before anything reaches the gateway.
+func TestRequiredChecks(t *testing.T) {
+	f := startGatewayFixture(t, nil, org)
+	remote := "https://github.com/" + ownerRepo + ".git"
+	if checks, err := f.client.RequiredChecks(t.Context(), org, remote, "main"); err != nil || !slices.Equal(checks, []string{"ci"}) {
+		t.Fatalf("required checks = %v, %v", checks, err)
+	}
+	if f.fake.count("GET "+repoPath+"/rules/branches/main") != 1 {
+		t.Fatal("the rules were not read through the gateway")
+	}
+	for _, c := range []struct{ org, remote, branch string }{
+		{org, "git@github.com:fixture/repository.git", "main"},
+		{org, "https://github.com/fixture/repository", "main"},
+		{org, remote, ""},
+		{org, remote, "../main"},
+		{org, remote, "a:b"},
+		{"other", remote, "main"},
+	} {
+		if checks, err := f.client.RequiredChecks(t.Context(), c.org, c.remote, c.branch); err == nil || !github.Refusal(err) {
+			t.Errorf("%+v: %v, %v", c, checks, err)
+		}
+	}
+	if n := f.fake.count("GET " + repoPath + "/rules/branches/main"); n != 1 {
+		t.Fatalf("a refused read reached the gateway: %d reads", n)
+	}
+}

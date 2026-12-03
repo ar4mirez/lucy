@@ -2,7 +2,7 @@
 id: tech-forge
 title: The GitHub forge client
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-003, LUCY-VAL-009]
 ---
@@ -24,6 +24,10 @@ The Runway's `mergeMethod` defaults to `squash` and also allows `merge`. Admissi
 step 13. Each gateway request presents an org-scoped forge capability over the org's socket.
 With [GitHub App authentication](gateway.md#github-app-authentication), the gateway obtains a
 repository-scoped installation token and scrubs its echoes.
+
+A takeover reads the checks the forge's rules require on each Runway's branch, from the remote it
+resolved at take time, through the same route ([takeover](takeover.md)). That read does not pass
+the takeover gate: it only reads, and it is the evidence for opening the gate.
 
 ## Reads
 

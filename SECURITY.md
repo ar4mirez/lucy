@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 33
+version: 34
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -173,6 +173,11 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
   no dispatch (`daemon.ErrTakeoverGate`), no checkout, no push (`takeover-gate`). A container
   run's push also needs its Pilot's proven placement. Opening the gate for a class of work is m1
   step 13, with the owner's approval.
+- **A takeover is recorded, not yet obeyed.** `lucy takeover` records that lucy holds a ship class
+  only on evidence the daemon checks itself, and needs the admin scope, which no paired device
+  holds ([takeover](docs/tech/takeover.md)). A host Pilot, holding every scope through the socket,
+  could call it too; the gate does not read the record yet, and before it does (step 13.3) a
+  takeover must not be taken by a run's process.
 - **Fixture Git operations are mediated.** With an active host lease and a ready fixture checkout,
   a worker can request a literal file stage or commit. The runner records policy clearance before it
   performs the operation with fixed Git arguments, a separate configuration for staging and creating

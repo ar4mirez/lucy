@@ -17,6 +17,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/api/client"
 	"github.com/ar4mirez/lucy/internal/audit"
+	"github.com/ar4mirez/lucy/internal/bench"
 	"github.com/ar4mirez/lucy/internal/capability"
 	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/eventstore"
@@ -25,7 +26,9 @@ import (
 	"github.com/ar4mirez/lucy/internal/remote"
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/sandbox"
+	"github.com/ar4mirez/lucy/internal/shadow"
 	"github.com/ar4mirez/lucy/internal/spec"
+	"github.com/ar4mirez/lucy/internal/takeover"
 	"github.com/ar4mirez/lucy/internal/vault"
 	"github.com/ar4mirez/lucy/internal/worktree"
 )
@@ -69,7 +72,7 @@ func start(t *testing.T, allowUID, maxConns int, tweak func(*Options), onRefuse 
 	dir := shortTempDir(t)
 	payloads := append(spec.Payloads(), CommandEvent{}, policy.DecisionRecord{}, note{})
 	for _, ps := range [][]eventstore.Payload{runner.Payloads(), sandbox.Payloads(), gateway.Payloads(), capability.Payloads(), vault.Payloads(),
-		worktree.Payloads(), check.Payloads(), remote.Payloads()} {
+		worktree.Payloads(), check.Payloads(), remote.Payloads(), takeover.Payloads(), shadow.Payloads(), bench.Payloads()} {
 		payloads = append(payloads, ps...)
 	}
 	reg, err := eventstore.NewRegistry(payloads...)
@@ -78,7 +81,8 @@ func start(t *testing.T, allowUID, maxConns int, tweak func(*Options), onRefuse 
 	}
 	store, err := eventstore.Open(context.Background(), filepath.Join(dir, "data", "lucy.db"),
 		eventstore.Options{Registry: reg, SnapshotDir: filepath.Join(dir, "snap"),
-			Projectors: []eventstore.Projector{spec.StatusProjector{}, runner.Projector{}, sandbox.Projector{}, capability.Projector{}, worktree.Projector{}, audit.Projector{}, check.Projector{}, remote.Projector{}}})
+			Projectors: []eventstore.Projector{spec.StatusProjector{}, runner.Projector{}, sandbox.Projector{}, capability.Projector{}, worktree.Projector{}, audit.Projector{}, check.Projector{}, remote.Projector{},
+				takeover.Projector{}, shadow.Projector{}, bench.Projector{}}})
 	if err != nil {
 		t.Fatal(err)
 	}

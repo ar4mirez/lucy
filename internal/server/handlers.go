@@ -85,6 +85,8 @@ func (s *Server) bindAll() map[string]handler {
 		api.MethodProofRevoke: bind(s.proofRevoke),
 		api.MethodWtList:      bind(s.worktreeList),
 		api.MethodWtDiscard:   bind(s.worktreeDiscard),
+		api.MethodTakeover:    bind(s.takeoverTake),
+		api.MethodTakeovers:   bind(s.takeoverList),
 	}
 }
 
