@@ -37,7 +37,12 @@ func TestHandbackGroundsFromTheLog(t *testing.T) {
 
 func testHandbackGrounds(t *testing.T, crash bool) {
 	ctx := context.Background()
-	dir := shortTempDir(t)
+	// A fixture remote is a canonical path (ResolveFixture does this in production);
+	// macOS temp dirs sit behind the /var -> /private/var symlink.
+	dir, err := filepath.EvalSymlinks(shortTempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
 	o := opts(dir)
 	o.WorktreeRoot = filepath.Join(dir, "pool")
 	writeClassFlights(t, o, map[string][2]string{
