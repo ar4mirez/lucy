@@ -13,16 +13,18 @@ import (
 	"os/exec"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/gitsock"
 	"github.com/ar4mirez/lucy/internal/pilotio"
+	"github.com/ar4mirez/lucy/internal/runner"
 )
 
 const pilotIOUsage = `Usage:
-  lucy pilot-io --socket <path> -- <program> [args...]
+  lucy pilot-io --socket <path> [--checkout-root <work> --checkout-dir <dir>] -- <program> [args...]
 
 Runs inside an org's berth container as a run's Pilot process: the runner on the host starts
 it through berth, never by hand. It dials the run's I/O socket, mounted into the container, sends
@@ -30,12 +32,17 @@ its berth placement token (the file BERTH_PLACEMENT_FILE names) and waits. Only 
 verified where it runs does it start the program, and it relays the program's stdin, stdout and
 stderr, its exit code and a stop, over that socket. A refused placement starts nothing and exits
 126. The program gets the shim's environment without BERTH_PLACEMENT_FILE.
+For a Pilot with a checkout, the shim reserves the directory named for the run and generation
+under --checkout-root after placement, first removing those earlier runs' Pilots left there. It
+removes the directory after the program exits, and reports a refusal without changing the exit.
 `
 
 func runPilotIO(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("pilot-io", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	sock := fs.String("socket", "", "")
+	root := fs.String("checkout-root", "", "")
+	dir := fs.String("checkout-dir", "", "")
 	if code, ok := parseFlagsAllowingArgs(fs, args, pilotIOUsage, "lucy pilot-io --help", stdout, stderr); !ok {
 		return code
 	}
@@ -43,6 +50,16 @@ func runPilotIO(args []string, stdout, stderr io.Writer) int {
 	if *sock == "" || len(argv) == 0 {
 		fmt.Fprint(stderr, "error: lucy pilot-io needs --socket and, after --, the program to run\nhelp: run `lucy pilot-io --help`\n")
 		return 2
+	}
+	var checkout *pilotio.Checkout
+	if *root != "" || *dir != "" {
+		run := os.Getenv("LUCY_RUN")
+		generation, err := strconv.Atoi(os.Getenv("LUCY_RUN_GENERATION"))
+		if *root == "" || *dir == "" || run == "" || err != nil || generation < 1 {
+			fmt.Fprintln(stderr, "error: a Pilot checkout needs --checkout-root, --checkout-dir and the run's lease")
+			return 2
+		}
+		checkout = &pilotio.Checkout{Root: *root, Dir: *dir, Name: runner.PilotCheckoutName(run, generation)}
 	}
 	tokenFile := os.Getenv("BERTH_PLACEMENT_FILE")
 	if tokenFile == "" {
@@ -64,7 +81,7 @@ func runPilotIO(args []string, stdout, stderr io.Writer) int {
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "BERTH_PLACEMENT_FILE=") })
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	code, err := pilotio.RunShim(ctx, c, strings.TrimSpace(string(b)), argv, env)
+	code, err := pilotio.RunShim(ctx, c, strings.TrimSpace(string(b)), argv, env, checkout)
 	switch {
 	case errors.Is(err, pilotio.ErrRefused):
 		fmt.Fprintf(stderr, "error: %v\n", err)
@@ -77,12 +94,13 @@ func runPilotIO(args []string, stdout, stderr io.Writer) int {
 }
 
 const pilotCheckoutUsage = `Usage:
-  lucy pilot-checkout --git <socket> --dir <dir> -- <program> [args...]
+  lucy pilot-checkout --git <socket> --dir <dir> [--prepared] -- <program> [args...]
 
 Runs inside an org's berth container, as the program lucy pilot-io starts once the runner verified
 the Pilot process's placement: the runner names it, never by hand. It clones the run's base
 from the run's git socket, mounted into the container, into dir, which must not exist yet. The
-checkout's remote is that socket, through lucy git-relay, so the Pilot fetches the base and pushes
+shim may instead reserve an empty dir and pass --prepared. The checkout's remote is the socket,
+through lucy git-relay, so the Pilot fetches the base and pushes
 its branch there and nowhere else. Then it becomes the program, working in the checkout.
 `
 
@@ -91,6 +109,7 @@ func runPilotCheckout(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(io.Discard)
 	sock := fs.String("git", "", "")
 	dir := fs.String("dir", "", "")
+	prepared := fs.Bool(strings.TrimPrefix(gitsock.PreparedFlag, "--"), false, "")
 	if code, ok := parseFlagsAllowingArgs(fs, args, pilotCheckoutUsage, "lucy pilot-checkout --help", stdout, stderr); !ok {
 		return code
 	}
@@ -105,7 +124,11 @@ func runPilotCheckout(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	err = gitsock.Checkout(ctx, self, *sock, *dir, stderr)
+	if *prepared {
+		err = gitsock.CheckoutPrepared(ctx, self, *sock, *dir, stderr)
+	} else {
+		err = gitsock.Checkout(ctx, self, *sock, *dir, stderr)
+	}
 	stop()
 	if err == nil {
 		err = execIn(*dir, argv)

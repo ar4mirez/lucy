@@ -2,7 +2,7 @@
 id: m1-notes-2
 title: "m1: notes for slices 11c to 13"
 status: active
-version: 10
+version: 11
 owner: ar4mirez
 requirements: []
 ---
@@ -28,8 +28,7 @@ What slices 11c, 12 and 13 of [m1](m1.md) built and what they still wait on, spl
   dispatch. Handback, replay of interrupted grounding, the corpus and the crash test (13.4–13.5)
   are built. The [runbook](../runbooks/takeover.md) and
   [ownership contract](../tech/takeover.md#listing-the-contract) complete 13.6. One live run per
-  org container and fresh check directories (P1 and P2) are built. Pilot checkout cleanup (P3,
-  [#129](https://github.com/ar4mirez/lucy/issues/129)) remains open.
+  org container, fresh check directories and Pilot checkout cleanup complete P1–P3.
   No class is taken over by default. A live takeover still needs the owner's request, the
   shadow and bench evidence, a Runway review binding for bench replay, a Sandbox binding that
   opens, a running org container for live work and required checks reported by the forge.

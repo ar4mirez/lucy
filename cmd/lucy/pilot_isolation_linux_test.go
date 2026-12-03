@@ -72,6 +72,8 @@ func TestPilotIsolation(t *testing.T) {
 	}
 	pilot := f.start(t, ctx, lease, "pilot", string(config))
 	pilot.until(t, ctx, "quarantine and gateway controls ready")
+	checkout := "/workspace/" + runner.PilotCheckoutName(lease.Run, lease.Generation)
+	isolationCommand(t, ctx, "docker", "exec", "claude-"+f.org, "test", "-d", checkout+"/.git")
 
 	// Both runs are live. Reaching either socket by its host path puts the request outside the
 	// Pilot's mount namespace. The same request already succeeded inside each container.
@@ -90,6 +92,7 @@ func TestPilotIsolation(t *testing.T) {
 	f.revoke(t, ctx, pilotRun)
 	pilot.until(t, ctx, "Pilot isolation assertions passed")
 	got := pilot.wait(t, ctx)
+	isolationCommand(t, ctx, "docker", "exec", "claude-"+f.org, "test", "!", "-e", checkout)
 	if got.Outcome != runner.OutcomeNeedsOwner || got.Need != runner.NeedChecks {
 		t.Fatalf("the Pilot's planted check did not hold the run: %+v\n%s", got, pilot.log())
 	}
