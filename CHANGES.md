@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 146
+version: 147
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -58,6 +58,9 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Changed
 
+- A container run's Pilot checkout is removed from the org's container when the run ends, done,
+  failed or stopped, and a lost run's is swept by the org's next Pilot. A refused removal is
+  reported and leaves the run's outcome unchanged.
 - `lucy bench run --class` refuses a value that is not a task class, the empty one included.
 - `lucy takeover` is refused while a run is live on the host, since a host Pilot runs as the
   daemon's user and could make the call.

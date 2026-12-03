@@ -40,7 +40,7 @@ func session(t *testing.T, verify func(string) error, token string, argv ...stri
 			shimErr <- err
 			return
 		}
-		code, err := RunShim(context.Background(), c, token, argv, os.Environ())
+		code, err := RunShim(context.Background(), c, token, argv, os.Environ(), nil)
 		shimCode <- code
 		shimErr <- err
 	}()
@@ -111,7 +111,7 @@ func TestARefusedPlacementStartsNothing(t *testing.T) {
 				shimErr <- err
 				return
 			}
-			_, err = RunShim(context.Background(), c, "forged", []string{"touch", marker}, nil)
+			_, err = RunShim(context.Background(), c, "forged", []string{"touch", marker}, nil, nil)
 			shimErr <- err
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -212,7 +212,7 @@ func TestASilentConnectionDoesNotDelayTheShim(t *testing.T) {
 		if err != nil {
 			return
 		}
-		_, _ = RunShim(context.Background(), c, "good-token", []string{"true"}, nil)
+		_, _ = RunShim(context.Background(), c, "good-token", []string{"true"}, nil, nil)
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -378,7 +378,7 @@ func shimOn(path string, argv []string, env []string) chan int {
 			code <- -1
 			return
 		}
-		n, _ := RunShim(context.Background(), c, "good-token", argv, env)
+		n, _ := RunShim(context.Background(), c, "good-token", argv, env, nil)
 		code <- n
 	}()
 	return code
@@ -448,7 +448,7 @@ func TestASlowReaderIsNotEndedForIdleness(t *testing.T) {
 			return
 		}
 		_ = c.(*net.UnixConn).SetWriteBuffer(8 << 10) // output backs up in the shim, behind its leader's exit
-		code, _ := RunShim(context.Background(), c, "good-token", []string{"sh", "-c", fmt.Sprintf("head -c %d /dev/zero; exit 5", n)}, nil)
+		code, _ := RunShim(context.Background(), c, "good-token", []string{"sh", "-c", fmt.Sprintf("head -c %d /dev/zero; exit 5", n)}, nil, nil)
 		shimCode <- code
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -491,7 +491,7 @@ func TestAShimEndedBeforeReadyStartsNothing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(200*time.Millisecond, cancel)
 	start := time.Now()
-	_, err = RunShim(ctx, c, "good-token", []string{"touch", marker}, nil)
+	_, err = RunShim(ctx, c, "good-token", []string{"touch", marker}, nil, nil)
 	if !errors.Is(err, context.Canceled) || time.Since(start) > 5*time.Second {
 		t.Fatalf("the shim: %v after %v", err, time.Since(start))
 	}

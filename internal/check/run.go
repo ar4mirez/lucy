@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +14,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/ar4mirez/lucy/internal/pathguard"
 )
 
 // Outcomes of a stage.
@@ -252,72 +253,16 @@ var checkoutName = regexp.MustCompile(`^lucy-[0-9a-f]{12}-c[0-9]+$`)
 // the directory as a link and never follows it, and it first gives the owner access to a directory
 // in it that lacks it, as Go's module cache leaves its own.
 func RemoveCheckout(root, dir string) error {
-	if !filepath.IsAbs(root) || filepath.Clean(root) != root {
-		return fmt.Errorf("check: the root %q is not an absolute, clean path", root)
-	}
-	if !filepath.IsAbs(dir) {
-		return fmt.Errorf("check: the checkout %q is not an absolute path", dir)
-	}
-	dir = filepath.Clean(dir)
-	if !checkoutName.MatchString(filepath.Base(dir)) {
+	name := filepath.Base(dir)
+	if !checkoutName.MatchString(name) {
 		return fmt.Errorf("check: %s is not named as a check's checkout", dir)
 	}
-	rroot, err := filepath.EvalSymlinks(root)
+	parent, err := pathguard.OpenCheckoutParent(root, dir)
 	if err != nil {
 		return err
 	}
-	parent, err := filepath.EvalSymlinks(filepath.Dir(dir))
-	if err != nil {
-		return err
-	}
-	resolved := filepath.Join(parent, filepath.Base(dir))
-	if rel, err := filepath.Rel(rroot, resolved); err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("check: %s is not inside the root %s", resolved, rroot)
-	}
-	if resolved == string(filepath.Separator) {
-		return fmt.Errorf("check: %s is the root directory", resolved)
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		if h, err := filepath.EvalSymlinks(home); err == nil {
-			home = h
-		}
-		if rel, err := filepath.Rel(resolved, filepath.Clean(home)); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return fmt.Errorf("check: %s is the home directory %s or holds it", resolved, home)
-		}
-	}
-	fi, err := os.Lstat(resolved)
-	if err != nil {
-		return err
-	}
-	if !fi.IsDir() {
-		return fmt.Errorf("check: %s is not a directory (it is %v)", resolved, fi.Mode())
-	}
-	return removeAll(resolved)
-}
-
-// removeAll removes dir and everything in it. When that fails it gives the owner read, write and
-// search access to every directory in dir that lacks it, as Go's module cache leaves its own
-// read-only, and tries once more. It walks and changes modes through an os.Root at dir, so a
-// symlink in dir, even one swapped in while it walks, never leads it outside.
-func removeAll(dir string) error {
-	if err := os.RemoveAll(dir); err == nil {
-		return nil
-	}
-	r, err := os.OpenRoot(dir)
-	if err != nil {
-		return err
-	}
-	_ = fs.WalkDir(r.FS(), ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || !d.IsDir() {
-			return nil
-		}
-		if fi, err := d.Info(); err == nil && fi.Mode().Perm()&0o700 != 0o700 {
-			_ = r.Chmod(p, fi.Mode().Perm()|0o700)
-		}
-		return nil
-	})
-	_ = r.Close()
-	return os.RemoveAll(dir)
+	defer parent.Close()
+	return pathguard.RemoveCheckout(parent, name)
 }
 
 func runStage(ctx context.Context, dir string, env []string, s Stage) Result {

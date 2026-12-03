@@ -2,7 +2,7 @@
 id: tech-worktree
 title: The worktree pool
 status: active
-version: 9
+version: 10
 owner: ar4mirez
 requirements: [LUCY-RUN-007, LUCY-SPEC-017]
 ---
@@ -144,8 +144,8 @@ Where a run's checkout of its repository comes from (TECH.md section 6). The cod
   harness reads the repository's instructions, while its TMPDIR stays the run's scratch directory
   and its HOME the org's. A slot that cannot be reserved is reported (`worktree_state: failed`,
   `worktree_error`), and the runner fails the run without starting it; a project whose Runway names
-  no repository gets no checkout. A run placed in its org's container gets no slot and works in its
-  scratch directory there, since the slot's path is the host's. The remote is
+  no repository gets no checkout. For a run placed in its org's container, the slot stays on the
+  host and the Pilot works in a disposable checkout served from that slot. The remote is
   `https://github.com/<owner>/<name>.git`; the daemon's git has no credentials of its own, so a
   private repository cannot be fetched yet.
 
@@ -164,7 +164,10 @@ reason `WorktreePoolInvalid`; lucy's defaults never stand in for a pool it canno
 
 A container-placed run gets a slot too. The slot stays on the host and is never mounted: its base
 reaches the org's container through the run's git socket ([sandbox](sandbox.md),
-[D16](../decisions/D16-pilots-in-berth-containers.md)).
+[D16](../decisions/D16-pilots-in-berth-containers.md)). The runner takes the Pilot's pushed commit
+into the host slot at the end of a successful turn, before closing the harness session. The shim
+removes the container checkout after the harness exits. The slot keeps its regular release and
+quarantine rules.
 
 ## Not built yet
 

@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 37
+version: 38
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -234,6 +234,9 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
   nothing runs. So a Pilot that ran earlier in the container cannot change a check's result
   through files it left in its home, its temporary directory or those caches. They are removed
   with the checkout, by the same guarded removal.
+- **Pilot checkout cleanup.** The shim makes the run's own directory after placement, refusing an
+  existing one, and removes it by the guarded removal after the program exits; a refusal leaves
+  the outcome unchanged. A killed shim's checkout is swept by the org's next Pilot.
 - **One org on the host.** The first run leased to a runner on the host sets the host org,
   recorded as `runner.host_org_set`; a host lease for any other org is refused (`host_org`). Only
   the owner changes it (`lucy runner host-org <org>`, recorded), and not while any host run is
@@ -261,8 +264,7 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
   accepted only for the first task class lucy takes over, under the `owner` posture, with the
   forge's required checks green as well. It must be fixed, by running checks in a fresh container
   or only after the Pilot's processes have ended, before an autonomous posture or a second class
-  ([D17](docs/decisions/D17-takeover-by-task-class.md)). A Pilot's checkout stays there after its
-  run ([#129](https://github.com/ar4mirez/lucy/issues/129)), for a later run of the org to read.
+  ([D17](docs/decisions/D17-takeover-by-task-class.md)).
 - **Host placement is no boundary.** Socket modes keep out other users only. The fixture rule and
   the one host org are what limit it.
 
@@ -285,22 +287,21 @@ escape, a deliberate process of the daemon's uid, or an expired capability.
 ## Deletes
 
 Every delete lucy makes refuses `/`, `$HOME` and anything outside lucy's managed roots
-(LUCY-SEC-005, incident 1). A recursive delete goes through the path guard's executor
-(`pathguard.Guard.RemoveAll`): the path as asked for, and its parent resolved through symlinks
-with the last component kept, must both be strictly inside a declared root and never a root
-itself, and it is deleted through an `os.Root` on that root, so a symlink, the requested one or one
-inside, is removed rather than followed, and none swapped in after the check takes the delete out
-of the root. lucy makes three recursive deletes. The first is a run's scratch directory, a
-`run-*` directory directly in the runner's root, never the org's home beside it. The second is a
-quarantined or broken slot of the worktree pool that the owner discards (`lucy worktree discard`,
+(LUCY-SEC-005, incident 1). For a host recursive delete, `pathguard.Guard.RemoveAll` checks that both
+the requested path and the path with its parent resolved are strictly inside a declared root. It
+deletes through an `os.Root` on that root, removing symlinks as links. The runner removes a run's
+scratch directory, named `run-*` directly in the runner's root. The pool can remove a quarantined
+or broken slot that the owner discards (`lucy worktree discard`,
 the admin-scoped `worktree.discard`, refused unless the confirmation repeats the slot exactly and
 for a free or leased slot): the discard is recorded first (`worktree.discarded`: by whom, the slot,
 its run, branch and head), then the slot's directory is removed through the guard with the pool's
-root as the one root, and the run's branch stays in the clone. The third is an entry of the harness's skills
-directory in an org's synthetic home that is not one of lucy's bundled skills (LUCY-RUN-009),
-removed before a spawn through the runner's guard, whose root holds that home. A guard given a role's blocked paths
+root as the one root, and the run's branch stays in the clone. Before a spawn, the runner can
+remove an entry of the harness's skills directory that is not one of lucy's bundled skills
+(LUCY-RUN-009), through the guard on the org's synthetic home. A guard given a role's blocked paths
 (`Guard.WithBlocked`, LUCY-SPEC-015) also refuses, before removing anything, a target that matches
-one, ignoring case, or a directory holding an entry that does. Every other delete removes one file
+one, ignoring case, or a directory holding an entry that does. Pilot and check checkouts go by the
+path guard's checkout removal: it checks the root and resolved parent, refuses the home or any of
+its ancestors, and deletes through an open `os.Root`. Other deletes remove one file
 lucy made and names: a stale socket of its own (checked to be a socket first), a runner's registry
 entry, a temporary file it created (a harness converge's, removed through an `os.Root` on the
 org's home), or a vault file through the vault's own `os.Root`. Otherwise the worktree pool

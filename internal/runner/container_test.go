@@ -4,6 +4,7 @@ package runner
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -43,6 +44,7 @@ type fakeContainer struct {
 	*berth.Client
 	runsDir   string
 	mountDir  string
+	home      string
 	mu        sync.Mutex
 	tweak     func(map[string]any) // forges the token the process sends
 	hold      chan struct{}        // when set, the next placement check waits for it to close
@@ -77,11 +79,22 @@ func (f *fakeContainer) StartProcess(_ context.Context, org, name string, spec s
 		}
 		env = append(env, k+"="+v)
 	}
+	if _, ok := f.env["HOME"]; !ok {
+		env = append(env, "HOME="+f.home)
+	}
 	for k, v := range spec.Env {
 		if rest, ok := strings.CutPrefix(v, f.mountDir+"/"); ok {
 			v = filepath.Join(f.runsDir, rest) // a socket under the mount, as the container sees it
 		}
 		env = append(env, k+"="+v)
+	}
+	var checkout *pilotio.Checkout
+	if i == 8 && argv[4] == "--checkout-root" && argv[6] == "--checkout-dir" {
+		generation, err := strconv.Atoi(spec.Env["LUCY_RUN_GENERATION"])
+		if err != nil {
+			return sandbox.Process{}, err
+		}
+		checkout = &pilotio.Checkout{Root: argv[5], Dir: argv[7], Name: PilotCheckoutName(spec.Env["LUCY_RUN"], generation)}
 	}
 	argv = argv[i+1:]
 	token := berthtest.PlacementToken(org, name, time.Now(), tweak)
@@ -90,7 +103,7 @@ func (f *fakeContainer) StartProcess(_ context.Context, org, name string, spec s
 		if err != nil {
 			return // the run was stopped before its process ran: the run's result says so
 		}
-		_, _ = pilotio.RunShim(context.Background(), c, token, argv, env)
+		_, _ = pilotio.RunShim(context.Background(), c, token, argv, env, checkout)
 	}()
 	return sandbox.Process{Org: org, Name: name, State: "running", PID: 1}, nil
 }
@@ -132,7 +145,7 @@ func containerFixture(t *testing.T, tweak func(map[string]any)) (procFixture, *f
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(runs) }) // a temp dir this test made
-	fc := &fakeContainer{Client: cl, runsDir: runs, mountDir: "/run/berth-mounts/lucy", tweak: tweak}
+	fc := &fakeContainer{Client: cl, runsDir: runs, mountDir: "/run/berth-mounts/lucy", home: t.TempDir(), tweak: tweak}
 	pf.ex.Container = &ContainerPlacement{Provider: fc, RunsDir: runs, MountDir: "/run/berth-mounts/lucy",
 		Command: pf.ex.Command, Accept: 3 * time.Second}
 	return pf, fc
@@ -292,6 +305,52 @@ func TestAContainerHoldsOneRun(t *testing.T) {
 // A run killed after the shim proved its placement but before its session was held has the
 // session stopped and closed as soon as it is held: the program never runs to completion, and the
 // org's container is released.
+// A stopped run with a checkout leaves its shim connected to remove the checkout, but a shim that
+// never stops the program has its session closed after checkoutStopWait.
+func TestAStoppedCheckoutRunsSilentShimIsDropped(t *testing.T) {
+	saved := checkoutStopWait
+	checkoutStopWait = 200 * time.Millisecond
+	t.Cleanup(func() { checkoutStopWait = saved })
+	pf, fc := containerFixture(t, nil)
+	run := "f1#3"
+	name := ProcessName(run)
+	ln, err := pilotio.Listen(filepath.Join(fc.runsDir, name+".io"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	cp := &containerProc{c: pf.ex.Container, lease: placedRun{runner: "r1", run: run, org: "acme", fence: 7}, org: "acme", run: run,
+		name: name, ln: ln, ctx: context.Background(), git: &containerGit{}, done: make(chan struct{})}
+	go func() { // a shim that proves its placement, then neither stops its program nor hangs up
+		conn, err := net.Dial("unix", filepath.Join(fc.runsDir, name+".io"))
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		token := berthtest.PlacementToken("acme", name, time.Now(), nil)
+		hello := binary.BigEndian.AppendUint32([]byte{1}, uint32(len(token)))
+		if _, err := conn.Write(append(hello, token...)); err != nil {
+			return
+		}
+		_, _ = io.Copy(io.Discard, conn)
+	}()
+	sess, err := ln.Accept(context.Background(), cp.verify)
+	if err != nil {
+		t.Fatalf("the shim's placement: %v", err)
+	}
+	cp.hold(sess)
+	if err := cp.kill(); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan struct{})
+	go func() { _, _ = sess.Wait(); close(waited) }()
+	select {
+	case <-waited:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stopped run's session outlived its bound")
+	}
+}
+
 func TestAContainerRunKilledBeforeItsSessionIsHeld(t *testing.T) {
 	pf, fc := containerFixture(t, nil)
 	c := pf.ex.Container
@@ -322,7 +381,7 @@ func TestAContainerRunKilledBeforeItsSessionIsHeld(t *testing.T) {
 			return
 		}
 		token := berthtest.PlacementToken("acme", name, time.Now(), nil)
-		code, err := pilotio.RunShim(context.Background(), conn, token, []string{"sleep", "30"}, []string{"PATH=" + os.Getenv("PATH")})
+		code, err := pilotio.RunShim(context.Background(), conn, token, []string{"sleep", "30"}, []string{"PATH=" + os.Getenv("PATH")}, nil)
 		ended <- shimEnd{code, err}
 	}()
 	sess, err := ln.Accept(context.Background(), cp.verify)
@@ -408,7 +467,8 @@ func containerHelper() bool {
 		os.Exit(0)
 	case gitsock.CheckoutCommand:
 		i := slices.Index(os.Args, "--")
-		if i != 6 || os.Args[2] != "--git" || os.Args[4] != "--dir" {
+		prepared := i == 7 && os.Args[6] == gitsock.PreparedFlag
+		if (i != 6 && !prepared) || os.Args[2] != "--git" || os.Args[4] != "--dir" {
 			os.Exit(2)
 		}
 		exe, err := os.Executable()
@@ -416,7 +476,11 @@ func containerHelper() bool {
 			os.Exit(1)
 		}
 		dir := os.Args[5]
-		if err := gitsock.Checkout(context.Background(), exe, os.Args[3], dir, os.Stderr); err != nil {
+		clone := gitsock.Checkout
+		if prepared {
+			clone = gitsock.CheckoutPrepared
+		}
+		if err := clone(context.Background(), exe, os.Args[3], dir, os.Stderr); err != nil {
 			os.Stderr.WriteString(err.Error() + "\n")
 			os.Exit(1)
 		}
@@ -640,8 +704,8 @@ func TestAContainerRunsCheckoutComesThroughItsGitSocket(t *testing.T) {
 		spec.Argv[i+3] != "--dir" || spec.Argv[i+4] != checkout {
 		t.Fatalf("the process: %+v", spec.Argv)
 	}
-	if url := gitIn(t, checkout, "remote", "get-url", "origin"); !strings.HasPrefix(url, "ext::") {
-		t.Fatalf("the checkout's origin is %q, not the git socket", url)
+	if _, err := os.Lstat(checkout); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the Pilot's checkout is still present after the push and run exit: %v", err)
 	}
 	if left, _ := os.ReadDir(r.fc.runsDir); len(left) != 0 {
 		t.Fatalf("the runs directory holds %v after the run", left)

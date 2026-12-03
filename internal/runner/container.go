@@ -111,6 +111,11 @@ func ProcessName(run string) string {
 	return "lucy-" + hex.EncodeToString(sum[:6])
 }
 
+// PilotCheckoutName is the generation-specific directory reserved for a Pilot.
+func PilotCheckoutName(run string, generation int) string {
+	return fmt.Sprintf("%s-%d", ProcessName(run), generation)
+}
+
 // startContainer starts a harness run's Pilot in its org's container. The scratch directory on the
 // host keeps lucy's own records of the run; the Pilot never sees it. A run with a checkout gets it
 // in the container from the run's git socket: the base only, and its pushes into a quarantine. Its
@@ -144,7 +149,7 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 	pilotWork := cwd // where the Pilot works in the container
 	var g *containerGit
 	if l.Worktree != "" {
-		pilotWork = path.Join(cwd, fmt.Sprintf("%s-%d", name, l.Generation))
+		pilotWork = path.Join(cwd, PilotCheckoutName(l.Run, l.Generation))
 		var err error
 		if g, err = c.prepareGit(pe, l, work, env, name); err != nil {
 			c.release(l.Org, l.Run)
@@ -187,7 +192,7 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 	argv := append(append([]string{}, orDefault(c.Command, "claude")...), p.Harness.Args(session)...)
 	if g != nil {
 		argv = append(append(append([]string{}, orDefault(c.Shim, "lucy")...), gitsock.CheckoutCommand,
-			"--git", path.Join(c.MountDir, name+".git"), "--dir", pilotWork, "--"), argv...)
+			"--git", path.Join(c.MountDir, name+".git"), "--dir", pilotWork, gitsock.PreparedFlag, "--"), argv...)
 	}
 	penv := map[string]string{"LUCY_RUN": l.Run, "LUCY_RUN_ORG": l.Org, "LUCY_RUN_PROJECT": l.Project, "LUCY_RUN_FLIGHT": l.Flight,
 		"LUCY_RUN_GENERATION": fmt.Sprint(l.Generation), "LUCY_RUN_GOAL": l.Goal, "LUCY_RUN_BASE": l.Base}
@@ -253,8 +258,11 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 		}
 	}
 	pe.ctx, pe.cancel = context.WithCancel(context.Background())
-	shim := append(append([]string{}, orDefault(c.Shim, "lucy")...), "pilot-io", "--socket", path.Join(c.MountDir, name+".io"), "--")
-	spec := sandbox.ProcessSpec{Argv: append(shim, argv...), Cwd: cwd, Env: penv, Placement: true, StopGrace: p.StopGrace}
+	shim := append(append([]string{}, orDefault(c.Shim, "lucy")...), "pilot-io", "--socket", path.Join(c.MountDir, name+".io"))
+	if g != nil {
+		shim = append(shim, "--checkout-root", cwd, "--checkout-dir", pilotWork)
+	}
+	spec := sandbox.ProcessSpec{Argv: append(append(shim, "--"), argv...), Cwd: cwd, Env: penv, Placement: true, StopGrace: p.StopGrace}
 	cp := &containerProc{c: c, lease: leaseOf(l), org: l.Org, run: l.Run, name: name, ln: ln, git: g, gw: gw, ctx: pe.ctx, stdin: stdin, stdinW: stdinW,
 		done: make(chan struct{}), placed: func(container, capability string) {
 			pe.note("lucy: the run's Pilot is placed in its org's container " + container)
@@ -343,7 +351,10 @@ func (cp *containerProc) serve(stdout io.Writer, pe *processExecution) {
 		cp.err = fmt.Errorf("runner: the Pilot's process did not prove its placement in org %s's container: %w", cp.org, err)
 		return
 	}
-	if !cp.hold(sess) {
+	if cp.hold(sess) {
+		if cp.git != nil {
+			cp.relay(sess, stdout, pe) // the shim removes its checkout, then reports its exit
+		}
 		return
 	}
 	ns, err := sess.PeerMountNS()
@@ -366,26 +377,55 @@ func (cp *containerProc) serve(stdout io.Writer, pe *processExecution) {
 		_, _ = io.Copy(sess.Stdin(), cp.stdin)
 		_ = sess.Stdin().Close()
 	}()
-	var copies sync.WaitGroup
-	copies.Add(2)
-	go func() { defer copies.Done(); _, _ = io.Copy(stdout, sess.Stdout()) }()
-	go func() { defer copies.Done(); _, _ = io.Copy(pe, sess.Stderr()) }()
-	copies.Wait()
-	cp.code, cp.err = sess.Wait()
+	cp.relay(sess, stdout, pe)
 }
 
-// hold stores the session Accept returned, so kill reaches it, and reports whether the run goes
-// on; a run killed before then has it stopped and closed at once.
+// hold stores the session Accept returned, so kill reaches it, and reports whether the run was
+// killed before then; such a run has its session stopped at once.
 func (cp *containerProc) hold(sess *pilotio.Session) bool {
 	cp.mu.Lock()
 	cp.sess = sess
 	killed := cp.killed
 	cp.mu.Unlock()
 	if killed {
-		sess.Stop()
-		_ = sess.Close()
+		_ = cp.stop(sess)
 	}
-	return !killed
+	return killed
+}
+
+// checkoutStopWait bounds how long a stopped Pilot with a checkout has for its program to exit.
+// Its shim removes the checkout after that and reports its exit only then; the session's exit idle
+// bound takes over once the program's leader has exited.
+var checkoutStopWait = 30 * time.Second
+
+// stop asks the shim to stop the program. A run without a checkout has its session closed at
+// once. A shim with one is left connected, so it can remove the checkout and report its exit,
+// unless the program has not exited within checkoutStopWait.
+func (cp *containerProc) stop(sess *pilotio.Session) error {
+	sess.Stop()
+	if cp.git == nil {
+		return sess.Close()
+	}
+	go func() {
+		t := time.NewTimer(checkoutStopWait)
+		defer t.Stop()
+		select {
+		case <-sess.LeaderExited():
+		case <-cp.done:
+		case <-t.C:
+			_ = sess.Close()
+		}
+	}()
+	return nil
+}
+
+// relay copies the session's output until the shim reports the program's exit, and keeps it.
+func (cp *containerProc) relay(sess *pilotio.Session, stdout io.Writer, pe *processExecution) {
+	var copies sync.WaitGroup
+	copies.Go(func() { _, _ = io.Copy(stdout, sess.Stdout()) })
+	copies.Go(func() { _, _ = io.Copy(pe, sess.Stderr()) })
+	copies.Wait()
+	cp.code, cp.err = sess.Wait()
 }
 
 // verify checks the shim's placement token: signed by the provider, for this org's container as it
@@ -433,8 +473,7 @@ func (cp *containerProc) kill() error {
 		_ = cp.ln.Close() // nothing has proven its placement: nothing is let in
 		return nil
 	}
-	sess.Stop()
-	return sess.Close()
+	return cp.stop(sess)
 }
 
 // checkoutNote is lucy's word to a Pilot whose checkout is in its org's container: where it is, and

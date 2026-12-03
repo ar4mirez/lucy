@@ -2,7 +2,7 @@
 id: m1-status
 title: "m1: requirement status"
 status: active
-version: 40
+version: 41
 owner: ar4mirez
 requirements: []
 ---
@@ -12,8 +12,7 @@ requirements: []
 The status of each of [m1](m1.md)'s requirements, split from the milestone plan by area so neither
 outgrows its size cap.
 
-Step 13.1–13.6 and P1–P2 are complete. Pilot checkout cleanup (P3,
-[#129](https://github.com/ar4mirez/lucy/issues/129)) remains open.
+Step 13.1–13.6 and P1–P3 are complete.
 
 Slices 1 to 7a. "Built" means merged with its tests; "partial" names what is still to come.
 

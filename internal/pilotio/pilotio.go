@@ -48,7 +48,12 @@ const (
 	kindStderr      byte = 8  // shim to host
 	kindExit        byte = 9  // shim to host: its exit code, then the shim closes
 	kindLeaderExit  byte = 10 // shim to host: the program's leader exited with this code; output may follow
+	kindAlive       byte = 11 // shim to host: its program has exited and it is still removing the run's checkout
 )
+
+// aliveEvery is how often a shim removing its run's checkout says so, so the session's exit idle
+// bound, which is for output an escaped descendant holds, does not end the session meanwhile.
+const aliveEvery = time.Second
 
 // MaxFrame bounds one frame's payload.
 const MaxFrame = 1 << 20
@@ -132,9 +137,10 @@ func (w streamWriter) Write(p []byte) (int, error) {
 
 // RunShim is the container's side: it sends token over c, waits for the host's answer, and only
 // on Ready starts argv, relaying its streams over c until it exits; it returns the program's exit
-// code. A refusal starts nothing and returns ErrRefused. When the host goes away, or sends Stop,
-// the program's process group is killed.
-func RunShim(ctx context.Context, c net.Conn, token string, argv []string, env []string) (int, error) {
+// code. After placement it reserves checkout, when given, and cleans it before reporting exit. A
+// refusal starts nothing and returns ErrRefused. When the host goes away or sends Stop, the
+// program's process group is killed.
+func RunShim(ctx context.Context, c net.Conn, token string, argv []string, env []string, checkout *Checkout) (int, error) {
 	if len(argv) == 0 || argv[0] == "" {
 		return 0, errors.New("pilotio: no program to run")
 	}
@@ -165,6 +171,61 @@ func RunShim(ctx context.Context, c net.Conn, token string, argv []string, env [
 	default:
 		return 0, fmt.Errorf("pilotio: the runner answered the placement with frame %d", kind)
 	}
+	report := func(message string) {
+		if cn.send(kindStderr, []byte(message)) != nil {
+			_, _ = fmt.Fprint(os.Stderr, message)
+		}
+	}
+	var cleanup func() error
+	if checkout != nil {
+		cleanup, err = checkout.reserve(report)
+		if err != nil {
+			report("lucy pilot-io: " + err.Error() + "\n")
+			return 1, sendExit(cn, kindExit, 1)
+		}
+	}
+	code, err := runProgram(ctx, cn, argv, env, checkout != nil)
+	if cleanup != nil {
+		if kept := cleanWhileAlive(cn, aliveEvery, cleanup); kept != nil {
+			report(fmt.Sprintf("lucy pilot-io: the Pilot checkout is kept: %v\n", kept))
+		}
+	}
+	if err != nil {
+		return code, err
+	}
+	return code, sendExit(cn, kindExit, code)
+}
+
+// cleanWhileAlive runs cleanup, sending kindAlive every interval until it returns. A send that
+// fails or waits on a host that stopped reading only ends the reminders, never the cleanup.
+func cleanWhileAlive(cn *conn, every time.Duration, cleanup func() error) error {
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				if cn.send(kindAlive, nil) != nil {
+					return
+				}
+			}
+		}
+	}()
+	return cleanup()
+}
+
+func sendExit(cn *conn, kind byte, code int) error {
+	var b [4]byte
+	binary.BigEndian.PutUint32(b[:], uint32(int32(code)))
+	return cn.send(kind, b[:])
+}
+
+func runProgram(ctx context.Context, cn *conn, argv, env []string, managedCheckout bool) (int, error) {
+	c := cn.c
 	cmd := exec.Command(argv[0], argv[1:]...) // #nosec G204 -- the Pilot's program, as the runner named it to berth
 	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -242,7 +303,13 @@ func RunShim(ctx context.Context, c net.Conn, token string, argv []string, env [
 					go func() {
 						select {
 						case <-time.After(stopGrace):
-							abort()
+							if managedCheckout {
+								// Keep the session for cleanup unless the runner stopped taking output.
+								_ = c.SetWriteDeadline(time.Now().Add(time.Second))
+								signal(syscall.SIGKILL)
+							} else {
+								abort()
+							}
 						case <-done:
 						}
 					}()
@@ -278,11 +345,12 @@ func RunShim(ctx context.Context, c net.Conn, token string, argv []string, env [
 	default:
 		return 0, err
 	}
-	var b [4]byte
-	binary.BigEndian.PutUint32(b[:], uint32(int32(code)))
-	_ = cn.send(kindLeaderExit, b[:])
+	_ = sendExit(cn, kindLeaderExit, code)
 	relay.Wait()
-	return code, cn.send(kindExit, b[:])
+	if managedCheckout {
+		_ = c.SetWriteDeadline(time.Time{})
+	}
+	return code, nil
 }
 
 // inbox queues the host's stdin for the program, so the frame reader never waits on the program.
@@ -509,6 +577,7 @@ func (s *Session) read() {
 			_, _ = s.ow.Write(p)
 		case kindStderr:
 			_, _ = s.ew.Write(p)
+		case kindAlive: // the shim is removing its checkout; reading it renewed the idle bound
 		case kindLeaderExit:
 			if !exited && len(p) == 4 {
 				s.leaderCode = int(int32(binary.BigEndian.Uint32(p))) // #nosec G115 -- the shim's int32 exit code, sent as its bits

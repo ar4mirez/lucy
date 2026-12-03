@@ -2,7 +2,7 @@
 id: tech-sandbox
 title: The org sandbox and the runtime seam
 status: active
-version: 17
+version: 19
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002, LUCY-SBX-003, LUCY-SPEC-016]
 ---
@@ -152,10 +152,10 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
 - **A container run's checkout** (slice 18). For a run whose lease names a checkout, the runner
   makes the run's git socket from its work tree on the host, at the base on the run's branch. It
   serves the socket, at `<mount>/<process>.git`, only once the shim proved its placement. The
-  program `lucy pilot-io` starts is `lucy pilot-checkout --git <socket> --dir
-  <work>/<process>-<generation> -- claude ...`. It clones the base into that directory, which must
-  not exist yet, and becomes the harness there. The Pilot is told to commit and `git push origin
-  HEAD` before it ends a turn. After each turn, before lucy check, the runner takes the commit the
+  shim reserves `<work>/<process>-<generation>` after placement. It refuses an existing entry.
+  It starts `lucy pilot-checkout --git <socket> --dir <dir> --prepared -- claude ...`, which clones
+  the base into the empty directory and becomes the harness there. The Pilot is told to commit and
+  run `git push origin HEAD` before it ends a turn. Before lucy check, the runner takes the commit the
   Pilot last pushed into the work tree on the host. It takes only a commit on the base whose files
   since the base `CheckSizes` allows, checked before anything is fetched, then fetched by its id
   with every object checked. A commit it refuses stops the run for the owner (push held). Review and
@@ -163,8 +163,18 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   come from it too. No check stage runs on the host, where it would run the Pilot's code as the
   daemon's user. The run's checks run in the org's container (below). The git socket's refusals are
   the run's events. The socket is closed, and every git it served has ended, before the run's
-  scratch directory goes. The Pilot's checkout stays in the container
-  ([#129](https://github.com/ar4mirez/lucy/issues/129)).
+  scratch directory goes. After the harness exits, the shim removes the checkout it reserved, by
+  the same guarded removal as a check's (`pathguard.RemoveCheckout`): only that directory, strictly
+  inside the working directory and named for the run and generation, never following a symlink in
+  it. Meanwhile it tells the host it is still at it, so the session's idle bound after the
+  program's exit does not end the run, and only then reports the exit. A refusal is reported on
+  the run's stderr, the run's outcome unchanged. The checkout holds nothing lucy still needs: the
+  runner took the Pilot's pushed commit at the end of each turn, before the harness could exit. A
+  stopped run's shim stays connected to remove it, unless its program has not exited 30 seconds
+  after the stop. A lost run whose shim was killed first leaves its checkout; the next Pilot of
+  the org sweeps every `lucy-<hex>-<n>` directory but its own from the working directory, by the
+  same removal, before it reserves its own. Only one run lives in an org's container, so none of
+  them is live. The container's lucy must support the checkout flags.
 
 - **Placement, proven by the daemon** (slice 18). A runner placed in a container stays on the host:
   its lease proves nothing and carries no capability, and its run gets a worktree slot as a host
