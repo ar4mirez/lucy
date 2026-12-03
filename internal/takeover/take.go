@@ -23,6 +23,7 @@ const (
 
 // The checks a takeover makes. A refusal names each one that fails.
 const (
+	CheckHost           = "host"            // no run is live on the host, whose Pilot could make the call
 	CheckOrg            = "org"             // the org has an admitted Airspace
 	CheckShape          = "shape"           // the class is a ship class
 	CheckHeld           = "held"            // lucy does not hold the class already
@@ -73,6 +74,9 @@ type Sources struct {
 	Sandbox func(org string) (SandboxEvidence, bool)
 	// RequiredChecks reads, from the forge, the checks it requires on rw's branch. It only reads.
 	RequiredChecks func(ctx context.Context, org string, rw Runway) ([]string, error)
+	// HostRuns are the runs live on the host, of any org. A Pilot there runs as the daemon's uid,
+	// which the socket grants every scope, so no takeover is taken while one is live. Nil reads none.
+	HostRuns func(ctx context.Context) ([]string, error)
 }
 
 // Take checks every piece of a takeover's evidence and, when none fails, records it (Taken) as
@@ -82,6 +86,16 @@ func Take(ctx context.Context, src Sources, actor string, req Request) (Record, 
 	var refused []Refusal
 	refuse := func(check, runway, why string, args ...any) {
 		refused = append(refused, Refusal{Check: check, Runway: runway, Why: fmt.Sprintf(why, args...)})
+	}
+	if src.HostRuns != nil {
+		live, err := src.HostRuns(ctx)
+		if err != nil {
+			return Record{}, nil, err
+		}
+		if len(live) > 0 {
+			refuse(CheckHost, "", "runs are live on the host (%s), and a host Pilot runs as the daemon's user and could make this call: take a class over only while no host run is live",
+				strings.Join(live[:min(len(live), 5)], ", "))
+		}
 	}
 	if src.Known == nil || !src.Known(req.Org) {
 		refuse(CheckOrg, "", "the daemon's config has no admitted Airspace for the org")

@@ -2,7 +2,7 @@
 id: tech-forge
 title: The GitHub forge client
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-003, LUCY-VAL-009]
 ---
@@ -20,8 +20,9 @@ route uses the stub. Changes to the binding take effect on daemon restart.
 
 The adapter resolves the Runway's remote and accepts `https://github.com/<owner>/<name>.git`.
 The Runway's `mergeMethod` defaults to `squash` and also allows `merge`. Admission refuses
-`rebase`. The takeover gate still prevents the hosted Tower from using real repositories before
-step 13. Each gateway request presents an org-scoped forge capability over the org's socket.
+`rebase`. Each time the adapter resolves a Runway's remote, the daemon asks the
+[takeover gate](takeover-gate.md): the forge reaches a real repository only while some class of
+the org, held or suspended, covers the Runway at the remote it resolves now. Each gateway request presents an org-scoped forge capability over the org's socket.
 With [GitHub App authentication](gateway.md#github-app-authentication), the gateway obtains a
 repository-scoped installation token and scrubs its echoes.
 

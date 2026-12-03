@@ -196,7 +196,7 @@ func TestGitHubForgeLive(t *testing.T) {
 	// event log supplies a proof of this throwaway head and exercises the real merge order.
 	proofs := &sim.Proofs{}
 	proofs.Prove(head)
-	cfg := tower.Config{Store: store, Forge: forge, Clock: wallClock{}, Runtime: &sim.Runtime{}, Proofs: proofs,
+	cfg := tower.Config{Store: store, Forge: forge, Clock: wallClock{}, Runtime: &sim.Runtime{}, Proofs: proofs, Takeover: &sim.Takeovers{},
 		RepositoryOf: source.RepositoryOf}
 	tw, err := tower.New(ctx, cfg)
 	if err != nil {

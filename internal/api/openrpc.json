@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.54.0"
+    "version": "1.55.0"
   },
   "servers": [
     {
@@ -1806,7 +1806,7 @@
                     "type": "string"
                   },
                   "body": {
-                    "description": "The Pilot's question, for a question. Untrusted.",
+                    "description": "The Pilot's question, for a question (untrusted); why a takeover was suspended, for a takeover.",
                     "type": "string"
                   },
                   "id": {
@@ -1814,7 +1814,7 @@
                     "type": "string"
                   },
                   "kind": {
-                    "description": "question, merge or container.",
+                    "description": "question, merge, container, reopened or takeover (a suspended class, D17).",
                     "type": "string"
                   },
                   "lifecycle": {
@@ -1872,11 +1872,11 @@
                     "type": "integer"
                   },
                   "scope": {
-                    "description": "flight:\u003corg\u003e/\u003cflight\u003e or container:\u003corg\u003e.",
+                    "description": "flight:\u003corg\u003e/\u003cflight\u003e, container:\u003corg\u003e or takeover:\u003corg\u003e/\u003cclass\u003e.",
                     "type": "string"
                   },
                   "subject": {
-                    "description": "The flight, or the container operation.",
+                    "description": "The flight, the container operation, or a takeover's class.",
                     "type": "string"
                   },
                   "summary": {
@@ -2203,7 +2203,7 @@
     },
     {
       "name": "flights.adopt",
-      "summary": "Adopt, as the owner, a pull request lucy did not open as a holder flight: only one a bot its Runway names under spec.bots opened onto the Runway's base, and only when the daemon dispatches (--dispatch) and its takeover gate lets the Runway through. The flight has no Pilot; the Tower watches the pull request as its own and merges it only on a cleared decision of its exact head, lucy's proof included. Never automatic.",
+      "summary": "Adopt, as the owner, a pull request lucy did not open as a holder flight: only one a bot its Runway names under spec.bots opened onto the Runway's base, and only when the daemon dispatches (--dispatch) and its takeover gate lets the Runway through: on a real repository, a holder flight is never flown under a takeover, which is of a ship class (D17). The flight has no Pilot; the Tower watches the pull request as its own and merges it only on a cleared decision of its exact head, lucy's proof included. Never automatic.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -2840,7 +2840,7 @@
     },
     {
       "name": "takeover.take",
-      "summary": "Take over, as the local owner, one ship task class of an org on the Runways named (D17, LUCY-RUN-012): the daemon checks the class's evidence itself and records the takeover (takeover.taken), with the Runways' remotes as resolved now, the posture ceiling, a snapshot of the evidence, who, why and when. It is refused, with every failing check listed and nothing recorded, when the org has no admitted Airspace; the shape is not ship (research and holder classes are not taken over); lucy holds the class already; the shadow class is blocked or has no task; the bench gate is shut or has no case of the class; the org has no Sandbox binding that opens; a Runway is not configured, names no repository, or its remote does not resolve; the posture is looser than a Runway's; or a Runway's forge reports no required checks on its branch. A suspended or handed-back class may be taken again, which checks the evidence again. Needs admin, which no paired device holds. The takeover gate does not read the record yet.",
+      "summary": "Take over, as the local owner, one ship task class of an org on the Runways named (D17, LUCY-RUN-012): the daemon checks the class's evidence itself and records the takeover (takeover.taken), with the Runways' remotes as resolved now, the posture ceiling, a snapshot of the evidence, who, why and when. It is refused, with every failing check listed and nothing recorded, when the org has no admitted Airspace; the shape is not ship (research and holder classes are not taken over); lucy holds the class already; the shadow class is blocked or has no task; the bench gate is shut or has no case of the class; the org has no Sandbox binding that opens; a Runway is not configured, names no repository, or its remote does not resolve; the posture is looser than a Runway's; or a Runway's forge reports no required checks on its branch. A suspended or handed-back class may be taken again, which checks the evidence again. Needs admin, which no paired device holds. The takeover gate reads the record at every dispatch, checkout, push, proof, merge and forge call of the class.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -6310,7 +6310,7 @@
     },
     {
       "name": "push.request",
-      "summary": "Ask the push gate to clear pushing a leased run's commit to the run's own branch (LUCY-VAL-005). The daemon checks every gate itself, on the run's own worktree slot and its own records: the Runway has checks; the work tree is exactly the commit's tree; every hard stage has a pass a runner recorded on that tree; no dirty submodule, unregistered nested repository or unstaged gitlink; the diff from the run's base touches no path the worker role blocks; the commit descends from the base; the branch is the run's own, never the base or default branch; and the takeover gate allows the Runway's remote. The push policy decision is recorded with each gate's result, and a cleared push is recorded on the run (run.push_cleared): only that commit, pushed to that branch, counts as the run's work. A cleared GitHub push returns a single-use gateway capability to the host runner.",
+      "summary": "Ask the push gate to clear pushing a leased run's commit to the run's own branch (LUCY-VAL-005). The daemon checks every gate itself, on the run's own worktree slot and its own records: the Runway has checks; the work tree is exactly the commit's tree; every hard stage has a pass a runner recorded on that tree; no dirty submodule, unregistered nested repository or unstaged gitlink; the diff from the run's base touches no path the worker role blocks; the commit descends from the base; the branch is the run's own, never the base or default branch; and the takeover gate lets the run's flight through: a local fixture, or a real remote only for a class lucy holds or has suspended on that Runway, at the remote recorded when it was taken (D17). The push policy decision is recorded with each gate's result, and a cleared push is recorded on the run (run.push_cleared): only that commit, pushed to that branch, counts as the run's work. A cleared GitHub push returns a single-use gateway capability to the host runner.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -6451,7 +6451,7 @@
     },
     {
       "name": "proof.request",
-      "summary": "Ask the daemon to prove a validation run's commit, a holder flight's pull request head, with no push (D15). The commit must be the run's head, which its slot was checked out at. The daemon checks, itself on the run's slot and its own records, every gate about the commit (checks configured with a SAST and a dependency scan, the tree exactly the commit's, every hard stage passed as a runner recorded it, the tree covered, no blocked path in the diff from the head's merge-base, lucy's review passed, the takeover gate, a proof signable), records the decision (policy kind prove, rule prove.gates), and when it clears signs and records lucy's proof of the commit, a validation proof. Nothing is ever pushed.",
+      "summary": "Ask the daemon to prove a validation run's commit, a holder flight's pull request head, with no push (D15). The commit must be the run's head, which its slot was checked out at. The daemon checks, itself on the run's slot and its own records, every gate about the commit (checks configured with a SAST and a dependency scan, the tree exactly the commit's, every hard stage passed as a runner recorded it, the tree covered, no blocked path in the diff from the head's merge-base, lucy's review passed, the takeover gate for the flight's class, a proof signable), records the decision (policy kind prove, rule prove.gates), and when it clears signs and records lucy's proof of the commit, a validation proof. Nothing is ever pushed.",
       "paramStructure": "by-name",
       "params": [
         {

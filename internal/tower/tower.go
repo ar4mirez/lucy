@@ -88,7 +88,9 @@ type Config struct {
 	// Proofs checks the proof of a pull request's head before a merge (LUCY-VAL-007). Nil checks
 	// none, so every merge holds.
 	Proofs Proofs
-	Clock  Clock
+	// Takeover is the takeover gate's merge check (D17). Nil checks none, so no merge is cleared.
+	Takeover Takeover
+	Clock    Clock
 
 	PollInterval time.Duration // how often a driver should Step while a flight is active
 	PilotTimeout time.Duration // a Pilot with no activity for this long is stopped and the flight grounded
@@ -347,6 +349,21 @@ func New(ctx context.Context, cfg Config) (*Tower, error) {
 }
 
 const streamPrefix = "task/"
+
+// FlightClass reads, from store, the task class org's flight was dispatched with (D17): "" for
+// none, and false when the log holds no such flight. It reads the log, not a Tower, so it needs no
+// Tower's lock.
+func FlightClass(ctx context.Context, store *eventstore.Store, org, flight string) (string, bool, error) {
+	evs, err := store.ReadStream(ctx, streamPrefix+org+"/"+flight, 0, 1)
+	if err != nil || len(evs) == 0 {
+		return "", false, err
+	}
+	d, err := eventstore.DecodeAs[Dispatched](store.Registry(), evs[0])
+	if err != nil {
+		return "", false, err
+	}
+	return d.Class, true, nil
+}
 
 // streamID is the flight id of a stream "task/<org>/<id>".
 func streamID(stream string) string {
@@ -755,7 +772,10 @@ func (t *Tower) watchPR(ctx context.Context, f *flight) error {
 		return t.updateBranch(ctx, f, pr)
 	}
 	if pr.Checks != policy.ChecksPending && pr.Checks != "" {
-		if f.clearanceKey() != f.cleared {
+		// A merge the takeover gate refused is decided again once the gate lets it through: the
+		// class was taken over again (D17).
+		retake := f.decision.Rule == ruleMergeTakeover && f.decision.Outcome == policy.Denied && !t.takeoverRefuses(ctx, f)
+		if f.clearanceKey() != f.cleared || retake {
 			if err := t.clearMerge(ctx, f); err != nil || f.spec.Adopted == nil {
 				return err
 			}
@@ -793,6 +813,9 @@ func (t *Tower) watchPR(ctx context.Context, f *flight) error {
 	// with an error is merged again: the facts are unchanged, and Merge names the cleared head.
 	// Each errored merge doubles the wait before the next; after MaxMergeErrors the flight holds.
 	if f.unmerged && f.decision.HeadSHA == pr.HeadSHA && !t.cfg.Clock.Now().Before(backoffAt(f.mergeAt, f.mergeErrs, t.cfg.PollInterval)) {
+		if t.takeoverRefuses(ctx, f) {
+			return t.clearMerge(ctx, f) // decided again: the takeover gate's refusal is recorded
+		}
 		return t.merge(ctx, f, f.decision)
 	}
 	return nil
@@ -981,6 +1004,7 @@ func (t *Tower) clearMerge(ctx context.Context, f *flight) error {
 		}
 		facts.Gates = gates
 	}
+	facts.Takeover = t.takeoverFact(ctx, f, facts.Posture)
 	d := policy.Evaluate(req, facts)
 	var c Cleared
 	err = t.cfg.Store.Update(ctx, func(tx *eventstore.Tx) error {
@@ -999,6 +1023,28 @@ func (t *Tower) clearMerge(ctx context.Context, f *flight) error {
 		return nil
 	}
 	return t.merge(ctx, f, c)
+}
+
+// takeoverFact is the takeover gate's answer for f's merge under posture (D17), or nil when the
+// Tower has no gate to ask. A gate that cannot be read refuses.
+func (t *Tower) takeoverFact(ctx context.Context, f *flight, posture policy.Posture) *policy.Gate {
+	if t.cfg.Takeover == nil {
+		return nil
+	}
+	why, err := t.cfg.Takeover.MergeRefusal(ctx, f.spec.Org, f.spec.Project, f.spec.Class, posture)
+	if err != nil {
+		why = "the takeover record could not be read: " + err.Error()
+	}
+	return &policy.Gate{Name: policy.GateTakeover, Passed: why == "", Why: capBytes(oneLine(why), 1024)}
+}
+
+// takeoverRefuses reports whether the takeover gate now refuses f's merge, which an earlier
+// clearance does not outlast: a class suspended or handed back after its merge was cleared never
+// merges (D17).
+func (t *Tower) takeoverRefuses(ctx context.Context, f *flight) bool {
+	_, facts := f.mergeRequest()
+	g := t.takeoverFact(ctx, f, facts.Posture)
+	return g == nil || !g.Passed
 }
 
 // merge merges the pull request at the head c cleared, and records the takeoff or the failure.
@@ -1022,6 +1068,9 @@ func (t *Tower) merge(ctx context.Context, f *flight, c Cleared) error {
 	}
 	return t.record(ctx, f, ActorDaemon, Takeoff{PR: f.pr, HeadSHA: c.HeadSHA, MergeSHA: mergeSHA, DecisionSeq: c.DecisionSeq})
 }
+
+// ruleMergeTakeover is the rule that denies a merge the takeover gate refuses (D17).
+const ruleMergeTakeover = "merge.takeover"
 
 // GatesUnavailable starts the reason a merge holds with when its merge gates could not be
 // evaluated (a store or git read error), not when they ran and failed.

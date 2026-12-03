@@ -75,7 +75,8 @@ func TestPolicyEvaluateUsesDaemonFacts(t *testing.T) {
 		o.PolicyFacts = func(_ context.Context, r policy.Request) (policy.Facts, error) {
 			seen = r
 			return policy.Facts{Posture: policy.PostureGreen, Checks: policy.ChecksGreen, HeadSHA: "abc123",
-				Gates: []policy.Gate{{Name: policy.GateProofVerified, Passed: true}, {Name: policy.GateBlockedPaths, Passed: true}}}, nil
+				Gates:    []policy.Gate{{Name: policy.GateProofVerified, Passed: true}, {Name: policy.GateBlockedPaths, Passed: true}},
+				Takeover: &policy.Gate{Name: policy.GateTakeover, Passed: true}}, nil
 		}
 	})
 	d, err := f.client.Evaluate(ctx, api.EvaluateParams{Kind: "merge", Org: "acme", Project: "app", Resource: "pr/3",

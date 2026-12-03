@@ -63,7 +63,7 @@ func newContract(t *testing.T, useGitHub bool) *contract {
 		c.store, c.forge, c.github, c.sim, c.source = f.store, f.client, f.fake, nil, f.source
 	}
 	c.merges = &mergeCalls{Forge: c.forge}
-	cfg := tower.Config{Store: c.store, Runtime: w.Runtime, Forge: c.merges, Clock: c.clock, Proofs: c.proofs}
+	cfg := tower.Config{Store: c.store, Runtime: w.Runtime, Forge: c.merges, Clock: c.clock, Proofs: c.proofs, Takeover: w.Takeovers}
 	if c.source != nil {
 		cfg.RepositoryOf, cfg.Refusal = c.source.RepositoryOf, github.Refusal
 	}

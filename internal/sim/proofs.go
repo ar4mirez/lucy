@@ -26,6 +26,13 @@ func (p *Proofs) Prove(head string) {
 	p.proven[head] = true
 }
 
+// Proven reports whether head was pushed through lucy's push gate, so a verified proof names it.
+func (p *Proofs) Proven(head string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.proven[head]
+}
+
 // FailAll makes merge gate name fail for every head, with why.
 func (p *Proofs) FailAll(name, why string) {
 	p.mu.Lock()

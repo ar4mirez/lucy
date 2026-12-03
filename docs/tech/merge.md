@@ -2,7 +2,7 @@
 id: tech-merge
 title: The merge function
 status: active
-version: 8
+version: 9
 owner: ar4mirez
 requirements: [LUCY-VAL-009]
 ---
@@ -17,7 +17,9 @@ only on a cleared policy decision it recorded. Nothing else can merge.
   (`merge.checks-green`); no issue closed that the flight does not name (`merge.closing-refs`,
   [closing](closing.md)), resolved against the forge repository; lucy's signed proof of the exact head and no blocked path in its diff
   (`merge.proof`, [proof](proof.md)); the fixed list and the posture, with the owner's approvals
-  (`merge.fixed-list`, `merge.posture`). The Tower treats a forge-observed change under
+  (`merge.fixed-list`, `merge.posture`); and the takeover gate's word that lucy holds the flight's
+  class on its Runway, at the recorded remote, under a posture no looser than the record's
+  (`merge.takeover`, [takeover gate](takeover-gate.md)), which no approval overrides. The Tower treats a forge-observed change under
   `.github/workflows` as a security exception that needs explicit owner approval in every
   posture ([D18](../decisions/D18-forge-client.md)). The decision is recorded before the merge.
 - **One order.** The forge merges only on a `tower.MergeOrder`: the pull request, the head it may
@@ -38,8 +40,8 @@ only on a cleared policy decision it recorded. Nothing else can merge.
   ([gateway](gateway.md)). So no shell pipeline can turn a refused merge into a landing.
 
 The hosted Tower uses the [GitHub forge client](forge.md) over the org's gateway after verifying
-the configured App bot identity. The takeover gate still closes real repositories to the
-hosted Tower.
+the configured App bot identity. On a real repository it merges only a flight of a class lucy
+holds ([takeover gate](takeover-gate.md)); a fixture needs no record.
 
 The Tower retries an errored merge with the same decision. Rate-limit refusals back off as
 transient step errors without spending a merge attempt. Permanent forge refusals (401, 403, 404,

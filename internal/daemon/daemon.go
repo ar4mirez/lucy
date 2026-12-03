@@ -162,7 +162,8 @@ type Options struct {
 	CallTimeout time.Duration
 	// Dispatch lets the hosted Tower dispatch the Ready Flights it loads; off by default, so the
 	// daemon only flies the flights already in its log. Even on, a Flight whose Runway names a
-	// repository with a real remote is refused (ErrTakeoverGate).
+	// repository with a real remote is refused (ErrTakeoverGate) unless lucy holds its class there
+	// (D17).
 	Dispatch bool
 	// Supervise arms the model-backed supervisor (LUCY-RUN-010) for the orgs whose Airspace opts in
 	// with spec.supervisor; off by default, and an org that did not opt in is never supervised by a
@@ -178,6 +179,8 @@ type Options struct {
 	onProofs func(*proofs)
 	// onBenches, in tests, is given the daemon's benchmark replays once they are made.
 	onBenches func(*benches)
+	// onTakeoverGate, in tests, is given the daemon's takeover gate once it is made.
+	onTakeoverGate func(*takeover.Gate)
 	// TowerPollInterval is the longest the hosted Tower goes between steps while a flight is active
 	// (a change to the log steps it sooner); tower.DefaultPollInterval when zero.
 	TowerPollInterval time.Duration
@@ -283,11 +286,19 @@ func Run(ctx context.Context, opts Options) error {
 		return err
 	}
 	worktrees := &worktree.Source{Pool: &worktree.Pool{Store: store, Root: wtRoot, Git: opts.WorktreeGit}, Remote: opts.WorktreeRemote,
-		ResolveFixture: fixturePath, Gate: takeoverGate, Context: ctx, Timeout: opts.WorktreePrepareTimeout, Log: log}
+		ResolveFixture: fixturePath, Context: ctx, Timeout: opts.WorktreePrepareTimeout, Log: log}
+	// The takeover gate (D17): every path to a real remote asks it.
+	gates := newTakeoverGates(store, worktrees)
+	if opts.onTakeoverGate != nil {
+		opts.onTakeoverGate(gates.gate)
+	}
+	worktrees.Gate = gates.checkout(broker)
 	worktrees.SetRunways(set.Admitted())
+	// Host placement stays for fixtures only (D16): a run on a real repository, even of a class
+	// lucy holds, runs in its org's container.
 	broker.HostPlacementWith(func(org, project string) bool {
 		remote, ok, err := worktrees.RemoteOf(org, project)
-		return err == nil && (!ok || takeoverGate(remote) == nil)
+		return err == nil && (!ok || fixtureGate(remote) == nil)
 	})
 	pipelines, err := pipeline.NewCatalog(set.Results)
 	if err != nil {
@@ -334,19 +345,7 @@ func Run(ctx context.Context, opts Options) error {
 	if poll <= 0 {
 		poll = tower.DefaultPollInterval
 	}
-	gate := func(org, project string) error {
-		remote, ok, err := worktrees.RemoteOf(org, project)
-		if err != nil {
-			if errors.Is(err, ErrTakeoverGate) {
-				return err
-			}
-			return fmt.Errorf("%w: %v", ErrTakeoverGate, err)
-		}
-		if !ok {
-			return nil
-		}
-		return takeoverGate(remote)
-	}
+	gate := gates.check
 	// The supervisor's rules apply to each org that opts in through its Airspace; its models only
 	// when the daemon is also armed with --supervise (LUCY-RUN-010).
 	sup := &supervise.Supervisor{Store: store, Issuer: caps, Models: opts.Supervise}
@@ -399,9 +398,9 @@ func Run(ctx context.Context, opts Options) error {
 	if opts.onBenches != nil {
 		opts.onBenches(benchRuns)
 	}
-	forge := newHostedForge(gatewayBindings, worktrees, caps, supervise.GatewayTransport(gwDir), poll, log)
+	forge := newHostedForge(gatewayBindings, worktrees, gates.forge, caps, supervise.GatewayTransport(gwDir), poll, log)
 	defer forge.client.Close()
-	hosted, err := startTower(ctx, store, broker, &set, pipelines, poll, log, opts.Dispatch, gate, sup, prfs, forge, worktrees.RepositoryOf)
+	hosted, err := startTower(ctx, store, broker, &set, pipelines, poll, log, opts.Dispatch, gate, sup, prfs, forge, worktrees.RepositoryOf, gates)
 	if err == nil {
 		revs.acceptance = func(flight string) string {
 			hosted.mu.Lock()
@@ -485,7 +484,7 @@ func Run(ctx context.Context, opts Options) error {
 			st, _ := hosted.tw.Flight(ri.Flight)
 			hosted.mu.Unlock()
 			return tower.PullRequestText(ri.Goal, st.Acceptance, commit, st.Closes)
-		}, proofs: prfs, reviews: revs, store: store, worktrees: worktrees, checks: checks,
+		}, proofs: prfs, reviews: revs, store: store, worktrees: worktrees, checks: checks, gates: gates,
 			blocked: func(org string) []string { return roles.BlockedPaths(org, string(policy.RoleWorker)) }}).Facts,
 		Shadow:      shadowRecorder(store, opts.DBPath, hosted.admitsOrg, log),
 		Bench:       &bench.Recorder{Store: store, Known: hosted.admitsOrg, Commits: benchCommits(worktrees)},
@@ -504,7 +503,7 @@ func Run(ctx context.Context, opts Options) error {
 			return hosted.supervisorUsage(ctx, store, opts.Supervise)
 		},
 		Takeovers: &takeover.Sources{Store: store, Known: hosted.admitsOrg, Runway: hosted.takeoverRunway(worktrees),
-			Sandbox: placements.sandbox, RequiredChecks: forge.requiredChecks},
+			Sandbox: placements.sandbox, RequiredChecks: forge.requiredChecks, HostRuns: broker.LiveOnHost},
 	})
 	if err != nil {
 		return err

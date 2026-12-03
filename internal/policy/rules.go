@@ -243,6 +243,22 @@ var rules = []Rule{
 		}
 		return pass()
 	}},
+	{"merge.takeover", "A merge needs the takeover gate's word that lucy holds the flight's class on its Runway, at the remote recorded when it was taken, under a posture no looser than the record's; a class suspended or handed back, or never taken, never merges through lucy, whatever the proof, checks or approvals.", func(c *evalCtx) (verdict, bool) {
+		if !c.kindIs(KindMerge) {
+			return pass()
+		}
+		switch g := c.facts.Takeover; {
+		case g == nil:
+			return deny("the takeover gate was not checked")
+		case !g.Passed:
+			why := "the takeover gate refuses the merge"
+			if g.Why != "" {
+				why += ": " + g.Why
+			}
+			return deny(why)
+		}
+		return pass()
+	}},
 	{"merge.proof", "A merge needs lucy's signed proof of the pull request's exact head, verified with a key the org recorded and did not revoke, and no blocked path in the diff it proves; a pull request without one never merges through lucy, whatever the posture or approvals.", func(c *evalCtx) (verdict, bool) {
 		if !c.kindIs(KindMerge) {
 			return pass()
@@ -574,6 +590,14 @@ func validFacts(f Facts) string {
 	}
 	if len(f.Gates) > MaxFactItems {
 		return fmt.Sprintf("more than %d gates", MaxFactItems)
+	}
+	if g := f.Takeover; g != nil {
+		if g.Name != GateTakeover {
+			return fmt.Sprintf("the takeover fact is named %q, not %q", g.Name, GateTakeover)
+		}
+		if e := label(g.Why, MaxResourceBytes); e != "" {
+			return "takeover reason " + e
+		}
 	}
 	for _, g := range f.Gates {
 		if !slices.Contains(PushGates, g.Name) && !slices.Contains(MergeGates, g.Name) {

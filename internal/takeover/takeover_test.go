@@ -64,6 +64,7 @@ type world struct {
 	sandbox  bool
 	checks   []string
 	checkErr error
+	hostRuns []string
 }
 
 func newWorld(t *testing.T) *world {
@@ -91,6 +92,7 @@ func (w *world) sources() takeover.Sources {
 			}
 			return w.checks, w.checkErr
 		},
+		HostRuns: func(context.Context) ([]string, error) { return w.hostRuns, nil },
 	}
 }
 
@@ -189,7 +191,9 @@ func TestEachRefusalAloneAndAllTogether(t *testing.T) {
 		"shadow looser": {func(t *testing.T, w *world, _ *takeover.Request) { w.shadowTask(t, "t-3", shadow.Looser) }, []string{"shadow/"}, "1 looser, 0 not replayed, 0 whose replay failed"},
 		"shadow unreplayed": {func(t *testing.T, w *world, _ *takeover.Request) { w.shadowTask(t, "t-3", "") },
 			[]string{"shadow/"}, "0 looser, 1 not replayed"},
-		"bench shut":         {nil, []string{"bench/"}, "the bench gate is shut: 2 blocking catches caught, fewer than the 3 required"},
+		"bench shut": {nil, []string{"bench/"}, "the bench gate is shut: 2 blocking catches caught, fewer than the 3 required"},
+		"a host run is live": {func(_ *testing.T, w *world, _ *takeover.Request) { w.hostRuns = []string{"fixture#1"} }, []string{"host/"},
+			"runs are live on the host (fixture#1)"},
 		"no Sandbox binding": {func(_ *testing.T, w *world, _ *takeover.Request) { w.sandbox = false }, []string{"sandbox/"}, "no Sandbox binding that opens"},
 		"unknown Runway":     {func(_ *testing.T, _ *world, r *takeover.Request) { r.Runways = []string{"lucy", "web"} }, []string{"runway/web"}, "no Runway web"},
 		"no repository": {func(_ *testing.T, w *world, _ *takeover.Request) {

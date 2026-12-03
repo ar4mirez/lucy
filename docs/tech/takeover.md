@@ -2,7 +2,7 @@
 id: tech-takeover
 title: The takeover record
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-RUN-012]
 ---
@@ -14,9 +14,9 @@ only on the owner's word ([D17](../decisions/D17-takeover-by-task-class.md), LUC
 half). The takeover record says which classes lucy holds. The code is `internal/takeover`; the
 API methods are `takeover.take` and `takeover.list`; the command is `lucy takeover`.
 
-The takeover gate does not read the record yet: it stays closed to every real repository, whatever
-the record holds. The gate reading the record, suspension at dispatch and `lucy handback` are later
-steps of [m1 step 13](../milestones/m1.md#step-13s-pull-requests).
+The [takeover gate](takeover-gate.md) reads the record at a Flight's dispatch, a run's checkout,
+push and proof, a merge and every forge call, and suspends a class whose evidence regressed.
+`lucy handback` is a later step of [m1 step 13](../milestones/m1.md#step-13s-pull-requests).
 
 ## The record
 
@@ -32,8 +32,9 @@ rebuild gives the same projection.
 
 A suspension applies only to a held record, and a handback only to a held or suspended one; the
 projection ignores any other. `takeover.taken` replaces the record whole, so taking a suspended or
-handed-back class again is a new takeover. Nothing in this slice records a suspension or a
-handback.
+handed-back class again is a new takeover. The takeover gate records a suspension, with the
+evidence that failed, when it finds the evidence regressed at a dispatch; nothing records a
+handback yet.
 
 A record holds the org, the class, its shape (`ship`), the posture ceiling, each Runway as resolved
 at take time (its repository, remote, the branch changes land on, the posture its own config sets
@@ -55,6 +56,7 @@ lists every failing check, in this order, never only the first:
 
 | Check | Refused when |
 |---|---|
+| `host` | a run is live on the host: a host Pilot runs as the daemon's user, which the socket grants every scope, and could make this call |
 | `org` | the daemon's config has no admitted Airspace for the org |
 | `shape` | the shape is not `ship`: a research class (the benchmark measures validation and a research flight pushes nothing) or a holder class (the shadow replay does not compare holder flights faithfully) |
 | `held` | lucy holds the class already |
@@ -113,6 +115,4 @@ every field name (`internal/api/takeover_test.go`).
 
 ## Not yet
 
-- The gate reading the record at dispatch, checkout, push, proof and merge, with the remote pinned,
-  and the evidence checked again and a class suspended at dispatch (step 13.3).
 - `lucy handback` (step 13.4), which records `takeover.handed_back`.

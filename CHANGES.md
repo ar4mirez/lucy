@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 142
+version: 143
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -18,8 +18,7 @@ Changes since the last release. When a version is cut, its section moves to
 
 - A Flight can carry a task class, `spec.class` (`[a-z0-9][a-z0-9-]{0,31}`), and
   `lucy flights adopt --class` gives one to a holder flight. `lucy flights` shows it in a new
-  `class` column before `goal`, and `lucy flights --json` as `class`, empty when absent. A class
-  changes nothing about dispatch yet.
+  `class` column before `goal`, and `lucy flights --json` as `class`, empty when absent.
 - `lucy takeover <org> <class> --repo <runway>... --reason <text>` records that lucy holds one
   ship task class of an org, after the daemon checks its evidence: the shadow class is not blocked,
   the bench gate is open with cases, the org has a Sandbox binding that opens, each Runway names a
@@ -28,12 +27,27 @@ Changes since the last release. When a version is cut, its section moves to
   research and holder classes are refused with the reason. It needs the admin scope, which no
   paired device holds. `lucy takeover ls [--json]` lists the records, held, suspended or handed
   back; `--json` is a versioned contract for the existing supervisor. The API gains
-  `takeover.take` and `takeover.list`. The takeover gate does not read the record yet, so no
-  Flight is flown on a real repository because of it.
+  `takeover.take` and `takeover.list`.
+- The takeover gate reads the takeover record. A Flight on a real repository is dispatched,
+  checked out, pushed, proven, merged and reached through the forge only in a class lucy holds for
+  that Runway, at the remote recorded when the class was taken, under a posture no looser than the
+  record's. A suspended class keeps only the checkouts, pushes and proofs of its flights in flight;
+  a class handed back, or never taken, nothing. Local fixtures pass as before. A refusal says why:
+  the Flight has no class, the class is not held, the Runway's remote changed, or the posture is
+  looser.
+- A merge needs the new `merge.takeover` policy rule (rule set 18): no merge on a real repository
+  without the takeover gate's word, whatever the proof, checks and approvals. Decision records
+  carry the gate's answer as the `takeover` fact.
+- At every new dispatch of a held class the daemon checks its shadow report and bench gate again.
+  When either regressed it records `takeover.suspended` with the failing evidence, refuses the
+  dispatch and asks the owner through a new `takeover` decision in `lucy decisions`; taking the
+  class over again answers it. A class is never handed back automatically.
 
 ### Changed
 
 - `lucy bench run --class` refuses a value that is not a task class, the empty one included.
+- `lucy takeover` is refused while a run is live on the host, since a host Pilot runs as the
+  daemon's user and could make the call.
 
 - The user documentation site now covers lucy 0.17.1, including its examples, downloads and
   reference links.

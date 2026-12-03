@@ -18,11 +18,15 @@ import (
 // Options configure a World. The zero value is a World at Epoch with the Tower's defaults.
 type Options struct {
 	Start time.Time    // the clock's start; Epoch when zero
-	Tower tower.Config // timings and limits; Store, Runtime, Forge and Clock are the World's own, and Proofs too unless set
+	Tower tower.Config // timings and limits; Store, Runtime, Forge and Clock are the World's own, and Proofs and Takeover too unless set
 	// Runners, when not zero, flies Pilots through the runner protocol with that many runners of
 	// RunnerOrg's runs (see runners.go); zero lets the Tower drive the fake runtime directly.
 	Runners   int
 	RunnerOrg string // "acme" when empty
+	// Payloads and Projectors are more events and projections for the World's store, which a
+	// test of another package's records over a simulated flight needs.
+	Payloads   []eventstore.Payload
+	Projectors []eventstore.Projector
 }
 
 // World is one simulation: a virtual clock, a fake forge, a fake Pilot runtime, an event store
@@ -33,8 +37,10 @@ type World struct {
 	Forge   *Forge
 	Runtime *Runtime
 	Proofs  *Proofs // the merge gates: only the heads lucy's push gate produced are proven
-	Store   *eventstore.Store
-	Tower   *tower.Tower
+	// Takeovers is the takeover gate for merges: every class passes until a test refuses it.
+	Takeovers *Takeovers
+	Store     *eventstore.Store
+	Tower     *tower.Tower
 	// With Options.Runners: the daemon's broker (nil while the daemon is down) and the runners.
 	Broker  *runner.Broker
 	Runners []*runner.Runner
@@ -44,6 +50,7 @@ type World struct {
 
 	dir      string
 	config   tower.Config
+	extra    Options // the store's extra payloads and projections
 	runners  bool
 	sessions map[string]string // run -> the fake session playing it
 	cut      map[int]bool      // runners cut off from the daemon
@@ -69,7 +76,8 @@ func Open(ctx context.Context, dir string, seed uint64, opts Options) (*World, e
 	clock := NewClock(start)
 	proofs := &Proofs{}
 	forge := newForge(clock, rng, proofs)
-	w := &World{Seed: seed, Clock: clock, Forge: forge, Runtime: newRuntime(clock, rng, forge), Proofs: proofs, dir: dir, config: opts.Tower,
+	w := &World{Seed: seed, Clock: clock, Forge: forge, Runtime: newRuntime(clock, rng, forge), Proofs: proofs, Takeovers: &Takeovers{},
+		dir: dir, config: opts.Tower, extra: Options{Payloads: opts.Payloads, Projectors: opts.Projectors},
 		runners: opts.Runners > 0, sessions: map[string]string{}, cut: map[int]bool{}}
 	if !w.runners {
 		w.Runtime.recordPush = w.RecordPushDecision
@@ -95,8 +103,13 @@ func (w *World) open(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	for _, p := range w.extra.Payloads {
+		if err := reg.Register(p); err != nil {
+			return err
+		}
+	}
 	store, err := eventstore.Open(ctx, filepath.Join(w.dir, "lucy", eventstore.DefaultFile), eventstore.Options{
-		Registry: reg, Projectors: []eventstore.Projector{runner.Projector{}, audit.Projector{}}, Now: w.Clock.Now,
+		Registry: reg, Projectors: append([]eventstore.Projector{runner.Projector{}, audit.Projector{}}, w.extra.Projectors...), Now: w.Clock.Now,
 		SnapshotDir: filepath.Join(w.dir, "lucy", "state"),
 	})
 	if err != nil {
@@ -106,6 +119,9 @@ func (w *World) open(ctx context.Context) error {
 	cfg.Store, cfg.Runtime, cfg.Forge, cfg.Clock = store, w.Runtime, w.Forge, w.Clock
 	if cfg.Proofs == nil {
 		cfg.Proofs = w.Proofs
+	}
+	if cfg.Takeover == nil {
+		cfg.Takeover = w.Takeovers
 	}
 	var broker *runner.Broker
 	if w.runners {

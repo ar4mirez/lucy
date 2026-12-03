@@ -155,6 +155,9 @@ func TestEvaluateProperties(t *testing.T) {
 				}
 			}
 		}
+		if req.Kind == KindMerge && pick(rng, 4) != 0 {
+			f.Takeover = &Gate{Name: GateTakeover, Passed: pick(rng, 4) != 0}
+		}
 		if req.Kind == KindPush && pick(rng, 4) == 0 {
 			f.Research = true // a research run's push (LUCY-SPEC-012)
 		}
@@ -283,6 +286,9 @@ func checkInvariants(t *testing.T, r Request, f Facts, d Decision) {
 			if !slices.ContainsFunc(f.Gates, func(g Gate) bool { return g.Name == name && g.Passed }) {
 				fail("a merge was allowed with gate " + name + " failed or not checked")
 			}
+		}
+		if f.Takeover == nil || !f.Takeover.Passed {
+			fail("a merge was allowed without the takeover gate's word")
 		}
 		if (f.Posture == PostureOwner || f.Posture == "") && !approvedBy(ByOwner) || f.Posture == PostureClient && !approvedBy(ByClientViaOwner) {
 			fail("a merge was allowed without the approval its posture needs")
