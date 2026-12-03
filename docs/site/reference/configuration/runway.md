@@ -2,7 +2,7 @@
 id: site-config-runway
 title: Runway
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-POL-005, LUCY-RUN-012]
 ---
@@ -16,7 +16,7 @@ See the [shared resource fields](index.md#shared-resource-fields) for the rest o
 
 | Field under `spec` | Type and bounds | Meaning |
 |---|---|---|
-| `repository` | String, up to 512 characters | Project repository on the forge, for example `<org>/<repo>`. The {{ lucy_release }} takeover gate blocks real repositories. |
+| `repository` | String, up to 512 characters | Project repository on the forge, for example `<org>/<repo>`. A Flight on a real repository needs a held class on that Runway and remote. [Takeover and handback](../../how-to/takeover.md) |
 | `fixtureRemote` | String, 1–4,096 characters | Absolute path or hostless `file://` URL for a local fixture remote beneath lucy's data directory or the system temporary directory. |
 | `defaultBranch` | String, up to 255 characters | Target branch for changes. Default `main`. |
 | `mergeMethod` | `squash` or `merge` | Forge merge method. Default `squash`. |

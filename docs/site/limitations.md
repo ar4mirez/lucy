@@ -2,22 +2,25 @@
 id: site-limitations
 title: Limitations
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-RUN-002, LUCY-RUN-003, LUCY-RUN-012, LUCY-SBX-001, LUCY-VAL-008]
 ---
 
 # Limitations
 
-These limits apply to lucy {{ lucy_release }}. The shipped changes are listed in the
+The shipped changes for lucy {{ lucy_release }} are listed in the
 [{{ lucy_release }} release notes](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/changes/{{ lucy_release }}.md).
 
 ## Repositories and Flights
 
-- **Real repository takeover is unavailable.** lucy blocks dispatch, checkout and push for real
-  repositories. Its daemon cannot use the forge to open, update or merge pull requests there.
-  Takeover by task class and handback are still pending. Shadow mode imports and replays tasks in
-  simulation without running a Pilot.
+- **Live takeover is opt-in and limited to ship classes.** No class is taken over by default.
+  Takeover requires your approval, unblocked shadow evidence, an open bench gate with cases
+  replayed using a Runway's review binding, and a Sandbox binding that opens. Each covered Runway
+  must name a repository with a resolvable remote and forge-reported required checks. The
+  takeover posture must be at least as strict as each Runway's. Shadow mode replays tasks in
+  simulation without running a Pilot. Handback returns the class to your existing supervisor.
+  [Take over and hand back a task class](how-to/takeover.md)
 - **Fixture Flights have a narrow Git workflow.** A Pilot can stage one literal file at a time
   and commit with a literal message. The Flight ends at the pushed local branch. Try this in the
   [fixture walkthrough](get-started/fixture-flight.md).
@@ -37,7 +40,9 @@ These limits apply to lucy {{ lucy_release }}. The shipped changes are listed in
 - **The container runtime is the security boundary.** lucy relies on your mounts and network
   configuration. A container escape can compromise the host account, and the daemon's own user
   can already access the daemon. Checks use fresh directories but share the container with the
-  Pilot, which can interfere with their results. [Security](security.md#what-the-pilots-container-isolates)
+  Pilot, which can interfere with their results. The first live class uses `owner` posture
+  with green required forge checks. Stronger check isolation is needed before an autonomous
+  posture or a second class. [Security](security.md#what-the-pilots-container-isolates)
 - **macOS walkthrough steps are unverified.** lucy ships and tests macOS binaries, but the published
   walkthrough was exercised on Linux x86_64. Container placement requires Linux.
   [Supported walkthrough platform](get-started/index.md#linux-and-macos)

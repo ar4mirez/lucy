@@ -2,7 +2,7 @@
 id: site-config-flight
 title: Flight
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-SPEC-012, LUCY-POL-005, LUCY-RUN-012]
 ---
@@ -24,17 +24,16 @@ See the [shared resource fields](index.md#shared-resource-fields) for the rest o
 | `autonomy` | `owner`, `green` or `client` | The Flight's posture. Needed when its Runway sets none. It can tighten the Runway's posture and never loosens it. |
 | `acceptance` | String, up to 4,096 characters | What must hold for the Flight to be done. |
 | `closes` | List of up to 32 distinct integers, 1–999,999,999 | Issues the Flight's pull request closes. |
-| `class` | String matching `[a-z0-9][a-z0-9-]{0,31}` | Optional task class. Not accepted by lucy {{ lucy_release }}: it arrives in the next release. |
+| `class` | String matching `[a-z0-9][a-z0-9-]{0,31}` | Optional task class. Required for a Flight on a real repository. |
 
 ## Task class
 
 `lucy flights` shows each Flight's class, empty when it has none. For a Flight the daemon already
 flies, it shows the class recorded at dispatch: editing `class` afterwards does not change it.
 `lucy flights adopt --class <class>` gives a class to a holder Flight, which has no resource.
-From the next release, the takeover gate flies a Flight on a real repository only in a class lucy
-holds for its Runway; a Flight with no class runs only on a local fixture. In lucy
-{{ lucy_release }} the [takeover gate](../../limitations.md#repositories-and-flights) stays closed
-to real repositories.
+The takeover gate admits a ship Flight on a real repository only when lucy holds its class for
+the Runway at the recorded remote and the Flight's posture is at least as strict as the record's.
+[Take over and hand back a task class](../../how-to/takeover.md)
 
 ```yaml
 apiVersion: lucy/v1alpha1

@@ -2,7 +2,7 @@
 id: site-security
 title: Security
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-002, LUCY-CRED-003, LUCY-CRED-004, LUCY-CRED-005, LUCY-POL-001, LUCY-POL-003, LUCY-POL-004, LUCY-POL-005, LUCY-RUN-012, LUCY-SBX-001, LUCY-SEC-004, LUCY-SPEC-009, LUCY-VAL-005, LUCY-VAL-009]
 ---
@@ -17,15 +17,13 @@ source of each input to determine its trust. Text from a Pilot or an external so
 grant permission, even if it claims you approved an action.
 [Threat model](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/decisions/D12-threat-model.md)
 
-!!! warning "The takeover gate is closed in {{ lucy_release }}"
+!!! warning "No class is taken over by default"
 
-    lucy blocks Flights from dispatching against, checking out or pushing to real repositories.
-    The gate also blocks their live forge operations. Dispatch can run tasks without a repository
-    or against local fixtures in lucy's data directory or the system temporary directory.
-    Setting up a container, enabling dispatch or verifying a GitHub App's identity leaves that
-    gate closed. Opening it for a class of work requires evidence and your approval. To try a
-    coding Flight, use the [local fixture walkthrough](get-started/fixture-flight.md).
-    [Takeover design](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/decisions/D17-takeover-by-task-class.md#the-gate)
+    A ship Flight on a real repository needs an owner-approved takeover of its class on that
+    Runway and remote. When evidence regresses, suspension blocks new dispatch and merges.
+    Handback closes the class's gate before grounding its Flights. An authorized transfer that
+    already reached GitHub can still finish.
+    [Take over and hand back a task class](how-to/takeover.md)
 
 ## Where credentials live
 

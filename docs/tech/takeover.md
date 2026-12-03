@@ -2,7 +2,7 @@
 id: tech-takeover
 title: The takeover record
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-RUN-012]
 ---
@@ -16,7 +16,8 @@ API methods are `takeover.take`, `takeover.list` and `takeover.handback`.
 
 The [takeover gate](takeover-gate.md) reads the record at a Flight's dispatch, a run's checkout,
 push and proof, a merge and every forge call, and suspends a class whose evidence regressed.
-`lucy handback` closes the gate and grounds the class.
+`lucy handback` closes the gate and grounds the class. No class is taken over by default.
+See the [runbook](../runbooks/takeover.md) for setup, refusals and recovery.
 
 ## The record
 
@@ -58,59 +59,64 @@ lists every failing check, in this order, never only the first:
 | `host` | a run is live on the host: a host Pilot runs as the daemon's user, which the socket grants every scope, and could make this call |
 | `org` | the daemon's config has no admitted Airspace for the org |
 | `shape` | the shape is not `ship`: a research class (the benchmark measures validation and a research flight pushes nothing) or a holder class (the shadow replay does not compare holder flights faithfully) |
-| `held` | lucy holds the class already |
+| `held` | lucy holds the class already, or grounding for its previous handback is incomplete |
 | `shadow` | the shadow class is blocked: it has no imported task, or a task is looser, not replayed or failed ([shadow](shadow.md)) |
-| `bench` | the org's bench gate is shut for the class, or the benchmark has no case of it ([bench](bench.md#takeover-gate)) |
+| `bench` | the org's bench gate is shut for the class, or the benchmark has no case of it. Case replay needs the case's Runway to have a `lucy-review` binding ([bench](bench.md#takeover-gate)) |
 | `sandbox` | the org has no Sandbox binding that opens, so no run's container placement can be proven ([sandbox](sandbox.md)) |
 | `runway` | the org has no such Runway |
 | `repository` | the Runway names no repository (a local fixture is never taken over), or its remote does not resolve |
 | `posture` | the posture is looser than the one the Runway's AutonomyPolicy level sets, or that posture cannot be read |
-| `required_checks` | the Runway's forge reports no required checks on its branch |
+| `required_checks` | the forge read fails or reports no required checks on the Runway's branch |
 
 The required checks are read from the forge's branch rules through the org's daemon-only gateway
-route ([forge](forge.md)), from the remote resolved at take time. The read only reads; it does not
-pass the takeover gate, since it is the evidence for opening it. An org with no forge route, or
-whose forge identity is not verified, has the stub forge, which reports no required checks, so its
-classes are refused.
+route ([forge](forge.md)), from the remote resolved at take time. This read supplies evidence
+for opening the gate. A missing forge route, an unverifiable forge identity or a failed branch
+rules read prevents the daemon from obtaining the required checks.
 
 The evidence is read first and the takeover recorded after; if the record changed in between, the
 call fails and is made again.
 
 ## Listing: the contract
 
-`takeover.list` follows the `read` scope. `lucy takeover ls` shows one row per record;
-`lucy takeover ls --json` writes `takeover.list`'s result as one JSON object. It is the contract the
-existing supervisor reads before it queues a task: it skips a class that is `held` or `suspended`,
-and never reads an unreachable lucy as a released class.
+`takeover.list` requires `read` scope. `lucy takeover ls` shows one row per record.
+`lucy takeover ls --json [--org <org>]` writes the API result as one JSON object on stdout.
+Without `--org` the result includes every org. The existing supervisor reads it before each
+queue decision and matches the task's `org` and `class`.
 
-The contract is versioned. `version` is `1`; it changes only when a field is removed or changes
-meaning, and `lucy takeover ls --json` refuses a daemon that answers another version. A test pins
-every field name (`internal/api/takeover_test.go`).
+| Result for the matching org and class | Queue decision |
+|---|---|
+| `held` or `suspended` | Skip new tasks in that class. |
+| `handed_back` or no matching record in a successful, in-scope response | The existing supervisor may queue tasks in the class. |
+| Unreachable daemon, failed command, malformed output or unsupported version | Retain the last known ownership answer. If there is no last answer, ownership is unknown. An error cannot release a class. |
+
+The contract version is `1`. Removing a field or changing its meaning requires a version bump.
+Readers should tolerate additional fields and treat unknown states as unknown ownership.
+The CLI exits with an error if the daemon answers with a different version.
+`TestTakeoverListContract` in `internal/api/takeover_test.go` pins the serialized field names,
+state and timestamp representation, and the empty array.
 
 | Field | Value |
 |---|---|
 | `version` | `1` |
-| `takeovers` | every record by org and class; `[]` when there is none |
-| `org`, `class` | the record's |
+| `takeovers` | one record per org and class in scope, sorted by `org` and then `class`. Empty is `[]` |
+| `org`, `class` | the Airspace namespace and task class, both strings |
 | `state` | `held`, `suspended` or `handed_back` |
-| `why` | suspended: why; handed back: the reason given; absent otherwise |
+| `why` | optional string with the suspension explanation or a recorded handback reason. The CLI handback supplies no reason |
 | `shape` | `ship` |
 | `posture` | the ceiling: `owner`, `green` or `client` |
 | `runways[]` | `name`, `repository` (owner/name), `remote`, `branch`, `posture` (absent when the Runway sets none), `required_checks` |
 | `evidence.shadow` | `tasks`, `matching`, `stricter`, `different`, `looser`, `not_replayed`, `failed`, `verdict` |
-| `evidence.bench` | `cases`, `blocking`, `caught`, `caught_percent`, `min_caught`, `open` |
+| `evidence.bench` | `cases`, `blocking`, `caught`, `caught_percent` (required share), `min_caught` (required count), `open` |
 | `evidence.sandbox` | `binding` (namespace/kind/name), `type` |
 | `reason` | the owner's |
 | `taken_by`, `taken_at`, `taken_seq` | who took it, when (RFC 3339, UTC) and its `takeover.taken` event |
-| `changed_by`, `changed_at`, `changed_seq` | the same for its latest event: the takeover itself while it is held |
+| `changed_by`, `changed_at`, `changed_seq` | the same for the last ownership change. Grounding completion does not advance these fields |
 
-```json
-{"version":1,"takeovers":[{"org":"acme","class":"ship-lucy","state":"held","shape":"ship","posture":"owner",
- "runways":[{"name":"lucy","repository":"acme/lucy","remote":"https://github.com/acme/lucy.git","branch":"main",
- "posture":"owner","required_checks":["ci"]}],"evidence":{...},"reason":"...","taken_by":"local/uid/1000",
- "taken_at":"2026-12-03T10:04:05Z","taken_seq":41,"changed_by":"local/uid/1000","changed_at":"2026-12-03T10:04:05Z",
- "changed_seq":41}]}
-```
+The evidence fields are a snapshot from take time, even after suspension or handback. Counts,
+thresholds and sequences are JSON integers, `open` is boolean, and `required_checks` is an array
+of check names. Other scalar fields are strings. A successful empty reply is
+`{"version":1,"takeovers":[]}`. A handback becomes visible at the ownership change, before
+grounding finishes. Use the handback command to obtain the completed hand-off table.
 
 ## Handing a class back
 

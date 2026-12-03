@@ -2,7 +2,7 @@
 id: tech-takeover-gate
 title: The takeover gate
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-RUN-012, LUCY-VAL-009]
 ---
@@ -28,8 +28,8 @@ remote as it resolves now, at every stage that can reach a real repository:
 | `merge` | the Tower's merge decision, as the `merge.takeover` fact ([merge](merge.md)) | the merge is denied |
 | `forge` | every forge client the daemon builds for a Runway | the forge is not reached |
 
-No path to a real remote skips it. A Runway that names no repository, or whose remote is a local
-fixture under lucy's data directory or the system temporary directory, passes as it always has,
+The preliminary forge read of required checks supplies takeover evidence before the gate opens.
+A Runway that names no repository, or whose remote is a local fixture under lucy's data directory or the system temporary directory, passes as it always has,
 and no record is read. Host placement stays for fixtures only
 ([D16](../decisions/D16-pilots-in-berth-containers.md)).
 
@@ -43,7 +43,8 @@ A real remote passes only when all of these hold:
 - The record's state allows the stage (the table below).
 - The record covers the Runway, and the Runway's remote now is the one recorded when the class
   was taken. A config change does not carry a class to another repository: a Runway whose
-  repository changed is refused until the class is taken over again.
+  remote changes is refused. If the class is still held, hand it back before taking it over
+  with the new remote.
 - At dispatch, the Flight's shape is the record's (`ship`; an adopted holder flight is `hold`).
 - At dispatch and merge, the Flight's posture is no looser than the record's ceiling. It may be
   stricter.
@@ -79,4 +80,5 @@ The gate never hands a class back. The owner answers the decision by taking the 
 (`lucy takeover`, option `retake`), which checks the evidence afresh, or by handing it back
 ([`lucy handback`](takeover.md#handing-a-class-back), option `handback`). An unused GitHub push
 capability checks the class again when it is consumed. A push already forwarded to GitHub can
-finish there.
+finish there. See the [runbook](../runbooks/takeover.md#recover-an-interrupted-handback)
+for recovery if grounding is interrupted.

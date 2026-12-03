@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 145
+version: 146
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -15,6 +15,10 @@ Changes since the last release. When a version is cut, its section moves to
 ## Unreleased
 
 ### Added
+
+- [Takeover and handback guide](docs/runbooks/takeover.md) and user how-to, including how an
+  existing supervisor reads the [versioned ownership list](docs/tech/takeover.md#listing-the-contract)
+  before queuing tasks.
 
 - `lucy handback <org> <class> [--json]` returns a held task class, grounds its flights and keeps
   unlanded work in quarantine. The daemon resumes interrupted grounding on restart. Repeating
