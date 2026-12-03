@@ -295,7 +295,7 @@ func (h *hostedTower) dispatch(ctx context.Context, set *spec.Set, enabled bool,
 		}
 		s := tower.Spec{ID: r.Metadata.Name, Org: org, Project: project, Goal: str("goal"),
 			Base: bases[org+"/"+project], Delivery: str("delivery"), Fixture: fixtures[org+"/"+project],
-			Posture: policy.Posture(str("autonomy")), Acceptance: str("acceptance"), Closes: closes(r.Spec["closes"])}
+			Posture: policy.Posture(str("autonomy")), Acceptance: str("acceptance"), Closes: closes(r.Spec["closes"]), Class: str("class")}
 		shape := str("shape")
 		if shape == "" {
 			shape = pipeline.Ship
@@ -337,8 +337,9 @@ func (h *hostedTower) dispatch(ctx context.Context, set *spec.Set, enabled bool,
 // (D15): the Tower dispatches it, with no Pilot, under the Runway's own posture, base and ship
 // Pipeline, when its author is one of the Runway's bots (spec.bots). Like any dispatch it needs the
 // daemon started with --dispatch and passes the takeover gate. The flight's id is
-// adopt-<org>-<runway>-<pr>.
-func (h *hostedTower) Adopt(ctx context.Context, org, runway string, pr int) (tower.Status, error) {
+// adopt-<org>-<runway>-<pr>. class is its task class (D17), empty for none, which the caller has
+// checked.
+func (h *hostedTower) Adopt(ctx context.Context, org, runway string, pr int, class string) (tower.Status, error) {
 	if !h.dispatching {
 		return tower.Status{}, api.NewError(api.CodeUnavailable, "this daemon dispatches no flight: start it with --dispatch to adopt a pull request")
 	}
@@ -389,7 +390,7 @@ func (h *hostedTower) Adopt(ctx context.Context, org, runway string, pr int) (to
 	}
 	base, _ := rw.Spec["defaultBranch"].(string)
 	id := fmt.Sprintf("adopt-%s-%s-%d", org, runway, pr)
-	err = h.tw.Adopt(ctx, tower.Spec{ID: id, Org: org, Project: runway, Base: base, Posture: posture, Pipeline: towerPipeline(p)}, pr, bots)
+	err = h.tw.Adopt(ctx, tower.Spec{ID: id, Org: org, Project: runway, Base: base, Posture: posture, Pipeline: towerPipeline(p), Class: class}, pr, bots)
 	if errors.Is(err, tower.ErrNotAdoptable) {
 		return tower.Status{}, api.NewError(api.CodeInvalidParams, err.Error())
 	}
@@ -511,9 +512,12 @@ func (h *hostedTower) flights() []api.FlightInfo {
 		}
 		if st, ok := h.tw.Flight(r.Metadata.Name); ok && st.Org == f.Org && st.Project == f.Runway {
 			f.Autonomy, f.State, f.Reason, f.StepError, f.RetryAt = string(st.Posture), string(st.State), st.Reason, st.StepError, st.RetryAt.UTC()
-			f.Report = st.Report
-		} else if p, err := flightPosture(set, *r); err == nil {
-			f.Autonomy = string(p)
+			f.Report, f.Class = st.Report, st.Class
+		} else {
+			f.Class = str("class")
+			if p, err := flightPosture(set, *r); err == nil {
+				f.Autonomy = string(p)
+			}
 		}
 		if u, ok := usage[f.Org+"/"+f.Name]; ok {
 			f.Runs, f.CostMicros = u.Runs, u.CostMicros
@@ -529,6 +533,7 @@ func (h *hostedTower) flights() []api.FlightInfo {
 		f := api.FlightInfo{Org: st.Org, Name: st.ID, Goal: "hold pull request #" + strconv.Itoa(st.Adopted.PR), Shape: "hold", Runway: st.Project,
 			Autonomy: string(st.Posture), State: string(st.State), Reason: st.Reason, StepError: st.StepError, RetryAt: st.RetryAt.UTC(),
 			Adopted:    st.Adopted.PR,
+			Class:      st.Class,
 			Ready:      api.ConditionInfo{Type: spec.ConditionReady, Status: string(spec.True), Reason: "Adopted", Message: "adopted by the owner: the pull request is its delivery"},
 			Dispatched: api.ConditionInfo{Type: ConditionDispatched, Status: string(spec.True), Reason: ReasonDispatched, Message: "the Tower flies it"}}
 		out = append(out, f)

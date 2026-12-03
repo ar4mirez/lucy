@@ -64,6 +64,11 @@
           "maxLength": 4096,
           "description": "The acceptance test: what must hold for the Flight to be done."
         },
+        "class": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+          "description": "The Flight's task class, which lucy lists it under: a lower-case letter or digit, then up to 31 lower-case letters, digits or hyphens. Optional (D17)."
+        },
         "closes": {
           "type": "array",
           "maxItems": 32,

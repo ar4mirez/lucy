@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -430,6 +431,55 @@ func TestAFinishedFlightNameIsNotReused(t *testing.T) {
 	}
 	if d := dispatched(t, c, "acme", "fix-login"); d.Status != "False" || d.Reason != ReasonFinished || !strings.Contains(d.Message, "grounded") {
 		t.Fatalf("the Dispatched condition: %+v", d)
+	}
+}
+
+// A Flight's class is listed from its config until the Tower flies it, and from then on as its
+// dispatch recorded it: a later change to the config does not reclass a flight in flight (D17).
+func TestAFlightsClassIsRecordedAtDispatch(t *testing.T) {
+	ctx := context.Background()
+	o := opts(shortTempDir(t))
+	o.TowerPollInterval = 20 * time.Millisecond
+	writeFlights(t, o, "spec: {}")
+	path := filepath.Join(o.ResourcesDir, "ready.yaml")
+	plain, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	classed := strings.Replace(string(plain), "spec: { ", "spec: { class: docs, ", 1)
+	for _, step := range []struct {
+		config   string
+		dispatch bool
+		flown    bool
+		class    string
+	}{
+		{string(plain), false, false, ""},
+		{classed, false, false, "docs"},
+		{classed, true, true, "docs"},
+		{strings.Replace(classed, "class: docs", "class: chores", 1), true, true, "docs"},
+		{string(plain), true, true, "docs"},
+	} {
+		if err := os.WriteFile(path, []byte(step.config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		o.Dispatch = step.dispatch
+		r := startDaemon(t, o)
+		c := client.New(r.sock, "test", "0")
+		var list api.FlightList
+		if err := c.Call(ctx, api.MethodFlights, api.NoParams{}, &list); err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(list.Flights, func(f api.FlightInfo) bool { return f.Name == "fix-login" })
+		if i < 0 || (list.Flights[i].State != "") != step.flown || list.Flights[i].Class != step.class {
+			t.Fatalf("%+v: listed %+v", step, list.Flights)
+		}
+		if _, err := c.Shutdown(ctx); err != nil {
+			t.Fatal(err)
+		}
+		c.Close()
+		if err := r.wait(t); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

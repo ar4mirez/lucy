@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -13,20 +14,24 @@ import (
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/api/client"
 	"github.com/ar4mirez/lucy/internal/backlog"
+	"github.com/ar4mirez/lucy/internal/spec"
 )
 
 const flightsUsage = `Usage:
   lucy flights [--socket <path>] [--json]
   lucy flights report [--socket <path>] <org>/<flight>
-  lucy flights adopt [--socket <path>] <org>/<runway> <pull-request>
+  lucy flights adopt [--socket <path>] [--class <class>] <org>/<runway> <pull-request>
 
 Lists every Flight the daemon loaded, by org and name: its shape, whether it is ready, whether the
-Tower flies it and the Tower's state of it. runs is how many runs, one per Pilot generation, the
-Flight has had; tokens (every kind, cache included) and cost (in US dollars, as each harness
-reported it: untrusted) are summed over all of those runs. --json prints each as the spec's
+Tower flies it, the Tower's state of it and its task class, empty when it has none: the class its
+dispatch recorded for a Flight the Tower flies, else its config's spec.class. runs is how many
+runs, one per Pilot generation, the Flight has had; tokens (every kind, cache included) and cost
+(in US dollars, as each harness reported it: untrusted) are summed over all of those runs. --json
+prints each as the spec's
 BacklogTask document (the front matter of a backlog task), one JSON object per line, checked
 against the vendored schema: id is org/name, title its goal, status the Tower's state or ready or
-not ready, dispatchable whether it is ready, blocked why a ready one is not dispatched.
+not ready, dispatchable whether it is ready, blocked why a ready one is not dispatched, class its
+task class ("" when none).
 
 report prints a reported research Flight's report: what its Pilot found. It is untrusted text an
 agent wrote, at most 16 KiB, printed line by line with every control or invisible character
@@ -38,7 +43,8 @@ one a bot the Runway names under spec.bots opened onto the Runway's default bran
 the daemon dispatches (--dispatch) and its takeover gate lets the Runway through. The flight has no
 Pilot. The Tower watches the pull request as its own, under the Runway's posture, and merges it
 only on a cleared decision of its exact head, lucy's proof included. lucy never adopts one on its
-own. lucy flights lists it with shape hold.
+own. lucy flights lists it with shape hold. --class records its task class: a lower-case letter or
+digit, then up to 31 lower-case letters, digits or '-'.
 `
 
 func runFlights(args []string, stdout, stderr io.Writer) int {
@@ -107,11 +113,11 @@ func writeFlights(stdout io.Writer, list api.FlightList) {
 		fmt.Fprint(stdout, "flights[0]: no Flight is loaded\n")
 		return
 	}
-	fmt.Fprintf(stdout, "flights[%d]{flight,shape,ready,dispatched,state,runs,tokens,cost,goal}:\n", len(list.Flights))
+	fmt.Fprintf(stdout, "flights[%d]{flight,shape,ready,dispatched,state,runs,tokens,cost,class,goal}:\n", len(list.Flights))
 	for _, f := range list.Flights {
 		tokens := f.Tokens.Input + f.Tokens.Output + f.Tokens.CacheRead + f.Tokens.CacheWrite
-		fmt.Fprintf(stdout, "  %s/%s,%s,%s,%s,%s,%d,%d,%s,%s\n", f.Org, f.Name, f.Shape, condText(f.Ready), condText(f.Dispatched), f.State,
-			f.Runs, tokens, dollars(f.CostMicros), untrusted(f.Goal))
+		fmt.Fprintf(stdout, "  %s/%s,%s,%s,%s,%s,%d,%d,%s,%s,%s\n", f.Org, f.Name, f.Shape, condText(f.Ready), condText(f.Dispatched), f.State,
+			f.Runs, tokens, dollars(f.CostMicros), untrusted(f.Class), untrusted(f.Goal))
 	}
 }
 
@@ -165,11 +171,26 @@ func writeReport(stdout io.Writer, f api.FlightInfo) {
 	}
 }
 
+// classFlag declares --class, refusing at parse time a value that is not a task class (D17), the
+// empty one included.
+func classFlag(fs *flag.FlagSet) *string {
+	class := new(string)
+	fs.Func("class", "", func(v string) error {
+		if !spec.ValidClass(v) {
+			return errors.New(spec.ClassRule)
+		}
+		*class = v
+		return nil
+	})
+	return class
+}
+
 // runFlightsAdopt adopts, as the owner, a bot's pull request as a holder flight (D15).
 func runFlightsAdopt(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("flights adopt", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	sock := fs.String("socket", "", "")
+	class := classFlag(fs)
 	if code, ok := parseFlagsAllowingArgs(fs, args, flightsUsage, "lucy flights --help", stdout, stderr); !ok {
 		return code
 	}
@@ -195,10 +216,13 @@ func runFlightsAdopt(args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), client.DefaultTimeout)
 	defer cancel()
 	var res api.AdoptResult
-	if err := c.Call(ctx, api.MethodAdopt, api.AdoptParams{Org: org, Runway: runway, PR: pr}, &res); err != nil {
+	if err := c.Call(ctx, api.MethodAdopt, api.AdoptParams{Org: org, Runway: runway, PR: pr, Class: *class}, &res); err != nil {
 		return callFailed(err, c, stderr)
 	}
 	fmt.Fprintf(stdout, "adopted: %s/%s#%d\nflight: %s\nstate: %s\nauthor: %s\nhead: %s\n", untrusted(org), untrusted(runway), res.PR,
 		untrusted(res.Flight), untrusted(res.State), untrusted(res.Author), untrusted(res.Head))
+	if *class != "" {
+		fmt.Fprintf(stdout, "class: %s\n", *class)
+	}
 	return 0
 }

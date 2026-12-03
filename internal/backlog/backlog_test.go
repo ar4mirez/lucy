@@ -24,7 +24,7 @@ func TestTask(t *testing.T) {
 		block  string // blocked.reason, when blocked
 	}{
 		{"flying", api.FlightInfo{Org: "acme", Name: "fix-login", Goal: "fix the login page", Shape: "ship", Runway: "web", Autonomy: "owner",
-			State: "holding", Ready: cond("True", "Ready", ""), Dispatched: cond("True", "Dispatched", "the Tower flies it")}, "holding", true, "", ""},
+			Class: "web-fix", State: "holding", Ready: cond("True", "Ready", ""), Dispatched: cond("True", "Dispatched", "the Tower flies it")}, "holding", true, "", ""},
 		{"ready, dispatch off", api.FlightInfo{Org: "acme", Name: "a", Goal: "g", Shape: "ship",
 			Ready: cond("True", "Ready", ""), Dispatched: cond("False", "DispatchDisabled", "the daemon dispatches no Flight unless started with --dispatch")}, StatusReady, true, "", ""},
 		{"ready, held", api.FlightInfo{Org: "acme", Name: "b", Goal: "g", Shape: "ship",
@@ -49,6 +49,9 @@ func TestTask(t *testing.T) {
 		}
 		if c.f.Goal == "" && task["title"] != c.f.Name {
 			t.Errorf("%s: a Flight with no goal is titled %v", c.name, task["title"])
+		}
+		if task["class"] != c.f.Class {
+			t.Errorf("%s: class %v, want %q", c.name, task["class"], c.f.Class)
 		}
 		labels, _ := task["labels"].([]any)
 		if !slices.Contains(labels, any("shape:ship")) {

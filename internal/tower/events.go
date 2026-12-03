@@ -28,6 +28,9 @@ type Dispatched struct {
 	// Adopted is a holder flight's pull request: one lucy did not open, adopted by the owner's
 	// word. The flight has no Pilot; the Tower watches the pull request as its own.
 	Adopted *Adoption `json:"adopted,omitempty"`
+	// Class is the flight's task class (D17); empty for none, and for a flight dispatched before
+	// classes were recorded.
+	Class string `json:"class,omitempty"`
 }
 
 // Adoption is the pull request a holder flight holds: opened by an author its Runway allows (a bot),

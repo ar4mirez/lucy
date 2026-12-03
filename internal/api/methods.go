@@ -861,6 +861,7 @@ type AdoptParams struct {
 	Org    string `json:"org" lucy:"required,maxlen=200" doc:"The airspace (org)."`
 	Runway string `json:"runway" lucy:"required,maxlen=200" doc:"The Runway (project) the pull request is on."`
 	PR     int    `json:"pr" lucy:"min=1" doc:"The pull request's number."`
+	Class  string `json:"class,omitempty" lucy:"maxlen=32" doc:"The holder flight's task class, [a-z0-9][a-z0-9-]{0,31}; none when absent."`
 }
 
 // AdoptResult answers flights.adopt: the holder flight the Tower now flies.
@@ -895,6 +896,7 @@ type FlightInfo struct {
 	Goal       string        `json:"goal,omitempty" doc:"What the Flight is for, as its config says. Owner-written."`
 	Shape      string        `json:"shape" doc:"ship or research."`
 	Runway     string        `json:"runway,omitempty" doc:"The project it lands on."`
+	Class      string        `json:"class,omitempty" doc:"Its task class. For a Flight the Tower flies, the class its dispatch recorded; otherwise its config's spec.class. Empty when it has none."`
 	Autonomy   string        `json:"autonomy,omitempty" doc:"The posture it is flown under: owner, green or client. For a Flight the Tower flies, the posture its dispatch recorded; otherwise its Runway's, from the AutonomyPolicy level the Runway names, tightened by its own autonomy, or its own. Empty when its posture cannot be set."`
 	State      string        `json:"state,omitempty" doc:"The Tower's state of the flight; empty when the Tower does not fly it."`
 	Reason     string        `json:"reason,omitempty" doc:"Why the flight is in its state, when the Tower says: a grounding reason, for example."`

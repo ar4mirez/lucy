@@ -29,7 +29,9 @@ const (
 //   - blocked: present, with the Dispatched condition's message, when the daemon refused to
 //     dispatch a Ready Flight for a reason other than dispatch being off (the takeover gate, an
 //     invalid Pipeline or WorktreePool, a name in use);
-//   - labels: shape:<shape>, runway:<runway> and autonomy:<posture>.
+//   - labels: shape:<shape>, runway:<runway> and autonomy:<posture>;
+//   - class: its task class (D17), empty when it has none. The schema permits fields it does not
+//     list.
 func Task(f api.FlightInfo) map[string]any {
 	title := strings.TrimSpace(f.Goal)
 	if title == "" {
@@ -43,7 +45,7 @@ func Task(f api.FlightInfo) map[string]any {
 	case ready:
 		status = StatusReady
 	}
-	t := map[string]any{"id": f.Org + "/" + f.Name, "title": title, "status": status, "dispatchable": ready}
+	t := map[string]any{"id": f.Org + "/" + f.Name, "title": title, "status": status, "dispatchable": ready, "class": f.Class}
 	if !ready && f.Ready.Message != "" {
 		t["dispatchableReason"] = f.Ready.Message
 	}

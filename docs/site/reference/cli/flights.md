@@ -2,7 +2,7 @@
 id: site-cli-flights
 title: Flights and decisions
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: []
 generated: true
@@ -19,15 +19,18 @@ using these commands.
 Usage:
   lucy flights [--socket <path>] [--json]
   lucy flights report [--socket <path>] <org>/<flight>
-  lucy flights adopt [--socket <path>] <org>/<runway> <pull-request>
+  lucy flights adopt [--socket <path>] [--class <class>] <org>/<runway> <pull-request>
 
 Lists every Flight the daemon loaded, by org and name: its shape, whether it is ready, whether the
-Tower flies it and the Tower's state of it. runs is how many runs, one per Pilot generation, the
-Flight has had; tokens (every kind, cache included) and cost (in US dollars, as each harness
-reported it: untrusted) are summed over all of those runs. --json prints each as the spec's
+Tower flies it, the Tower's state of it and its task class, empty when it has none: the class its
+dispatch recorded for a Flight the Tower flies, else its config's spec.class. runs is how many
+runs, one per Pilot generation, the Flight has had; tokens (every kind, cache included) and cost
+(in US dollars, as each harness reported it: untrusted) are summed over all of those runs. --json
+prints each as the spec's
 BacklogTask document (the front matter of a backlog task), one JSON object per line, checked
 against the vendored schema: id is org/name, title its goal, status the Tower's state or ready or
-not ready, dispatchable whether it is ready, blocked why a ready one is not dispatched.
+not ready, dispatchable whether it is ready, blocked why a ready one is not dispatched, class its
+task class ("" when none).
 
 report prints a reported research Flight's report: what its Pilot found. It is untrusted text an
 agent wrote, at most 16 KiB, printed line by line with every control or invisible character
@@ -39,7 +42,8 @@ one a bot the Runway names under spec.bots opened onto the Runway's default bran
 the daemon dispatches (--dispatch) and its takeover gate lets the Runway through. The flight has no
 Pilot. The Tower watches the pull request as its own, under the Runway's posture, and merges it
 only on a cleared decision of its exact head, lucy's proof included. lucy never adopts one on its
-own. lucy flights lists it with shape hold.
+own. lucy flights lists it with shape hold. --class records its task class: a lower-case letter or
+digit, then up to 31 lower-case letters, digits or '-'.
 ```
 
 ## lucy flights report
