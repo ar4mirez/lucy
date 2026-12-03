@@ -6,33 +6,9 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-)
 
-const closingIssuesQuery = `query ClosedIssues($owner: String!, $repo: String!, $number: Int!, $after: String) {
-  repository(owner: $owner, name: $repo) {
-    pullRequest(number: $number) {
-      id
-      mergeCommit { oid }
-      closingIssuesReferences(first: 50, after: $after) {
-        pageInfo { hasNextPage endCursor }
-        nodes {
-          number
-          repository { nameWithOwner }
-          timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) {
-            nodes {
-              ... on ClosedEvent {
-                closer {
-                  ... on PullRequest { id }
-                  ... on Commit { oid }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-}`
+	"github.com/ar4mirez/lucy/internal/gateway"
+)
 
 // ClosedIssues reports issues in this repository whose last close came from the pull request
 // or its merge commit.
@@ -115,7 +91,7 @@ func (r repository) closedIssuePage(ctx context.Context, number int, cursor stri
 	payload := struct {
 		Query     string         `json:"query"`
 		Variables map[string]any `json:"variables"`
-	}{closingIssuesQuery, variables}
+	}{gateway.ForgeClosedIssuesQuery, variables}
 	reply, err := r.read(ctx, call{method: http.MethodPost, path: "/graphql", body: payload})
 	if err != nil {
 		return nil, err

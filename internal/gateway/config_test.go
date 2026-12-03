@@ -137,3 +137,35 @@ func TestForgeBinding(t *testing.T) {
 		})
 	}
 }
+
+func TestGitHubAppBinding(t *testing.T) {
+	const app = "githubApp: {appIdEntry: app-id, privateKeyEntry: app-key, installation: repository, identityRepository: fixture/project}"
+	forge := strings.NewReplacer("    routes:", "    forge: github\n    identity: example[bot]\n    routes:",
+		"credential: github", app+"\n        for: daemon", "        prefix: \"Bearer \"\n", "",
+		"/repos/acme/web", "/repos/fixture/project").Replace(binding)
+	forge += "          - { methods: [POST], path: /graphql }\n"
+	_, cfg, _, err := gateway.BindingFrom(admit(t, forge))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := gateway.GitHubApp{AppIDEntry: "app-id", PrivateKeyEntry: "app-key", Installation: "repository", IdentityRepository: "fixture/project"}
+	if len(cfg.Routes) != 1 || cfg.Routes[0].GitHubApp == nil || *cfg.Routes[0].GitHubApp != want {
+		t.Fatal("the forge route did not retain its App configuration")
+	}
+	for name, change := range map[string][2]string{
+		"mixed":                  {app, app + "\n        credential: github"},
+		"explicit static prefix": {app, app + "\n        prefix: \"\""},
+		"one vault entry":        {"privateKeyEntry: app-key", "privateKeyEntry: app-id"},
+		"missing key entry":      {"privateKeyEntry: app-key, ", ""},
+		"lookup not specified":   {"installation: repository, ", ""},
+		"identity outside route": {"identityRepository: fixture/project", "identityRepository: fixture/other"},
+		"non-repository rule":    {"path: /repos/fixture/project", "path: /repos/fixture"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc := strings.Replace(forge, change[0], change[1], 1)
+			if _, _, _, err := gateway.BindingFrom(admit(t, doc)); err == nil {
+				t.Fatal("invalid GitHub App binding was accepted")
+			}
+		})
+	}
+}

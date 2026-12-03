@@ -3377,12 +3377,39 @@
                     "type": "array"
                   },
                   "credential": {
-                    "description": "The credential's name in the org's vault; never its value.",
+                    "description": "The static credential's name in the org's vault.",
                     "type": "string"
                   },
                   "for": {
                     "description": "Daemon and push mark routes reserved for their dedicated capabilities.",
                     "type": "string"
+                  },
+                  "github_app": {
+                    "description": "GitHub App entry names and installation lookup.",
+                    "properties": {
+                      "app_id_entry": {
+                        "description": "Vault entry for the GitHub App ID.",
+                        "type": "string"
+                      },
+                      "identity_repository": {
+                        "description": "Repository scope for the startup identity probe.",
+                        "type": "string"
+                      },
+                      "installation": {
+                        "description": "Installation lookup method: repository.",
+                        "type": "string"
+                      },
+                      "private_key_entry": {
+                        "description": "Vault entry for the App's RSA private key.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "app_id_entry",
+                      "private_key_entry",
+                      "installation"
+                    ],
+                    "type": "object"
                   },
                   "header": {
                     "description": "The header the credential goes in; Authorization when empty.",
@@ -3408,7 +3435,6 @@
                 "required": [
                   "name",
                   "upstream",
-                  "credential",
                   "allow"
                 ],
                 "type": "object"

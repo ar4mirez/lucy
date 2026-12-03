@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 128
+version: 129
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,8 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- GitHub App authentication for forge requests and cleared pushes. The gateway uses the org's
+  vault entries to mint and cache repository-scoped installation tokens.
 - A cleared GitHub push has a single-use gateway capability for one repository, branch and pair
   of commit IDs. The host runner keeps the capability out of the Pilot's container.
 - A GitHub forge client for the Tower, with decision-bound writes through each org's gateway,

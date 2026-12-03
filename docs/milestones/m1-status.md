@@ -2,7 +2,7 @@
 id: m1-status
 title: "m1: requirement status"
 status: active
-version: 36
+version: 37
 owner: ar4mirez
 requirements: []
 ---
@@ -53,7 +53,7 @@ Slices 1 to 7a. "Built" means merged with its tests; "partial" names what is sti
 | LUCY-VAL-003 | Built: daemon review ([check](../tech/check.md#review)) |
 | LUCY-VAL-004 | Built: the docs check, part of the review ([check](../tech/check.md#docs-check)) |
 | LUCY-VAL-007 | Built: signed per push, verified at merge ([proof](../tech/proof.md)) |
-| LUCY-VAL-005 | The [push gate](../tech/check.md#push) and single-use [GitHub push capability](../tech/gateway.md#cleared-git-pushes) are built. GitHub App authentication and takeover are still pending. |
+| LUCY-VAL-005 | The [push gate](../tech/check.md#push), the single-use [GitHub push capability](../tech/gateway.md#cleared-git-pushes) and [GitHub App authentication](../tech/gateway.md#github-app-authentication) are built. Takeover is pending. |
 | LUCY-VAL-006 | Built: results kept by tree and stage config hash |
 | LUCY-VAL-008 | Partial: the import, the replay, the per-class report and the takeover gate ([bench](../tech/bench.md)). Check catches are recorded and count as missed until check stages run in bench. TODO(LUCY-VAL-008): lucy-check stages in a bench run (step 12b) |
 | LUCY-VAL-009 | Built: one merge function ([merge](../tech/merge.md)), closing references ([closing](../tech/closing.md)) |

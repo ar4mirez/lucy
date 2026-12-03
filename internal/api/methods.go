@@ -653,14 +653,23 @@ type GatewayRoutes struct {
 
 // GatewayRoute is one route of an org's gateway.
 type GatewayRoute struct {
-	Name       string        `json:"name" doc:"What a worker calls it by: the first path element."`
-	Upstream   string        `json:"upstream" doc:"The https:// service it reaches."`
-	Credential string        `json:"credential" doc:"The credential's name in the org's vault; never its value."`
-	Scope      string        `json:"scope,omitempty" doc:"What the credential grants, as policy records it."`
-	Header     string        `json:"header,omitempty" doc:"The header the credential goes in; Authorization when empty."`
-	Prefix     string        `json:"prefix,omitempty" doc:"Put before the credential in the header."`
-	For        string        `json:"for,omitempty" doc:"Daemon and push mark routes reserved for their dedicated capabilities."`
-	Allow      []GatewayRule `json:"allow" doc:"What a worker may ask for."`
+	Name       string            `json:"name" doc:"What a worker calls it by: the first path element."`
+	Upstream   string            `json:"upstream" doc:"The https:// service it reaches."`
+	Credential string            `json:"credential,omitempty" doc:"The static credential's name in the org's vault."`
+	GitHubApp  *GatewayGitHubApp `json:"github_app,omitempty" doc:"GitHub App entry names and installation lookup."`
+	Scope      string            `json:"scope,omitempty" doc:"What the credential grants, as policy records it."`
+	Header     string            `json:"header,omitempty" doc:"The header the credential goes in; Authorization when empty."`
+	Prefix     string            `json:"prefix,omitempty" doc:"Put before the credential in the header."`
+	For        string            `json:"for,omitempty" doc:"Daemon and push mark routes reserved for their dedicated capabilities."`
+	Allow      []GatewayRule     `json:"allow" doc:"What a worker may ask for."`
+}
+
+// GatewayGitHubApp declares the names and lookup method for a route's App authentication.
+type GatewayGitHubApp struct {
+	AppIDEntry         string `json:"app_id_entry" doc:"Vault entry for the GitHub App ID."`
+	PrivateKeyEntry    string `json:"private_key_entry" doc:"Vault entry for the App's RSA private key."`
+	Installation       string `json:"installation" doc:"Installation lookup method: repository."`
+	IdentityRepository string `json:"identity_repository,omitempty" doc:"Repository scope for the startup identity probe."`
 }
 
 // GatewayRule allows methods on a path prefix.

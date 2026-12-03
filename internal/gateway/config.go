@@ -134,7 +134,7 @@ func routeFrom(item any) (Route, error) {
 	if !ok {
 		return Route{}, fmt.Errorf("not a mapping")
 	}
-	if err := onlyKeys(m, "name", "upstream", "credential", "scope", "header", "prefix", "for", "allow"); err != nil {
+	if err := onlyKeys(m, "name", "upstream", "credential", "githubApp", "scope", "header", "prefix", "for", "allow"); err != nil {
 		return Route{}, err
 	}
 	var r Route
@@ -149,6 +149,31 @@ func routeFrom(item any) (Route, error) {
 			return Route{}, fmt.Errorf("%s is not a string", key)
 		}
 		*dst = s
+	}
+	if app, present := m["githubApp"]; present {
+		for _, key := range []string{"credential", "header", "prefix"} {
+			if _, mixed := m[key]; mixed {
+				return Route{}, fmt.Errorf("githubApp cannot be combined with %s", key)
+			}
+		}
+		m, ok := app.(map[string]any)
+		if !ok {
+			return Route{}, fmt.Errorf("githubApp must be a mapping")
+		}
+		if err := onlyKeys(m, "appIdEntry", "privateKeyEntry", "installation", "identityRepository"); err != nil {
+			return Route{}, fmt.Errorf("githubApp: %w", err)
+		}
+		r.GitHubApp = &GitHubApp{}
+		for key, dst := range map[string]*string{"appIdEntry": &r.GitHubApp.AppIDEntry, "privateKeyEntry": &r.GitHubApp.PrivateKeyEntry,
+			"installation": &r.GitHubApp.Installation, "identityRepository": &r.GitHubApp.IdentityRepository} {
+			if val, present := m[key]; present {
+				s, ok := val.(string)
+				if !ok {
+					return Route{}, fmt.Errorf("githubApp.%s is not a string", key)
+				}
+				*dst = s
+			}
+		}
 	}
 	rules, ok := m["allow"].([]any)
 	if !ok || len(rules) == 0 || len(rules) > maxRules {

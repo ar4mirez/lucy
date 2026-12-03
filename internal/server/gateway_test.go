@@ -89,6 +89,25 @@ func (t tokenTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
+func TestGitHubAppRouteThroughTheAPI(t *testing.T) {
+	app := &gateway.GitHubApp{AppIDEntry: "forge-id", PrivateKeyEntry: "forge-key", Installation: "repository",
+		IdentityRepository: "fixture/project"}
+	routes := []gateway.Route{{Name: "forge", Upstream: "https://api.github.com", For: gateway.DaemonOnly,
+		GitHubApp: app, Allow: []gateway.Rule{{Methods: []string{http.MethodGet}, Path: "/repos/fixture/project"},
+			{Methods: []string{http.MethodPost}, Path: "/graphql"}}}}
+	f := start(t, os.Geteuid(), 0, func(o *Options) {
+		o.Gateways = &gateway.StoreRecorder{Store: o.Store}
+		if err := o.Gateways.SetRoutes(map[string][]gateway.Route{"acme": routes}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	rec := gateway.Remote{Client: f.client}
+	got, err := rec.Routes(t.Context(), "acme")
+	if err != nil || len(got) != 1 || got[0].GitHubApp == nil || *got[0].GitHubApp != *app || got[0].Credential != "" {
+		t.Fatalf("unexpected App route returned by the daemon: %+v, %v", got, err)
+	}
+}
+
 func TestGatewayRecordsThroughTheAPI(t *testing.T) {
 	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "ok "+r.URL.Path+" auth="+r.Header.Get("Authorization"))

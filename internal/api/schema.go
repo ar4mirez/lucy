@@ -110,7 +110,11 @@ func schemaOf(t reflect.Type, b bounds, strict bool) map[string]any {
 				continue
 			}
 			fb := parseBounds(f)
-			p := schemaOf(f.Type, fb, strict)
+			fieldType := f.Type
+			if fieldType.Kind() == reflect.Pointer && omitEmpty(f) {
+				fieldType = fieldType.Elem()
+			}
+			p := schemaOf(fieldType, fb, strict)
 			if d := f.Tag.Get("doc"); d != "" {
 				p["description"] = d
 			}

@@ -2,7 +2,7 @@
 id: tech-forge
 title: The GitHub forge client
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-003, LUCY-VAL-009]
 ---
@@ -22,7 +22,8 @@ The adapter resolves the Runway's remote and accepts `https://github.com/<owner>
 The Runway's `mergeMethod` defaults to `squash` and also allows `merge`. Admission refuses
 `rebase`. The takeover gate still prevents the hosted Tower from using real repositories before
 step 13. Each gateway request presents an org-scoped forge capability over the org's socket.
-The gateway adds the GitHub credential and scrubs its echoes.
+With [GitHub App authentication](gateway.md#github-app-authentication), the gateway obtains a
+repository-scoped installation token and scrubs its echoes.
 
 ## Reads
 
@@ -60,5 +61,4 @@ already open issue completes on the read.
 The shared contract runs against the simulation and this client. The GitHub cases use
 [fixtures](../../internal/forge/github/testdata/README.md) served behind a real gateway with
 capability, decision, credential injection and scrubbing checks. The owner can capture real
-responses with the [opt-in live test](../runbooks/github-forge-live.md) after GitHub App
-authentication lands.
+responses with the [opt-in live test](../runbooks/github-forge-live.md).
