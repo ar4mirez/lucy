@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 133
+version: 134
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -20,3 +20,4 @@ Changes since the last release. When a version is cut, its section moves to
   Home, Get started, Concepts and seven How-to guides for lucy 0.17.0.
 - A Security page for users covering lucy's vault, gateway, Pilot isolation, approval rules,
   audit trail and takeover gate in 0.17.0.
+- User reference pages for the lucy 0.17.0 CLI and resource configuration, plus Limitations and FAQ.

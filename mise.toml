@@ -34,6 +34,10 @@ run = "go test ./internal/api -run TestOpenRPCDocument -update"
 description = "Build ./bin/lucy with a version stamp"
 run = "go build -ldflags \"-X main.version=${LUCY_VERSION:-dev}\" -o bin/lucy ./cmd/lucy"
 
+[tasks.docs-cli]
+description = "Capture CLI help from a lucy release (pass MAJOR.MINOR.PATCH)"
+run = "python3 tools/docs/cli_reference.py"
+
 [tasks.docs-build]
 description = "Build the user docs site (docs/site) strictly, into dist/docs-site"
 run = [
