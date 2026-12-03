@@ -474,3 +474,17 @@ func (c *Client) ShadowReport(ctx context.Context, org string) (api.ShadowReport
 	err := c.Call(ctx, api.MethodShReport, api.ShadowListParams{Org: org}, &r)
 	return r, err
 }
+
+// Takeover calls takeover.take.
+func (c *Client) Takeover(ctx context.Context, p api.TakeoverParams) (api.TakeoverResult, error) {
+	var r api.TakeoverResult
+	err := c.Call(ctx, api.MethodTakeover, p, &r)
+	return r, err
+}
+
+// Takeovers calls takeover.list.
+func (c *Client) Takeovers(ctx context.Context, org string) (api.TakeoverList, error) {
+	var r api.TakeoverList
+	err := c.Call(ctx, api.MethodTakeovers, api.TakeoverListParams{Org: org}, &r)
+	return r, err
+}

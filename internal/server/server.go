@@ -34,6 +34,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/remote"
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/shadow"
+	"github.com/ar4mirez/lucy/internal/takeover"
 	"github.com/ar4mirez/lucy/internal/tower"
 	"github.com/ar4mirez/lucy/internal/worktree"
 )
@@ -151,6 +152,9 @@ type Options struct {
 	Backups Backups
 	// Audit exports the audit chain off the machine (audit.export); nil answers unavailable.
 	Audit AuditExporter
+	// Takeovers is where takeover.take reads a class's evidence (D17); nil answers unavailable.
+	// takeover.list reads Store, which must register takeover.Payloads and its Projector.
+	Takeovers *takeover.Sources
 }
 
 // Worktrees places runs in the worktree pool: a *worktree.Source.

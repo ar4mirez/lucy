@@ -57,6 +57,7 @@ Usage:
   lucy worktree ls | discard <org>/<repo>/<slot> --confirm <org>/<repo>/<slot>
   lucy shadow import <file> | ls [--org <org>]
   lucy bench import <file> | ls [--org <org>] | run [--org <org>] [--class <c>] | report [--org <org>]
+  lucy takeover <org> <class> --repo <runway>... --reason <text> | ls [--org <org>] [--json]
   lucy check <org>/<runway> [<dir>]
   lucy runner --org <org> [--socket <path>] [--id <name>] [--root <dir>] -- <command> [<args>...]
 
@@ -89,6 +90,7 @@ Selected commands:
   proof          show and verify the signed proofs of pushes; list and revoke an org's proof keys
   shadow         import the existing supervisor's tasks from an offline file, and list them
   bench          replay validation on past pull requests and compare with baseline findings
+  takeover       take over one ship task class of an org on checked evidence; list the records
   check          run a Runway's build, test and lint as plain processes, showing only failures
   worktree       list the worktree pool's slots; discard a quarantined or broken one
 
@@ -199,6 +201,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runBench(args[1:], stdout, stderr)
 	case "shadow":
 		return runShadow(args[1:], stdout, stderr)
+	case "takeover":
+		return runTakeover(args[1:], stdout, stderr)
 	case "check":
 		return runCheck(args[1:], stdout, stderr)
 	default:
@@ -210,7 +214,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 // remoteCommands are the commands lucy --remote runs: each does nothing but call the daemon's API
 // and print, so it acts on the remote daemon and nothing on this machine.
 var remoteCommands = []string{"status", "events", "flights", "questions", "answer", "decisions", "approve", "merge", "attach", "mcp",
-	"tui", "devices", "bench", "shadow", "sandbox", "capability", "worktree", "audit", "proof"}
+	"tui", "devices", "bench", "shadow", "takeover", "sandbox", "capability", "worktree", "audit", "proof"}
 
 // localCommand names the command in args when lucy --remote refuses it, and returns "" for one of
 // remoteCommands.

@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.53.0"
+    "version": "1.54.0"
   },
   "servers": [
     {
@@ -2837,6 +2837,626 @@
       "x-lucy-scope": "admin",
       "x-lucy-mutating": true,
       "x-lucy-group": "command"
+    },
+    {
+      "name": "takeover.take",
+      "summary": "Take over, as the local owner, one ship task class of an org on the Runways named (D17, LUCY-RUN-012): the daemon checks the class's evidence itself and records the takeover (takeover.taken), with the Runways' remotes as resolved now, the posture ceiling, a snapshot of the evidence, who, why and when. It is refused, with every failing check listed and nothing recorded, when the org has no admitted Airspace; the shape is not ship (research and holder classes are not taken over); lucy holds the class already; the shadow class is blocked or has no task; the bench gate is shut or has no case of the class; the org has no Sandbox binding that opens; a Runway is not configured, names no repository, or its remote does not resolve; the posture is looser than a Runway's; or a Runway's forge reports no required checks on its branch. A suspended or handed-back class may be taken again, which checks the evidence again. Needs admin, which no paired device holds. The takeover gate does not read the record yet.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "The airspace (org).",
+          "required": true,
+          "schema": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "class",
+          "description": "The task class taken over, [a-z0-9][a-z0-9-]{0,31}: the class shadow mode and the benchmark compare by.",
+          "required": true,
+          "schema": {
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "runways",
+          "description": "The Runways (projects) the takeover covers, by name, each once; at most 200 bytes each.",
+          "required": true,
+          "schema": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "reason",
+          "description": "Why the owner takes the class over, recorded with the takeover. Never anything that looks like a credential.",
+          "required": true,
+          "schema": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "shape",
+          "description": "The class's shape: ship when absent. research and hold are refused with the reason.",
+          "required": false,
+          "schema": {
+            "maxLength": 16,
+            "type": "string"
+          }
+        },
+        {
+          "name": "posture",
+          "description": "The posture ceiling: owner when absent, green or client. Refused when looser than a Runway's own.",
+          "required": false,
+          "schema": {
+            "maxLength": 16,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "refused": {
+              "description": "Every check that failed, in a fixed order; empty when taken.",
+              "items": {
+                "properties": {
+                  "check": {
+                    "description": "The check that failed: org, shape, held, shadow, bench, sandbox, runway, repository, posture or required_checks.",
+                    "type": "string"
+                  },
+                  "runway": {
+                    "description": "The Runway it is about, for a check of one Runway.",
+                    "type": "string"
+                  },
+                  "why": {
+                    "description": "Why, in lucy's words.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "check",
+                  "why"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "taken": {
+              "description": "Whether the takeover was recorded: false when any check failed.",
+              "type": "boolean"
+            },
+            "takeover": {
+              "description": "The record, when taken.",
+              "properties": {
+                "changed_at": {
+                  "description": "When its latest event was recorded, UTC (RFC 3339).",
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "changed_by": {
+                  "description": "Who caused its latest event: the taker while it is held.",
+                  "type": "string"
+                },
+                "changed_seq": {
+                  "description": "The sequence number of its latest event.",
+                  "type": "integer"
+                },
+                "class": {
+                  "description": "The task class.",
+                  "type": "string"
+                },
+                "evidence": {
+                  "description": "The evidence it was taken on, as it stood at take time.",
+                  "properties": {
+                    "bench": {
+                      "description": "The class's validation benchmark under the org's takeover gate.",
+                      "properties": {
+                        "blocking": {
+                          "description": "Their blocking catches.",
+                          "type": "integer"
+                        },
+                        "cases": {
+                          "description": "Its cases.",
+                          "type": "integer"
+                        },
+                        "caught": {
+                          "description": "How many lucy caught.",
+                          "type": "integer"
+                        },
+                        "caught_percent": {
+                          "description": "The gate's share required.",
+                          "type": "integer"
+                        },
+                        "min_caught": {
+                          "description": "The gate's minimum caught.",
+                          "type": "integer"
+                        },
+                        "open": {
+                          "description": "Whether the gate was open: true for a takeover.",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "cases",
+                        "blocking",
+                        "caught",
+                        "caught_percent",
+                        "min_caught",
+                        "open"
+                      ],
+                      "type": "object"
+                    },
+                    "sandbox": {
+                      "description": "The org's Sandbox binding that opened.",
+                      "properties": {
+                        "binding": {
+                          "description": "The AdapterBinding, namespace/kind/name.",
+                          "type": "string"
+                        },
+                        "type": {
+                          "description": "Its provider type.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "binding",
+                        "type"
+                      ],
+                      "type": "object"
+                    },
+                    "shadow": {
+                      "description": "The class's shadow report.",
+                      "properties": {
+                        "different": {
+                          "description": "Tasks lucy ended otherwise, doing no more on its own.",
+                          "type": "integer"
+                        },
+                        "failed": {
+                          "description": "Tasks whose replay failed: 0 for a takeover.",
+                          "type": "integer"
+                        },
+                        "looser": {
+                          "description": "Tasks lucy would have done more on its own: 0 for a takeover.",
+                          "type": "integer"
+                        },
+                        "matching": {
+                          "description": "Tasks lucy decided as the existing supervisor did.",
+                          "type": "integer"
+                        },
+                        "not_replayed": {
+                          "description": "Tasks no replay covered: 0 for a takeover.",
+                          "type": "integer"
+                        },
+                        "stricter": {
+                          "description": "Tasks where lucy left to the owner what the supervisor did on its own.",
+                          "type": "integer"
+                        },
+                        "tasks": {
+                          "description": "Its imported tasks.",
+                          "type": "integer"
+                        },
+                        "verdict": {
+                          "description": "The class's verdict, its worst task's.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "tasks",
+                        "matching",
+                        "stricter",
+                        "different",
+                        "looser",
+                        "not_replayed",
+                        "failed",
+                        "verdict"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "shadow",
+                    "bench",
+                    "sandbox"
+                  ],
+                  "type": "object"
+                },
+                "org": {
+                  "description": "The airspace (org).",
+                  "type": "string"
+                },
+                "posture": {
+                  "description": "The posture ceiling: owner, green or client.",
+                  "type": "string"
+                },
+                "reason": {
+                  "description": "Why the owner took it over. Owner-written.",
+                  "type": "string"
+                },
+                "runways": {
+                  "description": "The Runways it covers, as resolved at take time.",
+                  "items": {
+                    "properties": {
+                      "branch": {
+                        "description": "The branch changes land on.",
+                        "type": "string"
+                      },
+                      "name": {
+                        "description": "The Runway (project).",
+                        "type": "string"
+                      },
+                      "posture": {
+                        "description": "The posture the Runway's own config set; absent when it set none.",
+                        "type": "string"
+                      },
+                      "remote": {
+                        "description": "Its remote, as resolved at take time.",
+                        "type": "string"
+                      },
+                      "repository": {
+                        "description": "Its repository on the forge, owner/name.",
+                        "type": "string"
+                      },
+                      "required_checks": {
+                        "description": "The checks the forge required on its branch.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "repository",
+                      "remote",
+                      "branch",
+                      "required_checks"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "shape": {
+                  "description": "ship.",
+                  "type": "string"
+                },
+                "state": {
+                  "description": "held: lucy holds the class. suspended: its evidence regressed; no new dispatch, in-flight work continues. handed_back: the owner handed it back. A supervisor skips a class that is held or suspended.",
+                  "type": "string"
+                },
+                "taken_at": {
+                  "description": "When, UTC (RFC 3339).",
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "taken_by": {
+                  "description": "Who took it over: the caller, for example local/uid/1000.",
+                  "type": "string"
+                },
+                "taken_seq": {
+                  "description": "The sequence number of its takeover.taken event.",
+                  "type": "integer"
+                },
+                "why": {
+                  "description": "Suspended: why. Handed back: the reason given, if any.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "org",
+                "class",
+                "state",
+                "shape",
+                "posture",
+                "runways",
+                "evidence",
+                "reason",
+                "taken_by",
+                "taken_at",
+                "taken_seq",
+                "changed_by",
+                "changed_at",
+                "changed_seq"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "taken",
+            "refused"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "admin",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
+    },
+    {
+      "name": "takeover.list",
+      "summary": "The takeover records (D17), by org and class: held, suspended (with why) or handed back, each with its shape, posture ceiling, Runways as resolved at take time, evidence and who took it, why and when. Versioned: version says which contract it follows; the existing supervisor reads it, through lucy takeover ls --json, before it queues a task, and skips a class that is held or suspended.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "Only this org's records; every org's when absent.",
+          "required": false,
+          "schema": {
+            "maxLength": 200,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "takeovers": {
+              "description": "Every record, by org and class; empty when lucy has taken over no class.",
+              "items": {
+                "properties": {
+                  "changed_at": {
+                    "description": "When its latest event was recorded, UTC (RFC 3339).",
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "changed_by": {
+                    "description": "Who caused its latest event: the taker while it is held.",
+                    "type": "string"
+                  },
+                  "changed_seq": {
+                    "description": "The sequence number of its latest event.",
+                    "type": "integer"
+                  },
+                  "class": {
+                    "description": "The task class.",
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "description": "The evidence it was taken on, as it stood at take time.",
+                    "properties": {
+                      "bench": {
+                        "description": "The class's validation benchmark under the org's takeover gate.",
+                        "properties": {
+                          "blocking": {
+                            "description": "Their blocking catches.",
+                            "type": "integer"
+                          },
+                          "cases": {
+                            "description": "Its cases.",
+                            "type": "integer"
+                          },
+                          "caught": {
+                            "description": "How many lucy caught.",
+                            "type": "integer"
+                          },
+                          "caught_percent": {
+                            "description": "The gate's share required.",
+                            "type": "integer"
+                          },
+                          "min_caught": {
+                            "description": "The gate's minimum caught.",
+                            "type": "integer"
+                          },
+                          "open": {
+                            "description": "Whether the gate was open: true for a takeover.",
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "cases",
+                          "blocking",
+                          "caught",
+                          "caught_percent",
+                          "min_caught",
+                          "open"
+                        ],
+                        "type": "object"
+                      },
+                      "sandbox": {
+                        "description": "The org's Sandbox binding that opened.",
+                        "properties": {
+                          "binding": {
+                            "description": "The AdapterBinding, namespace/kind/name.",
+                            "type": "string"
+                          },
+                          "type": {
+                            "description": "Its provider type.",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "binding",
+                          "type"
+                        ],
+                        "type": "object"
+                      },
+                      "shadow": {
+                        "description": "The class's shadow report.",
+                        "properties": {
+                          "different": {
+                            "description": "Tasks lucy ended otherwise, doing no more on its own.",
+                            "type": "integer"
+                          },
+                          "failed": {
+                            "description": "Tasks whose replay failed: 0 for a takeover.",
+                            "type": "integer"
+                          },
+                          "looser": {
+                            "description": "Tasks lucy would have done more on its own: 0 for a takeover.",
+                            "type": "integer"
+                          },
+                          "matching": {
+                            "description": "Tasks lucy decided as the existing supervisor did.",
+                            "type": "integer"
+                          },
+                          "not_replayed": {
+                            "description": "Tasks no replay covered: 0 for a takeover.",
+                            "type": "integer"
+                          },
+                          "stricter": {
+                            "description": "Tasks where lucy left to the owner what the supervisor did on its own.",
+                            "type": "integer"
+                          },
+                          "tasks": {
+                            "description": "Its imported tasks.",
+                            "type": "integer"
+                          },
+                          "verdict": {
+                            "description": "The class's verdict, its worst task's.",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "tasks",
+                          "matching",
+                          "stricter",
+                          "different",
+                          "looser",
+                          "not_replayed",
+                          "failed",
+                          "verdict"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "shadow",
+                      "bench",
+                      "sandbox"
+                    ],
+                    "type": "object"
+                  },
+                  "org": {
+                    "description": "The airspace (org).",
+                    "type": "string"
+                  },
+                  "posture": {
+                    "description": "The posture ceiling: owner, green or client.",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "Why the owner took it over. Owner-written.",
+                    "type": "string"
+                  },
+                  "runways": {
+                    "description": "The Runways it covers, as resolved at take time.",
+                    "items": {
+                      "properties": {
+                        "branch": {
+                          "description": "The branch changes land on.",
+                          "type": "string"
+                        },
+                        "name": {
+                          "description": "The Runway (project).",
+                          "type": "string"
+                        },
+                        "posture": {
+                          "description": "The posture the Runway's own config set; absent when it set none.",
+                          "type": "string"
+                        },
+                        "remote": {
+                          "description": "Its remote, as resolved at take time.",
+                          "type": "string"
+                        },
+                        "repository": {
+                          "description": "Its repository on the forge, owner/name.",
+                          "type": "string"
+                        },
+                        "required_checks": {
+                          "description": "The checks the forge required on its branch.",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "repository",
+                        "remote",
+                        "branch",
+                        "required_checks"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "shape": {
+                    "description": "ship.",
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "held: lucy holds the class. suspended: its evidence regressed; no new dispatch, in-flight work continues. handed_back: the owner handed it back. A supervisor skips a class that is held or suspended.",
+                    "type": "string"
+                  },
+                  "taken_at": {
+                    "description": "When, UTC (RFC 3339).",
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "taken_by": {
+                    "description": "Who took it over: the caller, for example local/uid/1000.",
+                    "type": "string"
+                  },
+                  "taken_seq": {
+                    "description": "The sequence number of its takeover.taken event.",
+                    "type": "integer"
+                  },
+                  "why": {
+                    "description": "Suspended: why. Handed back: the reason given, if any.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "org",
+                  "class",
+                  "state",
+                  "shape",
+                  "posture",
+                  "runways",
+                  "evidence",
+                  "reason",
+                  "taken_by",
+                  "taken_at",
+                  "taken_seq",
+                  "changed_by",
+                  "changed_at",
+                  "changed_seq"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "version": {
+              "description": "The contract's version: 1.",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "version",
+            "takeovers"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "read",
+      "x-lucy-mutating": false,
+      "x-lucy-group": "query"
     },
     {
       "name": "devices.pair_offer",

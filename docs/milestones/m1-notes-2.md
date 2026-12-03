@@ -2,7 +2,7 @@
 id: m1-notes-2
 title: "m1: notes for slices 11c to 13"
 status: active
-version: 7
+version: 8
 owner: ar4mirez
 requirements: []
 ---
@@ -25,7 +25,8 @@ What slices 11c, 12 and 13 of [m1](m1.md) built and what they still wait on, spl
   catches recorded and counted as missed (built); lucy-check stages in a bench run (step 12b).
 - **13.** Designed in [D17](../decisions/D17-takeover-by-task-class.md), with its pull
   requests in [the plan](m1.md#step-13s-pull-requests). 13.1, the Flight's task class, is built
-  ([spec](../tech/spec.md)); the takeover record, the gate reading it and handback are not. Its prerequisite,
+  ([spec](../tech/spec.md)); so is 13.2, the [takeover record](../tech/takeover.md) with
+  `lucy takeover` and its evidence checks. The gate reading the record and handback are not. Its prerequisite,
   [#36](https://github.com/ar4mirez/lucy/issues/36), is met by slice 18. The takeover gate stays
   closed to every real repository until step 13 records a takeover of a class the owner approved.
   Before the first live takeover of `ship-lucy` the owner also gives the Runway its review binding,

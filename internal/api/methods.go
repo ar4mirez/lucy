@@ -88,6 +88,8 @@ const (
 	MethodBackupList  = "backup.list"
 	MethodBackupCopy  = "backup.copy"
 	MethodAuditExport = "audit.export"
+	MethodTakeover    = "takeover.take"
+	MethodTakeovers   = "takeover.list"
 )
 
 // BackupTimeout bounds one backup.take or backup.copy, which can outlast an ordinary call: the
@@ -127,6 +129,8 @@ var methods = []Method{
 	{MethodBackupList, "The database backups lucy keeps, newest first, and where.", "query", ScopeAdmin, false, typeOf[NoParams](), typeOf[BackupList]()},
 	{MethodBackupCopy, "Copy the newest backup off the machine, to a directory the owner names: an existing absolute path that only its owner can write, not inside lucy's own directories; the copy is a new 0600 file, verified and recorded.", "command", ScopeAdmin, true, typeOf[BackupCopyParams](), typeOf[BackupCopyResult]()},
 	{MethodAuditExport, "Export lucy's audit chain off the machine (LUCY-OPS-004), to a directory the owner names, by backup.copy's rules: a new 0600 file of every entry, one per line, verified against the events as written, and beside it a Sigstore bundle of an in-toto statement about that file (its SHA-256, entries and head) signed by the org's gateway with the org's proof key. lucy audit verify --file checks both with no daemon. Recorded.", "command", ScopeAdmin, true, typeOf[AuditExportParams](), typeOf[AuditExportResult]()},
+	{MethodTakeover, "Take over, as the local owner, one ship task class of an org on the Runways named (D17, LUCY-RUN-012): the daemon checks the class's evidence itself and records the takeover (takeover.taken), with the Runways' remotes as resolved now, the posture ceiling, a snapshot of the evidence, who, why and when. It is refused, with every failing check listed and nothing recorded, when the org has no admitted Airspace; the shape is not ship (research and holder classes are not taken over); lucy holds the class already; the shadow class is blocked or has no task; the bench gate is shut or has no case of the class; the org has no Sandbox binding that opens; a Runway is not configured, names no repository, or its remote does not resolve; the posture is looser than a Runway's; or a Runway's forge reports no required checks on its branch. A suspended or handed-back class may be taken again, which checks the evidence again. Needs admin, which no paired device holds. The takeover gate does not read the record yet.", "command", ScopeAdmin, true, typeOf[TakeoverParams](), typeOf[TakeoverResult]()},
+	{MethodTakeovers, "The takeover records (D17), by org and class: held, suspended (with why) or handed back, each with its shape, posture ceiling, Runways as resolved at take time, evidence and who took it, why and when. Versioned: version says which contract it follows; the existing supervisor reads it, through lucy takeover ls --json, before it queues a task, and skips a class that is held or suspended.", "query", ScopeRead, false, typeOf[TakeoverListParams](), typeOf[TakeoverList]()},
 	{MethodPairOffer, "Offer, as the owner, a one-time code that pairs one device with the remote transport (LUCY-VIEW-006): single-use, working for 5 minutes, recorded only as its SHA-256, replacing any outstanding code; 5 wrong codes cancel it. The device pins the certificate's fingerprint returned here and pairs over HTTPS at /pair/v1 with the code. Never admin: a device holds at most read, decide, steer, attach-view and attach-input.", "command", ScopeAdmin, true, typeOf[PairOfferParams](), typeOf[PairOffer]()},
 	{MethodAttach, "A run's live session, for lucy attach (LUCY-VIEW-001): the run's state, its open question, and its streamed events after a sequence number, waiting up to wait_ms for one when none is new yet. Reading never touches the session.", "query", ScopeAttachView, false, typeOf[AttachParams](), typeOf[AttachPage]()},
 	{MethodRuns, "Runs and their leases, in the order they were queued.", "query", ScopeRead, false, typeOf[RunsParams](), typeOf[RunsPage]()},
@@ -1468,4 +1472,107 @@ type AuditExportResult struct {
 type BackupCopyResult struct {
 	File string `json:"file" doc:"The backup copied."`
 	Path string `json:"path" doc:"The verified copy."`
+}
+
+// TakeoverParams asks takeover.take.
+type TakeoverParams struct {
+	Org     string   `json:"org" lucy:"required,maxlen=200" doc:"The airspace (org)."`
+	Class   string   `json:"class" lucy:"required,maxlen=32" doc:"The task class taken over, [a-z0-9][a-z0-9-]{0,31}: the class shadow mode and the benchmark compare by."`
+	Runways []string `json:"runways" lucy:"required,maxitems=16" doc:"The Runways (projects) the takeover covers, by name, each once; at most 200 bytes each."`
+	Reason  string   `json:"reason" lucy:"required,maxlen=512" doc:"Why the owner takes the class over, recorded with the takeover. Never anything that looks like a credential."`
+	Shape   string   `json:"shape,omitempty" lucy:"maxlen=16" doc:"The class's shape: ship when absent. research and hold are refused with the reason."`
+	Posture string   `json:"posture,omitempty" lucy:"maxlen=16" doc:"The posture ceiling: owner when absent, green or client. Refused when looser than a Runway's own."`
+}
+
+// TakeoverResult answers takeover.take.
+type TakeoverResult struct {
+	Taken    bool              `json:"taken" doc:"Whether the takeover was recorded: false when any check failed."`
+	Refused  []TakeoverRefusal `json:"refused" doc:"Every check that failed, in a fixed order; empty when taken."`
+	Takeover *TakeoverRecord   `json:"takeover,omitempty" doc:"The record, when taken."`
+}
+
+// TakeoverRefusal is one reason a takeover was refused.
+type TakeoverRefusal struct {
+	Check  string `json:"check" doc:"The check that failed: org, shape, held, shadow, bench, sandbox, runway, repository, posture or required_checks."`
+	Runway string `json:"runway,omitempty" doc:"The Runway it is about, for a check of one Runway."`
+	Why    string `json:"why" doc:"Why, in lucy's words."`
+}
+
+// TakeoverListParams asks takeover.list.
+type TakeoverListParams struct {
+	Org string `json:"org,omitempty" lucy:"maxlen=200" doc:"Only this org's records; every org's when absent."`
+}
+
+// TakeoverListVersion is the version of takeover.list's result, the contract lucy takeover ls --json
+// writes: it changes only when a field is removed or changes meaning.
+const TakeoverListVersion = 1
+
+// TakeoverList answers takeover.list: the contract lucy takeover ls --json writes.
+type TakeoverList struct {
+	Version   int              `json:"version" doc:"The contract's version: 1."`
+	Takeovers []TakeoverRecord `json:"takeovers" doc:"Every record, by org and class; empty when lucy has taken over no class."`
+}
+
+// TakeoverRecord is one org and class's takeover record.
+type TakeoverRecord struct {
+	Org        string           `json:"org" doc:"The airspace (org)."`
+	Class      string           `json:"class" doc:"The task class."`
+	State      string           `json:"state" doc:"held: lucy holds the class. suspended: its evidence regressed; no new dispatch, in-flight work continues. handed_back: the owner handed it back. A supervisor skips a class that is held or suspended."`
+	Why        string           `json:"why,omitempty" doc:"Suspended: why. Handed back: the reason given, if any."`
+	Shape      string           `json:"shape" doc:"ship."`
+	Posture    string           `json:"posture" doc:"The posture ceiling: owner, green or client."`
+	Runways    []TakeoverRunway `json:"runways" doc:"The Runways it covers, as resolved at take time."`
+	Evidence   TakeoverEvidence `json:"evidence" doc:"The evidence it was taken on, as it stood at take time."`
+	Reason     string           `json:"reason" doc:"Why the owner took it over. Owner-written."`
+	TakenBy    string           `json:"taken_by" doc:"Who took it over: the caller, for example local/uid/1000."`
+	TakenAt    time.Time        `json:"taken_at" doc:"When, UTC (RFC 3339)."`
+	TakenSeq   int64            `json:"taken_seq" doc:"The sequence number of its takeover.taken event."`
+	ChangedBy  string           `json:"changed_by" doc:"Who caused its latest event: the taker while it is held."`
+	ChangedAt  time.Time        `json:"changed_at" doc:"When its latest event was recorded, UTC (RFC 3339)."`
+	ChangedSeq int64            `json:"changed_seq" doc:"The sequence number of its latest event."`
+}
+
+// TakeoverRunway is one Runway of a takeover, as resolved at take time.
+type TakeoverRunway struct {
+	Name           string   `json:"name" doc:"The Runway (project)."`
+	Repository     string   `json:"repository" doc:"Its repository on the forge, owner/name."`
+	Remote         string   `json:"remote" doc:"Its remote, as resolved at take time."`
+	Branch         string   `json:"branch" doc:"The branch changes land on."`
+	Posture        string   `json:"posture,omitempty" doc:"The posture the Runway's own config set; absent when it set none."`
+	RequiredChecks []string `json:"required_checks" doc:"The checks the forge required on its branch."`
+}
+
+// TakeoverEvidence is what a takeover was decided on.
+type TakeoverEvidence struct {
+	Shadow  TakeoverShadow  `json:"shadow" doc:"The class's shadow report."`
+	Bench   TakeoverBench   `json:"bench" doc:"The class's validation benchmark under the org's takeover gate."`
+	Sandbox TakeoverSandbox `json:"sandbox" doc:"The org's Sandbox binding that opened."`
+}
+
+// TakeoverShadow is a class's shadow report at take time.
+type TakeoverShadow struct {
+	Tasks       int    `json:"tasks" doc:"Its imported tasks."`
+	Matching    int    `json:"matching" doc:"Tasks lucy decided as the existing supervisor did."`
+	Stricter    int    `json:"stricter" doc:"Tasks where lucy left to the owner what the supervisor did on its own."`
+	Different   int    `json:"different" doc:"Tasks lucy ended otherwise, doing no more on its own."`
+	Looser      int    `json:"looser" doc:"Tasks lucy would have done more on its own: 0 for a takeover."`
+	NotReplayed int    `json:"not_replayed" doc:"Tasks no replay covered: 0 for a takeover."`
+	Failed      int    `json:"failed" doc:"Tasks whose replay failed: 0 for a takeover."`
+	Verdict     string `json:"verdict" doc:"The class's verdict, its worst task's."`
+}
+
+// TakeoverBench is a class's benchmark at take time.
+type TakeoverBench struct {
+	Cases         int  `json:"cases" doc:"Its cases."`
+	Blocking      int  `json:"blocking" doc:"Their blocking catches."`
+	Caught        int  `json:"caught" doc:"How many lucy caught."`
+	CaughtPercent int  `json:"caught_percent" doc:"The gate's share required."`
+	MinCaught     int  `json:"min_caught" doc:"The gate's minimum caught."`
+	Open          bool `json:"open" doc:"Whether the gate was open: true for a takeover."`
+}
+
+// TakeoverSandbox is the org's Sandbox binding at take time.
+type TakeoverSandbox struct {
+	Binding string `json:"binding" doc:"The AdapterBinding, namespace/kind/name."`
+	Type    string `json:"type" doc:"Its provider type."`
 }

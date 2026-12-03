@@ -3,9 +3,11 @@ package github
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -55,13 +57,17 @@ func (r repository) pull(ctx context.Context, number int) (pull, error) {
 	if err := r.get(ctx, r.pullPath(number), nil, &p); err != nil {
 		return p, err
 	}
-	if p.Number != number || !commitPattern.MatchString(p.Head.SHA) ||
-		p.Base.Ref == "" || path.Clean(p.Base.Ref) != p.Base.Ref || strings.Contains(p.Base.Ref, "...") ||
-		strings.HasPrefix(p.Base.Ref, "/") || strings.ContainsAny(p.Base.Ref, ":\\") ||
-		p.Base.Ref == "." || p.Base.Ref == ".." || strings.HasPrefix(p.Base.Ref, "../") {
+	if p.Number != number || !commitPattern.MatchString(p.Head.SHA) || !validRef(p.Base.Ref) {
 		return pull{}, errors.New("github forge: the pull request has invalid head or base data")
 	}
 	return p, nil
+}
+
+// validRef reports whether ref is a branch name safe to put in a forge path.
+func validRef(ref string) bool {
+	return ref != "" && path.Clean(ref) == ref && !strings.Contains(ref, "...") &&
+		!strings.HasPrefix(ref, "/") && !strings.ContainsAny(ref, ":\\") &&
+		ref != "." && ref != ".." && !strings.HasPrefix(ref, "../")
 }
 
 // PullRequest reads the head, its checks and the rules for its base branch.
@@ -206,6 +212,36 @@ func hasNext(links []string) bool {
 		}
 	}
 	return false
+}
+
+// RequiredChecks reads, through org's gateway, the checks the forge's rules require on branch of
+// the repository at remote, each once and sorted. It reads only. remote is the one a takeover
+// resolved, so the read does not pass the Runway's gate: it is the evidence for opening it.
+func (c *Client) RequiredChecks(ctx context.Context, org, remote, branch string) ([]string, error) {
+	match := remotePattern.FindStringSubmatch(remote)
+	if match == nil || match[2] == "." || match[2] == ".." {
+		return nil, fmt.Errorf("%w: the remote must be https://github.com/<owner>/<name>.git", errConfig)
+	}
+	if !validRef(branch) {
+		return nil, fmt.Errorf("%w: invalid branch", errConfig)
+	}
+	r, err := c.route(org)
+	if err != nil {
+		return nil, err
+	}
+	r.owner, r.name = match[1], match[2]
+	required, err := r.required(ctx, branch)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, need := range required {
+		if need.Context != "" && !slices.Contains(out, need.Context) {
+			out = append(out, need.Context)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 type requiredCheck struct {

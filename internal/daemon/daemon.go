@@ -48,6 +48,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/shadow"
 	"github.com/ar4mirez/lucy/internal/spec"
 	"github.com/ar4mirez/lucy/internal/supervise"
+	"github.com/ar4mirez/lucy/internal/takeover"
 	"github.com/ar4mirez/lucy/internal/telemetry"
 	"github.com/ar4mirez/lucy/internal/tower"
 	"github.com/ar4mirez/lucy/internal/vault"
@@ -102,7 +103,7 @@ func Registry() (*eventstore.Registry, error) {
 	payloads = append(append(append(payloads, capability.Payloads()...), vault.Payloads()...), worktree.Payloads()...)
 	payloads = append(append(append(append(payloads, tower.Payloads()...), supervise.Payloads()...), shadow.Payloads()...), bench.Payloads()...)
 	payloads = append(append(append(append(payloads, check.Payloads()...), review.Payloads()...), proof.Payloads()...), remote.Payloads()...)
-	payloads = append(append(payloads, backup.Payloads()...), audit.Payloads()...)
+	payloads = append(append(append(payloads, backup.Payloads()...), audit.Payloads()...), takeover.Payloads()...)
 	return eventstore.NewRegistry(payloads...)
 }
 
@@ -113,7 +114,7 @@ func Registry() (*eventstore.Registry, error) {
 func Projectors() []eventstore.Projector {
 	return []eventstore.Projector{spec.StatusProjector{}, runner.Projector{}, sandbox.Projector{}, capability.Projector{}, worktree.Projector{},
 		decision.Projector{}, audit.Projector{}, supervise.Projector{}, shadow.Projector{}, check.Projector{}, review.Projector{}, proof.Projector{}, bench.Projector{},
-		remote.Projector{}}
+		remote.Projector{}, takeover.Projector{}}
 }
 
 // ExpiryInterval is how often the daemon expires runner leases that were not renewed in time.
@@ -502,6 +503,8 @@ func Run(ctx context.Context, opts Options) error {
 		Supervisors: func(ctx context.Context) ([]api.SupervisorUsage, error) {
 			return hosted.supervisorUsage(ctx, store, opts.Supervise)
 		},
+		Takeovers: &takeover.Sources{Store: store, Known: hosted.admitsOrg, Runway: hosted.takeoverRunway(worktrees),
+			Sandbox: placements.sandbox, RequiredChecks: forge.requiredChecks},
 	})
 	if err != nil {
 		return err
