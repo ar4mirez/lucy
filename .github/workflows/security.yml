@@ -147,3 +147,9 @@ jobs:
           # Permissive licences compatible with lucy's Apache-2.0. Widening this list is a
           # reviewed change to this file.
           allow-licenses: Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC
+          # Exceptions for three indirect dependencies of mkdocs-material, which only builds the
+          # user docs site and is no part of the lucy binary: certifi and pathspec are MPL-2.0,
+          # and watchdog is reported as Apache-2.0 AND Python-2.0. Named one by one, so neither
+          # licence is allowed for any other dependency. An exception here skips the licence
+          # check only; a known vulnerability in these packages still fails the job.
+          allow-dependencies-licenses: pkg:pypi/certifi, pkg:pypi/pathspec, pkg:pypi/watchdog
