@@ -174,8 +174,8 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   after the stop. A lost run whose shim was killed first leaves its checkout; the org's next Pilot
   run with a checkout sweeps every `lucy-<hex>-<n>` directory but its own from the working
   directory, by the same removal, before it reserves its own. A run without a checkout sweeps
-  nothing, so until such a run comes a lost run's checkout stays readable to the org's runs. Only one run lives in an org's container, so none of
-  them is live. The container's lucy must support the checkout flags.
+  nothing, so until such a run comes a lost run's checkout stays readable to the org's runs
+  without one. Only one run lives in an org's container, so none of them is live. The container's lucy must support the checkout flags.
 
 - **Placement, proven by the daemon** (slice 18). A runner placed in a container stays on the host:
   its lease proves nothing and carries no capability, and its run gets a worktree slot as a host
