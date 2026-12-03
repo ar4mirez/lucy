@@ -20,7 +20,8 @@ GROUPS = {
     ),
     "flights": (
         "Flights and decisions",
-        "flights flights.report flights.adopt questions answer decisions decisions.ack approve merge",
+        "flights flights.report flights.adopt questions answer decisions decisions.ack approve merge "
+        "takeover takeover.ls handback",
     ),
     "runners": (
         "Runners and worktrees",
