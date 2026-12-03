@@ -93,17 +93,10 @@ func (c *Client) Merge(ctx context.Context, order tower.MergeOrder) (string, err
 		}
 		return "", errors.New("github forge: the pull request is already merged without matching attribution")
 	}
-	method := r.binding.MergeMethod
-	if method == "" {
-		method = "squash"
-	}
-	if method != "merge" && method != "squash" {
-		return "", errors.New("github forge: unsupported merge method")
-	}
 	payload := struct {
 		SHA    string `json:"sha"`
 		Method string `json:"merge_method"`
-	}{order.Head(), method}
+	}{order.Head(), r.mergeMethod}
 	reply, err := r.write(ctx, call{
 		method: http.MethodPut, path: r.pullPath(order.Number()) + "/merge", body: payload, decision: order.Decision(),
 	})

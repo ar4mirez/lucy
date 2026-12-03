@@ -2,7 +2,7 @@
 id: runbooks
 title: Runbooks
 status: active
-version: 10
+version: 11
 owner: ar4mirez
 requirements: []
 ---
@@ -15,6 +15,7 @@ the result.
 | Runbook | When |
 |---|---|
 | [release.md](release.md) | Cutting a lucy release |
+| [github-forge-live.md](github-forge-live.md) | Exercising the GitHub forge on a throwaway repository |
 | [verify-release.md](verify-release.md) | Verifying a release's signature, checksums and attestation |
 | [repository-settings.md](repository-settings.md) | Setting up or auditing the GitHub repository's settings |
 | [security-scans.md](security-scans.md) | A red security check, a new suppression, or a scanner bump |

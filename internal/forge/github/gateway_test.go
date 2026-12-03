@@ -1,6 +1,7 @@
 package github_test
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -84,7 +85,7 @@ type fakeGitHub struct {
 	openRace                                      bool
 	pinnedCheck                                   bool
 	linkedIssue, closed, graphPages               bool
-	head, mergedBy, body, base                    string
+	head, mergedBy, body, base, mergeMethod       string
 }
 
 func newFake(t *testing.T) *fakeGitHub {
@@ -213,7 +214,7 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.reply(w, r, fakeReply{status: http.StatusBadRequest})
 		}
 	case "PUT " + pullPath + "/merge":
-		f.checkBody(r, map[string]string{"sha": f.head, "merge_method": "squash"})
+		f.checkBody(r, map[string]string{"sha": f.head, "merge_method": cmp.Or(f.mergeMethod, "squash")})
 		switch {
 		case f.moveDuringMerge:
 			f.head = newHead
@@ -270,6 +271,10 @@ func (f *fakeGitHub) graph(w http.ResponseWriter, r *http.Request) {
 		} `json:"variables"`
 	}
 	f.decodeBody(r, &q)
+	if q.Query == "query ForgeIdentity { viewer { login } }" {
+		f.ok(w, r, []byte(fmt.Sprintf(`{"data":{"viewer":{"login":%q}}}`, simIdentity)))
+		return
+	}
 	if !strings.HasPrefix(q.Query, "query ") || !strings.Contains(q.Query, "closingIssuesReferences") ||
 		!strings.Contains(q.Query, "timelineItems(last: 1, itemTypes: [CLOSED_EVENT])") ||
 		q.Variables.Owner != "fixture" || q.Variables.Repo != "repository" || q.Variables.Number != 1 {
@@ -478,7 +483,7 @@ func startGatewayFixture(t *testing.T, now func() time.Time, orgs ...string) *ga
 		return tr
 	}
 	client := github.New(github.Config{
-		RemoteOf: source.RemoteOf, Issuer: issuer,
+		RemoteOf: source.ForgeRemote, Issuer: issuer,
 		Binding: func(org string) (github.Binding, bool) {
 			return github.Binding{Route: "forge", Identity: simIdentity}, routes[org] != nil
 		},
@@ -581,5 +586,24 @@ func TestGatewayRefusesUnauthorizedForgeCalls(t *testing.T) {
 		if event.Type != "gateway.denied" {
 			t.Errorf("unexpected gateway event %s", event.Type)
 		}
+	}
+}
+
+func TestForgeIdentityThroughGateway(t *testing.T) {
+	f := startGatewayFixture(t, nil, org)
+	if err := f.client.VerifyIdentity(t.Context(), org); err != nil {
+		t.Fatal(err)
+	}
+	f.fake.edit(func(f *fakeGitHub) {
+		f.fault["POST /graphql"] = []fakeReply{{
+			status: http.StatusOK,
+			body:   []byte(`{"data":{"viewer":{"login":"another[bot]"}}}`),
+		}}
+	})
+	if err := f.client.VerifyIdentity(t.Context(), org); err == nil || !github.Refusal(err) {
+		t.Fatalf("mismatched App identity: %v, want permanent refusal", err)
+	}
+	if got := f.fake.count("POST /graphql"); got != 2 {
+		t.Errorf("expected two identity probes through the gateway, got %d", got)
 	}
 }

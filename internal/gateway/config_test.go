@@ -37,11 +37,11 @@ func admit(t *testing.T, doc string) spec.Resource {
 }
 
 func TestBindingFrom(t *testing.T) {
-	org, routes, ok, err := gateway.BindingFrom(admit(t, binding))
-	if err != nil || !ok || org != "acme" || len(routes) != 1 {
-		t.Fatalf("%q %+v %v %v", org, routes, ok, err)
+	org, cfg, ok, err := gateway.BindingFrom(admit(t, binding))
+	if err != nil || !ok || org != "acme" || len(cfg.Routes) != 1 {
+		t.Fatalf("%q %+v %v %v", org, cfg.Routes, ok, err)
 	}
-	r := routes[0]
+	r := cfg.Routes[0]
 	if r.Name != "github" || r.Upstream != "https://api.github.com" || r.Credential != "github" || r.Scope != "repo:acme/web" ||
 		r.Prefix != "Bearer " || len(r.Allow) != 1 || strings.Join(r.Allow[0].Methods, ",") != "GET,POST" || r.Allow[0].Path != "/repos/acme/web" {
 		t.Fatalf("route %+v", r)
@@ -51,9 +51,9 @@ func TestBindingFrom(t *testing.T) {
 		t.Errorf("a Sandbox binding was read: %v %v", ok, err)
 	}
 	daemonRoute := strings.Replace(binding, "credential: github", "credential: github\n        for: daemon", 1)
-	_, routes, _, err = gateway.BindingFrom(admit(t, daemonRoute))
-	if err != nil || len(routes) != 1 || routes[0].For != gateway.DaemonOnly {
-		t.Fatalf("daemon route: %+v, %v", routes, err)
+	_, cfg, _, err = gateway.BindingFrom(admit(t, daemonRoute))
+	if err != nil || len(cfg.Routes) != 1 || cfg.Routes[0].For != gateway.DaemonOnly {
+		t.Fatalf("daemon route: %+v, %v", cfg.Routes, err)
 	}
 	bad := map[string][2]string{
 		"another major version": {"version: 1.0.0", "version: 2.0.0"},
@@ -91,11 +91,34 @@ func TestBindingsFailClosed(t *testing.T) {
 	broken := admit(t, strings.Replace(strings.Replace(binding, "namespace: acme", "namespace: gamma", 1), "https://", "http://", 1))
 	second := admit(t, strings.Replace(binding, "name: gateway,", "name: gateway2,", 1))
 	byOrg, errs := gateway.Bindings([]spec.Resource{good, other, broken})
-	if len(byOrg) != 2 || byOrg["acme"] == nil || byOrg["beta"] == nil || len(errs) != 1 {
+	if len(byOrg) != 2 || byOrg["acme"].Routes == nil || byOrg["beta"].Routes == nil || len(errs) != 1 {
 		t.Fatalf("%v %v", byOrg, errs)
 	}
 	byOrg, errs = gateway.Bindings([]spec.Resource{good, second, other})
-	if _, ok := byOrg["acme"]; ok || byOrg["beta"] == nil || len(errs) != 1 {
+	if _, ok := byOrg["acme"]; ok || byOrg["beta"].Routes == nil || len(errs) != 1 {
 		t.Fatalf("two bindings for one org: %v %v", byOrg, errs)
+	}
+}
+
+func TestForgeBinding(t *testing.T) {
+	forge := strings.Replace(binding, "    routes:", "    forge: github\n    identity: example[bot]\n    routes:", 1)
+	forge = strings.Replace(forge, "credential: github", "credential: github\n        for: daemon", 1)
+	forge += "          - { methods: [POST], path: /graphql }\n"
+	_, cfg, _, err := gateway.BindingFrom(admit(t, forge))
+	if err != nil || cfg.Forge != "github" || cfg.Identity != "example[bot]" {
+		t.Fatalf("forge binding = %+v, %v", cfg, err)
+	}
+	for name, doc := range map[string]string{
+		"personal login": strings.Replace(forge, "example[bot]", "example", 1),
+		"missing route":  strings.Replace(forge, "forge: github", "forge: missing", 1),
+		"pilot route":    strings.Replace(forge, "        for: daemon\n", "", 1),
+		"other host":     strings.Replace(forge, "api.github.com", "github.example", 1),
+		"missing query":  strings.Replace(forge, "path: /graphql", "path: /user", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, _, _, err := gateway.BindingFrom(admit(t, doc)); err == nil {
+				t.Fatal("invalid forge binding was accepted")
+			}
+		})
 	}
 }

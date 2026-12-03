@@ -47,9 +47,10 @@ type Source struct {
 }
 
 type runway struct {
-	repo    string // owner/name
-	fixture string // explicit local path or file URL
-	base    string // the branch changes land on
+	repo        string // owner/name
+	fixture     string // explicit local path or file URL
+	base        string // the branch changes land on
+	mergeMethod string
 }
 
 // SetRunways replaces the Runways the Source places runs by: every admitted lucy Runway with a
@@ -69,7 +70,8 @@ func (s *Source) SetRunways(rs []spec.Resource) {
 		if base == "" {
 			base = "main"
 		}
-		m[r.Metadata.Namespace+"/"+r.Metadata.Name] = runway{repo: repo, fixture: fixture, base: base}
+		method, _ := r.Spec["mergeMethod"].(string)
+		m[r.Metadata.Namespace+"/"+r.Metadata.Name] = runway{repo: repo, fixture: fixture, base: base, mergeMethod: method}
 	}
 	s.runways.Store(&m)
 }
@@ -145,6 +147,12 @@ func (s *Source) SlotRemote(ctx context.Context, org, project, run string) (slot
 func (s *Source) RemoteOf(org, project string) (remote string, ok bool, err error) {
 	repo, _, ok, err := s.repo(org, project)
 	return repo.Remote, ok, err
+}
+
+// ForgeRemote returns the Runway's remote and merge method from the same config snapshot.
+func (s *Source) ForgeRemote(org, project string) (remote, method string, ok bool, err error) {
+	repo, rw, ok, err := s.repo(org, project)
+	return repo.Remote, rw.mergeMethod, ok, err
 }
 
 // RepositoryOf returns the configured forge repository (owner/name) of org's Runway.

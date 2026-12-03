@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"fmt"
+	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -38,23 +40,32 @@ const (
 	maxRuleVerbs = 9
 )
 
+// Binding describes the gateway routes and optional GitHub forge for one org.
+type Binding struct {
+	Routes   []Route
+	Forge    string
+	Identity string
+}
+
+var botLogin = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,99}\[bot\]$`)
+
 // BindingFrom reads one org's gateway routes from an admitted AdapterBinding resource. It
 // returns ok false for a binding of another interface or type, and an error for a gateway binding
 // it cannot read: an unknown or misspelt key, a value of the wrong type, a route that does not
 // check. Nothing in a refused binding is used.
-func BindingFrom(r spec.Resource) (org string, routes []Route, ok bool, err error) {
+func BindingFrom(r spec.Resource) (org string, binding Binding, ok bool, err error) {
 	if r.APIVersion != spec.CoreAPIVersion || r.Kind != "AdapterBinding" {
-		return "", nil, false, nil
+		return "", Binding{}, false, nil
 	}
 	if iface, _ := r.Spec["interface"].(string); iface != Interface {
-		return "", nil, false, nil
+		return "", Binding{}, false, nil
 	}
 	if typ, _ := r.Spec["type"].(string); typ != BindingType {
-		return "", nil, false, nil
+		return "", Binding{}, false, nil
 	}
 	org = r.Metadata.Namespace
-	fail := func(format string, a ...any) (string, []Route, bool, error) {
-		return "", nil, true, fmt.Errorf("gateway: binding %s: "+format, append([]any{r.ID()}, a...)...)
+	fail := func(format string, a ...any) (string, Binding, bool, error) {
+		return "", Binding{}, true, fmt.Errorf("gateway: binding %s: "+format, append([]any{r.ID()}, a...)...)
 	}
 	version, _ := r.Spec["version"].(string)
 	if m, _, _ := strings.Cut(version, "."); m != fmt.Sprint(ConfigMajor) {
@@ -64,7 +75,7 @@ func BindingFrom(r spec.Resource) (org string, routes []Route, ok bool, err erro
 	if cfg == nil {
 		return fail("has no config")
 	}
-	if err := onlyKeys(cfg, "routes"); err != nil {
+	if err := onlyKeys(cfg, "routes", "forge", "identity"); err != nil {
 		return fail("config: %v", err)
 	}
 	list, ok := cfg["routes"].([]any)
@@ -79,12 +90,41 @@ func BindingFrom(r spec.Resource) (org string, routes []Route, ok bool, err erro
 		if _, err := checkRoute(rt); err != nil {
 			return fail("config.routes[%d]: %w", i, err)
 		}
-		if slices.ContainsFunc(routes, func(o Route) bool { return o.Name == rt.Name }) {
+		if slices.ContainsFunc(binding.Routes, func(o Route) bool { return o.Name == rt.Name }) {
 			return fail("config.routes[%d]: route %q is defined twice", i, rt.Name)
 		}
-		routes = append(routes, rt)
+		binding.Routes = append(binding.Routes, rt)
 	}
-	return org, routes, true, nil
+	if err := binding.readForge(cfg); err != nil {
+		return fail("config: %w", err)
+	}
+	return org, binding, true, nil
+}
+
+func (b *Binding) readForge(cfg map[string]any) error {
+	forge, hasForge := cfg["forge"]
+	identity, hasIdentity := cfg["identity"]
+	if !hasForge && !hasIdentity {
+		return nil
+	}
+	b.Forge, _ = forge.(string)
+	b.Identity, _ = identity.(string)
+	if b.Forge == "" || !botLogin.MatchString(b.Identity) {
+		return fmt.Errorf("forge and its GitHub App bot identity are required together")
+	}
+	for _, rt := range b.Routes {
+		if rt.Name != b.Forge {
+			continue
+		}
+		// The route has already passed checkRoute.
+		checked, _ := checkRoute(rt)
+		if rt.For != DaemonOnly || checked.upstream.Host != "api.github.com" || checked.upstream.Path != "" ||
+			checked.upstream.ForceQuery || !checked.allowed(http.MethodPost, "/graphql") {
+			return fmt.Errorf("forge route must be daemon-only and allow POST /graphql at https://api.github.com")
+		}
+		return nil
+	}
+	return fmt.Errorf("forge names an undefined route")
 }
 
 func routeFrom(item any) (Route, error) {
@@ -150,12 +190,12 @@ func onlyKeys(m map[string]any, allowed ...string) error {
 // Bindings reads every org's gateway routes from admitted resources. An org with two gateway
 // bindings, or a binding that does not read, is reported and left out whole: its gateway has no
 // routes, so it forwards nothing (fail closed).
-func Bindings(rs []spec.Resource) (map[string][]Route, []error) {
-	out := map[string][]Route{}
+func Bindings(rs []spec.Resource) (map[string]Binding, []error) {
+	out := map[string]Binding{}
 	seen := map[string]bool{}
 	var errs []error
 	for _, r := range rs {
-		org, routes, ok, err := BindingFrom(r)
+		org, binding, ok, err := BindingFrom(r)
 		if !ok {
 			continue
 		}
@@ -171,7 +211,7 @@ func Bindings(rs []spec.Resource) (map[string][]Route, []error) {
 			continue
 		}
 		seen[org] = true
-		out[org] = routes
+		out[org] = binding
 	}
 	return out, errs
 }

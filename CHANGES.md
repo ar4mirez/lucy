@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 126
+version: 127
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -18,6 +18,9 @@ Changes since the last release. When a version is cut, its section moves to
 
 - A GitHub forge client for the Tower, with decision-bound writes through each org's gateway,
   check mapping, conditional reads and rate-limit recovery.
+- Daemon forge configuration for a per-org gateway route and verified GitHub App bot identity.
+  Each Runway can choose squash or merge. The owner can test the integration on a throwaway
+  repository using the [live forge runbook](docs/runbooks/github-forge-live.md).
 
 ### Changed
 
@@ -27,6 +30,8 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Fixed
 
+- A GitHub rate limit backs off the Tower's merge step without counting toward the failed-merge
+  limit.
 - Claude Code runs record the output tokens Claude Code reports (#147). Each message is counted once
   at the latest usage its lines carry, and each turn is topped up to its result line's totals; runs
   recorded before this stay as they were.

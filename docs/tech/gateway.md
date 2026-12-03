@@ -2,7 +2,7 @@
 id: tech-gateway
 title: The credential gateway
 status: active
-version: 15
+version: 16
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-004, LUCY-CRED-005, LUCY-SPEC-016, LUCY-VAL-007, LUCY-VAL-009]
 ---
@@ -142,6 +142,13 @@ their names or values reaches the Pilot (LUCY-CRED-005).
   the `gateway` scope. The daemon decides from its own routes. It checks the route name and
   upstream host for every use, plus the operation metadata for daemon-only routes. Each call is an
   `api.command` holding only its parameters' digest.
+- **Forge binding.** Set `config.forge` to the name of a route marked `for: daemon` and
+  `config.identity` to the installed App's bot login, including `[bot]`. Set them together. The
+  route must point to `https://api.github.com` and allow `POST /graphql` for the startup identity
+  check and closing-issue reads. Allow repository paths for the repositories the org serves.
+  The daemon's API starts first so the gateway can fetch its routes. The daemon gives the gateway
+  15 seconds to answer the startup probe. An org whose probe fails keeps its forge offline until
+  restart. The same binding can carry other routes.
 - **`lucy gateway --org <org>`** fetches the org's routes from the daemon, listens on a Unix socket
   (`gateway/<org>.sock` in lucy's runtime directory by default: a 0700 directory that must not be
   a symlink, the socket 0600; a socket still answering is refused, a stale one replaced) and serves

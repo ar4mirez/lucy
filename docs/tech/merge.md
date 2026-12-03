@@ -2,7 +2,7 @@
 id: tech-merge
 title: The merge function
 status: active
-version: 7
+version: 8
 owner: ar4mirez
 requirements: [LUCY-VAL-009]
 ---
@@ -15,7 +15,7 @@ only on a cleared policy decision it recorded. Nothing else can merge.
 - **One decision.** Before any merge the Tower decides through the policy engine on facts it
   gathered itself: never red, pending or unknown checks, never with a required check unreported
   (`merge.checks-green`); no issue closed that the flight does not name (`merge.closing-refs`,
-  [closing](closing.md)); lucy's signed proof of the exact head and no blocked path in its diff
+  [closing](closing.md)), resolved against the forge repository; lucy's signed proof of the exact head and no blocked path in its diff
   (`merge.proof`, [proof](proof.md)); the fixed list and the posture, with the owner's approvals
   (`merge.fixed-list`, `merge.posture`). The Tower treats a forge-observed change under
   `.github/workflows` as a security exception that needs explicit owner approval in every
@@ -37,10 +37,13 @@ only on a cleared policy decision it recorded. Nothing else can merge.
   capability, which needs a cleared `merge` decision for that pull request and head
   ([gateway](gateway.md)). So no shell pipeline can turn a refused merge into a landing.
 
-The [GitHub forge client](forge.md) implements this order over the gateway. The hosted
-Tower uses the stub until the client is wired into the daemon in slice 11c.4.
+The hosted Tower uses the [GitHub forge client](forge.md) over the org's gateway after verifying
+the configured App bot identity. The takeover gate still closes real repositories to the
+hosted Tower.
 
-The Tower retries an errored merge with the same decision. If the forge merged and the reply
+The Tower retries an errored merge with the same decision. Rate-limit refusals back off as
+transient step errors without spending a merge attempt. Permanent forge refusals also leave the
+attempt count alone. If the forge merged and the reply
 was lost, the Tower records takeoff on its next watch when the merged head matches the cleared
 head and the merger matches the account returned by `Forge.Identity(repo)` for that org.
 

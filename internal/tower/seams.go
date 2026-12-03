@@ -101,6 +101,7 @@ type PullRequest struct {
 var (
 	ErrConflict   = errors.New("forge: the pull request does not merge cleanly")
 	ErrHeadMoved  = errors.New("forge: the pull request's head is not the commit that was cleared")
+	ErrMergeRetry = errors.New("forge: retry the merge without counting a failed attempt")
 	ErrNoDecision = errors.New("forge: the write has no matching cleared decision")
 )
 
