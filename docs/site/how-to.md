@@ -2,15 +2,19 @@
 id: site-how-to
 title: How-to
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: []
 ---
 
 # How-to
 
-!!! info "Coming soon"
+If you're setting up lucy for the first time, follow [Get started](get-started/index.md).
 
-    This section is not written yet.
-
-Task-by-task guides. Until then, [Get started](get-started/index.md) covers a first run, and `lucy <command> --help` describes each command.
+- [Declare an org](how-to/declare-org.md) and check which resources the daemon admitted.
+- [Store secrets in the vault](how-to/vault.md).
+- [Run an org gateway](how-to/gateway.md) and configure its routes.
+- [Run Pilots in containers](how-to/containers.md).
+- [Answer questions and handle approvals](how-to/decisions.md).
+- [Read the flight log and usage](how-to/flight-log.md).
+- [Upgrade lucy](how-to/upgrade.md).

@@ -56,7 +56,15 @@ nav:
       - A coding Flight on a fixture: get-started/fixture-flight.md
       - Check the record and clean up: get-started/finish.md
   - Concepts: concepts.md
-  - How-to: how-to.md
+  - How-to:
+      - Overview: how-to.md
+      - Declare an org: how-to/declare-org.md
+      - Store secrets in the vault: how-to/vault.md
+      - Run an org gateway: how-to/gateway.md
+      - Run Pilots in containers: how-to/containers.md
+      - Answer questions and handle approvals: how-to/decisions.md
+      - Read the flight log and usage: how-to/flight-log.md
+      - Upgrade lucy: how-to/upgrade.md
   - Security: security.md
   - Reference: reference.md
   - Limitations: limitations.md
