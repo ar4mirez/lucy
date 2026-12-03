@@ -103,13 +103,13 @@ func Take(ctx context.Context, src Sources, actor string, req Request) (Record, 
 		refuse(CheckHeld, "", "lucy holds the class already, taken at %s by %s", prev.TakenAt.Format("2006-01-02T15:04:05Z"), prev.TakenBy)
 	}
 	ev := Evidence{}
-	sh, err := shadowEvidence(ctx, src.Store, req.Org, req.Class)
+	sh, blocked, err := shadowEvidence(ctx, src.Store, req.Org, req.Class)
 	switch {
 	case errors.Is(err, errNoShadow):
 		refuse(CheckShadow, "", "the shadow class is blocked: shadow mode holds no task of the class; import the existing supervisor's tasks of it")
 	case err != nil:
 		return Record{}, nil, err
-	case sh.Looser+sh.NotReplayed+sh.Failed > 0:
+	case blocked:
 		refuse(CheckShadow, "", "the shadow class is blocked: %d looser, %d not replayed, %d whose replay failed", sh.Looser, sh.NotReplayed, sh.Failed)
 	}
 	ev.Shadow = sh
@@ -189,50 +189,32 @@ func Take(ctx context.Context, src Sources, actor string, req Request) (Record, 
 
 var errNoShadow = errors.New("takeover: no shadow task of the class")
 
-// shadowEvidence is org's class in the shadow report, or errNoShadow when it has no task.
-func shadowEvidence(ctx context.Context, q shadow.Querier, org, class string) (ShadowEvidence, error) {
+// shadowEvidence is org's class in the shadow report and whether the report blocks its takeover,
+// or errNoShadow when it has no task.
+func shadowEvidence(ctx context.Context, q shadow.Querier, org, class string) (ShadowEvidence, bool, error) {
 	classes, _, err := shadow.Report(ctx, q, org)
 	if err != nil {
-		return ShadowEvidence{}, err
+		return ShadowEvidence{}, false, err
 	}
 	i := slices.IndexFunc(classes, func(c shadow.ClassReport) bool { return c.Class == class })
 	if i < 0 {
-		return ShadowEvidence{}, errNoShadow
+		return ShadowEvidence{}, false, errNoShadow
 	}
 	c := classes[i]
 	return ShadowEvidence{Tasks: c.Tasks, Matching: c.Counts[shadow.Matching], Stricter: c.Counts[shadow.Stricter],
 		Different: c.Counts[shadow.Different], Looser: c.Counts[shadow.Looser], NotReplayed: c.NotReplayed, Failed: c.Failed,
-		Verdict: c.Verdict}, nil
+		Verdict: c.Verdict}, c.Blocked, nil
 }
 
 // benchEvidence is org's class under its takeover gate, why the gate is shut when it is, or
 // bench.ErrNoCases.
 func benchEvidence(ctx context.Context, q bench.Querier, org, class string) (BenchEvidence, string, error) {
-	cases, err := bench.List(ctx, q, org)
-	if err != nil {
+	cr, g, open, why, err := bench.Judged(ctx, q, org, class)
+	if err != nil && !errors.Is(err, bench.ErrNoCases) {
 		return BenchEvidence{}, "", err
 	}
-	replays, err := bench.Replays(ctx, q, org)
-	if err != nil {
-		return BenchEvidence{}, "", err
-	}
-	gates, err := bench.RecordedGates(ctx, q, org)
-	if err != nil {
-		return BenchEvidence{}, "", err
-	}
-	g := bench.DefaultGate
-	if r, ok := gates[org]; ok {
-		g = r.Gate
-	}
-	for _, cr := range bench.Report(cases, replays) {
-		if cr.Class != class {
-			continue
-		}
-		open, why := bench.Judge(cr, g)
-		return BenchEvidence{Cases: cr.Cases, Blocking: cr.Blocking, Caught: cr.Caught, CaughtPercent: g.CaughtPercent,
-			MinCaught: g.MinCaught, Open: open}, why, nil
-	}
-	return BenchEvidence{CaughtPercent: g.CaughtPercent, MinCaught: g.MinCaught}, "", bench.ErrNoCases
+	return BenchEvidence{Cases: cr.Cases, Blocking: cr.Blocking, Caught: cr.Caught, CaughtPercent: g.CaughtPercent,
+		MinCaught: g.MinCaught, Open: open}, why, err
 }
 
 func sandbox(src Sources, org string) (SandboxEvidence, bool) {
