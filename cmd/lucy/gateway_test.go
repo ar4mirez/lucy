@@ -15,6 +15,7 @@ import (
 
 	"github.com/ar4mirez/lucy/internal/api/client"
 	"github.com/ar4mirez/lucy/internal/gateway"
+	"github.com/ar4mirez/lucy/internal/testenv"
 	"github.com/ar4mirez/lucy/internal/vault"
 )
 
@@ -38,6 +39,7 @@ spec:
 // temp dir. The request carries no capability, so the gateway refuses it before it reads a
 // credential or looks anything up, and the daemon records the refusal; nothing is sent anywhere.
 func TestGatewayProcess(t *testing.T) {
+	testenv.Isolate(t)
 	dir := shortTempDir(t)
 	sock := filepath.Join(dir, "run", "lucy.sock")
 	resources := filepath.Join(dir, "config", "lucy", "resources")

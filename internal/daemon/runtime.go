@@ -36,15 +36,22 @@ func maxSocketPath() int {
 // RuntimeDir returns lucy's runtime directory: $XDG_RUNTIME_DIR/lucy, else lucy-<uid> in the
 // system temp dir ($TMPDIR, which is per user on macOS). Either way it is created 0700 and refused
 // if another user owns it or could read it, so a directory planted in a shared /tmp is refused
-// rather than used.
+// rather than used. A test binary is refused the user's own (ErrUserRuntimeDirUnderTest).
 func RuntimeDir() (string, error) {
 	if d := os.Getenv("XDG_RUNTIME_DIR"); d != "" {
 		if !filepath.IsAbs(d) {
 			return "", fmt.Errorf("%w: XDG_RUNTIME_DIR %q is not absolute", ErrInsecureRuntimeDir, d)
 		}
-		return filepath.Join(d, "lucy"), nil
+		return guardedRuntimeDir(filepath.Join(d, "lucy"))
 	}
-	return filepath.Join(os.TempDir(), "lucy-"+strconv.Itoa(os.Getuid())), nil
+	return guardedRuntimeDir(filepath.Join(os.TempDir(), "lucy-"+strconv.Itoa(os.Getuid())))
+}
+
+func guardedRuntimeDir(dir string) (string, error) {
+	if err := guardRuntimeDir(dir); err != nil {
+		return "", err
+	}
+	return dir, nil
 }
 
 // DefaultSocketPath returns the socket path inside RuntimeDir.

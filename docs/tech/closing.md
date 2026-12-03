@@ -2,7 +2,7 @@
 id: tech-closing
 title: Closing references
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-VAL-009]
 ---
@@ -51,5 +51,5 @@ The check ends with `task.issues_checked` (the issues closed and those the fligh
 Until then the flight, though it took off, is still stepped (`Status.IssuesPending`); an issue
 already reopened is not reopened again after a restart.
 
-The [GitHub forge client](forge.md) implements these methods over the org's gateway.
-The daemon uses the stub until the client is wired in slice 11c.4.
+The [GitHub forge client](forge.md) implements these methods over the org's gateway. The daemon
+uses it for an org whose gateway binding names a forge route, and the stub for any other org.

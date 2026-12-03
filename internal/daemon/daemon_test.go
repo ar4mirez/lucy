@@ -17,6 +17,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/spec"
+	"github.com/ar4mirez/lucy/internal/testenv"
 )
 
 func shortTempDir(t *testing.T) string {
@@ -52,6 +53,7 @@ func opts(dir string) Options {
 // startDaemon runs Run in the background and waits until its socket is ready.
 func startDaemon(t *testing.T, o Options) *running {
 	t.Helper()
+	testenv.Isolate(t) // the daemon's gateway sockets, config and backups come from these
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan string, 1)
 	o.OnReady = func(s string) { ready <- s }
@@ -257,6 +259,7 @@ func TestRuntimeDir(t *testing.T) {
 		t.Errorf("relative XDG_RUNTIME_DIR: %v", err)
 	}
 	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("TMPDIR", t.TempDir()) // the fallback under the real one is refused under test
 	if d, err := RuntimeDir(); err != nil || !strings.HasPrefix(filepath.Base(d), "lucy-") {
 		t.Errorf("fallback RuntimeDir = %q, %v", d, err)
 	}

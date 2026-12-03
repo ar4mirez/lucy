@@ -15,6 +15,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/api/client"
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/runner"
+	"github.com/ar4mirez/lucy/internal/testenv"
 )
 
 // The oracle is LUCY-SIM-003's real-process half: the daemon killed (SIGKILL, no shutdown) while a
@@ -30,6 +31,7 @@ func TestDaemonKillHelper(t *testing.T) {
 	if dir == "" {
 		t.Skip("helper process for TestDaemonKilledMidRun")
 	}
+	testenv.IsolateIn(t, dir)
 	o := opts(dir)
 	o.OnReady = func(string) { fmt.Println("ready") }
 	if err := Run(context.Background(), o); err != nil {

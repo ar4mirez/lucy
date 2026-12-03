@@ -18,6 +18,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/peerns"
 	"github.com/ar4mirez/lucy/internal/preflight"
 	"github.com/ar4mirez/lucy/internal/runner"
+	"github.com/ar4mirez/lucy/internal/testenv"
 )
 
 // The default runner id is a valid id that names the process, for any org, however long.
@@ -62,6 +63,7 @@ func TestRunnerRefusesARootTooLongOnceResolved(t *testing.T) {
 // A runner placed in a container is refused before it dials the daemon when it cannot run one: off
 // Linux, without a harness, or without berth's socket and the runs directory.
 func TestRunnerContainerPlacementNeedsItsSetup(t *testing.T) {
+	testenv.Isolate(t)
 	sock := filepath.Join(t.TempDir(), "none.sock")
 	runs := t.TempDir()
 	for name, c := range map[string]struct {

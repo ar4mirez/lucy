@@ -9,12 +9,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ar4mirez/lucy/internal/testenv"
 )
 
 // The oracle is LUCY-OPS-003 and the backup decision: backups go into lucy's state directory, and
 // lucy backup takes, lists and copies them; --to copies only to a directory the owner names, never
 // inside lucy's own directories or one others can write.
 func TestBackups(t *testing.T) {
+	testenv.Isolate(t)
 	dir := shortTempDir(t)
 	sock := filepath.Join(dir, "run", "lucy.sock")
 	state := filepath.Join(dir, "state")
