@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 135
+version: 136
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -23,3 +23,8 @@ Changes since the last release. When a version is cut, its section moves to
 - User reference pages for the lucy 0.17.0 CLI and resource configuration, plus Limitations and FAQ.
 - GitHub Pages publishing for the [user documentation site](https://ar4mirez.github.io/lucy/),
   with strict builds for documentation pull requests.
+
+### Changed
+
+- Refreshed the offline GitHub forge fixtures from a sanitized live run and added replay
+  coverage for GitHub's update-branch head mismatch response.

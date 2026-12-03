@@ -17,8 +17,6 @@ import (
 	"github.com/ar4mirez/lucy/internal/worktree"
 )
 
-const simIdentity = sim.DefaultIdentity
-
 type contract struct {
 	*tower.Tower
 	t      *testing.T

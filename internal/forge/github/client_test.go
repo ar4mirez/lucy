@@ -30,7 +30,7 @@ func TestConditionalReadsAndRulesCache(t *testing.T) {
 			t.Fatalf("pull request = %+v, %v", pr, err)
 		}
 		body, msgs, err := f.client.Texts(ctx, runway, 1)
-		if err != nil || body != "Echo: "+gateway.Redacted || !slices.Equal(msgs, []string{"Make the change", "Follow up"}) {
+		if err != nil || body != "Echo: "+gateway.Redacted || !slices.Equal(msgs, []string{"Add example file", "Revise example file"}) {
 			t.Fatalf("the conditional read or gateway scrub failed, commit count %d, error %v", len(msgs), err)
 		}
 	}
@@ -238,18 +238,20 @@ func TestPrimaryRateLimitIsPerOrg(t *testing.T) {
 
 func TestUpdateBranchErrorsAndPollingCancellation(t *testing.T) {
 	for _, tc := range []struct {
-		name, response string
-		want           error
+		name     string
+		response []byte
+		want     error
 	}{
-		{"head mismatch", `{"message":"Validation Failed","errors":[{"message":"Head SHA does not match the expected head SHA"}]}`, tower.ErrHeadMoved},
-		{"conflict", `{"message":"There are merge conflicts"}`, tower.ErrConflict},
-		{"unrelated validation", `{"message":"Private upstream validation detail"}`, nil},
+		{"live head mismatch", fixture("update-branch-head-moved"), tower.ErrHeadMoved},
+		{"structured head mismatch", []byte(`{"message":"Validation Failed","errors":[{"message":"Head SHA does not match the expected head SHA"}]}`), tower.ErrHeadMoved},
+		{"conflict", []byte(`{"message":"There are merge conflicts"}`), tower.ErrConflict},
+		{"unrelated validation", []byte(`{"message":"Private upstream validation detail"}`), nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := startGatewayFixture(t, nil, org)
 			f.fake.edit(func(f *fakeGitHub) {
 				f.open = true
-				f.fault["PUT "+pullPath+"/update-branch"] = []fakeReply{{status: 422, body: []byte(tc.response)}}
+				f.fault["PUT "+pullPath+"/update-branch"] = []fakeReply{{status: http.StatusUnprocessableEntity, body: tc.response}}
 			})
 			decision := recordDecision(t, f.store, policy.KindUpdateBranch, "pr/1", initialHead)
 			_, err := f.client.UpdateBranch(t.Context(), runway, 1, initialHead, decision)

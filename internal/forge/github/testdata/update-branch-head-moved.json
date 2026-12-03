@@ -1,0 +1,5 @@
+{
+  "message": "expected head sha didn’t match current head ref.",
+  "documentation_url": "https://docs.example.invalid/pulls#update-a-pull-request-branch",
+  "status": "422"
+}

@@ -5,9 +5,9 @@
     "closingIssuesReferences": {
       "pageInfo": {"hasNextPage": false, "endCursor": null},
       "nodes": [
-        {"number": 10, "closed": true, "repository": {"nameWithOwner": "fixture/repository"}, "timelineItems": {"nodes": [{"closer": {"oid": "cccccccccccccccccccccccccccccccccccccccc"}}]}},
-        {"number": 11, "closed": false, "repository": {"nameWithOwner": "fixture/repository"}, "timelineItems": {"nodes": [{"closer": {"id": "PR_fixture"}}]}},
-        {"number": 12, "closed": true, "repository": {"nameWithOwner": "fixture/repository"}, "timelineItems": {"nodes": [{"closer": null}]}}
+        {"number": 10, "repository": {"nameWithOwner": "fixture/repository"}, "timelineItems": {"nodes": [{"closer": {"oid": "cccccccccccccccccccccccccccccccccccccccc"}}]}},
+        {"number": 11, "repository": {"nameWithOwner": "fixture/repository"}, "timelineItems": {"nodes": [{"closer": {"id": "PR_fixture"}}]}},
+        {"number": 12, "repository": {"nameWithOwner": "fixture/repository"}, "timelineItems": {"nodes": [{"closer": null}]}}
       ]
     }
   }}}
