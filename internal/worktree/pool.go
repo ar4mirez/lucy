@@ -77,6 +77,9 @@ type Proof struct {
 // discard of a repository at a time, so the git steps on its base.git never race. One Pool per store is the
 // unit of concurrency: two Pools over the same store and root do not serialize with each other.
 type Pool struct {
+	// Handback fences ordinary reservations and releases against a recorded handback.
+	Handback func(ctx context.Context, tx *eventstore.Tx, run string, reserving bool) (bool, error)
+
 	Store *eventstore.Store // registers Payloads() and the Projector
 	Root  string            // absolute; created 0700
 	Max   int               // slots per repository; DefaultMax when zero
@@ -154,6 +157,9 @@ func (p *Pool) ReserveAt(ctx context.Context, repo Repo, run, base, head string,
 	}
 	var l Lease
 	err = p.Store.Update(ctx, func(tx *eventstore.Tx) error {
+		if err := p.checkHandback(ctx, tx, run, true); err != nil {
+			return err
+		}
 		held, err := scanSlot(tx.QueryRowContext(ctx, `SELECT `+slotColumns+` FROM worktree_slots WHERE org = ? AND repo = ? AND state = ? AND run = ?
 			ORDER BY slot LIMIT 1`, repo.Org, repo.Name, StateLeased, run))
 		switch {
@@ -367,7 +373,7 @@ func (p *Pool) reclaim(ctx context.Context, repo Repo, baseDir string) error {
 		return err
 	}
 	for _, s := range slots {
-		if s.State != StateQuarantined {
+		if s.State != StateQuarantined || s.Handback {
 			continue
 		}
 		v, err := p.verdict(ctx, s, Proof{})
@@ -377,8 +383,7 @@ func (p *Pool) reclaim(ctx context.Context, repo Repo, baseDir string) error {
 		if err != nil || v.proof == "" {
 			continue // still held: a slot whose work cannot be read stays quarantined, for the owner
 		}
-		if _, err := p.Store.Append(ctx, Stream(repo.Org, repo.Name), eventstore.AnyVersion, "daemon",
-			Released{Slot: s.Slot, Run: s.Run, Head: v.head, Proof: v.proof, Merge: v.merge}); err != nil {
+		if err := p.settle(ctx, repo, s, Released{Slot: s.Slot, Run: s.Run, Head: v.head, Proof: v.proof, Merge: v.merge}, false); err != nil && !errors.Is(err, ErrNotHeld) {
 			return err
 		}
 	}
@@ -559,11 +564,11 @@ func (p *Pool) Release(ctx context.Context, repo Repo, slot int, run string, pro
 	if err != nil {
 		return err
 	}
-	if s.State != StateLeased && s.State != StateQuarantined || s.Run != run {
+	if s.Handback || s.State != StateLeased && s.State != StateQuarantined || s.Run != run {
 		return fmt.Errorf("%w: slot %d of %s/%s", ErrNotHeld, slot, repo.Org, repo.Name)
 	}
 	if s.State == StateLeased && s.BaseSHA == "" {
-		return p.settle(ctx, repo, s, Released{Slot: slot, Run: run, Proof: ProofUnprepared})
+		return p.settle(ctx, repo, s, Released{Slot: slot, Run: run, Proof: ProofUnprepared}, false)
 	}
 	v, err := p.fetchVerdict(ctx, repo, s, proof)
 	if err != nil {
@@ -573,7 +578,7 @@ func (p *Pool) Release(ctx context.Context, repo Repo, slot int, run string, pro
 		v = verdict{head: s.Head, reason: QuarantinedUnchecked}
 	}
 	if v.proof != "" {
-		return p.settle(ctx, repo, s, Released{Slot: slot, Run: run, Head: v.head, Proof: v.proof, Merge: v.merge})
+		return p.settle(ctx, repo, s, Released{Slot: slot, Run: run, Head: v.head, Proof: v.proof, Merge: v.merge}, false)
 	}
 	why := fmt.Errorf("%w: slot %d: %s", ErrUnlanded, slot, v.reason)
 	if err != nil {
@@ -582,7 +587,7 @@ func (p *Pool) Release(ctx context.Context, repo Repo, slot int, run string, pro
 	if s.State == StateQuarantined && s.Head == v.head && s.Reason == v.reason {
 		return why
 	}
-	if err := p.settle(ctx, repo, s, Quarantined{Slot: slot, Run: run, Head: v.head, Reason: v.reason}); err != nil {
+	if err := p.settle(ctx, repo, s, Quarantined{Slot: slot, Run: run, Head: v.head, Reason: v.reason}, false); err != nil {
 		return errors.Join(why, err)
 	}
 	return why
@@ -610,8 +615,13 @@ func (p *Pool) fetch(ctx context.Context, repo Repo, dir string, args ...string)
 }
 
 // settle appends ev for slot s, refused (ErrNotHeld) when the slot changed since s was read.
-func (p *Pool) settle(ctx context.Context, repo Repo, s SlotInfo, ev eventstore.Payload) error {
+func (p *Pool) settle(ctx context.Context, repo Repo, s SlotInfo, ev eventstore.Payload, forHandback bool) error {
 	return p.Store.Update(ctx, func(tx *eventstore.Tx) error {
+		if !forHandback {
+			if err := p.checkHandback(ctx, tx, s.Run, false); err != nil {
+				return err
+			}
+		}
 		cur, err := scanSlot(tx.QueryRowContext(ctx, `SELECT `+slotColumns+` FROM worktree_slots WHERE org = ? AND repo = ? AND slot = ?`,
 			repo.Org, repo.Name, s.Slot))
 		if err != nil {
@@ -633,19 +643,11 @@ type verdict struct {
 
 func (p *Pool) verdict(ctx context.Context, s SlotInfo, proof Proof) (verdict, error) {
 	g := p.git()
-	head, err := g.run(ctx, s.Path, "rev-parse", "--verify", "HEAD^{commit}")
-	if err != nil {
-		return verdict{}, err
+	v, err := p.localVerdict(ctx, s, "no")
+	if err != nil || v.reason != "" {
+		return v, err
 	}
-	dirty, err := g.run(ctx, s.Path, "status", "--porcelain", "--untracked-files=all", "--ignored=no")
-	if err != nil {
-		return verdict{}, err
-	}
-	v := verdict{head: head}
-	if dirty != "" {
-		v.reason = QuarantinedUncommitted
-		return v, nil
-	}
+	head := v.head
 	baseRef := "refs/remotes/origin/" + s.Base
 	onBase, err := g.isAncestor(ctx, s.Path, head, baseRef)
 	switch {
@@ -726,7 +728,7 @@ func (p *Pool) Discard(ctx context.Context, org, repo string, slot int, by strin
 	if err != nil {
 		return SlotInfo{}, err
 	}
-	if err := p.settle(ctx, r, s, Discarded{Slot: slot, Run: s.Run, Branch: s.Branch, Head: s.Head, By: by}); err != nil {
+	if err := p.settle(ctx, r, s, Discarded{Slot: slot, Run: s.Run, Branch: s.Branch, Head: s.Head, By: by}, true); err != nil {
 		return SlotInfo{}, err
 	}
 	// Spell the slot's directory under the guard's symlink-resolved root (on macOS /var is a

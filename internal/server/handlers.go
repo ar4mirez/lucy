@@ -87,6 +87,7 @@ func (s *Server) bindAll() map[string]handler {
 		api.MethodWtDiscard:   bind(s.worktreeDiscard),
 		api.MethodTakeover:    bind(s.takeoverTake),
 		api.MethodTakeovers:   bind(s.takeoverList),
+		api.MethodHandback:    bind(s.takeoverHandback),
 	}
 }
 
@@ -114,8 +115,11 @@ func (s *Server) hello(ctx context.Context, p *api.HelloParams) (api.Welcome, er
 		Methods:       []string{},
 	}
 	for _, m := range api.Methods() {
-		if caller.HasScope(m.Scope) {
-			w.Methods = append(w.Methods, m.Name)
+		for _, scope := range caller.Scopes {
+			if m.AcceptsScope(scope) {
+				w.Methods = append(w.Methods, m.Name)
+				break
+			}
 		}
 	}
 	return w, nil

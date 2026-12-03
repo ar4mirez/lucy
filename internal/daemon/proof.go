@@ -136,9 +136,25 @@ func (p *proofs) sign(ctx context.Context, ri runner.RunInfo, commit, branch str
 	if err != nil {
 		return err
 	}
-	_, err = p.store.Append(ctx, proof.Stream(ri.Org), eventstore.AnyVersion, "daemon",
-		proof.Signed{Run: ri.Run, Commit: commit, KeyID: keyID, Decision: decision, Bundle: string(raw)})
-	return err
+	return p.store.Update(ctx, func(tx *eventstore.Tx) error {
+		current, err := runner.ReadRun(ctx, tx, ri.Run)
+		if err != nil {
+			return err
+		}
+		if current.Stop || current.State != runner.StateLeased || current.Fence != ri.Fence {
+			return runner.ErrFenced
+		}
+		closed, err := handbackRun(ctx, tx, current)
+		if err != nil {
+			return err
+		}
+		if closed {
+			return ErrTakeoverGate
+		}
+		_, err = tx.Append(ctx, proof.Stream(ri.Org), eventstore.AnyVersion, "daemon",
+			proof.Signed{Run: ri.Run, Commit: commit, KeyID: keyID, Decision: decision, Bundle: string(raw)})
+		return err
+	})
 }
 
 // signStatement has org's gateway sign the in-toto statement payload builds for the key the gateway

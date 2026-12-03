@@ -26,7 +26,7 @@ type Projector struct{}
 func (Projector) Name() string { return "decision_catalog" }
 
 // Version implements eventstore.Projector.
-func (Projector) Version() int { return 6 }
+func (Projector) Version() int { return 7 }
 
 // Reset implements eventstore.Projector.
 func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
@@ -228,6 +228,8 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		}
 		return open(KindMerge, org, flight, 0,
 			fmt.Sprintf("The merge of flight %s failed %d times; the owner's approval is needed to try again", flight, errs), p.Detail)
+	case tower.MergeWithdrawn{}.EventType():
+		return archive(org, flight, KindMerge)
 	case tower.Approved{}.EventType():
 		return answer(KindMerge, org, flight)
 	case tower.IssueReopened{}.EventType():

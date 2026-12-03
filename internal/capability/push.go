@@ -78,6 +78,15 @@ func (i *Issuer) ConsumePush(ctx context.Context, tx *eventstore.Tx, c Capabilit
 	if err := checkPushRun(c, ri, now, err); err != nil {
 		return err
 	}
+	if i.Handback != nil {
+		closed, err := i.Handback(ctx, tx, ri)
+		if err != nil {
+			return err
+		}
+		if closed {
+			return ErrRunEnded
+		}
+	}
 	_, err = tx.Append(ctx, Stream(c.Org), eventstore.AnyVersion, "daemon", Revoked{ID: c.ID, Reason: "push used"})
 	return err
 }
@@ -90,7 +99,7 @@ func checkPushRun(c Capability, ri runner.RunInfo, now time.Time, err error) err
 		return err
 	}
 	p := c.Push
-	if ri.Org != c.Org || ri.State != runner.StateLeased || ri.Fence != p.Fence || ri.Stop ||
+	if ri.Org != c.Org || ri.State != runner.StateLeased || ri.Fence != p.Fence || ri.Stop || ri.PushWithdrawn ||
 		ri.Placement != runner.PlacementContainer || ri.Placed == "" || !now.Before(ri.Earned) {
 		return ErrRunEnded
 	}

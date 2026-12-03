@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.55.0"
+    "version": "1.56.0"
   },
   "servers": [
     {
@@ -3457,6 +3457,116 @@
       "x-lucy-scope": "read",
       "x-lucy-mutating": false,
       "x-lucy-group": "query"
+    },
+    {
+      "name": "takeover.handback",
+      "summary": "Hand back a task class with decide or admin scope (D17, LUCY-RUN-012). Records takeover.handed_back before grounding its flights, stopping live and queued runs, withdrawing pending delivery decisions and keeping unlanded slots for the owner. Grounding resumes on restart. The result is the recorded hand-off table, identical on repeat calls. A class lucy never held is refused.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "The org that took the class over.",
+          "required": true,
+          "schema": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "class",
+          "description": "The task class to hand back.",
+          "required": true,
+          "schema": {
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "class": {
+              "description": "The class handed back.",
+              "type": "string"
+            },
+            "flights": {
+              "description": "Flights by name. Empty when the class had no flights.",
+              "items": {
+                "properties": {
+                  "branch": {
+                    "description": "The branch known from the log, if any.",
+                    "type": "string"
+                  },
+                  "flight": {
+                    "description": "The flight's name.",
+                    "type": "string"
+                  },
+                  "pull_request": {
+                    "description": "The URL of the pull request, if known.",
+                    "type": "string"
+                  },
+                  "pushed_head": {
+                    "description": "The last confirmed pushed head known to the daemon, if any.",
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "The state at handback. Active flights are grounded and undispatched Ready Flights are ready.",
+                    "type": "string"
+                  },
+                  "unpushed_slots": {
+                    "description": "Quarantined slots with unlanded or uncertain work, by repository and slot.",
+                    "items": {
+                      "properties": {
+                        "repo": {
+                          "description": "The slot's worktree pool repository.",
+                          "type": "string"
+                        },
+                        "slot": {
+                          "description": "The slot number within the repository.",
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "repo",
+                        "slot"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "flight",
+                  "state",
+                  "branch",
+                  "pushed_head",
+                  "pull_request",
+                  "unpushed_slots"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "org": {
+              "description": "The org whose class was handed back.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "org",
+            "class",
+            "flights"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "decide",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
     },
     {
       "name": "devices.pair_offer",

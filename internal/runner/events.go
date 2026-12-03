@@ -197,7 +197,7 @@ func (HostOrgSet) EventVersion() int        { return 1 }
 // Payloads returns the run, container hold and host org events, for the store's registry.
 func Payloads() []eventstore.Payload {
 	return []eventstore.Payload{Queued{}, Leased{}, Renewed{}, Resumed{}, Streamed{}, StopRequested{}, Answered{}, Finished{}, Expired{}, Replaced{},
-		ContainerHeld{}, ContainerReleased{}, HostOrgSet{}, PushCleared{}, ProofCleared{}, Placed{}}
+		ContainerHeld{}, ContainerReleased{}, HostOrgSet{}, PushCleared{}, PushWithdrawn{}, ProofCleared{}, Placed{}}
 }
 
 // StreamPrefix starts every run stream.
@@ -214,3 +214,12 @@ const ContainerStreamPrefix = "container/"
 
 // ContainerStream returns the stream of org's container holds.
 func ContainerStream(org string) string { return ContainerStreamPrefix + org }
+
+// PushWithdrawn withdraws a push clearance whose delivery has not been confirmed.
+type PushWithdrawn struct {
+	DecisionSeq int64 `json:"decision_seq"`
+	HandbackSeq int64 `json:"handback_seq"`
+}
+
+func (PushWithdrawn) EventType() string { return "run.push_withdrawn" }
+func (PushWithdrawn) EventVersion() int { return 1 }

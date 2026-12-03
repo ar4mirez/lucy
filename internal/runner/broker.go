@@ -37,6 +37,8 @@ type Broker struct {
 	permitFacts func(ctx context.Context, ri RunInfo) policy.Facts
 	// hostAllowed reports whether a project's runs can be leased on the host.
 	hostAllowed func(org, project string) bool
+	// Handback, when configured, checks delivery authority inside the write transaction.
+	Handback func(context.Context, *eventstore.Tx, RunInfo) (bool, error)
 
 	mu      sync.Mutex
 	answers map[string]answer // by run
@@ -411,6 +413,12 @@ func (b *Broker) Lease(ctx context.Context, runner string, placement Placement, 
 		}
 		if err != nil {
 			return err
+		}
+		if b.Handback != nil {
+			closed, err := b.Handback(ctx, tx, ri)
+			if err != nil || closed {
+				return err // grounding ends the queued run
+			}
 		}
 		if placement == PlacementHost && host == "" {
 			if _, err := tx.Append(ctx, HostOrgStream, eventstore.AnyVersion, runnerActor(runner), HostOrgSet{Org: org}); err != nil {
@@ -924,6 +932,9 @@ func (b *Broker) FlightsUsage(ctx context.Context) (map[string]FlightUsage, erro
 // decision at decisionSeq (D15). The commit must be the head the run validates.
 func (b *Broker) ClearProof(ctx context.Context, runner, run string, fence int64, commit string, decisionSeq int64) error {
 	return b.held(ctx, runner, run, fence, func(tx *eventstore.Tx, ri RunInfo) error {
+		if err := b.checkDelivery(ctx, tx, ri); err != nil {
+			return err
+		}
 		if !ri.Validation() || commit != ri.Head {
 			return fmt.Errorf("%w: only a validation run's own head is proven", ErrInvalid)
 		}
@@ -982,6 +993,9 @@ func (b *Broker) ClearPush(ctx context.Context, runner, run string, fence int64,
 func (b *Broker) ClearPushWith(ctx context.Context, runner, run string, fence int64, commit, branch string, decisionSeq int64,
 	issue func(*eventstore.Tx) error) error {
 	return b.held(ctx, runner, run, fence, func(tx *eventstore.Tx, ri RunInfo) error {
+		if err := b.checkDelivery(ctx, tx, ri); err != nil {
+			return err
+		}
 		_, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, "daemon",
 			PushCleared{Fence: fence, Commit: commit, Branch: branch, DecisionSeq: decisionSeq})
 		if err == nil && issue != nil {

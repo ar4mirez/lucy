@@ -47,6 +47,8 @@ type hostedTower struct {
 	log       *slog.Logger
 	pipelines *pipeline.Catalog // each org's ship and research Pipelines (LUCY-SPEC-014)
 	broker    *runner.Broker    // the runs, for their token use and cost
+	store     *eventstore.Store
+	worktrees *worktree.Source
 
 	// set is the config the daemon runs on: the last load with no refused resource (or the
 	// start's), guarded by mu. Reloads replace it (reload, under reloadMu).
@@ -222,10 +224,10 @@ func fixturePath(remote string) (string, error) {
 // set, which the daemon then records.
 func startTower(ctx context.Context, store *eventstore.Store, broker *runner.Broker, set *spec.Set, pipelines *pipeline.Catalog, poll time.Duration, log *slog.Logger,
 	dispatch bool, gate func(ctx context.Context, a takeover.Ask) error, sup *supervise.Supervisor, proofs tower.Proofs, forge tower.Forge,
-	repositoryOf func(string, string) (string, bool), takeovers tower.Takeover) (*hostedTower, error) {
+	worktrees *worktree.Source, takeovers tower.Takeover) (*hostedTower, error) {
 	cfg := tower.Config{Store: store, Runtime: runner.Runtime{Broker: broker}, Forge: forge, Proofs: proofs, Takeover: takeovers,
 		Clock: wallClock{}, PollInterval: poll,
-		Refusal: forgeRefusal, RepositoryOf: repositoryOf}
+		Refusal: forgeRefusal, RepositoryOf: worktrees.RepositoryOf}
 	async := &asyncSupervisor{ctx: ctx, sup: sup}
 	cfg.Supervisor = async
 	tw, err := tower.New(ctx, cfg)
@@ -233,8 +235,11 @@ func startTower(ctx context.Context, store *eventstore.Store, broker *runner.Bro
 		return nil, err
 	}
 	h := &hostedTower{tw: tw, log: log, pipelines: pipelines, set: set, broker: broker, supervision: supervise.Configs(set.Admitted()),
-		async: async, dispatching: dispatch, gate: gate}
+		async: async, dispatching: dispatch, gate: gate, store: store, worktrees: worktrees}
 	async.h = h
+	if err := h.recoverHandbacks(ctx); err != nil {
+		return nil, err
+	}
 	h.dispatch(ctx, set, dispatch, gate)
 	h.tighten(ctx, set)
 	return h, nil
@@ -270,6 +275,19 @@ func (h *hostedTower) dispatch(ctx context.Context, set *spec.Set, enabled bool,
 		}
 		str := func(k string) string { s, _ := r.Spec[k].(string); return s }
 		org, project := r.Metadata.Namespace, str("runway")
+		class := h.configuredFlightClass(r)
+		if class != "" {
+			rec, _, err := takeover.Get(ctx, h.store, org, class)
+			switch {
+			case err != nil:
+				h.log.Warn("flight not dispatched: the takeover record could not be read", "flight", r.ID(), "err", err)
+				mark(spec.False, ReasonTakeoverGate, "the takeover record could not be read")
+				continue
+			case rec.State == takeover.HandedBack:
+				h.markHandedBack(&set.Results[i])
+				continue
+			}
+		}
 		if f, ok := h.tw.Flight(r.Metadata.Name); ok {
 			if f.Org != org || f.Project != project {
 				h.log.Warn("flight not dispatched: its name is in use", "flight", r.ID(), "in_use_by", f.Org+"/"+f.ID, "runway", f.Project, "state", f.State)
@@ -454,8 +472,13 @@ func (l towerLoop) Reconcile(ctx context.Context) (time.Time, error) {
 // and returns only errors that are not one flight's. Permanent forge refusals do not count as
 // step failures (Config.Refusal).
 func (h *hostedTower) step(ctx context.Context) error {
+	h.reloadMu.Lock()
+	defer h.reloadMu.Unlock()
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if err := h.recoverHandbacks(ctx); err != nil {
+		return err
+	}
 	err := h.tw.Step(ctx)
 	if err == nil || ctx.Err() != nil {
 		return nil
@@ -547,6 +570,9 @@ func (h *hostedTower) flights() []api.FlightInfo {
 			Class:      st.Class,
 			Ready:      api.ConditionInfo{Type: spec.ConditionReady, Status: string(spec.True), Reason: "Adopted", Message: "adopted by the owner: the pull request is its delivery"},
 			Dispatched: api.ConditionInfo{Type: ConditionDispatched, Status: string(spec.True), Reason: ReasonDispatched, Message: "the Tower flies it"}}
+		if st.Reason == tower.GroundHandback {
+			f.Dispatched = api.ConditionInfo{Type: ConditionDispatched, Status: string(spec.False), Reason: ReasonTakeoverGate, Message: takeover.HandbackWhy}
+		}
 		out = append(out, f)
 	}
 	slices.SortFunc(out, func(a, b api.FlightInfo) int { return cmp.Or(cmp.Compare(a.Org, b.Org), cmp.Compare(a.Name, b.Name)) })

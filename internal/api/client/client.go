@@ -488,3 +488,10 @@ func (c *Client) Takeovers(ctx context.Context, org string) (api.TakeoverList, e
 	err := c.Call(ctx, api.MethodTakeovers, api.TakeoverListParams{Org: org}, &r)
 	return r, err
 }
+
+// Handback calls takeover.handback.
+func (c *Client) Handback(ctx context.Context, p api.HandbackParams) (api.HandbackResult, error) {
+	var r api.HandbackResult
+	err := c.Call(ctx, api.MethodHandback, p, &r)
+	return r, err
+}

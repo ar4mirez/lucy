@@ -2,7 +2,7 @@
 id: tech-takeover-gate
 title: The takeover gate
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-RUN-012, LUCY-VAL-009]
 ---
@@ -77,4 +77,6 @@ its merges.
 
 The gate never hands a class back. The owner answers the decision by taking the class over again
 (`lucy takeover`, option `retake`), which checks the evidence afresh, or by handing it back
-(option `handback`; the command is a later step).
+([`lucy handback`](takeover.md#handing-a-class-back), option `handback`). An unused GitHub push
+capability checks the class again when it is consumed. A push already forwarded to GitHub can
+finish there.

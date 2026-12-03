@@ -18,6 +18,11 @@ type Method struct {
 	Result   reflect.Type
 }
 
+// AcceptsScope reports whether a scope authorizes the method.
+func (m Method) AcceptsScope(scope Scope) bool {
+	return scope == m.Scope || m.Name == MethodHandback && scope == ScopeAdmin
+}
+
 func typeOf[T any]() reflect.Type { return reflect.TypeFor[T]() }
 
 // Method names.
@@ -90,6 +95,7 @@ const (
 	MethodAuditExport = "audit.export"
 	MethodTakeover    = "takeover.take"
 	MethodTakeovers   = "takeover.list"
+	MethodHandback    = "takeover.handback"
 )
 
 // BackupTimeout bounds one backup.take or backup.copy, which can outlast an ordinary call: the
@@ -131,6 +137,7 @@ var methods = []Method{
 	{MethodAuditExport, "Export lucy's audit chain off the machine (LUCY-OPS-004), to a directory the owner names, by backup.copy's rules: a new 0600 file of every entry, one per line, verified against the events as written, and beside it a Sigstore bundle of an in-toto statement about that file (its SHA-256, entries and head) signed by the org's gateway with the org's proof key. lucy audit verify --file checks both with no daemon. Recorded.", "command", ScopeAdmin, true, typeOf[AuditExportParams](), typeOf[AuditExportResult]()},
 	{MethodTakeover, "Take over, as the local owner, one ship task class of an org on the Runways named (D17, LUCY-RUN-012): the daemon checks the class's evidence itself and records the takeover (takeover.taken), with the Runways' remotes as resolved now, the posture ceiling, a snapshot of the evidence, who, why and when. It is refused, with every failing check listed and nothing recorded, when the org has no admitted Airspace; the shape is not ship (research and holder classes are not taken over); lucy holds the class already; the shadow class is blocked or has no task; the bench gate is shut or has no case of the class; the org has no Sandbox binding that opens; a Runway is not configured, names no repository, or its remote does not resolve; the posture is looser than a Runway's; or a Runway's forge reports no required checks on its branch. A suspended or handed-back class may be taken again, which checks the evidence again. Needs admin, which no paired device holds. The takeover gate reads the record at every dispatch, checkout, push, proof, merge and forge call of the class.", "command", ScopeAdmin, true, typeOf[TakeoverParams](), typeOf[TakeoverResult]()},
 	{MethodTakeovers, "The takeover records (D17), by org and class: held, suspended (with why) or handed back, each with its shape, posture ceiling, Runways as resolved at take time, evidence and who took it, why and when. Versioned: version says which contract it follows; the existing supervisor reads it, through lucy takeover ls --json, before it queues a task, and skips a class that is held or suspended.", "query", ScopeRead, false, typeOf[TakeoverListParams](), typeOf[TakeoverList]()},
+	{MethodHandback, "Hand back a task class with decide or admin scope (D17, LUCY-RUN-012). Records takeover.handed_back before grounding its flights, stopping live and queued runs, withdrawing pending delivery decisions and keeping unlanded slots for the owner. Grounding resumes on restart. The result is the recorded hand-off table, identical on repeat calls. A class lucy never held is refused.", "command", ScopeDecide, true, typeOf[HandbackParams](), typeOf[HandbackResult]()},
 	{MethodPairOffer, "Offer, as the owner, a one-time code that pairs one device with the remote transport (LUCY-VIEW-006): single-use, working for 5 minutes, recorded only as its SHA-256, replacing any outstanding code; 5 wrong codes cancel it. The device pins the certificate's fingerprint returned here and pairs over HTTPS at /pair/v1 with the code. Never admin: a device holds at most read, decide, steer, attach-view and attach-input.", "command", ScopeAdmin, true, typeOf[PairOfferParams](), typeOf[PairOffer]()},
 	{MethodAttach, "A run's live session, for lucy attach (LUCY-VIEW-001): the run's state, its open question, and its streamed events after a sequence number, waiting up to wait_ms for one when none is new yet. Reading never touches the session.", "query", ScopeAttachView, false, typeOf[AttachParams](), typeOf[AttachPage]()},
 	{MethodRuns, "Runs and their leases, in the order they were queued.", "query", ScopeRead, false, typeOf[RunsParams](), typeOf[RunsPage]()},
@@ -1472,6 +1479,33 @@ type AuditExportResult struct {
 type BackupCopyResult struct {
 	File string `json:"file" doc:"The backup copied."`
 	Path string `json:"path" doc:"The verified copy."`
+}
+
+// HandbackParams asks takeover.handback.
+type HandbackParams struct {
+	Org   string `json:"org" lucy:"required,maxlen=200" doc:"The org that took the class over."`
+	Class string `json:"class" lucy:"required,maxlen=32" doc:"The task class to hand back."`
+}
+
+// HandbackResult is the hand-off table as recorded when grounding completed.
+type HandbackResult struct {
+	Org     string           `json:"org" doc:"The org whose class was handed back."`
+	Class   string           `json:"class" doc:"The class handed back."`
+	Flights []HandbackFlight `json:"flights" doc:"Flights by name. Empty when the class had no flights."`
+}
+
+type HandbackFlight struct {
+	Flight        string         `json:"flight" doc:"The flight's name."`
+	State         string         `json:"state" doc:"The state at handback. Active flights are grounded and undispatched Ready Flights are ready."`
+	Branch        string         `json:"branch" doc:"The branch known from the log, if any."`
+	PushedHead    string         `json:"pushed_head" doc:"The last confirmed pushed head known to the daemon, if any."`
+	PullRequest   string         `json:"pull_request" doc:"The URL of the pull request, if known."`
+	UnpushedSlots []HandbackSlot `json:"unpushed_slots" doc:"Quarantined slots with unlanded or uncertain work, by repository and slot."`
+}
+
+type HandbackSlot struct {
+	Repo string `json:"repo" doc:"The slot's worktree pool repository."`
+	Slot int    `json:"slot" doc:"The slot number within the repository."`
 }
 
 // TakeoverParams asks takeover.take.

@@ -155,6 +155,8 @@ type Options struct {
 	// Takeovers is where takeover.take reads a class's evidence (D17); nil answers unavailable.
 	// takeover.list reads Store, which must register takeover.Payloads and its Projector.
 	Takeovers *takeover.Sources
+	// Handback closes a class and returns its recorded hand-off table.
+	Handback func(ctx context.Context, org, class, actor string) (api.HandbackResult, error)
 }
 
 // Worktrees places runs in the worktree pool: a *worktree.Source.

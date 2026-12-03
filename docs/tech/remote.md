@@ -2,7 +2,7 @@
 id: tech-remote
 title: "lucy: the remote transport"
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-VIEW-006, LUCY-SEC-006]
 ---
@@ -83,7 +83,7 @@ device once when it is paired and recorded only as its SHA-256 (`device.register
   runs a command against that daemon as the device, with its scopes only. It runs only the
   commands that do nothing but call the daemon's API and print (`status`, `events`, `flights`, `questions`,
   `answer`, `decisions`, `approve`, `merge`, `attach`, `mcp`, `tui`, `devices`, `bench`, `shadow`,
-  `sandbox`, `capability`, `worktree`, `audit` and `proof`) and refuses every other one, since it
+  `takeover`, `handback`, `sandbox`, `capability`, `worktree`, `audit` and `proof`) and refuses every other one, since it
   would act on this machine: `daemon`, `config`, `runner`, `gateway`, `vault`, `check`, `remote`,
   `self-update`, `version` and `help` act here. `status` through a remote reads no local state: it
   prints `remote: <name> (<url>)` in place of the socket, and no `you:` line. For example

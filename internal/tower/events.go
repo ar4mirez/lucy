@@ -39,6 +39,7 @@ type Adoption struct {
 	PR     int    `json:"pr"`
 	Author string `json:"author"` // the forge account that opened it
 	Head   string `json:"head"`   // its head when it was adopted
+	Branch string `json:"branch,omitempty"`
 }
 
 // Pipeline is what the Tower takes from a flight's ai-sdlc Pipeline (LUCY-SPEC-014).
@@ -241,6 +242,25 @@ type MergedOutside struct {
 	Attribution string `json:"attribution"`         // external or unknown
 }
 
+// MergeWithdrawn invalidates the flight's outstanding merge decision on handback.
+type MergeWithdrawn struct {
+	DecisionSeq int64 `json:"decision_seq,omitempty"`
+	HandbackSeq int64 `json:"handback_seq"`
+}
+
+func (MergeWithdrawn) EventType() string { return "task.merge_withdrawn" }
+func (MergeWithdrawn) EventVersion() int { return 1 }
+
+// FinalFlightHandedBack ends post-merge follow-up while retaining the flight's final state.
+type FinalFlightHandedBack struct {
+	HandbackSeq int64 `json:"handback_seq"`
+}
+
+func (FinalFlightHandedBack) EventType() string { return "task.final_flight_handed_back" }
+func (FinalFlightHandedBack) EventVersion() int { return 1 }
+
+const GroundHandback = "handed_back"
+
 // Grounded ends a flight without a takeoff.
 type Grounded struct {
 	Reason string `json:"reason"`
@@ -293,7 +313,7 @@ func (Validated) EventVersion() int         { return 1 }
 func Payloads() []eventstore.Payload {
 	return []eventstore.Payload{
 		Dispatched{}, PilotStarted{}, PilotAsked{}, PilotAnswered{}, PilotExited{}, PRObserved{},
-		Approved{}, Cleared{}, MergeFailed{}, Takeoff{}, Grounded{}, MergedOutside{}, PilotStartFailed{}, PostureTightened{}, AnswerProposed{},
+		Approved{}, Cleared{}, MergeFailed{}, Takeoff{}, Grounded{}, MergeWithdrawn{}, FinalFlightHandedBack{}, MergedOutside{}, PilotStartFailed{}, PostureTightened{}, AnswerProposed{},
 		IssueReopened{}, IssuesChecked{}, ReopenAcknowledged{}, Reported{}, BranchUpdated{}, ValidationStarted{}, Validated{},
 	}
 }

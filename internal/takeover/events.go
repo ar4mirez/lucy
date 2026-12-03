@@ -114,7 +114,7 @@ func (HandedBackEvent) EventVersion() int { return 1 }
 
 // Payloads are the takeover record's events.
 func Payloads() []eventstore.Payload {
-	return []eventstore.Payload{Taken{}, SuspendedEvent{}, HandedBackEvent{}}
+	return []eventstore.Payload{Taken{}, SuspendedEvent{}, HandedBackEvent{}, HandbackFlight{}, HandbackCompleted{}}
 }
 
 // Projector keeps each org and class's record.
@@ -124,7 +124,7 @@ type Projector struct{}
 func (Projector) Name() string { return "takeover" }
 
 // Version implements eventstore.Projector.
-func (Projector) Version() int { return 1 }
+func (Projector) Version() int { return 2 }
 
 // Reset implements eventstore.Projector.
 func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
@@ -132,7 +132,8 @@ func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
 		`DROP TABLE IF EXISTS takeover_records`,
 		`CREATE TABLE takeover_records (org TEXT NOT NULL, class TEXT NOT NULL, state TEXT NOT NULL, why TEXT NOT NULL,
 			record TEXT NOT NULL, taken_seq INTEGER NOT NULL, taken_at TEXT NOT NULL, taken_by TEXT NOT NULL,
-			changed_seq INTEGER NOT NULL, changed_at TEXT NOT NULL, changed_by TEXT NOT NULL, PRIMARY KEY (org, class))`,
+			changed_seq INTEGER NOT NULL, changed_at TEXT NOT NULL, changed_by TEXT NOT NULL,
+			handback_complete INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (org, class))`,
 	} {
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return err
@@ -158,7 +159,7 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		_, err := tx.ExecContext(ctx, `INSERT INTO takeover_records (org, class, state, why, record, taken_seq, taken_at, taken_by,
 			changed_seq, changed_at, changed_by) VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (org, class) DO UPDATE SET state = excluded.state, why = '', record = excluded.record,
-			taken_seq = excluded.taken_seq, taken_at = excluded.taken_at, taken_by = excluded.taken_by,
+			handback_complete = 0, taken_seq = excluded.taken_seq, taken_at = excluded.taken_at, taken_by = excluded.taken_by,
 			changed_seq = excluded.changed_seq, changed_at = excluded.changed_at, changed_by = excluded.changed_by`,
 			org, class, Held, string(e.Payload), e.Seq, at, e.Actor, e.Seq, at, e.Actor)
 		return err
@@ -169,6 +170,10 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE takeover_records SET state = ?, why = ?, changed_seq = ?, changed_at = ?, changed_by = ?
 			WHERE org = ? AND class = ? AND state = ?`, Suspended, s.Why, e.Seq, at, e.Actor, org, class, Held)
+		return err
+	case (HandbackCompleted{}).EventType():
+		_, err := tx.ExecContext(ctx, `UPDATE takeover_records SET handback_complete = 1 WHERE org = ? AND class = ? AND state = ?`,
+			org, class, HandedBack)
 		return err
 	case (HandedBackEvent{}).EventType():
 		var h HandedBackEvent
@@ -185,14 +190,15 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 // Record is one org and class's takeover record, as the projection holds it.
 type Record struct {
 	Taken
-	State      string
-	Why        string // suspended: why; handed back: the reason given, if any
-	TakenSeq   int64
-	TakenAt    time.Time
-	TakenBy    string
-	ChangedSeq int64 // the record's last event: the takeover itself while it is held
-	ChangedAt  time.Time
-	ChangedBy  string
+	State            string
+	Why              string // suspended: why; handed back: the reason given, if any
+	TakenSeq         int64
+	TakenAt          time.Time
+	TakenBy          string
+	ChangedSeq       int64 // the record's last event: the takeover itself while it is held
+	ChangedAt        time.Time
+	ChangedBy        string
+	HandbackComplete bool
 }
 
 // Querier reads the store.
@@ -205,6 +211,11 @@ func List(ctx context.Context, q Querier, org string) ([]Record, error) {
 	return query(ctx, q, `WHERE ? = '' OR org = ?`, org, org)
 }
 
+// PendingHandbacks returns the handed-back records whose grounding is incomplete.
+func PendingHandbacks(ctx context.Context, q Querier) ([]Record, error) {
+	return query(ctx, q, `WHERE state = ? AND handback_complete = 0`, HandedBack)
+}
+
 // Get returns org's record of class, and false when there is none.
 func Get(ctx context.Context, q Querier, org, class string) (Record, bool, error) {
 	rs, err := query(ctx, q, `WHERE org = ? AND class = ?`, org, class)
@@ -215,7 +226,7 @@ func Get(ctx context.Context, q Querier, org, class string) (Record, bool, error
 }
 
 func query(ctx context.Context, q Querier, where string, args ...any) ([]Record, error) {
-	rows, err := q.QueryContext(ctx, `SELECT state, why, record, taken_seq, taken_at, taken_by, changed_seq, changed_at, changed_by
+	rows, err := q.QueryContext(ctx, `SELECT state, why, record, taken_seq, taken_at, taken_by, changed_seq, changed_at, changed_by, handback_complete
 		FROM takeover_records `+where+` ORDER BY org, class`, args...)
 	if err != nil {
 		return nil, err
@@ -225,7 +236,7 @@ func query(ctx context.Context, q Querier, where string, args ...any) ([]Record,
 	for rows.Next() {
 		var r Record
 		var rec, takenAt, changedAt string
-		if err := rows.Scan(&r.State, &r.Why, &rec, &r.TakenSeq, &takenAt, &r.TakenBy, &r.ChangedSeq, &changedAt, &r.ChangedBy); err != nil {
+		if err := rows.Scan(&r.State, &r.Why, &rec, &r.TakenSeq, &takenAt, &r.TakenBy, &r.ChangedSeq, &changedAt, &r.ChangedBy, &r.HandbackComplete); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(rec), &r.Taken); err != nil {
