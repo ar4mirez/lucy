@@ -302,9 +302,6 @@ func TestAContainerHoldsOneRun(t *testing.T) {
 	}
 }
 
-// A run killed after the shim proved its placement but before its session was held has the
-// session stopped and closed as soon as it is held: the program never runs to completion, and the
-// org's container is released.
 // A stopped run with a checkout leaves its shim connected to remove the checkout, but a shim that
 // never stops the program has its session closed after checkoutStopWait.
 func TestAStoppedCheckoutRunsSilentShimIsDropped(t *testing.T) {
@@ -351,6 +348,9 @@ func TestAStoppedCheckoutRunsSilentShimIsDropped(t *testing.T) {
 	}
 }
 
+// A run killed after the shim proved its placement but before its session was held has the
+// session stopped and closed as soon as it is held: the program never runs to completion, and the
+// org's container is released.
 func TestAContainerRunKilledBeforeItsSessionIsHeld(t *testing.T) {
 	pf, fc := containerFixture(t, nil)
 	c := pf.ex.Container

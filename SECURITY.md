@@ -236,7 +236,8 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
   with the checkout, by the same guarded removal.
 - **Pilot checkout cleanup.** The shim makes the run's own directory after placement, refusing an
   existing one, and removes it by the guarded removal after the program exits; a refusal leaves
-  the outcome unchanged. A killed shim's checkout is swept by the org's next Pilot.
+  the outcome unchanged. A killed shim's checkout stays, readable to the org's later runs without
+  a checkout, until its next run with one sweeps it.
 - **One org on the host.** The first run leased to a runner on the host sets the host org,
   recorded as `runner.host_org_set`; a host lease for any other org is refused (`host_org`). Only
   the owner changes it (`lucy runner host-org <org>`, recorded), and not while any host run is
