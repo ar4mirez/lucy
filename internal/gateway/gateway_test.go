@@ -829,9 +829,8 @@ func TestAReadOnlyCapabilityOnlyReads(t *testing.T) {
 	}
 }
 
-// The gateway never carries a push: a git push, or its advertisement, is refused and recorded whatever the route allows, and never forwarded; a read
-// is not affected.
-func TestRefusesEveryGitPush(t *testing.T) {
+// An ordinary route refuses Git push and its advertisement even with a broad allowlist.
+func TestOrdinaryRoutesRefuseGitPush(t *testing.T) {
 	f := open(t, func(c *gateway.Config) {
 		c.Routes[0].Allow = append(c.Routes[0].Allow, gateway.Rule{Methods: []string{"GET", "POST"}, Path: "/acme"})
 	})

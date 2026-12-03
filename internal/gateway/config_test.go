@@ -85,6 +85,21 @@ func TestABindingThatAllowsAPushIsRefused(t *testing.T) {
 	}
 }
 
+func TestPushBinding(t *testing.T) {
+	doc := strings.NewReplacer("api.github.com", "github.com", "credential: github", "credential: github\n        for: push",
+		"[GET, POST]", "[POST]", "/repos/acme/web", "/acme/web.git/git-receive-pack").Replace(binding)
+	_, cfg, _, err := gateway.BindingFrom(admit(t, doc))
+	if err != nil || len(cfg.Routes) != 1 || cfg.Routes[0].For != gateway.PushOnly {
+		t.Fatalf("push binding = %+v, %v", cfg, err)
+	}
+	for _, alter := range [][2]string{{"github.com", "api.github.com"}, {"[POST]", "[GET, POST]"},
+		{"/acme/web.git/git-receive-pack", "/acme/web.git"}} {
+		if _, _, _, err := gateway.BindingFrom(admit(t, strings.Replace(doc, alter[0], alter[1], 1))); err == nil {
+			t.Fatalf("push binding accepted %q", alter[1])
+		}
+	}
+}
+
 func TestBindingsFailClosed(t *testing.T) {
 	good := admit(t, binding)
 	other := admit(t, strings.Replace(binding, "namespace: acme", "namespace: beta", 1))

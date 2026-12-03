@@ -38,6 +38,9 @@ func gatewayUse(p *api.GatewayUseParams) gateway.Use {
 	if p.ForgePath != "" {
 		u.Forge = &gateway.ForgeUse{Path: p.ForgePath, Decision: p.ForgeDecision, HeadSHA: p.ForgeHeadSHA, Branch: p.ForgeBranch}
 	}
+	if p.PushRepository != "" || p.PushRef != "" || p.PushOldSHA != "" || p.PushNewSHA != "" {
+		u.Push = &gateway.PushUse{Repository: p.PushRepository, Ref: p.PushRef, OldSHA: p.PushOldSHA, NewSHA: p.PushNewSHA}
+	}
 	return u
 }
 

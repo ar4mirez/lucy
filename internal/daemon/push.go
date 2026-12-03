@@ -11,11 +11,13 @@ import (
 
 	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/eventstore"
+	"github.com/ar4mirez/lucy/internal/gitpush"
 	"github.com/ar4mirez/lucy/internal/pathguard"
 	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/publictext"
 	"github.com/ar4mirez/lucy/internal/review"
 	"github.com/ar4mirez/lucy/internal/runner"
+	"github.com/ar4mirez/lucy/internal/server"
 	"github.com/ar4mirez/lucy/internal/worktree"
 )
 
@@ -33,7 +35,7 @@ type pushGate struct {
 }
 
 // Facts checks every push gate for ri's commit and returns the branch to push to and the facts.
-func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) (string, string, policy.Facts, error) {
+func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) (server.PushTarget, policy.Facts, error) {
 	gates := map[string]policy.Gate{}
 	set := func(name string, passed bool, why string) {
 		if passed {
@@ -48,11 +50,11 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 			set(name, false, "the run holds no worktree checkout")
 		}
 		f.Gates = gateList(gates)
-		return "", "", f, nil
+		return server.PushTarget{}, f, nil
 	}
 	dir, err := filepath.EvalSymlinks(slot.Path)
 	if err != nil {
-		return "", "", policy.Facts{}, err
+		return server.PushTarget{}, policy.Facts{}, err
 	}
 	if f.BaseRef == "" {
 		f.BaseRef = slot.Base
@@ -93,7 +95,7 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 		}
 		kept, err := check.Lookup(ctx, g.store, ri.Org, keys)
 		if err != nil {
-			return "", "", policy.Facts{}, err
+			return server.PushTarget{}, policy.Facts{}, err
 		}
 		var missing []string
 		for _, s := range cfg.Stages {
@@ -150,7 +152,7 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 		c, done, err := review.Latest(ctx, g.store, ri.Org, ri.Run, full)
 		switch {
 		case err != nil:
-			return "", "", policy.Facts{}, err
+			return server.PushTarget{}, policy.Facts{}, err
 		case !done:
 			set(policy.GateReviewPassed, false, "no review of the commit is recorded")
 		case c.Error != "":
@@ -175,11 +177,46 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 		why := g.proofs.signable(ctx, ri.Org)
 		set(policy.GateProofSignable, why == "", why)
 	}
-	f.Gates = gateList(gates)
-	if fixture {
-		return slot.Branch, remote, f, nil
+	target := server.PushTarget{Branch: slot.Branch}
+	switch {
+	case fixture:
+		target.FixtureRemote = remote
+	case resolved && own && gates[policy.GateTakeover].Passed && !ri.Validation():
+		// Embedded daemons can point a Runway's repository at a local test fixture; the runner pushes
+		// to this checked path itself, as for a fixture lease.
+		if local, err := fixturePath(remote); err == nil {
+			target.FixtureRemote = local
+			break
+		}
+		repo, ok := strings.CutPrefix(remote, "https://github.com/")
+		repo, gitURL := strings.CutSuffix(repo, ".git")
+		if !ok || !gitURL || !gitpush.Repository(repo) {
+			set(policy.GateTakeover, false, "the Runway remote is not a GitHub repository")
+			break
+		}
+		target.Repository = repo
+		ref := "refs/remotes/origin/" + slot.Branch
+		old, err := git("for-each-ref", "--format=%(objectname) %(refname)", "--", ref)
+		switch {
+		case err != nil:
+			set(policy.GateFastForward, false, "the last fetched tip of the run branch could not be read")
+		case old == "":
+			target.OldSHA = strings.Repeat("0", len(full))
+		default:
+			sha, matched := strings.CutSuffix(old, " "+ref)
+			if !matched || !gitpush.ValidUpdate("refs/heads/"+slot.Branch, sha, full) {
+				set(policy.GateFastForward, false, "the last fetched tip does not identify a branch update")
+				break
+			}
+			target.OldSHA = sha
+			_, err = git("merge-base", "--is-ancestor", "--end-of-options", sha, full)
+			if err != nil {
+				set(policy.GateFastForward, false, "the commit does not descend from the last fetched tip")
+			}
+		}
 	}
-	return slot.Branch, "", f, nil
+	f.Gates = gateList(gates)
+	return target, f, nil
 }
 
 func gateList(m map[string]policy.Gate) []policy.Gate {

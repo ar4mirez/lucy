@@ -134,6 +134,9 @@ func (r Remote) RequestPush(ctx context.Context, runner, run string, fence int64
 		return PushDecision{}, remoteError(err)
 	}
 	out := PushDecision{Cleared: d.Cleared, Branch: d.Branch, Commit: d.Commit, Reason: d.Reason, FixtureRemote: d.FixtureRemote}
+	if d.Push != (api.PushTransport{}) {
+		out.Push = &d.Push
+	}
 	for _, g := range d.Gates {
 		if !g.Passed {
 			out.Failed = append(out.Failed, g.Name+": "+g.Why)

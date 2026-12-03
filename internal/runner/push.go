@@ -3,10 +3,13 @@ package runner
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
+	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/check"
 )
 
@@ -25,11 +28,12 @@ type Prover interface {
 // PushDecision is the push gate's answer.
 type PushDecision struct {
 	Cleared       bool
-	Branch        string   // when cleared: the run's own branch
-	Commit        string   // when cleared: the full commit cleared
-	FixtureRemote string   // for a cleared fixture push: the gate's checked local destination
-	Reason        string   // why, as the policy engine decided
-	Failed        []string // each gate that did not pass, as "name: why"
+	Push          *api.PushTransport // host-only transport for a cleared GitHub push
+	Branch        string             // when cleared: the run's own branch
+	Commit        string             // when cleared: the full commit cleared
+	FixtureRemote string             // for a cleared fixture push: the gate's checked local destination
+	Reason        string             // why, as the policy engine decided
+	Failed        []string           // each gate that did not pass, as "name: why"
 }
 
 // pushTurn asks the push gate to clear the work tree's HEAD and, when it does, pushes it to the
@@ -71,12 +75,18 @@ func (pe *processExecution) pushTurn() (next string, prompt string) {
 	// An explicit refspec without '+': git refuses anything but a fast-forward of the branch.
 	ref := "refs/heads/" + dec.Branch
 	switch {
+	case dec.Push != nil && (pe.fixture != nil || dec.FixtureRemote != ""):
+		return pe.held2("the lease and push gate disagree about the push destination")
+	case dec.Push != nil:
+		err = pe.pushGitHub(dec, ref)
 	case pe.fixture != nil && dec.FixtureRemote != "":
 		err = pe.fixture.push(pe.ctx, dec.FixtureRemote, head, ref)
-	case pe.fixture != nil || dec.FixtureRemote != "":
+	case pe.fixture != nil:
 		return pe.held2("the lease and push gate disagree about the fixture")
+	case dec.FixtureRemote != "":
+		err = pe.pushLocal(dec.FixtureRemote, head, ref)
 	default:
-		_, err = runGit(pe.ctx, pe.work, pe.env, "push", "--quiet", "--no-verify", "--", "origin", head+":"+ref)
+		return pe.held2("the push gate returned no push destination")
 	}
 	if err != nil {
 		return pe.held2("the push was refused: " + err.Error())
@@ -86,6 +96,17 @@ func (pe *processExecution) pushTurn() (next string, prompt string) {
 	pe.pushedCommit, pe.pushedBranch = head, dec.Branch
 	pe.mu.Unlock()
 	return "done", ""
+}
+
+// pushLocal pushes commit to ref of the local repository the push gate checked and returned, with
+// no hooks on either side.
+func (pe *processExecution) pushLocal(remote, commit, ref string) error {
+	if p, err := filepath.EvalSymlinks(remote); err != nil || !filepath.IsAbs(remote) || p != remote {
+		return errors.New("the cleared local destination no longer matches")
+	}
+	_, err := runGitWithEnv(pe.ctx, pe.work, pe.env, []string{"GIT_ALLOW_PROTOCOL=file"}, "push", "--quiet", "--no-verify",
+		"--receive-pack=git -c core.hooksPath=/dev/null receive-pack", "--", remote, commit+":"+ref)
+	return err
 }
 
 // held notes why nothing was pushed and keeps it as the run's reason.
@@ -99,9 +120,16 @@ func (pe *processExecution) held(why string) string {
 
 // runGit runs git in dir with env scrubbed, as a check stage gets it, and no prompt.
 func runGit(ctx context.Context, dir string, env []string, args ...string) (string, error) {
-	cmd := exec.CommandContext( // #nosec G702 -- dir and the arguments are lucy's own: the run's work tree and repositories, and commits git resolved
-		ctx, "git", append([]string{"-C", dir}, args...)...) // #nosec G204 -- fixed git subcommands; the refspec is a commit and the run's own branch
-	cmd.Env = append(check.Scrubbed(env), "GIT_TERMINAL_PROMPT=0")
+	return runGitWithEnv(ctx, dir, env, nil, args...)
+}
+
+func runGitWithEnv(ctx context.Context, dir string, env, gitEnv []string, args ...string) (string, error) {
+	opts := []string{"-C", dir, "--no-replace-objects", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+		"-c", "commit.gpgSign=false", "-c", "push.gpgSign=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0"}
+	cmd := exec.CommandContext( // #nosec G702 -- the directory, literal command and refspec come from the runner and the push gate
+		ctx, "git", append(opts, args...)...) // #nosec G204 -- fixed commands with runner-owned paths and refspec
+	cmd.Env = append(check.Scrubbed(env), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(cmd.Env, gitEnv...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

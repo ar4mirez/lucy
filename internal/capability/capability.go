@@ -62,17 +62,18 @@ var (
 
 // Capability is an issued token, as the daemon records it: never the token itself.
 type Capability struct {
-	ID            string    `json:"id"` // the first 16 hex digits of the token's SHA-256
-	Org           string    `json:"org"`
-	Run           string    `json:"run"`
-	Fence         int64     `json:"fence"`
-	Routes        []string  `json:"routes"`
-	ReadOnly      bool      `json:"read_only,omitempty"` // a research run's: its routes for GET and HEAD only
-	Issued        time.Time `json:"issued"`
-	Start         time.Time `json:"start"` // when its lease's first token was issued
-	Expires       time.Time `json:"expires"`
-	Revoked       bool      `json:"revoked"`
-	RevokedReason string    `json:"revoked_reason,omitempty"`
+	ID            string       `json:"id"` // the first 16 hex digits of the token's SHA-256
+	Org           string       `json:"org"`
+	Run           string       `json:"run"`
+	Fence         int64        `json:"fence"`
+	Routes        []string     `json:"routes"`
+	ReadOnly      bool         `json:"read_only,omitempty"` // a research run's: its routes for GET and HEAD only
+	Issued        time.Time    `json:"issued"`
+	Start         time.Time    `json:"start"` // when its lease's first token was issued
+	Expires       time.Time    `json:"expires"`
+	Revoked       bool         `json:"revoked"`
+	RevokedReason string       `json:"revoked_reason,omitempty"`
+	Push          *PushBinding `json:"-"`
 }
 
 // Leases reads a run's lease: the runner broker.
@@ -187,7 +188,7 @@ func ID(token string) string {
 // (DefaultTTL when zero, at most MaxTTL); a readOnly token may use them only to read (GET, HEAD).
 // It returns the token, which only the caller ever sees.
 func (i *Issuer) Issue(ctx context.Context, org, run string, fence int64, routes []string, readOnly bool, ttl time.Duration) (string, Capability, error) {
-	if org == "" || run == "" || fence <= 0 || strings.HasPrefix(run, SupervisorPrefix) || strings.HasPrefix(run, ProofPrefix) || strings.HasPrefix(run, ForgePrefix) {
+	if org == "" || run == "" || fence <= 0 || strings.HasPrefix(run, SupervisorPrefix) || strings.HasPrefix(run, ProofPrefix) || strings.HasPrefix(run, ForgePrefix) || strings.HasPrefix(run, PushPrefix) {
 		return "", Capability{}, errors.New("capability: Issue needs an org, a run and its fence")
 	}
 	if len(routes) > MaxRoutes {
@@ -235,7 +236,7 @@ func mint(c Capability) (string, Capability, Issued, error) {
 // The caller checks the lease is live.
 func (i *Issuer) Renew(ctx context.Context, run string, fence int64) (string, Capability, error) {
 	prev, _, err := scan(i.Store.QueryRowContext(ctx, `SELECT id, digest, org, run, fence, routes, read_only, issued_ns, start_ns, expires_ns, revoked,
-		revoked_reason FROM capabilities WHERE run = ? AND fence = ? ORDER BY issued_ns DESC, rowid DESC LIMIT 1`, run, fence))
+		revoked_reason, push_binding FROM capabilities WHERE run = ? AND fence = ? ORDER BY issued_ns DESC, rowid DESC LIMIT 1`, run, fence))
 	if errors.Is(err, errNoRow) {
 		return "", Capability{}, ErrUnknown
 	}
@@ -345,6 +346,13 @@ func (i *Issuer) Verify(ctx context.Context, token, org, route string) (Capabili
 	if c.IsSupervisor() || c.IsProof() || c.IsForge() {
 		return c, nil // no run to check: its own expiry, its revocation and its one route bound it
 	}
+	if c.IsPush() {
+		if i.Leases == nil {
+			return c, ErrRunEnded
+		}
+		ri, err := i.Leases.Run(ctx, c.Push.Run)
+		return c, checkPushRun(c, ri, now, err)
+	}
 	live, err := i.leased(ctx, c, now, true)
 	if err != nil {
 		return c, err
@@ -379,7 +387,7 @@ func (i *Issuer) leased(ctx context.Context, c Capability, now time.Time, earned
 // revoked. The daemon calls it on its lease-expiry timer.
 func (i *Issuer) RevokeEnded(ctx context.Context) (int, error) {
 	now := i.now()
-	rows, err := i.Store.QueryContext(ctx, `SELECT id, org, run, fence FROM capabilities WHERE revoked = 0 AND expires_ns > ? ORDER BY id`,
+	rows, err := i.Store.QueryContext(ctx, `SELECT id, org, run, fence FROM capabilities WHERE revoked = 0 AND expires_ns > ? AND push_decision IS NULL ORDER BY id`,
 		now.UnixNano())
 	if err != nil {
 		return 0, err
@@ -446,7 +454,7 @@ func (i *Issuer) Revoke(ctx context.Context, id, by, reason string) (Capability,
 
 // List returns every capability not yet past its expiry, newest first; with all, every one.
 func (i *Issuer) List(ctx context.Context, all bool) ([]Capability, error) {
-	q := `SELECT id, digest, org, run, fence, routes, read_only, issued_ns, start_ns, expires_ns, revoked, revoked_reason FROM capabilities`
+	q := `SELECT id, digest, org, run, fence, routes, read_only, issued_ns, start_ns, expires_ns, revoked, revoked_reason, push_binding FROM capabilities`
 	args := []any{}
 	if !all {
 		q += ` WHERE expires_ns > ?`
@@ -470,7 +478,7 @@ func (i *Issuer) List(ctx context.Context, all bool) ([]Capability, error) {
 }
 
 func (i *Issuer) get(ctx context.Context, id string) (Capability, string, error) {
-	c, d, err := scan(i.Store.QueryRowContext(ctx, `SELECT id, digest, org, run, fence, routes, read_only, issued_ns, start_ns, expires_ns, revoked, revoked_reason
+	c, d, err := scan(i.Store.QueryRowContext(ctx, `SELECT id, digest, org, run, fence, routes, read_only, issued_ns, start_ns, expires_ns, revoked, revoked_reason, push_binding
 		FROM capabilities WHERE id = ?`, id))
 	if errors.Is(err, errNoRow) {
 		return Capability{}, "", ErrInvalid
@@ -484,10 +492,10 @@ var errNoRow = errors.New("capability: no row")
 
 func scan(r rowScanner) (Capability, string, error) {
 	var c Capability
-	var d, routes string
+	var d, routes, binding string
 	var issued, start, expires int64
 	var revoked, readOnly int
-	if err := r.Scan(&c.ID, &d, &c.Org, &c.Run, &c.Fence, &routes, &readOnly, &issued, &start, &expires, &revoked, &c.RevokedReason); err != nil {
+	if err := r.Scan(&c.ID, &d, &c.Org, &c.Run, &c.Fence, &routes, &readOnly, &issued, &start, &expires, &revoked, &c.RevokedReason, &binding); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Capability{}, "", errNoRow
 		}
@@ -498,5 +506,10 @@ func scan(r rowScanner) (Capability, string, error) {
 	}
 	c.Issued, c.Start, c.Expires, c.Revoked = time.Unix(0, issued).UTC(), time.Unix(0, start).UTC(), time.Unix(0, expires).UTC(), revoked != 0
 	c.ReadOnly = readOnly != 0
+	if binding != "" {
+		if err := json.Unmarshal([]byte(binding), &c.Push); err != nil {
+			return Capability{}, "", err
+		}
+	}
 	return c, d, nil
 }

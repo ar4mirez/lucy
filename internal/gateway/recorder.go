@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
 
 	"github.com/ar4mirez/lucy/internal/capability"
 	"github.com/ar4mirez/lucy/internal/eventstore"
+	"github.com/ar4mirez/lucy/internal/gitpush"
 	"github.com/ar4mirez/lucy/internal/policy"
 )
 
@@ -25,6 +27,7 @@ type Use struct {
 	// before anything else; it is never recorded, only its id.
 	Capability string
 	Forge      *ForgeUse
+	Push       *PushUse
 }
 
 // Verifier checks a capability token for a use of an org's route. *capability.Issuer is one.
@@ -168,8 +171,18 @@ func (s *StoreRecorder) capability(ctx context.Context, org string, rt route, u 
 	} else {
 		c, cerr = s.Capabilities.Verify(ctx, u.Capability, org, rt.Name)
 	}
-	if cerr == nil && ((rt.For == DaemonOnly) != c.IsForge() || u.Forge != nil && !c.IsForge()) {
+	if cerr == nil && ((rt.For == DaemonOnly) != c.IsForge() || u.Forge != nil && !c.IsForge() ||
+		(rt.For == PushOnly) != c.IsPush() || (u.Push != nil) != c.IsPush()) {
 		cerr = capability.ErrScope
+	}
+	if cerr == nil && c.IsPush() {
+		p := u.Push
+		b := c.Push
+		if _, ok := s.Capabilities.(pushConsumer); !ok || u.Method != http.MethodPost || rt.upstream.Host != b.Upstream ||
+			!rt.allowed(u.Method, gitpush.Path(p.Repository)) || p.Repository != b.Repository ||
+			p.Ref != b.Ref || p.OldSHA != b.OldSHA || p.NewSHA != b.NewSHA {
+			cerr = capability.ErrScope
+		}
 	}
 	if cerr == nil && c.ReadOnly && !readMethod(u.Method) {
 		cerr = capability.ErrReadOnly
@@ -221,6 +234,9 @@ func (s *StoreRecorder) Decide(ctx context.Context, org string, u Use) (Decision
 	if c.IsForge() {
 		whom = policy.Input{Source: policy.SourceDaemon, Ref: c.Run}
 	}
+	if c.IsPush() {
+		whom.Ref = "run/" + c.Push.Run
+	}
 	req := policy.Request{Actor: a, Kind: policy.KindCredentialUse,
 		Target: policy.Target{Org: org, Resource: rt.Credential},
 		Inputs: []policy.Input{{Source: policy.SourceConfig, Ref: "route/" + rt.Name}, whom,
@@ -229,6 +245,18 @@ func (s *StoreRecorder) Decide(ctx context.Context, org string, u Use) (Decision
 	d := policy.Evaluate(req, facts)
 	out := Decision{Cleared: d.Outcome == policy.Cleared, Rule: d.Rule, Reason: d.Reason}
 	err = s.Store.Update(ctx, func(tx *eventstore.Tx) error {
+		if out.Cleared && c.IsPush() {
+			if err := s.Capabilities.(pushConsumer).ConsumePush(ctx, tx, c); err != nil {
+				if !errors.Is(err, capability.ErrRevoked) && !errors.Is(err, capability.ErrExpired) &&
+					!errors.Is(err, capability.ErrRunEnded) && !errors.Is(err, capability.ErrScope) {
+					return err
+				}
+				out = Decision{Rule: "capability", Reason: "capability refused: " + capabilityReason(err)}
+				_, err = tx.Append(ctx, Stream(org), eventstore.AnyVersion, a.ID, Denied{Route: rt.Name,
+					Method: u.Method, Path: u.Path, Reason: out.Reason, Run: c.Run, Capability: c.ID})
+				return err
+			}
+		}
 		evs, err := tx.Append(ctx, policy.Stream, eventstore.AnyVersion, a.ID, policy.NewRecord(req, facts, d))
 		if err != nil {
 			return err
@@ -242,6 +270,8 @@ func (s *StoreRecorder) Decide(ctx context.Context, org string, u Use) (Decision
 				Run: c.Run, Capability: c.ID}
 		} else if forgeSeq > 0 {
 			p = ForgeForwarded{Forwarded: f, ForgeDecisionSeq: forgeSeq}
+		} else if c.IsPush() {
+			p = PushForwarded{Forwarded: f, PushDecisionSeq: c.Push.Decision}
 		}
 		_, err = tx.Append(ctx, Stream(org), eventstore.AnyVersion, a.ID, p)
 		return err

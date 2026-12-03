@@ -556,6 +556,7 @@ func containerCheckoutRun(t *testing.T, work string, maxBlob int64, checks *fake
 	pf.ex.Checks = checks
 	r.pusher = &fakePusher{cleared: true, branch: "lucy/f1-2"}
 	pf.ex.Pusher = r.pusher
+	servePushFixture(t, pf.ex, r.pusher, r.remote)
 	r.workdir = t.TempDir() // the container's working directory
 	c := pf.ex.Container
 	c.Shim, c.Work, c.Lucy, c.maxBlob = []string{exe}, r.workdir, exe, maxBlob
@@ -597,6 +598,23 @@ func TestAContainerRunsCheckoutComesThroughItsGitSocket(t *testing.T) {
 	}
 	if len(r.pusher.asked) != 1 || r.pusher.asked[0] != res.Commit {
 		t.Fatalf("the push gate was asked %v", r.pusher.asked)
+	}
+	// The host sent the token to its gateway. Container commands, including the Pilot and
+	// its checks, received only their ordinary socket paths.
+	for _, proc := range r.fc.started {
+		for _, arg := range proc.Argv {
+			if strings.Contains(arg, r.pusher.push.Capability) {
+				t.Fatal("a container argument carried the push capability")
+			}
+		}
+		for _, value := range proc.Env {
+			if strings.Contains(value, r.pusher.push.Capability) {
+				t.Fatal("a container environment carried the push capability")
+			}
+		}
+	}
+	if strings.Contains(strings.Join(r.lines, "\n"), r.pusher.push.Capability) {
+		t.Fatal("the Pilot's transcript carried the push capability")
 	}
 	if got := gitIn(t, r.remote, "rev-parse", "refs/heads/lucy/f1-2"); got != res.Commit {
 		t.Fatalf("the remote's branch is at %s, want the Pilot's commit %s", got, res.Commit)

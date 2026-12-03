@@ -80,17 +80,21 @@ func newRunGatewayHandler(upstream string, token func() string) http.Handler {
 				pr.Out.Header.Set(capabilityHeader, t)
 			}
 		},
-		Transport: &http.Transport{
-			Proxy: nil,
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				var d net.Dialer
-				return d.DialContext(ctx, "unix", upstream)
-			},
-			ResponseHeaderTimeout: 5 * time.Minute,
-		},
+		Transport: gatewayTransport(upstream),
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			http.Error(w, "lucy runner: the org's gateway is not reachable", http.StatusBadGateway)
 		},
+	}
+}
+
+// gatewayTransport sends HTTP only to the org gateway's Unix socket.
+func gatewayTransport(upstream string) *http.Transport {
+	return &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", upstream)
+		},
+		ResponseHeaderTimeout: 5 * time.Minute,
 	}
 }
 

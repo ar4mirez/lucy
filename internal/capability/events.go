@@ -21,6 +21,14 @@ type Issued struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
+// PushIssued records a one-shot token and the clearance it may deliver.
+type PushIssued struct {
+	Issued
+	Push PushBinding `json:"push"`
+}
+
+func (PushIssued) EventVersion() int { return 2 }
+
 // Revoked records a token's revocation, by its id.
 type Revoked struct {
 	ID     string `json:"id"`
@@ -34,7 +42,7 @@ func (Issued) EventVersion() int  { return 1 }
 func (Revoked) EventVersion() int { return 1 }
 
 // Payloads returns a sample of every event the Issuer appends, for an eventstore.Registry.
-func Payloads() []eventstore.Payload { return []eventstore.Payload{Issued{}, Revoked{}} }
+func Payloads() []eventstore.Payload { return []eventstore.Payload{Issued{}, PushIssued{}, Revoked{}} }
 
 // Projector maintains the capabilities table from the "capability/<org>" streams.
 type Projector struct{}
@@ -43,7 +51,7 @@ type Projector struct{}
 func (Projector) Name() string { return "capabilities" }
 
 // Version implements eventstore.Projector.
-func (Projector) Version() int { return 3 }
+func (Projector) Version() int { return 4 }
 
 // Reset implements eventstore.Projector.
 func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
@@ -60,6 +68,8 @@ func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
 			issued_ns      INTEGER NOT NULL,
 			start_ns       INTEGER NOT NULL,
 			expires_ns     INTEGER NOT NULL,
+			push_binding   TEXT NOT NULL DEFAULT '',
+			push_decision  INTEGER UNIQUE,
 			revoked        INTEGER NOT NULL DEFAULT 0,
 			revoked_reason TEXT NOT NULL DEFAULT ''
 		)`,
@@ -84,7 +94,7 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 	}
 	switch e.Type {
 	case Issued{}.EventType():
-		var p Issued
+		var p PushIssued
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return err
 		}
@@ -99,9 +109,18 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		if start.IsZero() {
 			start = e.Time
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO capabilities (id, digest, org, run, fence, routes, read_only, issued_ns, start_ns, expires_ns)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.Digest[:idHexLen], p.Digest, org, p.Run, p.Fence, string(routes), p.ReadOnly,
-			e.Time.UnixNano(), start.UnixNano(), p.ExpiresAt.UnixNano())
+		var binding string
+		var decision any
+		if e.TypeVersion == (PushIssued{}).EventVersion() {
+			raw, err := json.Marshal(p.Push)
+			if err != nil {
+				return err
+			}
+			binding, decision = string(raw), p.Push.Decision
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO capabilities (id, digest, org, run, fence, routes, read_only, issued_ns, start_ns, expires_ns, push_binding, push_decision)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.Digest[:idHexLen], p.Digest, org, p.Run, p.Fence, string(routes), p.ReadOnly,
+			e.Time.UnixNano(), start.UnixNano(), p.ExpiresAt.UnixNano(), binding, decision)
 		return err
 	case Revoked{}.EventType():
 		var p Revoked

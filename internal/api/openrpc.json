@@ -3381,7 +3381,7 @@
                     "type": "string"
                   },
                   "for": {
-                    "description": "Daemon marks a route restricted to the org's forge capability.",
+                    "description": "Daemon and push mark routes reserved for their dedicated capabilities.",
                     "type": "string"
                   },
                   "header": {
@@ -3526,6 +3526,42 @@
             "maxLength": 255,
             "type": "string"
           }
+        },
+        {
+          "name": "push_repository",
+          "description": "The checked GitHub repository, owner/name.",
+          "required": false,
+          "schema": {
+            "maxLength": 480,
+            "type": "string"
+          }
+        },
+        {
+          "name": "push_ref",
+          "description": "The full branch ref in the receive-pack command.",
+          "required": false,
+          "schema": {
+            "maxLength": 255,
+            "type": "string"
+          }
+        },
+        {
+          "name": "push_old_sha",
+          "description": "The old object ID in the receive-pack command.",
+          "required": false,
+          "schema": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        {
+          "name": "push_new_sha",
+          "description": "The new object ID in the receive-pack command.",
+          "required": false,
+          "schema": {
+            "maxLength": 64,
+            "type": "string"
+          }
         }
       ],
       "result": {
@@ -3660,6 +3696,42 @@
           "required": false,
           "schema": {
             "maxLength": 255,
+            "type": "string"
+          }
+        },
+        {
+          "name": "push_repository",
+          "description": "The checked GitHub repository, owner/name.",
+          "required": false,
+          "schema": {
+            "maxLength": 480,
+            "type": "string"
+          }
+        },
+        {
+          "name": "push_ref",
+          "description": "The full branch ref in the receive-pack command.",
+          "required": false,
+          "schema": {
+            "maxLength": 255,
+            "type": "string"
+          }
+        },
+        {
+          "name": "push_old_sha",
+          "description": "The old object ID in the receive-pack command.",
+          "required": false,
+          "schema": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        {
+          "name": "push_new_sha",
+          "description": "The new object ID in the receive-pack command.",
+          "required": false,
+          "schema": {
+            "maxLength": 64,
             "type": "string"
           }
         }
@@ -5579,7 +5651,7 @@
     },
     {
       "name": "push.request",
-      "summary": "Ask the push gate to clear pushing a leased run's commit to the run's own branch (LUCY-VAL-005). The daemon checks every gate itself, on the run's own worktree slot and its own records: the Runway has checks; the work tree is exactly the commit's tree; every hard stage has a pass a runner recorded on that tree; no dirty submodule, unregistered nested repository or unstaged gitlink; the diff from the run's base touches no path the worker role blocks; the commit descends from the base; the branch is the run's own, never the base or default branch; and the takeover gate allows the Runway's remote. The push policy decision is recorded with each gate's result, and a cleared push is recorded on the run (run.push_cleared): only that commit, pushed to that branch, counts as the run's work.",
+      "summary": "Ask the push gate to clear pushing a leased run's commit to the run's own branch (LUCY-VAL-005). The daemon checks every gate itself, on the run's own worktree slot and its own records: the Runway has checks; the work tree is exactly the commit's tree; every hard stage has a pass a runner recorded on that tree; no dirty submodule, unregistered nested repository or unstaged gitlink; the diff from the run's base touches no path the worker role blocks; the commit descends from the base; the branch is the run's own, never the base or default branch; and the takeover gate allows the Runway's remote. The push policy decision is recorded with each gate's result, and a cleared push is recorded on the run (run.push_cleared): only that commit, pushed to that branch, counts as the run's work. A cleared GitHub push returns a single-use gateway capability to the host runner.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -5671,6 +5743,34 @@
                 "type": "object"
               },
               "type": "array"
+            },
+            "push": {
+              "description": "For a cleared GitHub push, single-use transport instructions for the host runner.",
+              "properties": {
+                "capability": {
+                  "description": "The short-lived single-use capability for this push. Keep in host runner memory.",
+                  "type": "string"
+                },
+                "old_sha": {
+                  "description": "The expected branch tip, or the null object ID when absent.",
+                  "type": "string"
+                },
+                "repository": {
+                  "description": "The cleared GitHub repository, owner/name.",
+                  "type": "string"
+                },
+                "route": {
+                  "description": "The org gateway's push-only route.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "route",
+                "repository",
+                "old_sha",
+                "capability"
+              ],
+              "type": "object"
             },
             "reason": {
               "description": "Why, as the policy engine decided.",
@@ -5784,6 +5884,34 @@
                 "type": "object"
               },
               "type": "array"
+            },
+            "push": {
+              "description": "For a cleared GitHub push, single-use transport instructions for the host runner.",
+              "properties": {
+                "capability": {
+                  "description": "The short-lived single-use capability for this push. Keep in host runner memory.",
+                  "type": "string"
+                },
+                "old_sha": {
+                  "description": "The expected branch tip, or the null object ID when absent.",
+                  "type": "string"
+                },
+                "repository": {
+                  "description": "The cleared GitHub repository, owner/name.",
+                  "type": "string"
+                },
+                "route": {
+                  "description": "The org gateway's push-only route.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "route",
+                "repository",
+                "old_sha",
+                "capability"
+              ],
+              "type": "object"
             },
             "reason": {
               "description": "Why, as the policy engine decided.",

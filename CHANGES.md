@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 127
+version: 128
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,8 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- A cleared GitHub push has a single-use gateway capability for one repository, branch and pair
+  of commit IDs. The host runner keeps the capability out of the Pilot's container.
 - A GitHub forge client for the Tower, with decision-bound writes through each org's gateway,
   check mapping, conditional reads and rate-limit recovery.
 - Daemon forge configuration for a per-org gateway route and verified GitHub App bot identity.

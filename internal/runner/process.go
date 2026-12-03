@@ -163,6 +163,9 @@ func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error)
 		log = slog.Default()
 	}
 	pe := &processExecution{guard: guard, dir: dir, log: log}
+	if p.GatewayDir != "" {
+		pe.pushGateway = filepath.Join(p.GatewayDir, l.Org+".sock")
+	}
 	work := dir
 	if l.Worktree != "" {
 		if work, err = checkWorktree(l.Worktree); err != nil {
@@ -373,6 +376,7 @@ type processExecution struct {
 	rounds       int
 	needReason   string
 	pusher       Pusher
+	pushGateway  string // host socket for a cleared Git push, separate from the Pilot proxy
 	reviewer     Reviewer
 	reviewWait   time.Duration
 	runner, run  string
