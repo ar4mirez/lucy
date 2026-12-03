@@ -238,6 +238,9 @@ func (f *Forge) UpdateBranch(ctx context.Context, name string, number int, head 
 	if p.head != head {
 		return "", tower.ErrHeadMoved
 	}
+	if p.conflict {
+		return "", tower.ErrConflict
+	}
 	p.head, p.started, p.baseAt = f.sha(), f.clock.True(), r.branches[p.base]
 	r.branches[p.branch] = p.head
 	return p.head, nil
@@ -388,10 +391,12 @@ func (f *Forge) Merge(ctx context.Context, o tower.MergeOrder) (string, error) {
 		return "", err
 	}
 	switch {
-	case p.merged:
-		return "", fmt.Errorf("forge: %s#%d is already merged", name, number)
 	case p.head != head:
 		return "", tower.ErrHeadMoved
+	case p.merged && !f.HideMerger && p.mergedBy == f.Identity(name):
+		return p.mergeSHA, nil
+	case p.merged:
+		return "", fmt.Errorf("forge: %s#%d is already merged", name, number)
 	case p.conflict:
 		return "", tower.ErrConflict
 	case p.failMerge != 0:

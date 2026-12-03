@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 125
+version: 126
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -13,6 +13,11 @@ Changes since the last release. When a version is cut, its section moves to
 `docs/changes/<version>.md` and a fresh `## Unreleased` starts here ([rotation](docs/changes/README.md)).
 
 ## Unreleased
+
+### Added
+
+- A GitHub forge client for the Tower, with decision-bound writes through each org's gateway,
+  check mapping, conditional reads and rate-limit recovery.
 
 ### Changed
 

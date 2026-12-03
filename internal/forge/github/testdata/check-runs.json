@@ -1,0 +1,6 @@
+{
+  "total_count": 1,
+  "check_runs": [
+    {"name": "ci", "status": "completed", "conclusion": "success", "app": {"id": 7}}
+  ]
+}

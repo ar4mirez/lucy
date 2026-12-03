@@ -1,0 +1,14 @@
+{
+  "number": 1,
+  "head": {"sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "ref": "topic"},
+  "base": {"ref": "main", "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+  "user": {"login": "fixture[bot]"},
+  "body": "Example pull request",
+  "commits": 2,
+  "changed_files": 1,
+  "merged": false,
+  "mergeable": true,
+  "mergeable_state": "clean",
+  "merge_commit_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "merged_by": null
+}

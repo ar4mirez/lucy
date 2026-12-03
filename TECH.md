@@ -2,7 +2,7 @@
 id: tech
 title: "lucy: technical specification"
 status: active
-version: 49
+version: 50
 owner: ar4mirez
 requirements: [LUCY-EVT-001, LUCY-EVT-002, LUCY-EVT-003, LUCY-EVT-004, LUCY-EVT-005, LUCY-EVT-006, LUCY-API-001, LUCY-API-002, LUCY-API-003, LUCY-API-004, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-001, LUCY-POL-002, LUCY-POL-003, LUCY-POL-004, LUCY-POL-005, LUCY-POL-006, LUCY-POL-007, LUCY-SPEC-004, LUCY-SPEC-009, LUCY-SIM-001, LUCY-SIM-002, LUCY-RUN-001, LUCY-RUN-002, LUCY-RUN-003, LUCY-RUN-013, LUCY-CRED-001, LUCY-OPS-001, LUCY-REPO-007, LUCY-SEC-002]
 ---
@@ -253,7 +253,8 @@ log. Resources, schemas, loading, status and the audit chain are in
 `internal/tower` flies a flight (Pilot session, pull request, Clearance, then Takeoff, outside or
 grounded) through three seams: `Runtime` (Pilot sessions), `Forge` (pull requests and issues) and
 `Clock`. Each forge write carries its cleared policy decision. `Forge.Identity(repo)` gives the
-Tower the repository's org account for merge attribution. The Tower runs on calls to `Step`.
+Tower the repository's org account for merge attribution. The [GitHub forge client](docs/tech/forge.md)
+implements the seam over the org's gateway. The Tower runs on calls to `Step`.
 Each transition is a `task.*` event on `task/<org>/<id>` and state is their projection, so a new Tower on the store
 resumes. A merge's `policy.decision` and `task.clearance` events share one transaction; an
 approval binds to the head and base shown. `internal/sim` fakes the seams on virtual time with one
