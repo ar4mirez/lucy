@@ -156,7 +156,7 @@ func Judge(cr ClassReport, g Gate) (bool, string) {
 	return len(why) == 0, strings.Join(why, "; ")
 }
 
-// ErrNoCases is returned by Open for a class the benchmark holds no case of.
+// ErrNoCases is returned by Open and Judged for a class the benchmark holds no case of.
 var ErrNoCases = errors.New("bench: the benchmark holds no case of the class")
 
 // Open decides whether org's class may be taken over under its recorded gate (the default when
