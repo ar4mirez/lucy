@@ -2,7 +2,7 @@
 id: tech
 title: "lucy: technical specification"
 status: active
-version: 51
+version: 52
 owner: ar4mirez
 requirements: [LUCY-EVT-001, LUCY-EVT-002, LUCY-EVT-003, LUCY-EVT-004, LUCY-EVT-005, LUCY-EVT-006, LUCY-API-001, LUCY-API-002, LUCY-API-003, LUCY-API-004, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-001, LUCY-POL-002, LUCY-POL-003, LUCY-POL-004, LUCY-POL-005, LUCY-POL-006, LUCY-POL-007, LUCY-SPEC-004, LUCY-SPEC-009, LUCY-SIM-001, LUCY-SIM-002, LUCY-RUN-001, LUCY-RUN-002, LUCY-RUN-003, LUCY-RUN-013, LUCY-CRED-001, LUCY-OPS-001, LUCY-REPO-007, LUCY-SEC-002]
 ---
@@ -229,14 +229,15 @@ What each directory holds is in [repository layout](docs/tech/layout.md).
 - CI runs the same on `ubuntu-latest` and `macos-latest` (LUCY-REPO-007) with actions pinned by SHA,
   `permissions: contents: read`, no secrets and no persisted checkout credentials.
 - The version is stamped with `-ldflags "-X main.version=<v>"`; goreleaser sets it.
-- CI also runs `goreleaser check` and a snapshot release build on every pull request; only the
-  release workflow publishes, and only its job has an OIDC token.
+- CI also runs `goreleaser check` and a snapshot release build on every pull request. The release
+  workflow uses OIDC when it publishes releases.
 - `security.yml` runs lucy's own scans on every pull request, push to `main` and weekly:
   govulncheck (Linux and macOS), gosec with a reviewed baseline, gitleaks over the new commits and
   dependency review with a licence allowlist; each fails on a finding. `scorecard.yml` reports
-  OpenSSF Scorecard to code scanning; its job and the release job are the only ones with write
-  scopes. `mise run security` runs the same scanners locally (LUCY-SEC-002,
+  OpenSSF Scorecard to code scanning. `mise run security` runs the same scanners locally (LUCY-SEC-002,
   [security scans](docs/runbooks/security-scans.md)).
+- `docs.yml` builds the user documentation and publishes it to GitHub Pages on `main`. Its deploy
+  job uses Pages write access and OIDC ([documentation site tools](tools/docs/README.md)).
 - `harness-check.yml` checks the newest Claude Code release nightly against the adapter's flags,
   with no model, login or secret, and reports it ready or held without failing (LUCY-RUN-003).
 - `install.yml` installs each published release through mise in a clean HOME on Linux and macOS,

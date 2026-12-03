@@ -2,7 +2,7 @@
 id: tools-docs
 title: Documentation site tools
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-REPO-004]
 ---
@@ -10,6 +10,15 @@ requirements: [LUCY-REPO-004]
 # Documentation site tools
 
 Run `mise run docs-build` for a strict site build. It reads the committed Markdown.
+
+## Publishing
+
+Before the first deployment, select **GitHub Actions** as the source under **Settings → Pages** in
+the repository. The docs workflow runs a strict MkDocs build for pull requests that change the site,
+its configuration, the docs tools, or the workflow itself. Each push to `main` builds and publishes
+the site at <https://ar4mirez.github.io/lucy/>.
+
+## Updating the CLI reference
 
 To refresh the CLI reference for a release, run `mise run docs-cli 0.17.0` from the repository
 root, substituting the release version. The task needs mise and Python 3.11 or newer. It installs

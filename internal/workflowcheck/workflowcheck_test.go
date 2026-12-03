@@ -20,15 +20,18 @@ var pinnedUses = regexp.MustCompile(`^[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40}$`
 var localWorkflow = regexp.MustCompile(`^\./\.github/workflows/[\w.-]+\.ya?ml$`)
 
 // writeAllowed lists the only jobs that may hold write scopes, keyed by workflow and job, with the
-// scopes each may hold: the release job publishes, signs and attests; the Scorecard job uploads
-// its results to code scanning.
+// scopes each may hold. The release job publishes, signs and attests. The Scorecard job uploads
+// its results to code scanning. The docs deploy job publishes to GitHub Pages.
 var writeAllowed = map[[2]string]map[string]bool{
+	{"docs.yml", "deploy"}:        {"pages": true, "id-token": true},
 	{"release.yml", "release"}:    {"contents": true, "id-token": true, "attestations": true},
 	{"scorecard.yml", "analysis"}: {"security-events": true},
 }
 
 // writeAllowedText describes writeAllowed for error messages.
-const writeAllowedText = "release.yml's release job (contents, id-token, attestations) and scorecard.yml's analysis job (security-events)"
+const writeAllowedText = "docs.yml's deploy job (pages, id-token), release.yml's release job (contents, id-token, attestations), and scorecard.yml's analysis job (security-events)"
+
+const pagesDeployCondition = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
 
 type workflow struct {
 	On          yaml.Node      `yaml:"on"`
@@ -37,6 +40,7 @@ type workflow struct {
 }
 
 type job struct {
+	If          string    `yaml:"if"`
 	Permissions yaml.Node `yaml:"permissions"`
 	Uses        string    `yaml:"uses"`
 	Steps       []struct {
@@ -94,6 +98,9 @@ func check(name string, src []byte) []string {
 	sort.Strings(ids)
 	for _, id := range ids {
 		j := wf.Jobs[id]
+		if name == "docs.yml" && id == "deploy" && j.If != pagesDeployCondition {
+			add("job %s: Pages deployment must be gated by %q", id, pagesDeployCondition)
+		}
 		if j.Uses != "" && !pinnedUses.MatchString(j.Uses) && !localWorkflow.MatchString(j.Uses) {
 			add("job %s: %s is not owner/repo[/path]@<full commit SHA> or ./.github/workflows/<name>.yml", id, j.Uses)
 		}
@@ -239,6 +246,18 @@ jobs:
 			file: "release.yml",
 			src:  "on: {push: {tags: [\"v*\"]}}\npermissions: {contents: read}\njobs:\n  build:\n    permissions: {id-token: write}\n",
 			want: "job build: id-token: write is only allowed",
+		},
+		{
+			name: "Pages deployment without the main push guard fails",
+			file: "docs.yml",
+			src:  "on: pull_request\npermissions: {contents: read}\njobs:\n  deploy:\n    permissions: {pages: write, id-token: write}\n",
+			want: "job deploy: Pages deployment must be gated by",
+		},
+		{
+			name: "Pages write on the docs build fails",
+			file: "docs.yml",
+			src:  "on: pull_request\npermissions: {contents: read}\njobs:\n  build:\n    permissions: {pages: write}\n",
+			want: "job build: pages: write is only allowed",
 		},
 		{
 			name: "security-events write on the scorecard job passes",

@@ -2,7 +2,7 @@
 id: runbook-security-scans
 title: lucy's own security scans
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-SEC-002, LUCY-REPO-008]
 ---
@@ -26,10 +26,8 @@ gates in m1 (LUCY-SEC-008).
 | `dependency review` | GitHub's dependency review, pull requests only | A new or changed Go module or action with a known vulnerability at any severity, or a licence outside the allowlist |
 
 `.github/workflows/scorecard.yml` runs OpenSSF Scorecard weekly and on every push to `main`, and
-uploads its results to code scanning (Security tab, "Code scanning"). It is a report, not a gate:
-it publishes nothing outside the repository and needs no extra token. Its job is the only one
-besides the release job that holds a write scope (`security-events`), which
-`internal/workflowcheck` enforces.
+uploads its results to code scanning (Security tab, "Code scanning") using `security-events: write`.
+`internal/workflowcheck` enforces that only this job can write to code scanning.
 
 Dependabot (`.github/dependabot.yml`) opens weekly updates for Go modules and the actions' pinned
 SHAs. It does not see the scanner versions below.
