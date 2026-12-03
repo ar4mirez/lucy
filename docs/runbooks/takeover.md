@@ -27,7 +27,8 @@ supervisor to lucy, then return it when needed. The examples use org `example-or
    `takeover_blocked` as false. Looser decisions, missing replays and failed replays block it.
 4. Configure a [`lucy-review` binding](../tech/check.md#review) for each Runway used in replay.
    Before importing, make the case commits available in that Runway's
-   [bare pool clone](../tech/worktree.md), since bench uses only commits already present there. Import historical validation cases with
+   [bare pool clone](../tech/worktree.md), since bench uses only commits already present there.
+   Import historical validation cases with
    `lucy bench import cases.jsonl` and replay them with
    `lucy bench run --org example-org --class ship-web`. Check
    `lucy bench report --org example-org` after replay. The class must have cases and show `gate_open` as true.
@@ -50,7 +51,7 @@ defaults to `ship`.
 lucy takeover example-org ship-web --repo web --reason "Shadow and benchmark evidence meet the gate"
 ```
 
-A successful call prints:
+On success, expect output like this.
 
 ```text
 taken: example-org/ship-web

@@ -40,7 +40,7 @@ merging. Check isolation must improve before an autonomous posture or a second c
 
 ## Take over and check ownership
 
-From the machine running the daemon, run:
+Run both commands from the machine running the daemon.
 
 ```sh
 lucy takeover example-org ship-web --repo web --posture owner --reason "Shadow and benchmark evidence meet the gate"
