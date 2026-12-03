@@ -2,7 +2,7 @@
 id: site-cli-runtime
 title: Container runtime helpers
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: []
 generated: true
@@ -17,7 +17,7 @@ using these commands.
 
 ```text
 Usage:
-  lucy pilot-io --socket <path> -- <program> [args...]
+  lucy pilot-io --socket <path> [--checkout-root <work> --checkout-dir <dir>] -- <program> [args...]
 
 Runs inside an org's berth container as a run's Pilot process: the runner on the host starts
 it through berth, never by hand. It dials the run's I/O socket, mounted into the container, sends
@@ -25,18 +25,22 @@ its berth placement token (the file BERTH_PLACEMENT_FILE names) and waits. Only 
 verified where it runs does it start the program, and it relays the program's stdin, stdout and
 stderr, its exit code and a stop, over that socket. A refused placement starts nothing and exits
 126. The program gets the shim's environment without BERTH_PLACEMENT_FILE.
+For a Pilot with a checkout, the shim reserves the directory named for the run and generation
+under --checkout-root after placement, first removing those earlier runs' Pilots left there. It
+removes the directory after the program exits, and reports a refusal without changing the exit.
 ```
 
 ## lucy pilot-checkout
 
 ```text
 Usage:
-  lucy pilot-checkout --git <socket> --dir <dir> -- <program> [args...]
+  lucy pilot-checkout --git <socket> --dir <dir> [--prepared] -- <program> [args...]
 
 Runs inside an org's berth container, as the program lucy pilot-io starts once the runner verified
 the Pilot process's placement: the runner names it, never by hand. It clones the run's base
 from the run's git socket, mounted into the container, into dir, which must not exist yet. The
-checkout's remote is that socket, through lucy git-relay, so the Pilot fetches the base and pushes
+shim may instead reserve an empty dir and pass --prepared. The checkout's remote is the socket,
+through lucy git-relay, so the Pilot fetches the base and pushes
 its branch there and nowhere else. Then it becomes the program, working in the checkout.
 ```
 

@@ -2,7 +2,7 @@
 id: site-cli-validation
 title: Checks, bench and shadow
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: []
 generated: true
@@ -71,8 +71,9 @@ fetching commits, pushing, opening pull requests or changing working copies.
            must replay and every baseline blocking finding must be measurable. The replay must
            catch the required share of those findings (100% by default) and reach the minimum
            count (3 by default). The org's Airspace sets these thresholds
-           (spec.bench.caughtPercent and spec.bench.minCaught). This release blocks dispatch,
-           checkout and push for real repositories regardless of the benchmark result.
+           (spec.bench.caughtPercent and spec.bench.minCaught). An open gate alone flies nothing:
+           a real repository is dispatched only for a class lucy holds (lucy takeover), and each
+           dispatch of a held class checks this gate again, suspending the class when it is shut.
 ```
 
 ## lucy bench import
