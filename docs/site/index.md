@@ -2,7 +2,7 @@
 id: site-home
 title: Home
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: []
 ---
@@ -60,7 +60,7 @@ Seen on Linux (x86_64) with lucy 0.16.1 and a real Claude Code Pilot:
 - **macOS is not verified.** lucy releases macOS builds and tests them in CI, but the steps in these
   pages have not been run on a Mac.
 
-More in [Limitations](limitations.md) (coming soon).
+More in [Limitations](limitations.md).
 
 ## Where next
 
