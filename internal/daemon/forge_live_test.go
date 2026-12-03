@@ -71,6 +71,11 @@ func TestGitHubForgeLive(t *testing.T) {
 	if err != nil || !ok || org != liveOrg || binding.Forge == "" {
 		t.Fatalf("provide a forge gateway binding in namespace %s: %v", liveOrg, err)
 	}
+	for _, route := range binding.Routes {
+		if route.Name == binding.Forge && (route.GitHubApp == nil || route.GitHubApp.IdentityRepository != repo) {
+			t.Fatal("the live forge route needs GitHub App authentication with the confirmed repository as identityRepository")
+		}
+	}
 
 	repoPath := "/repos/" + repo
 	remote := "https://github.com/" + repo + ".git"

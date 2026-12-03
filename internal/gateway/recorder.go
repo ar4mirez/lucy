@@ -237,8 +237,12 @@ func (s *StoreRecorder) Decide(ctx context.Context, org string, u Use) (Decision
 	if c.IsPush() {
 		whom.Ref = "run/" + c.Push.Run
 	}
+	credential := rt.Credential
+	if rt.GitHubApp != nil {
+		credential = rt.GitHubApp.PrivateKeyEntry
+	}
 	req := policy.Request{Actor: a, Kind: policy.KindCredentialUse,
-		Target: policy.Target{Org: org, Resource: rt.Credential},
+		Target: policy.Target{Org: org, Resource: credential},
 		Inputs: []policy.Input{{Source: policy.SourceConfig, Ref: "route/" + rt.Name}, whom,
 			{Source: policy.SourceAgent, Ref: "gateway/" + rt.Name}}}
 	facts := policy.Facts{CredentialScope: rt.Scope}

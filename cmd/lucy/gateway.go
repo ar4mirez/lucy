@@ -31,9 +31,9 @@ The routes come from the org's SecretStore AdapterBinding (type lucy-gateway), a
 loaded it. The gateway listens on a Unix socket (by default gateway/<org>.sock in lucy's runtime
 directory, 0600) and records every request through the daemon.
 
-The org's credentials come from the vault (` + "`lucy vault`" + `), and only that org's: a route whose
-credential the vault does not hold is refused, and the refusal recorded. The gateway unlocks the
-vault once, at start, with the vault passphrase: from --passphrase-file, else asked once on the
+The org's credentials come from its vault (` + "`lucy vault`" + `). A route with an unavailable static
+credential refuses requests. A binding with an unavailable GitHub App ID or key entry is refused
+at start. The gateway unlocks the vault once, with the vault passphrase: from --passphrase-file, else asked once on the
 terminal; never an argument or the environment (see ` + "`lucy vault --help`" + `). Run headless, under a
 service manager, point --passphrase-file at a 0400 file or a service credential.
 

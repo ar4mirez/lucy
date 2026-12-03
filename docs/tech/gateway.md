@@ -2,7 +2,7 @@
 id: tech-gateway
 title: The credential gateway
 status: active
-version: 17
+version: 18
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-004, LUCY-CRED-005, LUCY-SPEC-016, LUCY-VAL-007, LUCY-VAL-009]
 ---
@@ -23,7 +23,7 @@ How a worker reaches a service without ever holding its credential (TECH.md sect
 - **Paths are taken as written.** A path with an encoded slash, backslash or dot, a dot segment, an
   empty segment or a control character is refused, not normalised, so what the allowlist matched is
   exactly what the upstream gets.
-- **Addresses** (LUCY-CRED-004). The upstream's name is resolved once per request, and the request
+- **Addresses** (LUCY-CRED-004). Each upstream name is resolved once per request, and the request
   is refused if any address it resolves to is not public: loopback, private, link-local (the
   `169.254.169.254` metadata address), shared address space (`100.64.0.0/10`), reserved,
   documentation, benchmarking, multicast, and IPv6 forms that embed an IPv4 address (mapped, NAT64,
@@ -127,6 +127,31 @@ over 1 MiB, or one that is not JSON, is taken as naming them. Each refusal is a 
 event. The forge capability's merge exception covers only the REST merge in the table. See
 [merge](merge.md) for the clearance rules.
 
+## GitHub App authentication
+
+The daemon-only forge route and cleared push route can declare `githubApp` with
+`appIdEntry` and `privateKeyEntry` naming separate entries in the org's encrypted vault,
+and `installation: repository` for repository-based discovery. The forge uses
+`https://api.github.com` and the push uses `https://github.com`. A forge route allowing GraphQL
+also names an `identityRepository` with an allowed repository GET. That repository scopes the
+startup viewer query. The closing-issues query uses its repository variables and must match an
+allowed repository GET. REST and Git requests take the repository from the checked request path.
+
+After capability and policy approval, the gateway signs a short-lived RS256 JWT from the vault
+key. It looks up the repository's installation and exchanges the JWT at the fixed GitHub API
+origin for an installation token limited to that one repository and the
+[D18 permissions](../decisions/D18-forge-client.md#github-app-authentication-11c6). Both auth calls
+use the gateway's address checks, checked TLS transport and redirect refusal. It checks the
+returned repository, permissions and expiry before use. An authentication failure completes the
+audit record with a fixed error and the request is refused.
+
+The gateway caches the token in memory per App entry pair and repository, with one refresh at
+a time for that entry. Reuse ends at least five minutes before expiry. GitHub REST and GraphQL
+receive a bearer token. Git HTTPS receives it as the password of `x-access-token` using Basic
+authentication. The gateway scrubs both the raw token and the Basic encoding from echoed
+response headers and bodies. The App JWT is used only for the two authentication calls.
+[GitHub App installation authentication](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation).
+
 ## The Pilot's environment
 
 The runner gives a Pilot only `PATH`, `HOME`, `TMPDIR` and the run's `LUCY_RUN_*` variables, and
@@ -138,10 +163,11 @@ their names or values reaches the Pilot (LUCY-CRED-005).
 
 - **Config.** An org's routes are an ai-sdlc `AdapterBinding` with `interface: SecretStore` and
   `type: lucy-gateway` in the org's namespace (LUCY-SPEC-016), version 1.x, with `config.routes`:
-  each a `name`, `upstream`, `credential` (its name, never its value), optional `scope`, `header`
-  and `prefix`, optional `for: daemon` or `for: push`, and `allow` rules of `methods` (GET, HEAD, POST, PUT,
-  PATCH, DELETE, OPTIONS) and a
-  `path`. The daemon reads it when it loads config (`gateway.Bindings`). An unknown or misspelt
+  each a `name`, `upstream`, optional `scope`, optional `for: daemon` or `for: push`, and
+  either `githubApp` or a static `credential` name with optional `header` and `prefix`.
+  Each declares `allow` rules of `methods` (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS) and a
+  `path`. A binding that combines App and static credential fields is refused. The daemon
+  reads the binding when it loads config (`gateway.Bindings`). An unknown or misspelt
   key, a value of the wrong type, a route that does not check, or a second gateway binding for the
   same org is logged and that org's gateway gets no routes at all, so it forwards nothing.
 - **Recording through the daemon.** A gateway records through a `gateway.Recorder`: the daemon's
@@ -165,7 +191,8 @@ their names or values reaches the Pilot (LUCY-CRED-005).
   (`gateway/<org>.sock` in lucy's runtime directory by default: a 0700 directory that must not be
   a symlink, the socket 0600; a socket still answering is refused, a stale one replaced) and serves
   until a signal. Its credentials come from the org's vault ([vault](vault.md)), for its org only;
-  a route whose credential the vault does not hold is refused, and the refusal recorded.
+  a missing App entry refuses the binding at startup. A missing static credential refuses use of
+  its route and records the refusal.
 
 ## Not built yet
 

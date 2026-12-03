@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/ar4mirez/lucy/internal/eventstore"
+	"github.com/ar4mirez/lucy/internal/gitpush"
 	"github.com/ar4mirez/lucy/internal/policy"
 )
 
@@ -27,10 +28,11 @@ const (
 // ForgeUse is request metadata the gateway has checked for a daemon-only route.
 // It is used for the decision check and never written to the log.
 type ForgeUse struct {
-	Path     string
-	Decision int64
-	HeadSHA  string
-	Branch   string
+	Path       string
+	Decision   int64
+	HeadSHA    string
+	Branch     string
+	repository string // installation scope, derived from the request checked by the gateway
 }
 
 const (
@@ -47,6 +49,36 @@ var (
 	forgeSHA         = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 	graphWrite       = regexp.MustCompile(`\b(mutation|subscription)\b`)
 )
+
+// ForgeIdentityQuery checks the installation token's authenticated viewer.
+const ForgeIdentityQuery = `query ForgeIdentity { viewer { login } }`
+
+// ForgeClosedIssuesQuery lists the closing issue references of one pull request.
+const ForgeClosedIssuesQuery = `query ClosedIssues($owner: String!, $repo: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      id
+      mergeCommit { oid }
+      closingIssuesReferences(first: 50, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          number
+          repository { nameWithOwner }
+          timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) {
+            nodes {
+              ... on ClosedEvent {
+                closer {
+                  ... on PullRequest { id }
+                  ... on Commit { oid }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}`
 
 type forgeOperation struct {
 	kind       policy.Kind // empty for a read
@@ -85,15 +117,24 @@ func forgeClass(method, p string) (forgeOperation, bool) {
 
 // forgeUse inspects the request that will go upstream. It buffers only bounded JSON bodies and
 // restores the checked bytes before forwarding.
-func forgeUse(r *http.Request, upstreamPath string) (*ForgeUse, string) {
+func forgeUse(r *http.Request, upstreamPath string, rt route) (*ForgeUse, string) {
 	op, ok := forgeClass(r.Method, upstreamPath)
 	if !ok || len(upstreamPath) > maxForgePath {
 		return nil, "the method and path are not a supported forge operation"
 	}
 	u := &ForgeUse{Path: upstreamPath}
+	if rt.GitHubApp != nil && upstreamPath != "/graphql" {
+		u.repository = appRESTRepository(upstreamPath)
+		if u.repository == "" {
+			return nil, "the GitHub App request needs a repository path"
+		}
+	}
 	if readMethod(r.Method) {
 		if (r.Body != nil && r.Body != http.NoBody) || (strings.EqualFold(upstreamPath, "/graphql") && r.URL.RawQuery != "") {
 			return nil, "forge reads carry no body and GraphQL queries use POST"
+		}
+		if rt.GitHubApp != nil && u.repository == "" {
+			return nil, "the GitHub App GraphQL request needs a POST"
 		}
 		return u, ""
 	}
@@ -114,7 +155,7 @@ func forgeUse(r *http.Request, upstreamPath string) (*ForgeUse, string) {
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxInspectedBody+1))
 	_ = r.Body.Close()
-	if err != nil || len(body) > maxInspectedBody || !forgeBody(r, u, op.kind, body) {
+	if err != nil || len(body) > maxInspectedBody || !forgeBody(r, u, op.kind, body, rt) {
 		return nil, "the forge request has an invalid or unsupported body"
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
@@ -125,7 +166,7 @@ func forgeUse(r *http.Request, upstreamPath string) (*ForgeUse, string) {
 	return u, ""
 }
 
-func forgeBody(r *http.Request, u *ForgeUse, kind policy.Kind, body []byte) bool {
+func forgeBody(r *http.Request, u *ForgeUse, kind policy.Kind, body []byte, rt route) bool {
 	opts := json.RejectUnknownMembers(true)
 	switch kind {
 	case "":
@@ -134,7 +175,14 @@ func forgeBody(r *http.Request, u *ForgeUse, kind policy.Kind, body []byte) bool
 			OperationName string         `json:"operationName"`
 			Variables     jsontext.Value `json:"variables"`
 		}
-		return json.Unmarshal(body, &p, opts) == nil && strings.TrimSpace(p.Query) != "" && !graphWrite.MatchString(p.Query)
+		if json.Unmarshal(body, &p, opts) != nil || strings.TrimSpace(p.Query) == "" || graphWrite.MatchString(p.Query) {
+			return false
+		}
+		if rt.GitHubApp == nil {
+			return true
+		}
+		u.repository = appGraphRepository(rt, p.Query, p.OperationName, p.Variables)
+		return u.repository != ""
 	case policy.KindPush:
 		var p struct {
 			Head                string `json:"head"`
@@ -175,6 +223,33 @@ func forgeBody(r *http.Request, u *ForgeUse, kind policy.Kind, body []byte) bool
 		return json.Unmarshal(body, &p, opts) == nil && p.State == "open"
 	}
 	return true
+}
+
+// appGraphRepository admits the two forge queries with a repository scope that matches their
+// actual GraphQL target. The viewer query uses the binding's configured probe repository.
+func appGraphRepository(rt route, query, operation string, variables jsontext.Value) string {
+	switch query {
+	case ForgeIdentityQuery:
+		if operation == "" || operation == "ForgeIdentity" {
+			return rt.GitHubApp.IdentityRepository
+		}
+	case ForgeClosedIssuesQuery:
+		var repo struct {
+			Owner  string `json:"owner"`
+			Name   string `json:"repo"`
+			Number int    `json:"number"`
+			After  string `json:"after"`
+		}
+		if (operation != "" && operation != "ClosedIssues") ||
+			json.Unmarshal(variables, &repo, json.RejectUnknownMembers(true)) != nil {
+			return ""
+		}
+		full := repo.Owner + "/" + repo.Name
+		if gitpush.Repository(full) && repo.Number > 0 && rt.allowed(http.MethodGet, "/repos/"+full) {
+			return full
+		}
+	}
+	return ""
 }
 
 // forgeDecision verifies a forge request using the daemon's route and policy records.

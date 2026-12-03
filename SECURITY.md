@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 32
+version: 33
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -124,10 +124,16 @@ recorded clearance with the same org, Runway repository, operation and target. T
 check also binds merge and branch updates to the expected head. The gateway only allows
 this decision-bound REST merge, and GraphQL accepts queries only.
 
-The planned GitHub App authentication keeps the private key only in lucy's encrypted vault. The
-gateway uses it to sign a short-lived JWT and exchanges that JWT for an installation token scoped
-to the target repository. The token lives for at most one hour and the gateway stops reusing it
-before expiry. It never appears in logs, run tokens or Pilot processes.
+GitHub App authentication keeps the private key encrypted at rest in lucy's vault. The gateway
+uses it to sign a short-lived JWT and exchanges that JWT for an installation token scoped to
+one repository and the [D18 permissions](docs/decisions/D18-forge-client.md#github-app-authentication-11c6).
+Tokens live for at most one hour. The gateway keeps them in memory and stops reusing them five
+minutes before expiry. Logs, run tokens and Pilot processes carry no App credential.
+
+The gateway process and GitHub are trusted to handle these credentials. A gateway compromise
+can read the unlocked vault and mint tokens for repositories where the App is installed. A
+copied installation token can exercise its GitHub permissions until expiry or revocation.
+Install the App only where lucy serves repositories and keep its permissions at the D18 set.
 
 A compromised daemon can mint a forge capability. Its writes are constrained by the recorded
 clearances while the policy stream remains trusted. At merge, GitHub enforces its ruleset again
@@ -138,9 +144,10 @@ sends a branch ref to the upstream, so the branch can move after the observation
 
 The host runner's single-use push capability expires within two minutes and can be revoked before
 use. It is tied to the current clearance and a placed run's live lease. Only the cleared
-repository, ref and object IDs can pass the gateway. The GitHub credential stays with the
-gateway. The runner keeps the push capability out of Git's arguments, configuration and
-environment and out of the Pilot's container. See [cleared Git pushes](docs/tech/gateway.md#cleared-git-pushes).
+repository, ref and object IDs can pass the gateway. The gateway uses the same repository
+scope when obtaining an App token for Git HTTPS. The runner keeps the push capability out of
+Git's arguments, configuration and environment and out of the Pilot's container. See
+[cleared Git pushes](docs/tech/gateway.md#cleared-git-pushes).
 
 A process that controls the host runner is inside the host trust boundary. The runner exposes a
 loopback HTTP listener for the duration of the push and guards its path with a random per-push

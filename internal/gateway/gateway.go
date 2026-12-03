@@ -57,14 +57,15 @@ const MaxMethod = 16
 
 // Route is one service the gateway reaches for an org's workers.
 type Route struct {
-	Name       string // the first path element a worker calls it by: [a-z0-9-]{1,32}
-	Upstream   string // https://host[:port][/base]; never another scheme
-	Credential string // the credential's name in the org's store
-	Scope      string // what the credential grants, as the policy engine records it
-	Header     string // the header the credential goes in; Authorization when empty
-	Prefix     string // put before the credential in the header, for example "Bearer "
-	For        string // DaemonOnly or PushOnly restricts the route to a dedicated capability
-	Allow      []Rule // what a worker may ask for; nothing else is forwarded
+	Name       string     // the first path element a worker calls it by: [a-z0-9-]{1,32}
+	Upstream   string     // https://host[:port][/base]; never another scheme
+	Credential string     // the credential's name in the org's store
+	GitHubApp  *GitHubApp // App authentication instead of a static credential
+	Scope      string     // what the credential grants, as the policy engine records it
+	Header     string     // the header the credential goes in; Authorization when empty
+	Prefix     string     // put before the credential in the header, for example "Bearer "
+	For        string     // DaemonOnly or PushOnly restricts the route to a dedicated capability
+	Allow      []Rule     // what a worker may ask for; nothing else is forwarded
 }
 
 // DaemonOnly is the value of a binding route's "for" field for forge access.
@@ -106,6 +107,8 @@ type Gateway struct {
 	cfg       Config
 	routes    map[string]route
 	transport *http.Transport
+	appTokens appTokenCache
+	now       func() time.Time
 }
 
 type route struct {
@@ -131,7 +134,7 @@ func New(cfg Config) (*Gateway, error) {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 5 * time.Minute
 	}
-	g := &Gateway{cfg: cfg, routes: map[string]route{}}
+	g := &Gateway{cfg: cfg, routes: map[string]route{}, now: time.Now}
 	for _, r := range cfg.Routes {
 		rt, err := checkRoute(r)
 		if err != nil {
@@ -141,6 +144,9 @@ func New(cfg Config) (*Gateway, error) {
 			return nil, fmt.Errorf("gateway: route %q is defined twice", r.Name)
 		}
 		g.routes[r.Name] = rt
+	}
+	if err := g.checkAppEntries(); err != nil {
+		return nil, err
 	}
 	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
 	if cfg.TLS != nil {
@@ -163,8 +169,11 @@ func New(cfg Config) (*Gateway, error) {
 	return g, nil
 }
 
-// Close closes the gateway's idle upstream connections.
-func (g *Gateway) Close() { g.transport.CloseIdleConnections() }
+// Close closes idle upstream connections and clears cached App tokens.
+func (g *Gateway) Close() {
+	g.transport.CloseIdleConnections()
+	g.appTokens.clear()
+}
 
 func checkRoute(r Route) (route, error) {
 	if e := nameLabel(r.Name); e != "" {
@@ -187,7 +196,12 @@ func checkRoute(r Route) (route, error) {
 	if r.For != PushOnly && strings.Contains(strings.ToLower(u.Path), gitpush.Service) {
 		return route{}, fmt.Errorf("%w: route %s names receive-pack in its upstream base path", ErrPush, r.Name)
 	}
-	if r.Credential == "" {
+	if r.GitHubApp != nil {
+		if err := checkAppRoute(r, u); err != nil {
+			return route{}, err
+		}
+		r.Prefix = "Bearer "
+	} else if r.Credential == "" {
 		return route{}, fmt.Errorf("gateway: route %s names no credential", r.Name)
 	}
 	header := r.Header
@@ -352,20 +366,27 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if rt.For == DaemonOnly {
 		var reason string
-		use.Forge, reason = forgeUse(r, upstreamPath)
+		use.Forge, reason = forgeUse(r, upstreamPath, rt)
 		if reason != "" {
 			deny(http.StatusForbidden, name, reason)
 			return
 		}
 	}
-	// The credential is read before the upstream's name is looked up, so a request that cannot be
-	// served touches no network at all.
-	secret, err := g.cfg.Credentials.Credential(ctx, g.cfg.Org, rt.Credential)
-	if err != nil || len(secret) == 0 {
-		deny(http.StatusBadGateway, name, "the route's credential is unavailable")
-		return
+	var secret []byte
+	var appRepository string
+	if rt.GitHubApp == nil {
+		// Check static credentials before looking up the upstream.
+		secret, err = g.cfg.Credentials.Credential(ctx, g.cfg.Org, rt.Credential)
+		defer clear(secret)
+		if err != nil || len(secret) == 0 {
+			deny(http.StatusBadGateway, name, "the route's credential is unavailable")
+			return
+		}
+	} else if use.Push != nil {
+		appRepository = use.Push.Repository
+	} else {
+		appRepository = use.Forge.repository
 	}
-	defer clear(secret)
 	host := rt.upstream.Hostname()
 	port := rt.upstream.Port()
 	if port == "" {
@@ -389,6 +410,20 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	seq := d.Seq
 
+	if rt.GitHubApp != nil {
+		var apiAddrs []netip.Addr
+		if host == githubAPI {
+			apiAddrs = addrs
+		}
+		secret, err = g.appToken(ctx, *rt.GitHubApp, appRepository, apiAddrs)
+		if err != nil {
+			const reason = "the route's GitHub App credential is unavailable"
+			g.complete(ctx, Completed{DecisionSeq: seq, Error: reason})
+			http.Error(w, "lucy gateway: "+reason, http.StatusBadGateway)
+			return
+		}
+		defer clear(secret)
+	}
 	out := g.outgoing(ctx, r, rt, rest, addrs, port, secret)
 	resp, err := g.transport.RoundTrip(out) // RoundTrip, not a client: a redirect is never followed
 	if err != nil {
@@ -397,15 +432,30 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer resp.Body.Close() //nolint:errcheck // read fully below
+	if rt.GitHubApp != nil && resp.StatusCode == http.StatusUnauthorized {
+		g.appTokens.reject(*rt.GitHubApp, appRepository, secret)
+	}
 	if encoded(resp.Header) {
 		g.complete(ctx, Completed{DecisionSeq: seq, Status: resp.StatusCode, Error: "the upstream answered with an encoded body"})
 		http.Error(w, "lucy gateway: the upstream answered with an encoded body", http.StatusBadGateway)
 		return
 	}
 	secrets := [][]byte{secret}
+	if rt.GitHubApp != nil && rt.For == PushOnly {
+		// Git uses HTTP Basic auth. Scrub both the raw token and its encoded header value.
+		encoded := []byte(strings.TrimPrefix(out.Header.Get("Authorization"), "Basic "))
+		defer clear(encoded)
+		secrets = append(secrets, encoded)
+	}
 	scrubbed := 0
 	for k, vs := range resp.Header {
 		if slices.Contains(hopHeaders, http.CanonicalHeaderKey(k)) {
+			continue
+		}
+		if rt.GitHubApp != nil && slices.ContainsFunc(secrets, func(secret []byte) bool {
+			return strings.Contains(strings.ToLower(k), strings.ToLower(string(secret)))
+		}) {
+			scrubbed++
 			continue
 		}
 		for _, v := range vs {
@@ -455,7 +505,11 @@ func (g *Gateway) outgoing(ctx context.Context, r *http.Request, rt route, rest 
 	}
 	out.Header.Set("Accept-Encoding", "identity")
 	out.Header.Del(rt.header)
-	out.Header.Set(rt.header, rt.Prefix+string(secret))
+	if rt.GitHubApp != nil && rt.For == PushOnly {
+		out.SetBasicAuth("x-access-token", string(secret))
+	} else {
+		out.Header.Set(rt.header, rt.Prefix+string(secret))
+	}
 	return out
 }
 

@@ -2,7 +2,7 @@
 id: tech-capability
 title: Capability tokens
 status: active
-version: 11
+version: 12
 owner: ar4mirez
 requirements: [LUCY-CRED-003, LUCY-RUN-010]
 ---
@@ -67,6 +67,10 @@ is `internal/capability`; the gateway checks tokens through the daemon
   in memory and attaches it only to the receive-pack POST to the org gateway. The gateway's
   approval consumes it atomically and records `capability.revoked` with reason `push used`.
   See [cleared Git pushes](gateway.md#cleared-git-pushes).
+- **GitHub credentials.** The forge and push capabilities authorize requests to lucy's gateway.
+  For an App route the gateway obtains a separate GitHub installation token after that check.
+  The installation token stays in gateway memory and the authenticated upstream HTTPS request.
+  See [GitHub App authentication](gateway.md#github-app-authentication).
 - **Revoke.** The owner revokes one by its id (`capability.revoke`, `lucy capability revoke`),
   recorded as `capability.revoked`; the gateway refuses it from then on. `capabilities.list` and
   `lucy capability ls` show ids, org, run, routes and times, never a token.

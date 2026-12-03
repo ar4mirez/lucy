@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/capability"
+	"github.com/ar4mirez/lucy/internal/gateway"
 	"github.com/ar4mirez/lucy/internal/tower"
 )
 
@@ -149,7 +150,7 @@ func (c *Client) VerifyIdentity(ctx context.Context, org string) error {
 	}
 	payload := struct {
 		Query string `json:"query"`
-	}{`query ForgeIdentity { viewer { login } }`}
+	}{gateway.ForgeIdentityQuery}
 	reply, err := r.read(ctx, call{method: http.MethodPost, path: "/graphql", body: payload})
 	if err != nil {
 		return err

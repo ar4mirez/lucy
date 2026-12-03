@@ -2,7 +2,7 @@
 id: tech-vault
 title: The per-org credential vault
 status: active
-version: 6
+version: 7
 owner: ar4mirez
 requirements: [LUCY-CRED-002]
 ---
@@ -62,6 +62,11 @@ the threat model: [SECURITY.md](../../SECURITY.md).
   and asks it for that org's credentials and no other's. A credential is returned in a fresh
   buffer, which the gateway clears when the request ends. The vault never logs or prints a value;
   `lucy vault ls` shows names and when each was set.
+- **GitHub App entries.** Store the numeric App ID and the PEM RSA private key separately under
+  the names used by the binding's `githubApp` mapping. The gateway clears the key's read buffer
+  and decoded PEM bytes after signing the App JWT. It keeps the resulting installation tokens in
+  its in-memory cache. To take up a replacement key immediately, restart the gateway after storing
+  it. GitHub manages the expiry and revocation of tokens already issued.
 - **Input.** `lucy vault set --org <org> <name>` reads the value from stdin, never an argument or
   the environment, so it is in no shell history or process list, and refuses a terminal, where it
   would show as it is typed; pipe it in. One trailing newline is dropped.

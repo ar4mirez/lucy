@@ -24,7 +24,7 @@ func (s *Server) gatewayRoutes(_ context.Context, p *api.GatewayRoutesParams) (a
 	routes, _ := s.opts.Gateways.Routes(p.Org)
 	for _, r := range routes {
 		ar := api.GatewayRoute{Name: r.Name, Upstream: r.Upstream, Credential: r.Credential, Scope: r.Scope, Header: r.Header,
-			Prefix: r.Prefix, For: r.For, Allow: []api.GatewayRule{}}
+			Prefix: r.Prefix, For: r.For, GitHubApp: (*api.GatewayGitHubApp)(r.GitHubApp), Allow: []api.GatewayRule{}}
 		for _, rule := range r.Allow {
 			ar.Allow = append(ar.Allow, api.GatewayRule{Methods: rule.Methods, Path: rule.Path})
 		}

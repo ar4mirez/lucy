@@ -24,7 +24,8 @@ func (r Remote) Routes(ctx context.Context, org string) ([]Route, error) {
 	}
 	out := make([]Route, 0, len(res.Routes))
 	for _, ar := range res.Routes {
-		rt := Route{Name: ar.Name, Upstream: ar.Upstream, Credential: ar.Credential, Scope: ar.Scope, Header: ar.Header, Prefix: ar.Prefix, For: ar.For}
+		rt := Route{Name: ar.Name, Upstream: ar.Upstream, Credential: ar.Credential, Scope: ar.Scope, Header: ar.Header,
+			Prefix: ar.Prefix, For: ar.For, GitHubApp: (*GitHubApp)(ar.GitHubApp)}
 		for _, rule := range ar.Allow {
 			rt.Allow = append(rt.Allow, Rule{Methods: rule.Methods, Path: rule.Path})
 		}
