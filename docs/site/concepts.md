@@ -2,7 +2,7 @@
 id: site-concepts
 title: Concepts
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: []
 ---
@@ -64,7 +64,8 @@ security-sensitive changes, production, billing, credentials, data migrations, a
 and real trade-offs.
 
 `lucy decisions` lists what waits on you. A Pilot's question is settled with `lucy answer`, a merge
-that holds with `lucy approve`. lucy merges nothing on GitHub [yet](index.md#what-does-not-work-yet).
+that holds with `lucy approve`. The [takeover gate](index.md#status) prevents Flights from
+reaching GitHub merges on real repositories in 0.17.0.
 
 ### Pre-flight check, Flight log and Takeoff
 

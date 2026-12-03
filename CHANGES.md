@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 131
+version: 132
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -17,4 +17,4 @@ Changes since the last release. When a version is cut, its section moves to
 ### Added
 
 - A user documentation site in `docs/site/`, built with MkDocs Material (`mise run docs-build`):
-  Home, Get started and Concepts; the other sections are not written yet.
+  Home, Get started, Concepts and seven How-to guides for lucy 0.17.0.

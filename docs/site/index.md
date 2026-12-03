@@ -2,7 +2,7 @@
 id: site-home
 title: Home
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: []
 ---
@@ -25,8 +25,11 @@ is a **Flight**, a worker agent is a **Pilot**. [Concepts](concepts.md) explains
 
 !!! warning "Early software: you can try lucy, you cannot yet give it real work"
 
-    The current release is **0.16.1**, before 1.0. You can run it end to end on a throwaway practice
-    repository. It does not yet work on your real repositories.
+    In **0.17.0**, lucy can fly end to end on a local practice repository. The GitHub forge client,
+    GitHub App sign-in, cleared merges and cleared pushes are built. An owner-run live test on a
+    throwaway GitHub repository verified the client, App sign-in and a cleared merge. That test
+    used ordinary Git credentials for its pushes. The takeover gate still prevents lucy from
+    taking over real repositories until the takeover step lands.
 
 ### What works today
 
@@ -47,15 +50,9 @@ Seen on Linux (x86_64) with lucy 0.16.1 and a real Claude Code Pilot:
 
 ### What does not work yet
 
-- **No real GitHub pull requests or merges.** The daemon's connection to GitHub is still a stand-in
-  inside lucy. It lands with slice 11c of the
-  [first milestone](https://github.com/ar4mirez/lucy/blob/main/docs/milestones/m1.md). Until then a
-  ship Flight ends at a branch in a local fixture.
-- **No takeover of real work.** lucy refuses to dispatch, check out or push any real repository,
-  whatever sandbox the org uses. Opening that, one class of work at a time, is not built.
 - **Real work runs only in [berth](https://github.com/ar4mirez/berth) containers.** A runner on
-  your host takes local fixture work only. Container placement exists in 0.16.1, on Linux only, but
-  with takeover closed there is no real work to place in it.
+  your host takes local fixture work only. [Container placement](how-to/containers.md) is available
+  on Linux.
 - **`lucy-review` is not yet bound for real work.** lucy pushes only after a model has reviewed the
   commit, through a `lucy-review` binding on the Runway. No real repository has one, lucy's own
   tests call no real model, and the walkthrough here uses a stand-in. A review by a real model has
@@ -69,5 +66,6 @@ More in [Limitations](limitations.md) (coming soon).
 
 - [Get started](get-started/index.md): install lucy and fly your first Flights.
 - [Concepts](concepts.md): the vocabulary lucy uses everywhere.
+- [How-to](how-to.md) covers common tasks with lucy 0.17.0.
 - [Source and issues](https://github.com/ar4mirez/lucy) on GitHub. lucy is
   [Apache-2.0](https://github.com/ar4mirez/lucy/blob/main/LICENSE) licensed.
