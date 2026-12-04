@@ -46,7 +46,8 @@ const (
 )
 
 // Anthropic's structured output schema subset omits upper array bounds, string lengths,
-// and numeric bounds. Describe those limits here and enforce them in ParseFindings.
+// and numeric bounds. Describe those limits here; ParseFindings enforces the count and line
+// and trims text that runs long.
 var findingsSchema = map[string]any{
 	"type": "object", "additionalProperties": false, "required": []string{"findings"},
 	"properties": map[string]any{
@@ -331,7 +332,8 @@ func (r *Reviewer) ask(ctx context.Context, org, route, model, system, user stri
 }
 
 // ParseFindings reads a reviewer's answer strictly: one JSON object with only a findings list, each
-// finding with a known severity and bounded text. Anything else is an error: a failed review.
+// finding with every field and a known severity. Anything else is an error: a failed review. Text
+// longer than its limit is trimmed, not refused.
 func ParseFindings(text string) ([]Finding, error) {
 	var a struct {
 		Findings []struct {
@@ -356,10 +358,11 @@ func ParseFindings(text string) ([]Finding, error) {
 		if !slices.Contains([]string{Blocker, Major, Minor}, *f.Severity) {
 			return nil, fmt.Errorf("%w: finding %d has an invalid severity", errMalformedAnswer, i+1)
 		}
-		if *f.Line < 0 || len(*f.File) > maxFile || len(*f.Title) > maxTitle || len(*f.Detail) > maxDetail {
-			return nil, fmt.Errorf("%w: finding %d exceeds its line or text bounds", errMalformedAnswer, i+1)
+		if *f.Line < 0 {
+			return nil, fmt.Errorf("%w: finding %d has a negative line", errMalformedAnswer, i+1)
 		}
-		out = append(out, Finding{Severity: *f.Severity, File: *f.File, Line: *f.Line, Title: *f.Title, Detail: *f.Detail})
+		out = append(out, Finding{Severity: *f.Severity, File: capText(*f.File, maxFile), Line: *f.Line,
+			Title: capText(*f.Title, maxTitle), Detail: capText(*f.Detail, maxDetail)})
 	}
 	return out, nil
 }

@@ -207,6 +207,13 @@ func TestParseFindingsIsStrict(t *testing.T) {
 	if fs, err := review.ParseFindings(`{"findings":[` + finding + `]}`); err != nil || len(fs) != 1 {
 		t.Fatalf("%v %v", fs, err)
 	}
+	long := strings.Replace(finding, `"title":"t"`, `"title":"`+strings.Repeat("é", 101)+`"`, 1)
+	long = strings.Replace(long, `"detail":"d"`, `"detail":"`+strings.Repeat("d", 2001)+`"`, 1)
+	long = strings.Replace(long, `"file":"a.go"`, `"file":"`+strings.Repeat("f", 513)+`"`, 1)
+	if fs, err := review.ParseFindings(`{"findings":[` + long + `]}`); err != nil || len(fs) != 1 ||
+		fs[0].Title != strings.Repeat("é", 100) || len(fs[0].Detail) != 2000 || len(fs[0].File) != 512 {
+		t.Fatalf("a long finding was not trimmed: %v %v", fs, err)
+	}
 	for name, text := range map[string]string{
 		"prose":            "Looks good to me!",
 		"a fenced block":   "```json\n{\"findings\": []}\n```",
@@ -221,7 +228,6 @@ func TestParseFindingsIsStrict(t *testing.T) {
 		"missing file":     `{"findings":[` + strings.Replace(finding, `"file":"a.go",`, "", 1) + `]}`,
 		"null line":        `{"findings":[` + strings.Replace(finding, `"line":3`, `"line":null`, 1) + `]}`,
 		"negative line":    `{"findings":[` + strings.Replace(finding, `"line":3`, `"line":-1`, 1) + `]}`,
-		"long title":       `{"findings":[` + strings.Replace(finding, `"title":"t"`, `"title":"`+strings.Repeat("é", 101)+`"`, 1) + `]}`,
 		"too many":         `{"findings":[` + strings.Repeat(finding+",", 50) + finding + `]}`,
 	} {
 		if _, err := review.ParseFindings(text); err == nil {

@@ -195,8 +195,9 @@ is not retried. The daemon reviews in the background and records `review.complet
   the review route; the daemon holds no key. Its tokens count with the supervisor's under the org's
   daily budget; a spent budget fails the review, to the owner, and never skips it.
 - **Findings.** The reviewer model must support Anthropic Messages JSON-schema output. The daemon
-  validates the returned `{"findings": [{severity, file, line, title, detail}]}` object locally,
-  including the field sizes and the `blocker`, `major` or `minor` severity. An invalid answer
+  validates the returned `{"findings": [{severity, file, line, title, detail}]}` object locally:
+  every field present, no others, a `blocker`, `major` or `minor` severity, a nonnegative line and
+  at most 50 findings. Text past its size limit is trimmed, not refused. An invalid answer
   gets one retry if budget remains. Both calls count toward the budget, and a second invalid
   answer fails the review. A reviewer of the implementer's family (Claude Code's: `anthropic`)
   is allowed and recorded as
