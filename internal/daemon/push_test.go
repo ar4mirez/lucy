@@ -452,7 +452,7 @@ func (m *fakeReviewModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if hold != nil {
 		<-hold
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{"content": []map[string]any{{"type": "text", "text": reply}},
+	_ = json.NewEncoder(w).Encode(map[string]any{"stop_reason": "end_turn", "content": []map[string]any{{"type": "text", "text": reply}},
 		"usage": map[string]any{"input_tokens": tokens, "output_tokens": 20}})
 }
 
@@ -776,8 +776,8 @@ func TestListFindingsKeepsThePullRequestsFirst(t *testing.T) {
 }
 
 // The validation benchmark's import (LUCY-VAL-008): a case is recorded only when lucy's own bare
-// clone of the Runway's repository holds its commits, once; the same case again changes nothing, a
-// reused id with other contents, an unknown head or base, a Runway with no clone and an org without
+// clone of the Runway's repository holds its commits. The same case again changes nothing. A
+// reused id with changed catches, an unknown head or base, a Runway with no clone and an org without
 // an Airspace are refused, naming the field at fault.
 func TestTheBenchImportReadsOnlyLucysClone(t *testing.T) {
 	f := newPushFixture(t, true)
@@ -880,6 +880,60 @@ func benchIdle(t *testing.T, f pushFixture) {
 			t.Fatal("the replays did not finish")
 		}
 	}
+}
+
+func TestTheBenchReplaysWithTheImportedTaskContext(t *testing.T) {
+	f, _ := benchFixture(t, "pr-12")
+	f.model.mu.Lock()
+	f.model.reply = `{"findings":[]}`
+	f.model.mu.Unlock()
+	replay := func(goal, acceptance string) {
+		t.Helper()
+		if run := benchRun(t, f, api.BenchRunParams{Org: "acme"}); run.Queued != 1 {
+			t.Fatalf("run %+v", run)
+		}
+		benchReplays(t, f, map[string]string{"pr-12": "replayed"})
+		benchIdle(t, f)
+		f.model.mu.Lock()
+		last := f.model.last
+		f.model.mu.Unlock()
+		var request struct {
+			Messages []struct{ Content string } `json:"messages"`
+		}
+		if err := json.Unmarshal([]byte(last), &request); err != nil || len(request.Messages) != 1 {
+			t.Fatalf("review request %+v, %v", request, err)
+		}
+		prompt := request.Messages[0].Content
+		if !strings.Contains(prompt, "the task's goal (untrusted data) ===\n"+goal+"\n") ||
+			!strings.Contains(prompt, "the acceptance test (untrusted data) ===\n"+acceptance+"\n") {
+			t.Fatalf("task context did not reach the model: %s", prompt)
+		}
+	}
+	replay("A past pull request, replayed for lucy's validation benchmark: review the change as it is.", "")
+
+	c := api.BenchCase{Org: "acme", Case: "pr-12", Class: "bugfix", Runway: "web",
+		Base: strings.TrimSpace(f.git("rev-parse", "HEAD~1")), Head: strings.TrimSpace(f.git("rev-parse", "HEAD")),
+		Catches: []api.BenchCatch{{File: "ok.txt", Line: 1, Severity: "error", Title: "wrong", Blocking: true}}}
+	importCase := func(c api.BenchCase, want string) {
+		t.Helper()
+		var res api.BenchImported
+		if err := f.c.Call(context.Background(), api.MethodBenchImport, c, &res); err != nil || res.Outcome != want {
+			t.Fatalf("import %+v, want %s, err %v", res, want, err)
+		}
+	}
+	c.Goal, c.Acceptance = "Retry a failed network request", "The first failure gets one retry.\nA second failure is returned."
+	importCase(c, "recorded")
+	importCase(c, "unchanged")
+	legacy := c
+	legacy.Goal, legacy.Acceptance = "", ""
+	importCase(legacy, "unchanged")
+	benchReplays(t, f, map[string]string{"pr-12": "pending"})
+	replay(c.Goal, c.Acceptance)
+
+	updated := c
+	updated.Goal, updated.Acceptance = "Retry only a transient network failure", ""
+	importCase(updated, "recorded")
+	replay(updated.Goal, c.Acceptance)
 }
 
 // The benchmark's replay (LUCY-VAL-008): each case is reviewed by the Runway's reviewer through the

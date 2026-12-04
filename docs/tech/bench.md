@@ -2,7 +2,7 @@
 id: tech-bench
 title: The validation benchmark
 status: active
-version: 7
+version: 8
 owner: ar4mirez
 requirements: [LUCY-VAL-008]
 ---
@@ -24,10 +24,11 @@ through the gateway once takeover allows it).
 The owner produces the file; lucy contains no exporter and fetches nothing. It is JSON Lines,
 version 1, read through an allowlist (every field named and bounded; anything else, and any value
 that looks like a credential, refuses the whole file, naming the line), at most 8 MiB, 1000 cases
-and 50 catches a case. A case line comes before its catches:
+and 50 catches a case. Each encoded line must fit within the 4 KiB scanner limit. A case line comes
+before its catches:
 
 ```json
-{"v":1,"type":"case","org":"acme","case":"pr-12","class":"bugfix","runway":"web","base":"<40 or 64 hex>","head":"<40 or 64 hex>"}
+{"v":1,"type":"case","org":"acme","case":"pr-12","class":"bugfix","runway":"web","base":"<40 or 64 hex>","head":"<40 or 64 hex>","goal":"Handle failed logins","acceptance":"A failed login returns an error without panicking."}
 {"v":1,"type":"catch","case":"pr-12","file":"internal/auth/login.go","line":42,"severity":"error","title":"nil deref on a failed login","blocking":true}
 ```
 
@@ -37,6 +38,7 @@ and 50 catches a case. A case line comes before its catches:
 | `class` | the task class takeover is decided by |
 | `runway` | the Runway whose repository holds the commits |
 | `base`, `head` | the pull request's base and head commits, in full |
+| `goal`, `acceptance` | optional strings on the case line for the original task's goal and acceptance criteria, at most 1600 UTF-8 bytes each |
 | `file`, `line` | where no-mistakes found it: a clean relative path, and a line (0 or absent for none) |
 | `severity`, `title` | as no-mistakes named it (lower-case letters; at most 200 bytes) |
 | `blocking` | whether it blocked the pull request: only blocking catches are matched |
@@ -51,10 +53,11 @@ cannot pass the gate early.
 ## Import
 
 `lucy bench import <file>` checks the file and sends each case to the daemon (`bench.import`,
-admin scope), which checks it again and records it once (`bench.imported` on `bench/<org>`): the
-same case again changes nothing; a case id imported before with other contents, a case of an org
-with no admitted Airspace, a case naming a Runway the org does not configure, and a case whose base
-or head commit lucy's clone of the Runway's repository does not hold are refused.
+admin scope), which checks it again and records it (`bench.imported` on `bench/<org>`). Re-importing
+the same case can update its goal or acceptance criteria. Omitted and empty strings preserve any
+previously recorded text. An identical import changes nothing. Changes to an existing case's class,
+Runway, commits or catches require a new case id. New cases require an admitted Airspace, a
+configured Runway and commits present in lucy's clone.
 `lucy bench ls [--org <org>]` lists the cases (`bench.list`).
 
 ## Replay
@@ -67,7 +70,9 @@ queued again:
 
 - **The review.** The Runway's `lucy-review` binding reviews the change from `base` to `head`, with
   the docs check when it has one ([check](check.md#review)): the same context pack, sanitized, the
-  same gateway, the same daily token budget, recorded as a review of the run `bench/<case>`.
+  same gateway, the same daily token budget, recorded as a review of the run `bench/<case>`. The
+  pack includes the imported goal and acceptance criteria when supplied. Without a goal it uses a
+  generic request to review the change as it stands.
 - **The public-text lint** of the case's commit messages ([public text](public-text.md)).
 - **Where.** Only lucy's own bare clone of the Runway's repository, at the case's commits: nothing
   is fetched, pushed, opened or written to a working copy.
@@ -81,13 +86,13 @@ as failed, so the case is not comparable, with its failure's kind:
   clone is not ready yet. The next `lucy bench run` replays the case again; a spent budget only
   records another transient failure, without a model call.
 - **deterministic**: the case itself does not replay: no `lucy-review` binding for the Runway, a
-  commit the clone does not hold, a context pack that cannot be built, a model answer that is not
-  the JSON asked for, commit messages that cannot be read. Only `lucy bench run --retry-failed`
+  commit the clone does not hold, a context pack that cannot be built, a model answer still invalid
+  after a retry, or commit messages that cannot be read. Only `lucy bench run --retry-failed`
   replays it again.
 
-A case id imported again with other contents is refused (it needs a new id). A new replay engine,
-a transient failure on the next run, or `--retry-failed` replays a case again. `lucy bench ls`
-shows each case's replay: pending, replayed or failed, with the failure's kind and why.
+An update to the goal or acceptance criteria makes a case pending again. A new replay engine,
+a transient failure on the next run, or `--retry-failed` also makes a case eligible to replay.
+`lucy bench ls` shows each case's replay status and the reason for any failure.
 
 ## Report
 

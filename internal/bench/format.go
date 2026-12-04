@@ -36,17 +36,20 @@ const (
 	MaxCatches   = 50      // catches of one case
 	MaxTitle     = 200     // bytes of a catch's title
 	MaxPath      = 512     // bytes of a catch's file
+	MaxTaskText  = 1600    // bytes each of the goal and acceptance criteria
 )
 
 // Case is one past pull request: where it is, its commits, and what no-mistakes caught on it.
 type Case struct {
-	Org     string  `json:"org"`
-	ID      string  `json:"case"`
-	Class   string  `json:"class"`
-	Runway  string  `json:"runway"`
-	Base    string  `json:"base"` // the commit the pull request was based on
-	Head    string  `json:"head"` // its head commit
-	Catches []Catch `json:"catches"`
+	Org        string  `json:"org"`
+	ID         string  `json:"case"`
+	Class      string  `json:"class"`
+	Runway     string  `json:"runway"`
+	Base       string  `json:"base"` // the commit the pull request was based on
+	Head       string  `json:"head"` // its head commit
+	Catches    []Catch `json:"catches"`
+	Goal       string  `json:"goal,omitempty"`
+	Acceptance string  `json:"acceptance,omitempty"`
 }
 
 // Catch is one finding no-mistakes made on a case, and whether it blocked.
@@ -90,25 +93,27 @@ func refuse(format string, args ...any) error {
 
 // line is one line of the file, as the allowlist reads it.
 type line struct {
-	V        *int    `json:"v"`
-	Type     string  `json:"type"`
-	Org      *string `json:"org"`
-	Case     *string `json:"case"`
-	Class    *string `json:"class"`
-	Runway   *string `json:"runway"`
-	Base     *string `json:"base"`
-	Head     *string `json:"head"`
-	File     *string `json:"file"`
-	Line     *int    `json:"line"`
-	Severity *string `json:"severity"`
-	Title    *string `json:"title"`
-	Blocking *bool   `json:"blocking"`
-	Check    *bool   `json:"check"`
+	V          *int    `json:"v"`
+	Type       string  `json:"type"`
+	Org        *string `json:"org"`
+	Case       *string `json:"case"`
+	Class      *string `json:"class"`
+	Runway     *string `json:"runway"`
+	Base       *string `json:"base"`
+	Head       *string `json:"head"`
+	Goal       *string `json:"goal"`
+	Acceptance *string `json:"acceptance"`
+	File       *string `json:"file"`
+	Line       *int    `json:"line"`
+	Severity   *string `json:"severity"`
+	Title      *string `json:"title"`
+	Blocking   *bool   `json:"blocking"`
+	Check      *bool   `json:"check"`
 }
 
 // fields each line type may carry; any other field is refused.
 var fields = map[string][]string{
-	"case":  {"v", "type", "org", "case", "class", "runway", "base", "head"},
+	"case":  {"v", "type", "org", "case", "class", "runway", "base", "head", "goal", "acceptance"},
 	"catch": {"v", "type", "case", "file", "line", "severity", "title", "blocking", "check"},
 }
 
@@ -141,6 +146,12 @@ func Parse(r io.Reader) ([]Case, error) {
 		switch l.Type {
 		case "case":
 			c := Case{Org: *l.Org, ID: *l.Case, Class: *l.Class, Runway: *l.Runway, Base: *l.Base, Head: *l.Head}
+			if l.Goal != nil {
+				c.Goal = *l.Goal
+			}
+			if l.Acceptance != nil {
+				c.Acceptance = *l.Acceptance
+			}
 			if _, dup := index[c.ID]; dup {
 				return nil, fmt.Errorf("line %d: %w", n, refuse("case %q appears twice", c.ID))
 			}
@@ -245,6 +256,14 @@ func Validate(c Case) error {
 		return refuse("base and head are the same commit")
 	case len(c.Catches) > MaxCatches:
 		return refuse("at most %d catches", MaxCatches)
+	}
+	for _, field := range []struct{ name, text string }{{"goal", c.Goal}, {"acceptance", c.Acceptance}} {
+		if len(field.text) > MaxTaskText || !utf8.ValidString(field.text) {
+			return refuse("%s: at most %d bytes of UTF-8", field.name, MaxTaskText)
+		}
+		if shadow.LooksLikeCredential(field.text) {
+			return refuse("%s holds what looks like a credential", field.name)
+		}
 	}
 	for i, k := range c.Catches {
 		if err := validCatch(k); err != nil {

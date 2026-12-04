@@ -15,7 +15,8 @@ func (s *Server) benchImport(ctx context.Context, p *api.BenchCase) (api.BenchIm
 	if s.opts.Bench == nil {
 		return api.BenchImported{}, api.NewError(api.CodeInvalidParams, "this daemon records no benchmark imports")
 	}
-	c := bench.Case{Org: p.Org, ID: p.Case, Class: p.Class, Runway: p.Runway, Base: p.Base, Head: p.Head}
+	c := bench.Case{Org: p.Org, ID: p.Case, Class: p.Class, Runway: p.Runway, Base: p.Base, Head: p.Head,
+		Goal: p.Goal, Acceptance: p.Acceptance}
 	for _, k := range p.Catches {
 		c.Catches = append(c.Catches, bench.Catch{File: k.File, Line: k.Line, Severity: k.Severity, Title: k.Title, Blocking: k.Blocking, Check: k.Check})
 	}

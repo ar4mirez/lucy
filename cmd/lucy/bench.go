@@ -142,7 +142,8 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 	counts := map[string]int{}
 	blocking := 0
 	for i, k := range cases {
-		p := api.BenchCase{Org: k.Org, Case: k.ID, Class: k.Class, Runway: k.Runway, Base: k.Base, Head: k.Head, Catches: []api.BenchCatch{}}
+		p := api.BenchCase{Org: k.Org, Case: k.ID, Class: k.Class, Runway: k.Runway, Base: k.Base, Head: k.Head,
+			Goal: k.Goal, Acceptance: k.Acceptance, Catches: []api.BenchCatch{}}
 		for _, x := range k.Catches {
 			p.Catches = append(p.Catches, api.BenchCatch{File: x.File, Line: x.Line, Severity: x.Severity, Title: x.Title, Blocking: x.Blocking, Check: x.Check})
 		}

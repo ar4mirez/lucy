@@ -25,7 +25,8 @@ const catchLine = `{"v":1,"type":"catch","case":"pr-12","file":"internal/auth/lo
 
 func TestParse(t *testing.T) {
 	file := strings.Join([]string{caseLine("pr-12"), catchLine,
-		`{"v":1,"type":"catch","case":"pr-12","file":"README.md","severity":"info","title":"typo","blocking":false}`, "", caseLine("pr-13")}, "\n")
+		`{"v":1,"type":"catch","case":"pr-12","file":"README.md","severity":"info","title":"typo","blocking":false}`,
+		"", strings.TrimSuffix(caseLine("pr-13"), "}") + `,"goal":"Fix failed login","acceptance":"Return an error.\nKeep the session open."}`}, "\n")
 	cs, err := bench.Parse(strings.NewReader(file))
 	if err != nil || len(cs) != 2 || len(cs[0].Catches) != 2 || len(cs[0].Blocking()) != 1 || cs[0].Catches[1].Line != 0 || len(cs[1].Catches) != 0 {
 		t.Fatalf("%+v %v", cs, err)
@@ -33,23 +34,31 @@ func TestParse(t *testing.T) {
 	if b := cs[0].Blocking()[0]; b.File != "internal/auth/login.go" || b.Line != 42 {
 		t.Fatalf("blocking %+v", b)
 	}
+	if cs[0].Goal != "" || cs[0].Acceptance != "" || cs[1].Goal != "Fix failed login" || cs[1].Acceptance != "Return an error.\nKeep the session open." {
+		t.Fatalf("task text %+v", cs)
+	}
 }
 
 func TestParseRefuses(t *testing.T) {
 	token := "gh" + "p_" + strings.Repeat("Ab12", 9) // built at run time, so no scanner takes it for a leak
 	for name, file := range map[string]string{
-		"an unknown field":        strings.Replace(caseLine("pr-12"), `"v":1,`, `"v":1,"diff":"x",`, 1),
-		"another version":         strings.Replace(caseLine("pr-12"), `"v":1`, `"v":2`, 1),
-		"a case twice":            caseLine("pr-12") + "\n" + caseLine("pr-12"),
-		"a catch before its case": catchLine + "\n" + caseLine("pr-12"),
-		"a short commit":          strings.Replace(caseLine("pr-12"), base, "abc1234", 1),
-		"base is head":            strings.Replace(caseLine("pr-12"), base, head, 1),
-		"a path outside":          caseLine("pr-12") + "\n" + strings.Replace(catchLine, "internal/auth/login.go", "../etc/passwd", 1),
-		"an absolute path":        caseLine("pr-12") + "\n" + strings.Replace(catchLine, "internal/auth/login.go", "/etc/passwd", 1),
-		"a credential":            caseLine("pr-12") + "\n" + strings.Replace(catchLine, "nil deref on a failed login", "token "+token, 1),
-		"no blocking field":       caseLine("pr-12") + "\n" + strings.Replace(catchLine, `,"blocking":true`, "", 1),
-		"a negative line":         caseLine("pr-12") + "\n" + strings.Replace(catchLine, `"line":42`, `"line":-1`, 1),
-		"not JSON":                "case pr-12",
+		"an unknown field":         strings.Replace(caseLine("pr-12"), `"v":1,`, `"v":1,"diff":"x",`, 1),
+		"another version":          strings.Replace(caseLine("pr-12"), `"v":1`, `"v":2`, 1),
+		"a case twice":             caseLine("pr-12") + "\n" + caseLine("pr-12"),
+		"a catch before its case":  catchLine + "\n" + caseLine("pr-12"),
+		"a short commit":           strings.Replace(caseLine("pr-12"), base, "abc1234", 1),
+		"base is head":             strings.Replace(caseLine("pr-12"), base, head, 1),
+		"a path outside":           caseLine("pr-12") + "\n" + strings.Replace(catchLine, "internal/auth/login.go", "../etc/passwd", 1),
+		"an absolute path":         caseLine("pr-12") + "\n" + strings.Replace(catchLine, "internal/auth/login.go", "/etc/passwd", 1),
+		"a credential":             caseLine("pr-12") + "\n" + strings.Replace(catchLine, "nil deref on a failed login", "token "+token, 1),
+		"a credential in the goal": strings.TrimSuffix(caseLine("pr-12"), "}") + `,"goal":"token ` + token + `"}`,
+		"a long goal":              strings.TrimSuffix(caseLine("pr-12"), "}") + `,"goal":"` + strings.Repeat("é", 801) + `"}`,
+		"a long acceptance":        strings.TrimSuffix(caseLine("pr-12"), "}") + `,"acceptance":"` + strings.Repeat("x", 1601) + `"}`,
+		"acceptance is a number":   strings.TrimSuffix(caseLine("pr-12"), "}") + `,"acceptance":1}`,
+		"a catch with a goal":      caseLine("pr-12") + "\n" + strings.TrimSuffix(catchLine, "}") + `,"goal":"Fix login"}`,
+		"no blocking field":        caseLine("pr-12") + "\n" + strings.Replace(catchLine, `,"blocking":true`, "", 1),
+		"a negative line":          caseLine("pr-12") + "\n" + strings.Replace(catchLine, `"line":42`, `"line":-1`, 1),
+		"not JSON":                 "case pr-12",
 	} {
 		_, err := bench.Parse(strings.NewReader(file))
 		if !errors.Is(err, bench.ErrRefused) || !strings.HasPrefix(err.Error(), "line ") {

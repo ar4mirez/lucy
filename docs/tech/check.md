@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 20
+version: 21
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007, LUCY-VAL-011]
 ---
@@ -194,9 +194,12 @@ is not retried. The daemon reviews in the background and records `review.complet
 - **Model call.** Only through the org's credential gateway, with a short-lived capability bound to
   the review route; the daemon holds no key. Its tokens count with the supervisor's under the org's
   daily budget; a spent budget fails the review, to the owner, and never skips it.
-- **Findings.** The answer must be one JSON object, `{"findings": [{severity, file, line, title,
-  detail}]}`, severities `blocker`, `major` or `minor`; anything else is a failed review. A
-  reviewer of the implementer's family (Claude Code's: `anthropic`) is allowed and recorded as
+- **Findings.** The reviewer model must support Anthropic Messages JSON-schema output. The daemon
+  validates the returned `{"findings": [{severity, file, line, title, detail}]}` object locally,
+  including the field sizes and the `blocker`, `major` or `minor` severity. An invalid answer
+  gets one retry if budget remains. Both calls count toward the budget, and a second invalid
+  answer fails the review. A reviewer of the implementer's family (Claude Code's: `anthropic`)
+  is allowed and recorded as
   same-family. What the reviewer says can never run or act: it is data, recorded in the run's
   events and given to the Pilot only inside a fix-round message.
 - **Outcome.** No blocker: the push gate's `review-passed` passes. Blockers go back to the same warm

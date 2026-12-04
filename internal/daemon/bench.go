@@ -12,7 +12,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/worktree"
 )
 
-// benchGoal is the goal a replayed case's review is given: a case carries none of its own.
+// benchGoal is the fallback when a case has no goal of its own.
 const benchGoal = "A past pull request, replayed for lucy's validation benchmark: review the change as it is."
 
 // MaxBenchRun is the most cases one bench.run replays.
@@ -134,7 +134,11 @@ func (b *benches) replay(ctx context.Context, c bench.Case) bench.Replayed {
 			return fail(bench.Deterministic, err.Error())
 		}
 	}
-	pack, err := review.BuildPack(ctx, dir, c.Base, c.Head, benchGoal, "", cfg.SecurityPaths, cfg.ContextBytes)
+	goal := c.Goal
+	if goal == "" {
+		goal = benchGoal
+	}
+	pack, err := review.BuildPack(ctx, dir, c.Base, c.Head, goal, c.Acceptance, cfg.SecurityPaths, cfg.ContextBytes)
 	if err == nil && cfg.Docs != nil {
 		if touched := cfg.Docs.Touched(pack.Changed); len(touched) > 0 {
 			var dp review.DocsPack
