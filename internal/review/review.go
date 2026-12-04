@@ -106,8 +106,9 @@ func (r *Reviewer) now() time.Time {
 }
 
 // Review reviews pack for run's commit and records the outcome (review.completed). A spent daily
-// budget, a failed call or an answer that is not the strict JSON asked for is a failed review: the
-// gate fails to the owner, it is never skipped. implFamily is the implementer's model family.
+// budget, a failed call or an answer still not the strict JSON asked for after one retry is a
+// failed review: the gate fails to the owner, it is never skipped. implFamily is the implementer's
+// model family.
 func (r *Reviewer) Review(ctx context.Context, cfg Config, run, commit string, pack Pack, implFamily string) (Completed, error) {
 	c := Completed{Run: run, Commit: commit, Model: cfg.Model, Family: cfg.Family, SameFamily: strings.EqualFold(cfg.Family, implFamily),
 		Security: pack.Security}
