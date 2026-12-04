@@ -23,8 +23,9 @@ past pull requests. You provide the import file. lucy reads the commits from its
 the Runway's repository and refuses cases with missing commits. Replay runs locally without
 fetching commits, pushing, opening pull requests or changing working copies.
 
-  import   checks the file and records each case once: the same case again changes nothing, and
-           a case id imported before with other contents is refused.
+  import   checks the file and records each case: the same case again changes nothing, a case
+           imported again can update its goal and acceptance criteria (which queues it for replay
+           again), and any other change to a case id imported before is refused.
   ls       lists the imported cases, with their findings and how many blocked, and each case's
            replay: pending, replayed (with how many findings lucy's review made; the public-text
            lint's are separate) or failed (transient or deterministic, and why).
@@ -142,7 +143,8 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 	counts := map[string]int{}
 	blocking := 0
 	for i, k := range cases {
-		p := api.BenchCase{Org: k.Org, Case: k.ID, Class: k.Class, Runway: k.Runway, Base: k.Base, Head: k.Head, Catches: []api.BenchCatch{}}
+		p := api.BenchCase{Org: k.Org, Case: k.ID, Class: k.Class, Runway: k.Runway, Base: k.Base, Head: k.Head,
+			Goal: k.Goal, Acceptance: k.Acceptance, Catches: []api.BenchCatch{}}
 		for _, x := range k.Catches {
 			p.Catches = append(p.Catches, api.BenchCatch{File: x.File, Line: x.Line, Severity: x.Severity, Title: x.Title, Blocking: x.Blocking, Check: x.Check})
 		}

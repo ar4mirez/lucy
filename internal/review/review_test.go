@@ -10,8 +10,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/ar4mirez/lucy/internal/capability"
 	"github.com/ar4mirez/lucy/internal/eventstore"
@@ -200,8 +203,16 @@ func TestASecretLikeFileAloneAppliesTheSecurityLens(t *testing.T) {
 }
 
 func TestParseFindingsIsStrict(t *testing.T) {
-	if fs, err := review.ParseFindings(`{"findings": [{"severity": "blocker", "file": "a.go", "line": 3, "title": "t", "detail": "d"}]}`); err != nil || len(fs) != 1 {
+	const finding = `{"severity":"blocker","file":"a.go","line":3,"title":"t","detail":"d"}`
+	if fs, err := review.ParseFindings(`{"findings":[` + finding + `]}`); err != nil || len(fs) != 1 {
 		t.Fatalf("%v %v", fs, err)
+	}
+	long := strings.Replace(finding, `"title":"t"`, `"title":"`+strings.Repeat("é", 101)+`"`, 1)
+	long = strings.Replace(long, `"detail":"d"`, `"detail":"`+strings.Repeat("d", 2001)+`"`, 1)
+	long = strings.Replace(long, `"file":"a.go"`, `"file":"`+strings.Repeat("f", 513)+`"`, 1)
+	if fs, err := review.ParseFindings(`{"findings":[` + long + `]}`); err != nil || len(fs) != 1 ||
+		fs[0].Title != strings.Repeat("é", 100) || len(fs[0].Detail) != 2000 || len(fs[0].File) != 512 {
+		t.Fatalf("a long finding was not trimmed: %v %v", fs, err)
 	}
 	for name, text := range map[string]string{
 		"prose":            "Looks good to me!",
@@ -209,7 +220,15 @@ func TestParseFindingsIsStrict(t *testing.T) {
 		"an unknown field": `{"findings": [], "approve": true}`,
 		"a bad severity":   `{"findings": [{"severity": "critical", "file": "a", "line": 1, "title": "t", "detail": "d"}]}`,
 		"no findings key":  `{}`,
+		"null findings":    `{"findings": null}`,
+		"duplicate key":    `{"findings": [], "findings": []}`,
+		"wrong case":       `{"Findings": []}`,
 		"two objects":      `{"findings": []} {"findings": []}`,
+		"trailing garbage": `{"findings": []} ]`,
+		"missing file":     `{"findings":[` + strings.Replace(finding, `"file":"a.go",`, "", 1) + `]}`,
+		"null line":        `{"findings":[` + strings.Replace(finding, `"line":3`, `"line":null`, 1) + `]}`,
+		"negative line":    `{"findings":[` + strings.Replace(finding, `"line":3`, `"line":-1`, 1) + `]}`,
+		"too many":         `{"findings":[` + strings.Repeat(finding+",", 50) + finding + `]}`,
 	} {
 		if _, err := review.ParseFindings(text); err == nil {
 			t.Errorf("%s was accepted", name)
@@ -226,7 +245,7 @@ func (m fakeModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.Contains(string(body), `\"stale\"`) {
 		reply = m.docsReply
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{"content": []map[string]any{{"type": "text", "text": reply}},
+	_ = json.NewEncoder(w).Encode(map[string]any{"stop_reason": "end_turn", "content": []map[string]any{{"type": "text", "text": reply}},
 		"usage": map[string]any{"input_tokens": 300, "output_tokens": 50}})
 }
 
@@ -247,6 +266,11 @@ func reviewer(t *testing.T, reply string) (*review.Reviewer, *eventstore.Store) 
 
 func reviewerWithDocs(t *testing.T, reply, docsReply string) (*review.Reviewer, *eventstore.Store) {
 	t.Helper()
+	return reviewerWithHandler(t, fakeModel{reply: reply, docsReply: docsReply})
+}
+
+func reviewerWithHandler(t *testing.T, handler http.Handler) (*review.Reviewer, *eventstore.Store) {
+	t.Helper()
 	dir := t.TempDir()
 	reg, err := eventstore.NewRegistry(append(append(append(runner.Payloads(), capability.Payloads()...), supervise.Payloads()...), review.Payloads()...)...)
 	if err != nil {
@@ -259,7 +283,7 @@ func reviewerWithDocs(t *testing.T, reply, docsReply string) (*review.Reviewer, 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	srv := httptest.NewServer(fakeModel{reply: reply, docsReply: docsReply})
+	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	return &review.Reviewer{Store: st, Issuer: &capability.Issuer{Store: st, Leases: runner.NewBroker(st, nil)},
@@ -299,10 +323,103 @@ func TestASpentBudgetFailsTheReview(t *testing.T) {
 	}
 }
 
-func TestAnAnswerThatIsNotTheJSONFailsTheReview(t *testing.T) {
-	r, _ := reviewer(t, "Looks good, ship it.")
-	c, err := r.Review(ctx, cfg, "f1#1", strings.Repeat("a", 40), review.Pack{}, "openai")
-	if err != nil || c.Passed() || c.Error == "" || c.SameFamily {
-		t.Fatalf("%+v %v", c, err)
+func TestStructuredReviewRetriesAndAccountsForUsage(t *testing.T) {
+	const (
+		valid = `{"findings":[]}`
+		bad   = `{"findings":[{"severity":"blocker","line":1,"title":"missing file","detail":"add it"}]}`
+	)
+	for _, tc := range []struct {
+		name, first, second, stop, failure string
+		budget                             int64
+	}{
+		{name: "valid", first: valid, budget: 500},
+		{name: "malformed then valid", first: "Looks good, ship it.", second: valid, budget: 500},
+		{name: "schema violation then valid", first: bad, second: valid, budget: 500},
+		{name: "truncated then valid", first: valid, stop: "max_tokens", second: valid, budget: 500},
+		{name: "two invalid answers", first: bad, second: "Looks good, ship it.", failure: review.FailAnswer, budget: 500},
+		{name: "retry would start past budget", first: bad, failure: review.FailBudget, budget: 350},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			r, st := reviewerWithHandler(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				call := calls.Add(1)
+				checkFindingsSchema(t, req)
+				reply, stop := tc.first, tc.stop
+				if call > 1 {
+					reply, stop = tc.second, ""
+				}
+				if stop == "" {
+					stop = "end_turn"
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"stop_reason": stop, "content": []map[string]any{{"type": "text", "text": reply}},
+					"usage": map[string]any{"input_tokens": 300, "output_tokens": 50},
+				})
+			}))
+			cfg := cfg
+			cfg.Model = "claude-sonnet-4-6"
+			cfg.DailyTokens = tc.budget
+			commit := strings.Repeat("a", 40)
+			c, err := r.Review(ctx, cfg, "f1#1", commit, review.Pack{}, "openai")
+			wantCalls := int32(1)
+			if tc.second != "" {
+				wantCalls = 2
+			}
+			wantTokens := int64(wantCalls) * 350
+			if err != nil || c.Passed() != (tc.failure == "") || c.Failure != tc.failure || c.Tokens != wantTokens || calls.Load() != wantCalls {
+				t.Fatalf("review %+v, calls %d, err %v", c, calls.Load(), err)
+			}
+			if used, err := supervise.Used(ctx, st, "acme", "2026-12-01"); err != nil || used != wantTokens {
+				t.Fatalf("daily tokens %d, want %d, err %v", used, wantTokens, err)
+			}
+			if saved, ok, err := review.Latest(ctx, st, "acme", "f1#1", commit); err != nil || !ok || saved.Failure != tc.failure || saved.Tokens != wantTokens {
+				t.Fatalf("recorded review %+v, found %v, err %v", saved, ok, err)
+			}
+		})
+	}
+}
+
+// Check the schema actually sent over Messages against independent valid and invalid examples.
+func checkFindingsSchema(t *testing.T, req *http.Request) {
+	t.Helper()
+	var body struct {
+		Model        string `json:"model"`
+		OutputConfig struct {
+			Format struct {
+				Type   string `json:"type"`
+				Schema any    `json:"schema"`
+			} `json:"format"`
+		} `json:"output_config"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.Model != "claude-sonnet-4-6" || body.OutputConfig.Format.Type != "json_schema" {
+		t.Errorf("expected a Sonnet 4.6 JSON-schema request, got %+v, err %v", body, err)
+		return
+	}
+	compiler := jsonschema.NewCompiler()
+	const id = "urn:lucy:test:findings"
+	if err := compiler.AddResource(id, body.OutputConfig.Format.Schema); err != nil {
+		t.Error(err)
+		return
+	}
+	schema, err := compiler.Compile(id)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	for example, valid := range map[string]bool{
+		`{"findings":[]}`: true,
+		`{"findings":[{"severity":"blocker","file":"a.go","line":3,"title":"t","detail":"d"}]}`: true,
+		`{"findings":[],"approved":true}`: false,
+		`{"findings":[{"severity":"critical","file":"a.go","line":3,"title":"t","detail":"d"}]}`: false,
+		`{"findings":[{"severity":"blocker","line":3,"title":"t","detail":"d"}]}`:                false,
+	} {
+		var data any
+		if err := json.Unmarshal([]byte(example), &data); err != nil {
+			t.Error(err)
+			continue
+		}
+		if err := schema.Validate(data); (err == nil) != valid {
+			t.Errorf("schema validation for %s: %v", example, err)
+		}
 	}
 }

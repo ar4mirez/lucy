@@ -154,7 +154,7 @@ var methods = []Method{
 	{MethodWtList, "The worktree pool's slots, by org, repository and number: each with its state, the run that holds or last held it, its branch, and why it is held when quarantined or broken.", "query", ScopeRead, false, typeOf[WorktreeListParams](), typeOf[WorktreeList]()},
 	{MethodWtDiscard, "Discard a quarantined or broken slot of the worktree pool: recorded first, then its directory is removed through the path guard. Its branch stays in the repository's clone, so its commits are recoverable until git gc. Refused unless confirm repeats slot exactly, and for a free or leased slot.", "command", ScopeAdmin, true, typeOf[WorktreeDiscardParams](), typeOf[WorktreeSlot]()},
 	{MethodShImport, "Record one task of the existing supervisor, as an offline import file holds it (shadow mode, LUCY-RUN-012): its org, class, goal, repository, posture and actions. The daemon checks it against the import format again and refuses a task of an org it has no admitted Airspace for, or one with any value that looks like a credential. The same task again records nothing; a task id imported before with other contents is refused. The task is then replayed in simulation and its verdict returned; a replay that does not succeed leaves the task recorded and returns replay_error, with replay_failed when the failure is recorded as failed, which shadow.replay retries only with retry_failed_before. Nothing is fetched and nothing acts.", "command", ScopeAdmin, true, typeOf[ShadowTask](), typeOf[ShadowImported]()},
-	{MethodBenchImport, "Record one case of the validation benchmark (LUCY-VAL-008), as an offline import file holds it: a past pull request's org, class, Runway, base and head commits, and the findings no-mistakes made on it, each with whether it blocked. The daemon checks it against the import format again and refuses a case of an org it has no admitted Airspace for, one with any value that looks like a credential, one naming a Runway the org does not configure, and one whose commits lucy's own bare clone of the Runway's repository does not hold; it fetches nothing, pushes nothing and touches no working copy. The same case again records nothing; a case id imported before with other contents is refused.", "command", ScopeAdmin, true, typeOf[BenchCase](), typeOf[BenchImported]()},
+	{MethodBenchImport, "Record one case of the validation benchmark (LUCY-VAL-008), as an offline import file holds it: a past pull request's org, class, Runway, base and head commits, optional task text, and the findings no-mistakes made on it, each with whether it blocked. The daemon checks it against the import format again and refuses a case of an org it has no admitted Airspace for, one with any value that looks like a credential, one naming a Runway the org does not configure, and one whose commits lucy's own bare clone of the Runway's repository does not hold; it fetches nothing, pushes nothing and touches no working copy. Re-importing a case can update its goal and acceptance criteria. Empty task fields preserve any previously imported text. Other changes to an existing case are refused.", "command", ScopeAdmin, true, typeOf[BenchCase](), typeOf[BenchImported]()},
 	{MethodBenchRun, "Replay the validation benchmark's cases through lucy's own pipeline (LUCY-VAL-008): each case not yet replayed by this lucy in its current contents, or whose replay failed transiently (or at all, with retry_failed), and not already queued or under replay, up to limit (at most 50), is reviewed by the Runway's lucy-review binding (the docs check among it) through the org's gateway within its daily budget, and its commit messages linted, on lucy's own bare clone at the case's commits, in the background, one at a time. It fetches nothing, pushes nothing, opens no pull request and touches no working copy. Each result is recorded (bench.replayed); a replay that cannot run is recorded as failed, transient or deterministic, so the case is not comparable. bench.list shows each case's replay.", "command", ScopeAdmin, true, typeOf[BenchRunParams](), typeOf[BenchRun]()},
 	{MethodBenchReport, "The validation benchmark's report (LUCY-VAL-008), per org and task class: cases, replayed, failed and pending; the blocking catches of the replayed cases, how many lucy caught (a blocker on the same file within 10 lines, or anywhere in it when either names no line) and each one it missed; lucy's blockers that caught none (extras, never misses), counted and each listed; replays by a reviewer of the implementer's family; and whether the class matches: every case replayed, some blocking catch to measure, and every one caught. Each class also shows whether its org's takeover gate is open (every case replayed, at least the gate's share of the blocking catches caught, 100% by default, and at least its minimum, 3 by default), and the report lists each org's gate, recorded whenever its Airspace changes it.", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[BenchReport]()},
 	{MethodBenchList, "The validation benchmark's imported cases, by org and id, with their blocking catches.", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[BenchList]()},
@@ -1248,13 +1248,15 @@ type MergeResult struct {
 
 // BenchCase is one case of the validation benchmark, as bench.import records it (docs/tech/bench.md).
 type BenchCase struct {
-	Org     string       `json:"org" lucy:"required,maxlen=63" doc:"The org, which must have an admitted Airspace."`
-	Case    string       `json:"case" lucy:"required,maxlen=64" doc:"The case's id in the import file."`
-	Class   string       `json:"class" lucy:"required,maxlen=32" doc:"The task class the benchmark is matched by."`
-	Runway  string       `json:"runway" lucy:"required,maxlen=32" doc:"The Runway whose repository holds the case's commits."`
-	Base    string       `json:"base" lucy:"required,maxlen=64" doc:"The commit the pull request was based on, in full."`
-	Head    string       `json:"head" lucy:"required,maxlen=64" doc:"The pull request's head commit, in full."`
-	Catches []BenchCatch `json:"catches" lucy:"maxitems=50" doc:"What no-mistakes found on it."`
+	Org        string       `json:"org" lucy:"required,maxlen=63" doc:"The org, which must have an admitted Airspace."`
+	Case       string       `json:"case" lucy:"required,maxlen=64" doc:"The case's id in the import file."`
+	Class      string       `json:"class" lucy:"required,maxlen=32" doc:"The task class the benchmark is matched by."`
+	Runway     string       `json:"runway" lucy:"required,maxlen=32" doc:"The Runway whose repository holds the case's commits."`
+	Base       string       `json:"base" lucy:"required,maxlen=64" doc:"The commit the pull request was based on, in full."`
+	Head       string       `json:"head" lucy:"required,maxlen=64" doc:"The pull request's head commit, in full."`
+	Catches    []BenchCatch `json:"catches" lucy:"maxitems=50" doc:"What no-mistakes found on it."`
+	Goal       string       `json:"goal,omitempty" lucy:"maxlen=1600" doc:"The original task's goal. Untrusted."`
+	Acceptance string       `json:"acceptance,omitempty" lucy:"maxlen=1600" doc:"The original task's acceptance criteria. Untrusted."`
 }
 
 // BenchCatch is one finding no-mistakes made on a case.
@@ -1271,7 +1273,7 @@ type BenchCatch struct {
 type BenchImported struct {
 	Org      string `json:"org"`
 	Case     string `json:"case"`
-	Outcome  string `json:"outcome" doc:"recorded, or unchanged when the same case was imported before."`
+	Outcome  string `json:"outcome" doc:"recorded for a new case or an update to its task text, otherwise unchanged."`
 	Blocking int    `json:"blocking" doc:"How many of its catches blocked."`
 }
 

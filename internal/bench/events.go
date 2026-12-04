@@ -19,7 +19,21 @@ const StreamPrefix = "bench/"
 // Stream is org's benchmark stream.
 func Stream(org string) string { return StreamPrefix + org }
 
-// Imported records one case, as the import file held it, with its digest.
+// importedV1 is the original case record, before task context could be imported.
+type importedV1 struct {
+	Case struct {
+		Org     string  `json:"org"`
+		ID      string  `json:"case"`
+		Class   string  `json:"class"`
+		Runway  string  `json:"runway"`
+		Base    string  `json:"base"`
+		Head    string  `json:"head"`
+		Catches []Catch `json:"catches"`
+	} `json:"case"`
+	Digest string `json:"digest"`
+}
+
+// Imported records an imported case and its digest, including any prior task text retained.
 type Imported struct {
 	Case   Case   `json:"case"`
 	Digest string `json:"digest"`
@@ -27,7 +41,7 @@ type Imported struct {
 
 // Engine is the version of lucy's replay of a case: a case replayed by an older engine is replayed
 // again.
-const Engine = 1
+const Engine = 2
 
 // Finding is one thing lucy's pipeline found replaying a case: untrusted text, data only.
 type Finding struct {
@@ -62,13 +76,17 @@ const (
 )
 
 // EventType and EventVersion implement eventstore.Payload.
-func (Imported) EventType() string { return "bench.imported" }
-func (Imported) EventVersion() int { return 1 }
-func (Replayed) EventType() string { return "bench.replayed" }
-func (Replayed) EventVersion() int { return 1 }
+func (importedV1) EventType() string { return "bench.imported" }
+func (importedV1) EventVersion() int { return 1 }
+func (Imported) EventType() string   { return "bench.imported" }
+func (Imported) EventVersion() int   { return 2 }
+func (Replayed) EventType() string   { return "bench.replayed" }
+func (Replayed) EventVersion() int   { return 1 }
 
 // Payloads are the benchmark's events.
-func Payloads() []eventstore.Payload { return []eventstore.Payload{Imported{}, Replayed{}, GateSet{}} }
+func Payloads() []eventstore.Payload {
+	return []eventstore.Payload{importedV1{}, Imported{}, Replayed{}, GateSet{}}
+}
 
 // Digest is a case's digest: what an import compares to know the same case again.
 func Digest(c Case) string {
@@ -84,7 +102,7 @@ type Projector struct{}
 func (Projector) Name() string { return "bench" }
 
 // Version implements eventstore.Projector.
-func (Projector) Version() int { return 3 }
+func (Projector) Version() int { return 4 }
 
 // Reset implements eventstore.Projector.
 func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
@@ -138,7 +156,8 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO bench_cases (org, id, class, runway, digest, record, seq) VALUES (?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (org, id) DO NOTHING`, org, p.Case.ID, p.Case.Class, p.Case.Runway, p.Digest, string(rec), e.Seq)
+		ON CONFLICT (org, id) DO UPDATE SET digest = excluded.digest, record = excluded.record, seq = excluded.seq
+		WHERE ? >= 2`, org, p.Case.ID, p.Case.Class, p.Case.Runway, p.Digest, string(rec), e.Seq, e.TypeVersion)
 	return err
 }
 
@@ -147,7 +166,7 @@ type Outcome string
 
 // Outcomes.
 const (
-	Recorded  Outcome = "recorded"  // a new case, recorded
+	Recorded  Outcome = "recorded"  // a new case or an update to its task text, recorded
 	Unchanged Outcome = "unchanged" // the same case was imported before: nothing recorded
 )
 
@@ -184,10 +203,8 @@ type Recorder struct {
 	Commits Commits
 }
 
-// Import validates c again and records it, once: the same case again is Unchanged, a case id
-// imported before with other contents is ErrConflict, a case naming a Runway the org does not
-// configure is ErrUnknownRunway, and a case whose commits lucy's clone of the
-// Runway's repository does not hold is a *NoCommitError naming the head first, then the base.
+// Import validates c again and records new cases and changes to their task text.
+// Other changes to an existing case return ErrConflict.
 func (r *Recorder) Import(ctx context.Context, actor string, c Case) (Outcome, error) {
 	if err := Validate(c); err != nil {
 		return "", err
@@ -198,34 +215,51 @@ func (r *Recorder) Import(ctx context.Context, actor string, c Case) (Outcome, e
 	digest := Digest(c)
 	var prev string
 	err := r.Store.QueryRowContext(ctx, `SELECT digest FROM bench_cases WHERE org = ? AND id = ?`, c.Org, c.ID).Scan(&prev)
-	switch {
-	case err == nil && prev == digest:
+	if err == nil && prev == digest {
 		return Unchanged, nil
-	case err == nil:
-		return "", ErrConflict
-	case !errors.Is(err, sql.ErrNoRows):
-		return "", err
 	}
-	if r.Commits == nil {
-		return "", &NoCommitError{Field: "head", Err: errors.New("this daemon reads no clones")}
-	}
-	for _, k := range []struct{ field, commit string }{{"head", c.Head}, {"base", c.Base}} {
-		if err := r.Commits(ctx, c.Org, c.Runway, k.commit); errors.Is(err, ErrUnknownRunway) {
-			return "", fmt.Errorf("%w %q", ErrUnknownRunway, c.Runway)
-		} else if err != nil {
-			return "", &NoCommitError{Field: k.field, Err: err}
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			return "", err
+		}
+		if r.Commits == nil {
+			return "", &NoCommitError{Field: "head", Err: errors.New("this daemon reads no clones")}
+		}
+		for _, k := range []struct{ field, commit string }{{"head", c.Head}, {"base", c.Base}} {
+			if err := r.Commits(ctx, c.Org, c.Runway, k.commit); errors.Is(err, ErrUnknownRunway) {
+				return "", fmt.Errorf("%w %q", ErrUnknownRunway, c.Runway)
+			} else if err != nil {
+				return "", &NoCommitError{Field: k.field, Err: err}
+			}
 		}
 	}
 	var out Outcome
 	err = r.Store.Update(ctx, func(tx *eventstore.Tx) error {
-		err := tx.QueryRowContext(ctx, `SELECT digest FROM bench_cases WHERE org = ? AND id = ?`, c.Org, c.ID).Scan(&prev)
-		switch {
-		case err == nil && prev == digest:
-			out = Unchanged
-			return nil
-		case err == nil:
-			return ErrConflict
-		case !errors.Is(err, sql.ErrNoRows):
+		var record string
+		err := tx.QueryRowContext(ctx, `SELECT digest, record FROM bench_cases WHERE org = ? AND id = ?`, c.Org, c.ID).Scan(&prev, &record)
+		if err == nil {
+			var old Case
+			if err := json.Unmarshal([]byte(record), &old); err != nil {
+				return err
+			}
+			// Compare the existing baseline with the incoming one using the old task text.
+			baseline := c
+			baseline.Goal, baseline.Acceptance = old.Goal, old.Acceptance
+			if Digest(baseline) != prev {
+				return ErrConflict
+			}
+			if c.Goal == "" {
+				c.Goal = old.Goal
+			}
+			if c.Acceptance == "" {
+				c.Acceptance = old.Acceptance
+			}
+			digest = Digest(c)
+			if digest == prev {
+				out = Unchanged
+				return nil
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		if _, err := tx.Append(ctx, Stream(c.Org), eventstore.AnyVersion, actor, Imported{Case: c, Digest: digest}); err != nil {
