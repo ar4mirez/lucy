@@ -2,7 +2,7 @@
 id: runbook-takeover
 title: Take over and hand back a task class
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-RUN-012, LUCY-VAL-008]
 ---
@@ -33,7 +33,7 @@ supervisor to lucy, then return it when needed. The examples use org `example-or
    `lucy bench run --org example-org --class ship-web`. Check
    `lucy bench report --org example-org` after replay. The class must have cases and show `gate_open` as true.
    Every case must replay, the caught share and minimum count must meet the Airspace thresholds,
-   and a blocking catch that requires running check stages keeps the gate shut in this release.
+   and a correctness blocker that requires running check stages keeps the gate shut in this release.
    See [benchmark setup and results](../tech/bench.md).
 5. Have the existing supervisor read the [ownership contract](../tech/takeover.md#listing-the-contract)
    before queuing work. Use the same class name in both supervisors, in shadow and bench evidence,
