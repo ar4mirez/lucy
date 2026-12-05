@@ -1606,7 +1606,7 @@ type TakeoverShadow struct {
 // TakeoverBench is a class's benchmark at take time.
 type TakeoverBench struct {
 	Cases         int  `json:"cases" doc:"Its cases."`
-	Blocking      int  `json:"blocking" doc:"Their blocking catches."`
+	Blocking      int  `json:"blocking" doc:"Their correctness blockers."`
 	Caught        int  `json:"caught" doc:"How many lucy caught."`
 	CaughtPercent int  `json:"caught_percent" doc:"The gate's share required."`
 	MinCaught     int  `json:"min_caught" doc:"The gate's minimum caught."`

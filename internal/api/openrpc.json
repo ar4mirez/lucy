@@ -2966,7 +2966,7 @@
                       "description": "The class's validation benchmark under the org's takeover gate.",
                       "properties": {
                         "blocking": {
-                          "description": "Their blocking catches.",
+                          "description": "Their correctness blockers.",
                           "type": "integer"
                         },
                         "cases": {
@@ -3233,7 +3233,7 @@
                         "description": "The class's validation benchmark under the org's takeover gate.",
                         "properties": {
                           "blocking": {
-                            "description": "Their blocking catches.",
+                            "description": "Their correctness blockers.",
                             "type": "integer"
                           },
                           "cases": {
