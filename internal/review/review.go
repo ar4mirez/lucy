@@ -46,8 +46,9 @@ const (
 )
 
 // Anthropic's structured output schema supports pattern but omits string length keywords.
-// The pattern matches any character. ParseFindings enforces nonblank text, the count,
-// and the line bound, and caps text at the stated limits.
+// The anchored pattern requires at least one character whether or not the decoder anchors it.
+// ParseFindings enforces nonblank text, the count, and the line bound, and caps text at the
+// stated limits.
 var findingsSchema = map[string]any{
 	"type": "object", "additionalProperties": false, "required": []string{"findings"},
 	"properties": map[string]any{
@@ -58,10 +59,10 @@ var findingsSchema = map[string]any{
 				"required": []string{"severity", "file", "line", "title", "detail"},
 				"properties": map[string]any{
 					"severity": map[string]any{"type": "string", "enum": []string{Blocker, Major, Minor}},
-					"file":     map[string]any{"type": "string", "pattern": `[\s\S]`, "description": fmt.Sprintf("Nonblank repository path, at most %d UTF-8 bytes.", maxFile)},
+					"file":     map[string]any{"type": "string", "pattern": `^[\s\S]+$`, "description": fmt.Sprintf("Nonblank repository path, at most %d UTF-8 bytes.", maxFile)},
 					"line":     map[string]any{"type": "integer", "description": "A nonnegative line number. Use 0 when there is no line."},
-					"title":    map[string]any{"type": "string", "pattern": `[\s\S]`, "description": fmt.Sprintf("Nonblank short description, at most %d UTF-8 bytes.", maxTitle)},
-					"detail":   map[string]any{"type": "string", "pattern": `[\s\S]`, "description": fmt.Sprintf("Why it matters and how to fix it, at most %d UTF-8 bytes.", maxDetail)},
+					"title":    map[string]any{"type": "string", "pattern": `^[\s\S]+$`, "description": fmt.Sprintf("Nonblank short description, at most %d UTF-8 bytes.", maxTitle)},
+					"detail":   map[string]any{"type": "string", "pattern": `^[\s\S]+$`, "description": fmt.Sprintf("Why it matters and how to fix it, at most %d UTF-8 bytes.", maxDetail)},
 				},
 			},
 		},

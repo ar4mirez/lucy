@@ -423,11 +423,13 @@ func checkFindingsSchema(t *testing.T, req *http.Request) {
 		`{"findings":[]}`: true,
 		`{"findings":[{"severity":"blocker","file":"a.go","line":3,"title":"t","detail":"d"}]}`: true,
 		`{"findings":[],"approved":true}`: false,
-		`{"findings":[{"severity":"critical","file":"a.go","line":3,"title":"t","detail":"d"}]}`: false,
-		`{"findings":[{"severity":"blocker","line":3,"title":"t","detail":"d"}]}`:                false,
-		`{"findings":[{"severity":"minor","file":"","line":0,"title":"t","detail":"d"}]}`:        false,
-		`{"findings":[{"severity":"minor","file":"a.go","line":0,"title":"","detail":"d"}]}`:     false,
-		`{"findings":[{"severity":"minor","file":"a.go","line":0,"title":"t","detail":""}]}`:     false,
+		`{"findings":[{"severity":"critical","file":"a.go","line":3,"title":"t","detail":"d"}]}`:                                                                        false,
+		`{"findings":[{"severity":"blocker","line":3,"title":"t","detail":"d"}]}`:                                                                                       false,
+		`{"findings":[{"severity":"minor","file":"","line":0,"title":"t","detail":"d"}]}`:                                                                               false,
+		`{"findings":[{"severity":"minor","file":"a.go","line":0,"title":"","detail":"d"}]}`:                                                                            false,
+		`{"findings":[{"severity":"minor","file":"a.go","line":0,"title":"t","detail":""}]}`:                                                                            false,
+		`{"findings":[{"severity":"major","file":"internal/review/review.go","line":61,"title":"nil deref on retry","detail":"Check the error.\nThen return early."}]}`: true,
+		`{"findings":[{"severity":"minor","file":"a.go","line":0,"title":" ","detail":"d"}]}`:                                                                           true,
 	} {
 		var data any
 		if err := json.Unmarshal([]byte(example), &data); err != nil {
