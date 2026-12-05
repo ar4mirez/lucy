@@ -171,6 +171,35 @@ func BuildPack(ctx context.Context, dir, base, commit, goal, acceptance string, 
 	return p, nil
 }
 
+// included is the record of which paths p holds, for review.completed; nil when it holds none.
+func (p Pack) included() *PackFiles {
+	var pf PackFiles
+	list := func(paths []string) []string {
+		var out []string
+		for _, name := range paths {
+			if len(out) == maxPackPaths {
+				pf.Unlisted++
+				continue
+			}
+			out = append(out, capText(policy.Redact(name), maxFile))
+		}
+		return out
+	}
+	pf.Full, pf.DiffOnly, pf.Referenced = list(filePathsOf(p.Files)), list(p.DiffOnly), list(filePathsOf(p.References))
+	if pf.Full == nil && pf.DiffOnly == nil && pf.Referenced == nil {
+		return nil
+	}
+	return &pf
+}
+
+func filePathsOf(files []File) []string {
+	paths := make([]string, 0, len(files))
+	for _, f := range files {
+		paths = append(paths, f.Path)
+	}
+	return paths
+}
+
 // fitPatch keeps the file header and as many complete hunks as fit.
 func fitPatch(patch string, room int) string {
 	if len(patch) <= room {

@@ -198,3 +198,68 @@ func TestReviewPackReferenceCaps(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewPackReferencesAPathThatEndsASentence(t *testing.T) {
+	dir, base, head := packRepo(t, map[string]string{
+		"SECURITY.md":               "Cleanup is checked.\n",
+		"internal/worktree/pool.go": "package worktree\nfunc Release() {}\n",
+	}, map[string]string{
+		"SECURITY.md": "Cleanup is done in internal/worktree/pool.go.\nSee docs/missing/.\n",
+	})
+	pack, err := review.BuildPack(ctx, dir, base, head, "g", "a", nil, review.DefaultContextBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := filePaths(pack.References); !slices.Equal(got, []string{"internal/worktree/pool.go"}) {
+		t.Fatalf("references %v", got)
+	}
+}
+
+func TestAReviewRecordsHowThePackHeldEachPath(t *testing.T) {
+	oldLarge := "old line\n" + strings.Repeat("unchanged large file content\n", 150)
+	dir, base, head := packRepo(t, map[string]string{
+		"large.txt": oldLarge,
+		"small.md":  "small before\n",
+		"extra.txt": "dependency\n",
+	}, map[string]string{
+		"large.txt": strings.Replace(oldLarge, "old line", "new line", 1),
+		"small.md":  "small after, see extra.txt.\n",
+	})
+	pack, err := review.BuildPack(ctx, dir, base, head, "g", "a", nil, 2000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, st := reviewer(t, `{"findings": []}`)
+	cfg := cfg
+	cfg.DailyTokens = 10_000
+	commit := strings.Repeat("b", 40)
+	if _, err := r.Review(ctx, cfg, "f1#1", commit, pack, "openai"); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := review.Latest(ctx, st, "acme", "f1#1", commit)
+	if err != nil || !ok || got.Pack == nil {
+		t.Fatalf("the recorded review %+v %v %v", got, ok, err)
+	}
+	if !slices.Equal(got.Pack.Full, []string{"small.md"}) || !slices.Equal(got.Pack.DiffOnly, []string{"large.txt"}) ||
+		!slices.Equal(got.Pack.Referenced, []string{"extra.txt"}) || got.Pack.Unlisted != 0 {
+		t.Fatalf("the recorded pack %+v", *got.Pack)
+	}
+
+	var many review.Pack
+	for i := range 103 {
+		many.Files = append(many.Files, review.File{Path: fmt.Sprintf("f%03d.go", i)})
+	}
+	if _, err := r.Review(ctx, cfg, "f1#2", commit, many, "openai"); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err = review.Latest(ctx, st, "acme", "f1#2", commit)
+	if err != nil || !ok || got.Pack == nil || len(got.Pack.Full) != 100 || got.Pack.Full[99] != "f099.go" || got.Pack.Unlisted != 3 {
+		t.Fatalf("the recorded pack is not bounded: %+v %v %v", got.Pack, ok, err)
+	}
+	if _, err := r.Review(ctx, cfg, "f1#3", commit, review.Pack{}, "openai"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ = review.Latest(ctx, st, "acme", "f1#3", commit); got.Pack != nil {
+		t.Fatalf("an empty pack recorded paths: %+v", got.Pack)
+	}
+}

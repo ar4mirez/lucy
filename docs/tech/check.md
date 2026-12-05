@@ -185,8 +185,9 @@ is not retried. The daemon reviews in the background and records `review.complet
   criteria, which appear before the code. After those sections, the daemon spends the context
   budget (200,000 bytes by default) on complete diff hunks, then full changed files at the commit,
   then referenced unchanged files. Changed paths are processed in lexical order. When a full file
-  exceeds the remaining space, the reviewer sees the hunks that fit. The pack tracks full changed
-  files, changes shown only in the diff, and referenced files. Repository agent instructions and
+  exceeds the remaining space, the reviewer sees the hunks that fit. `review.completed` records
+  which paths the pack held in full, only as diff hunks, or as references, at most 100 per list
+  with a count of the rest; a bench replay links to that record. Repository agent instructions and
   omission notices use any space left. If the task sections alone exceed a custom cap, they stay
   intact and take all the space.
   - References are limited to eight files and 32,000 rendered bytes within the shared budget.

@@ -31,6 +31,19 @@ type Completed struct {
 	Error      string     `json:"error,omitempty"`   // when the review failed: why; the gate fails to the owner
 	Failure    string     `json:"failure,omitempty"` // when the review failed: its kind (FailBudget, FailUnavailable or FailAnswer)
 	Docs       *DocsCheck `json:"docs,omitempty"`    // the docs check, when the Runway has one; its stale documents are findings
+	Pack       *PackFiles `json:"pack,omitempty"`    // which paths the reviewed pack held; nil when it held none
+}
+
+// maxPackPaths bounds each list of a PackFiles.
+const maxPackPaths = 100
+
+// PackFiles records how the reviewed pack held each path: in full, only as diff hunks, or as a
+// referenced unchanged file. Each list holds at most maxPackPaths paths; Unlisted counts the rest.
+type PackFiles struct {
+	Full       []string `json:"full,omitempty"`
+	DiffOnly   []string `json:"diff_only,omitempty"`
+	Referenced []string `json:"referenced,omitempty"`
+	Unlisted   int      `json:"unlisted,omitempty"`
 }
 
 // EventType and EventVersion implement eventstore.Payload.

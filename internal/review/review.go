@@ -113,7 +113,7 @@ func (r *Reviewer) now() time.Time {
 // model family.
 func (r *Reviewer) Review(ctx context.Context, cfg Config, run, commit string, pack Pack, implFamily string) (Completed, error) {
 	c := Completed{Run: run, Commit: commit, Model: cfg.Model, Family: cfg.Family, SameFamily: strings.EqualFold(cfg.Family, implFamily),
-		Security: pack.Security}
+		Security: pack.Security, Pack: pack.included()}
 	system := systemPrompt
 	if pack.Security {
 		system += securityLens

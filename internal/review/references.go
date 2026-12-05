@@ -121,7 +121,8 @@ func referencedFiles(ctx context.Context, dir, commit string, p Pack, tree map[s
 
 func addDocPaths(explicit map[string]bool, tree map[string]int, changed map[string]bool, name, text string) {
 	for _, ref := range docPathPattern.FindAllString(text, -1) {
-		if path.IsAbs(ref) {
+		ref = strings.TrimRight(ref, "./")
+		if ref == "" || path.IsAbs(ref) {
 			continue
 		}
 		for _, candidate := range []string{path.Clean(ref), path.Join(path.Dir(name), ref)} {

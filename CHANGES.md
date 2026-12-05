@@ -16,4 +16,5 @@ Changes since the last release. When a version is cut, its section moves to
 
 - Live and bench code reviews get the full task goal and acceptance criteria first, followed by
   the diff, full changed files where they fit, and bounded references to unchanged files.
+  `review.completed` records which paths the pack held in full, as diff hunks only, or as references.
 - `lucy-review` rejects findings with a blank file, title or detail. An empty findings array is valid.
