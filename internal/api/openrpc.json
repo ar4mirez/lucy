@@ -2966,7 +2966,7 @@
                       "description": "The class's validation benchmark under the org's takeover gate.",
                       "properties": {
                         "blocking": {
-                          "description": "Their blocking catches.",
+                          "description": "Their correctness blockers.",
                           "type": "integer"
                         },
                         "cases": {
@@ -3233,7 +3233,7 @@
                         "description": "The class's validation benchmark under the org's takeover gate.",
                         "properties": {
                           "blocking": {
-                            "description": "Their blocking catches.",
+                            "description": "Their correctness blockers.",
                             "type": "integer"
                           },
                           "cases": {
@@ -5266,7 +5266,7 @@
     },
     {
       "name": "bench.import",
-      "summary": "Record one case of the validation benchmark (LUCY-VAL-008), as an offline import file holds it: a past pull request's org, class, Runway, base and head commits, optional task text, and the findings no-mistakes made on it, each with whether it blocked. The daemon checks it against the import format again and refuses a case of an org it has no admitted Airspace for, one with any value that looks like a credential, one naming a Runway the org does not configure, and one whose commits lucy's own bare clone of the Runway's repository does not hold; it fetches nothing, pushes nothing and touches no working copy. Re-importing a case can update its goal and acceptance criteria. Empty task fields preserve any previously imported text. Other changes to an existing case are refused.",
+      "summary": "Record one case of the validation benchmark (LUCY-VAL-008), as an offline import file holds it: a past pull request's org, class, Runway, base and head commits, optional task text, and the findings no-mistakes made on it, each with whether it blocked and its optional kind. The daemon checks it against the import format again and refuses a case of an org it has no admitted Airspace for, one with any value that looks like a credential, one naming a Runway the org does not configure, and one whose commits lucy's own bare clone of the Runway's repository does not hold; it fetches nothing, pushes nothing and touches no working copy. Re-importing a case can update its goal, acceptance criteria and catch kinds. Empty task fields preserve any previously imported text. Other changes to an existing case are refused.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -5351,6 +5351,11 @@
                   "minLength": 1,
                   "type": "string"
                 },
+                "kind": {
+                  "description": "correctness (default) or judgment. Only correctness blockers count toward the gate.",
+                  "maxLength": 11,
+                  "type": "string"
+                },
                 "line": {
                   "description": "The line; 0 when it names none.",
                   "type": "integer"
@@ -5416,7 +5421,7 @@
               "type": "string"
             },
             "outcome": {
-              "description": "recorded for a new case or an update to its task text, otherwise unchanged.",
+              "description": "recorded for a new case or an update to its task text or catch kinds, otherwise unchanged.",
               "type": "string"
             }
           },
@@ -5505,7 +5510,7 @@
     },
     {
       "name": "bench.report",
-      "summary": "The validation benchmark's report (LUCY-VAL-008), per org and task class: cases, replayed, failed and pending; the blocking catches of the replayed cases, how many lucy caught (a blocker on the same file within 10 lines, or anywhere in it when either names no line) and each one it missed; lucy's blockers that caught none (extras, never misses), counted and each listed; replays by a reviewer of the implementer's family; and whether the class matches: every case replayed, some blocking catch to measure, and every one caught. Each class also shows whether its org's takeover gate is open (every case replayed, at least the gate's share of the blocking catches caught, 100% by default, and at least its minimum, 3 by default), and the report lists each org's gate, recorded whenever its Airspace changes it.",
+      "summary": "The validation benchmark's report (LUCY-VAL-008), per org and task class: cases, replayed, failed and pending; the correctness blockers of the replayed cases, how many lucy caught (a blocker on the same file within 10 lines, or anywhere in it when either names no line) and each one it missed; caught and missed judgment blockers reported separately; lucy's blockers that caught none (extras, never misses); replays by a reviewer of the implementer's family; and whether the class matches: every case replayed, some correctness blocker to measure, and every one caught. Each class also shows whether its org's takeover gate is open (every case replayed, at least the gate's share of the correctness blockers caught, 100% by default, and at least its minimum, 3 by default), and the report lists each org's gate, recorded whenever its Airspace changes it.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -5527,13 +5532,14 @@
               "items": {
                 "properties": {
                   "blocking": {
-                    "description": "The blocking catches of the replayed cases.",
+                    "description": "The correctness blockers of the replayed cases.",
                     "type": "integer"
                   },
                   "cases": {
                     "type": "integer"
                   },
                   "caught": {
+                    "description": "Correctness blockers caught.",
                     "type": "integer"
                   },
                   "class": {
@@ -5555,18 +5561,41 @@
                     "type": "integer"
                   },
                   "gate_open": {
-                    "description": "Whether the org's takeover gate lets the class be taken over: every case replayed, at least the gate's share of its blocking catches caught, and at least its minimum.",
+                    "description": "Whether the org's takeover gate lets the class be taken over: every case replayed, at least the gate's share of its correctness blockers caught, and at least its minimum.",
                     "type": "boolean"
                   },
                   "gate_why": {
                     "description": "When the gate is closed: why.",
                     "type": "string"
                   },
+                  "judgment_catches": {
+                    "description": "Caught blocking judgments, as case file:line title, at most 20. Untrusted.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "judgment_caught": {
+                    "description": "Blocking judgment catches caught.",
+                    "type": "integer"
+                  },
+                  "judgment_missed": {
+                    "description": "Blocking judgment catches missed.",
+                    "type": "integer"
+                  },
+                  "judgment_misses": {
+                    "description": "Missed blocking judgments, as case file:line title, at most 20. Untrusted.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "matching": {
-                    "description": "Every case replayed, some blocking catch to measure, and every one caught.",
+                    "description": "Every case replayed, some correctness blocker to measure, and every one caught.",
                     "type": "boolean"
                   },
                   "missed": {
+                    "description": "Correctness blockers missed.",
                     "type": "integer"
                   },
                   "misses": {
@@ -5615,7 +5644,11 @@
                   "extras",
                   "same_family",
                   "matching",
-                  "gate_open"
+                  "gate_open",
+                  "judgment_caught",
+                  "judgment_missed",
+                  "judgment_catches",
+                  "judgment_misses"
                 ],
                 "type": "object"
               },
@@ -5626,11 +5659,11 @@
               "items": {
                 "properties": {
                   "caught_percent": {
-                    "description": "The share of a class's blocking catches lucy must catch, in percent.",
+                    "description": "The share of a class's correctness blockers lucy must catch, in percent.",
                     "type": "integer"
                   },
                   "min_caught": {
-                    "description": "The fewest blocking catches lucy must catch in a class.",
+                    "description": "The fewest correctness blockers lucy must catch in a class.",
                     "type": "integer"
                   },
                   "org": {

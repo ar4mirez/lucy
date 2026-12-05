@@ -988,7 +988,7 @@ func TestTheBenchReplaysCasesThroughLucysPipeline(t *testing.T) {
 		t.Fatalf("report %+v %v", rep, err)
 	}
 	if k := rep.Classes[0]; k.Class != "bugfix" || k.Cases != 2 || k.Replayed != 2 || k.Failed != 0 || k.Blocking != 2 || k.Caught != 1 ||
-		k.Missed != 1 || len(k.Misses) != 1 || !strings.HasPrefix(k.Misses[0], "pr-13 ok.txt:1 ") || k.Matching || !strings.Contains(k.Why, "1 blocking catches missed") {
+		k.Missed != 1 || len(k.Misses) != 1 || !strings.HasPrefix(k.Misses[0], "pr-13 ok.txt:1 ") || k.Matching || !strings.Contains(k.Why, "1 correctness blockers missed") {
 		t.Fatalf("the class %+v", k)
 	}
 	// The takeover gate: the org's default, recorded when the daemon started, and closed for the

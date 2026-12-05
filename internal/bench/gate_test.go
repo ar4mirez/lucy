@@ -30,9 +30,9 @@ func TestJudge(t *testing.T) {
 		why  string
 	}{
 		"all three caught":       {bench.ClassReport{Blocking: 3, Caught: 3}, def, true, ""},
-		"two of two: too few":    {bench.ClassReport{Blocking: 2, Caught: 2}, def, false, "2 blocking catches caught, fewer than the 3 required"},
-		"nothing to measure":     {bench.ClassReport{}, def, false, "0 blocking catches caught, fewer than the 3 required"},
-		"one missed":             {bench.ClassReport{Blocking: 5, Caught: 4}, def, false, "4 of 5 blocking catches caught, under the 100% required"},
+		"two of two: too few":    {bench.ClassReport{Blocking: 2, Caught: 2}, def, false, "2 correctness blockers caught, fewer than the 3 required"},
+		"nothing to measure":     {bench.ClassReport{}, def, false, "0 correctness blockers caught, fewer than the 3 required"},
+		"one missed":             {bench.ClassReport{Blocking: 5, Caught: 4}, def, false, "4 of 5 correctness blockers caught, under the 100% required"},
 		"one missed under 80%":   {bench.ClassReport{Blocking: 5, Caught: 4}, bench.Gate{CaughtPercent: 80, MinCaught: 3}, true, ""},
 		"just under 80%":         {bench.ClassReport{Blocking: 100, Caught: 79}, bench.Gate{CaughtPercent: 80, MinCaught: 3}, false, "79 of 100"},
 		"a pending case":         {bench.ClassReport{Blocking: 3, Caught: 3, Pending: 1}, def, false, "1 cases not replayed yet"},
@@ -44,6 +44,42 @@ func TestJudge(t *testing.T) {
 		if open != c.open || !strings.Contains(why, c.why) || open != (why == "") {
 			t.Errorf("%s: %v %q", name, open, why)
 		}
+	}
+}
+
+func TestJudgeWithMixedCatchKinds(t *testing.T) {
+	c := bench.Case{ID: "c1", Org: "acme", Class: "ship", Catches: []bench.Catch{
+		{File: "a.go", Title: "implicit correctness", Blocking: true},
+		{File: "b.go", Title: "explicit correctness", Blocking: true, Kind: bench.Correctness},
+		{File: "c.go", Title: "judgment caught", Blocking: true, Kind: bench.Judgment},
+		{File: "d.go", Title: "judgment missed", Blocking: true, Kind: bench.Judgment, Check: true},
+	}}
+	r := bench.Replayed{Case: c.ID, Digest: bench.ReplayDigest(c), Engine: bench.Engine, Findings: []bench.Finding{
+		{File: "a.go", Severity: "blocker"},
+		{File: "c.go", Severity: "blocker"},
+		{File: "b.go", Severity: "blocker"},
+	}}
+	for _, tc := range []struct {
+		name     string
+		findings int
+		minimum  int
+		open     bool
+	}{
+		{"judgment miss leaves the gate open", 3, 2, true},
+		{"judgment catch cannot meet the minimum", 3, 3, false},
+		{"correctness miss closes the gate", 2, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r.Findings = r.Findings[:tc.findings]
+			report := bench.Report([]bench.Case{c}, map[string]bench.Replayed{"acme/c1": r})[0]
+			if report.Blocking != 2 || report.Caught != tc.findings-1 || report.JudgmentCaught != 1 ||
+				report.JudgmentMissed != 1 || report.Unmeasurable != 0 || report.Extra != 0 {
+				t.Fatalf("report %+v", report)
+			}
+			if open, why := bench.Judge(report, bench.Gate{CaughtPercent: 100, MinCaught: tc.minimum}); open != tc.open {
+				t.Fatalf("gate open = %v, want %v (%s)", open, tc.open, why)
+			}
+		})
 	}
 }
 

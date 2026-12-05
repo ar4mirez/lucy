@@ -85,7 +85,7 @@ func TestReport(t *testing.T) {
 	b := rs[0]
 	if b.Cases != 2 || b.Replayed != 2 || b.Blocking != 2 || b.Caught != 1 || b.MissedN != 1 || b.Extra != 1 || b.Matching ||
 		len(b.Extras) != 1 || b.Extras[0] != "c1 z.go extra" ||
-		len(b.Missed) != 1 || !strings.HasPrefix(b.Missed[0], "c2 b.go:5 ") || !strings.Contains(b.Why, "1 blocking catches missed") {
+		len(b.Missed) != 1 || !strings.HasPrefix(b.Missed[0], "c2 b.go:5 ") || !strings.Contains(b.Why, "1 correctness blockers missed") {
 		t.Fatalf("bugfix %+v", b)
 	}
 	f := rs[1]
@@ -101,7 +101,7 @@ func TestReport(t *testing.T) {
 	// Every case replayed, but none holds a blocking catch: nothing measured, so not matching.
 	feat2ok := map[string]bench.Replayed{"acme/c4": replayed(feat2, bench.Finding{Severity: "blocker", File: "e.go", Line: 3, Title: "x"})}
 	if r := bench.Report([]bench.Case{feat2}, feat2ok); len(r) != 1 || r[0].Replayed != 1 || r[0].Blocking != 0 || r[0].Matching ||
-		r[0].Why != "no blocking catches to measure" || len(r[0].Extras) != 1 || r[0].Extras[0] != "c4 e.go:3 x" {
+		r[0].Why != "no correctness blockers to measure" || len(r[0].Extras) != 1 || r[0].Extras[0] != "c4 e.go:3 x" {
 		t.Fatalf("a class with no blocking catch %+v", r)
 	}
 	// A replay of an older case's contents does not count.
@@ -139,7 +139,7 @@ func TestACheckCatchCountsAsMissed(t *testing.T) {
 		!strings.Contains(k.Why, "not measurable until check stages run in bench") {
 		t.Fatalf("%+v", k)
 	}
-	if open, why := bench.Judge(k, bench.DefaultGate); open || !strings.Contains(why, "1 blocking catches (not measurable") {
+	if open, why := bench.Judge(k, bench.DefaultGate); open || !strings.Contains(why, "1 correctness blockers (not measurable") {
 		t.Fatalf("the gate %v %q", open, why)
 	}
 	// Even an org that lowered its share to let one miss through keeps the class closed.

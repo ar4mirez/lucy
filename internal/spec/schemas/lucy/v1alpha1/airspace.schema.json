@@ -31,19 +31,19 @@
         },
         "bench": {
           "type": "object",
-          "description": "The org's takeover gate (LUCY-VAL-008): a task class may be taken over only when every one of its benchmark cases replayed, at least caughtPercent of its blocking catches were caught, and at least minCaught were. Each change is recorded.",
+          "description": "The org's takeover gate (LUCY-VAL-008): a task class may be taken over only when every one of its benchmark cases replayed, at least caughtPercent of its correctness blockers were caught, and at least minCaught were. Each change is recorded.",
           "properties": {
             "caughtPercent": {
               "type": "integer",
               "minimum": 1,
               "maximum": 100,
-              "description": "The share of the class's blocking catches lucy must catch, in percent. Default 100."
+              "description": "The share of the class's correctness blockers lucy must catch, in percent. Default 100."
             },
             "minCaught": {
               "type": "integer",
               "minimum": 1,
               "maximum": 10000,
-              "description": "The fewest blocking catches lucy must catch in the class, so that a few lucky catches cannot qualify it. Default 3."
+              "description": "The fewest correctness blockers lucy must catch in the class, so that a few lucky catches cannot qualify it. Default 3."
             }
           },
           "additionalProperties": false

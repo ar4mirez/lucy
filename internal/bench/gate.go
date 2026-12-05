@@ -14,14 +14,14 @@ import (
 )
 
 // Gate is an org's takeover gate (LUCY-VAL-008): a task class may be taken over only when every one
-// of its cases replayed, at least CaughtPercent of its blocking catches were caught, and at least
+// of its cases replayed, at least CaughtPercent of its correctness blockers were caught, and at least
 // MinCaught were, so that a few lucky catches cannot qualify a class.
 type Gate struct {
 	CaughtPercent int `json:"caught_percent"`
 	MinCaught     int `json:"min_caught"`
 }
 
-// DefaultGate is the gate of an org whose Airspace sets none: every blocking catch caught, and at
+// DefaultGate is the gate of an org whose Airspace sets none: every correctness blocker caught, and at
 // least three.
 var DefaultGate = Gate{CaughtPercent: 100, MinCaught: 3}
 
@@ -145,13 +145,13 @@ func Judge(cr ClassReport, g Gate) (bool, string) {
 		why = append(why, fmt.Sprintf("%d cases not replayed yet", cr.Pending))
 	}
 	if cr.Unmeasurable > 0 {
-		why = append(why, fmt.Sprintf("%d blocking catches %s", cr.Unmeasurable, Unmeasurable))
+		why = append(why, fmt.Sprintf("%d correctness blockers %s", cr.Unmeasurable, Unmeasurable))
 	}
 	if cr.Caught < g.MinCaught {
-		why = append(why, fmt.Sprintf("%d blocking catches caught, fewer than the %d required", cr.Caught, g.MinCaught))
+		why = append(why, fmt.Sprintf("%d correctness blockers caught, fewer than the %d required", cr.Caught, g.MinCaught))
 	}
 	if cr.Caught*100 < g.CaughtPercent*cr.Blocking {
-		why = append(why, fmt.Sprintf("%d of %d blocking catches caught, under the %d%% required", cr.Caught, cr.Blocking, g.CaughtPercent))
+		why = append(why, fmt.Sprintf("%d of %d correctness blockers caught, under the %d%% required", cr.Caught, cr.Blocking, g.CaughtPercent))
 	}
 	return len(why) == 0, strings.Join(why, "; ")
 }

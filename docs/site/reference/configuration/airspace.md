@@ -2,7 +2,7 @@
 id: site-config-airspace
 title: Airspace
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-RUN-010, LUCY-VAL-008, LUCY-VAL-011]
 ---
@@ -17,8 +17,8 @@ With the [shared resource fields](index.md#shared-resource-fields) in place, eac
 |---|---|---|
 | `displayName` | String, up to 128 characters | Display name in lucy. |
 | `bench` | Object | Benchmark thresholds used when you [take over a task class](../../how-to/takeover.md). |
-| `bench.caughtPercent` | Integer, 1–100 | Percentage of blocking benchmark findings lucy must catch. Default 100. |
-| `bench.minCaught` | Integer, 1–10,000 | Minimum number of blocking benchmark findings lucy must catch. Default 3. |
+| `bench.caughtPercent` | Integer, 1–100 | Percentage of blocking correctness findings in the benchmark that lucy must catch. Default 100. |
+| `bench.minCaught` | Integer, 1–10,000 | Minimum number of blocking correctness findings in the benchmark that lucy must catch. Default 3. |
 | `public` | Object | Public-text lint settings. |
 | `public.deny` | List of up to 64 distinct strings, 2–128 characters each | Terms barred from published commits and pull request text. Matching is case-insensitive and uses whole words. |
 | `supervisor` | Object | Enables proposals for Pilot questions. You give the answer. |
