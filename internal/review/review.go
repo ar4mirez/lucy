@@ -45,9 +45,9 @@ const (
 	maxTokensReply = 4096
 )
 
-// Anthropic's structured output schema subset omits upper array bounds, string lengths,
-// and numeric bounds. Describe those limits here; ParseFindings enforces the count and line
-// and trims text that runs long.
+// Anthropic's structured output schema supports pattern but omits string length keywords.
+// The pattern matches any character. ParseFindings enforces nonblank text, the count,
+// and the line bound, and caps text at the stated limits.
 var findingsSchema = map[string]any{
 	"type": "object", "additionalProperties": false, "required": []string{"findings"},
 	"properties": map[string]any{
@@ -58,10 +58,10 @@ var findingsSchema = map[string]any{
 				"required": []string{"severity", "file", "line", "title", "detail"},
 				"properties": map[string]any{
 					"severity": map[string]any{"type": "string", "enum": []string{Blocker, Major, Minor}},
-					"file":     map[string]any{"type": "string", "description": fmt.Sprintf("Repository path, at most %d UTF-8 bytes.", maxFile)},
+					"file":     map[string]any{"type": "string", "pattern": `[\s\S]`, "description": fmt.Sprintf("Nonblank repository path, at most %d UTF-8 bytes.", maxFile)},
 					"line":     map[string]any{"type": "integer", "description": "A nonnegative line number. Use 0 when there is no line."},
-					"title":    map[string]any{"type": "string", "description": fmt.Sprintf("Short description, at most %d UTF-8 bytes.", maxTitle)},
-					"detail":   map[string]any{"type": "string", "description": fmt.Sprintf("Why it matters and how to fix it, at most %d UTF-8 bytes.", maxDetail)},
+					"title":    map[string]any{"type": "string", "pattern": `[\s\S]`, "description": fmt.Sprintf("Nonblank short description, at most %d UTF-8 bytes.", maxTitle)},
+					"detail":   map[string]any{"type": "string", "pattern": `[\s\S]`, "description": fmt.Sprintf("Why it matters and how to fix it, at most %d UTF-8 bytes.", maxDetail)},
 				},
 			},
 		},
@@ -333,8 +333,8 @@ func (r *Reviewer) ask(ctx context.Context, org, route, model, system, user stri
 }
 
 // ParseFindings reads a reviewer's answer strictly: one JSON object with only a findings list, each
-// finding with every field and a known severity. Anything else is an error: a failed review. Text
-// longer than its limit is trimmed, not refused.
+// finding with every field and a known severity. The file, title and detail must
+// contain non-whitespace text within their size limits.
 func ParseFindings(text string) ([]Finding, error) {
 	var a struct {
 		Findings []struct {
@@ -362,8 +362,12 @@ func ParseFindings(text string) ([]Finding, error) {
 		if *f.Line < 0 {
 			return nil, fmt.Errorf("%w: finding %d has a negative line", errMalformedAnswer, i+1)
 		}
-		out = append(out, Finding{Severity: *f.Severity, File: capText(*f.File, maxFile), Line: *f.Line,
-			Title: capText(*f.Title, maxTitle), Detail: capText(*f.Detail, maxDetail)})
+		finding := Finding{Severity: *f.Severity, File: capText(*f.File, maxFile), Line: *f.Line,
+			Title: capText(*f.Title, maxTitle), Detail: capText(*f.Detail, maxDetail)}
+		if strings.TrimSpace(finding.File) == "" || strings.TrimSpace(finding.Title) == "" || strings.TrimSpace(finding.Detail) == "" {
+			return nil, fmt.Errorf("%w: finding %d requires a nonblank file, title and detail", errMalformedAnswer, i+1)
+		}
+		out = append(out, finding)
 	}
 	return out, nil
 }

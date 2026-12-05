@@ -204,6 +204,9 @@ func TestASecretLikeFileAloneAppliesTheSecurityLens(t *testing.T) {
 
 func TestParseFindingsIsStrict(t *testing.T) {
 	const finding = `{"severity":"blocker","file":"a.go","line":3,"title":"t","detail":"d"}`
+	if fs, err := review.ParseFindings(`{"findings":[]}`); err != nil || len(fs) != 0 {
+		t.Fatalf("empty findings: %v %v", fs, err)
+	}
 	if fs, err := review.ParseFindings(`{"findings":[` + finding + `]}`); err != nil || len(fs) != 1 {
 		t.Fatalf("%v %v", fs, err)
 	}
@@ -226,12 +229,19 @@ func TestParseFindingsIsStrict(t *testing.T) {
 		"two objects":      `{"findings": []} {"findings": []}`,
 		"trailing garbage": `{"findings": []} ]`,
 		"missing file":     `{"findings":[` + strings.Replace(finding, `"file":"a.go",`, "", 1) + `]}`,
+		"empty file":       `{"findings":[` + strings.Replace(finding, `"file":"a.go"`, `"file":""`, 1) + `]}`,
+		"blank file":       `{"findings":[` + strings.Replace(finding, `"file":"a.go"`, `"file":"\t "`, 1) + `]}`,
+		"empty title":      `{"findings":[` + strings.Replace(finding, `"title":"t"`, `"title":""`, 1) + `]}`,
+		"blank title":      `{"findings":[` + strings.Replace(finding, `"title":"t"`, `"title":" \u00a0"`, 1) + `]}`,
+		"truncated blank":  `{"findings":[` + strings.Replace(finding, `"title":"t"`, `"title":"`+strings.Repeat(" ", 200)+`t"`, 1) + `]}`,
+		"empty detail":     `{"findings":[` + strings.Replace(finding, `"detail":"d"`, `"detail":""`, 1) + `]}`,
+		"blank detail":     `{"findings":[` + finding + "," + strings.Replace(finding, `"detail":"d"`, `"detail":"\r\n"`, 1) + `]}`,
 		"null line":        `{"findings":[` + strings.Replace(finding, `"line":3`, `"line":null`, 1) + `]}`,
 		"negative line":    `{"findings":[` + strings.Replace(finding, `"line":3`, `"line":-1`, 1) + `]}`,
 		"too many":         `{"findings":[` + strings.Repeat(finding+",", 50) + finding + `]}`,
 	} {
-		if _, err := review.ParseFindings(text); err == nil {
-			t.Errorf("%s was accepted", name)
+		if fs, err := review.ParseFindings(text); err == nil || len(fs) != 0 {
+			t.Errorf("%s: expected rejection of the whole answer, got %v %v", name, fs, err)
 		}
 	}
 }
@@ -327,6 +337,7 @@ func TestStructuredReviewRetriesAndAccountsForUsage(t *testing.T) {
 	const (
 		valid = `{"findings":[]}`
 		bad   = `{"findings":[{"severity":"blocker","line":1,"title":"missing file","detail":"add it"}]}`
+		blank = `{"findings":[{"severity":"minor","file":"","line":0,"title":"","detail":""}]}`
 	)
 	for _, tc := range []struct {
 		name, first, second, stop, failure string
@@ -335,8 +346,10 @@ func TestStructuredReviewRetriesAndAccountsForUsage(t *testing.T) {
 		{name: "valid", first: valid, budget: 500},
 		{name: "malformed then valid", first: "Looks good, ship it.", second: valid, budget: 500},
 		{name: "schema violation then valid", first: bad, second: valid, budget: 500},
+		{name: "blank finding then valid", first: blank, second: valid, budget: 500},
 		{name: "truncated then valid", first: valid, stop: "max_tokens", second: valid, budget: 500},
 		{name: "two invalid answers", first: bad, second: "Looks good, ship it.", failure: review.FailAnswer, budget: 500},
+		{name: "two blank finding answers", first: blank, second: blank, failure: review.FailAnswer, budget: 500},
 		{name: "retry would start past budget", first: bad, failure: review.FailBudget, budget: 350},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -366,7 +379,7 @@ func TestStructuredReviewRetriesAndAccountsForUsage(t *testing.T) {
 				wantCalls = 2
 			}
 			wantTokens := int64(wantCalls) * 350
-			if err != nil || c.Passed() != (tc.failure == "") || c.Failure != tc.failure || c.Tokens != wantTokens || calls.Load() != wantCalls {
+			if err != nil || c.Passed() != (tc.failure == "") || c.Failure != tc.failure || len(c.Findings) != 0 || c.Tokens != wantTokens || calls.Load() != wantCalls {
 				t.Fatalf("review %+v, calls %d, err %v", c, calls.Load(), err)
 			}
 			if used, err := supervise.Used(ctx, st, "acme", "2026-12-01"); err != nil || used != wantTokens {
@@ -412,6 +425,9 @@ func checkFindingsSchema(t *testing.T, req *http.Request) {
 		`{"findings":[],"approved":true}`: false,
 		`{"findings":[{"severity":"critical","file":"a.go","line":3,"title":"t","detail":"d"}]}`: false,
 		`{"findings":[{"severity":"blocker","line":3,"title":"t","detail":"d"}]}`:                false,
+		`{"findings":[{"severity":"minor","file":"","line":0,"title":"t","detail":"d"}]}`:        false,
+		`{"findings":[{"severity":"minor","file":"a.go","line":0,"title":"","detail":"d"}]}`:     false,
+		`{"findings":[{"severity":"minor","file":"a.go","line":0,"title":"t","detail":""}]}`:     false,
 	} {
 		var data any
 		if err := json.Unmarshal([]byte(example), &data); err != nil {
