@@ -2,7 +2,7 @@
 id: tech-bench
 title: The validation benchmark
 status: active
-version: 8
+version: 9
 owner: ar4mirez
 requirements: [LUCY-VAL-008]
 ---
@@ -71,8 +71,9 @@ queued again:
 - **The review.** The Runway's `lucy-review` binding reviews the change from `base` to `head`, with
   the docs check when it has one ([check](check.md#review)): the same context pack, sanitized, the
   same gateway, the same daily token budget, recorded as a review of the run `bench/<case>`. The
-  pack includes the imported goal and acceptance criteria when supplied. Without a goal it uses a
-  generic request to review the change as it stands.
+  pack puts the imported goal and acceptance criteria first when supplied, before the diff, full
+  changed files and bounded references to unchanged files. Without a goal it uses a generic
+  request to review the change as it stands.
 - **The public-text lint** of the case's commit messages ([public text](public-text.md)).
 - **Where.** Only lucy's own bare clone of the Runway's repository, at the case's commits: nothing
   is fetched, pushed, opened or written to a working copy.

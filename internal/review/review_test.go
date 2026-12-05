@@ -146,10 +146,15 @@ func TestATouchedFileNameIsOnlyItself(t *testing.T) {
 	dir := t.TempDir()
 	git(t, dir, "init", "--quiet")
 	write(t, dir, "README", "x\n")
+	write(t, dir, "nested", "a file at the base commit\n")
 	git(t, dir, "add", "-A")
 	git(t, dir, "commit", "--quiet", "-m", "base")
 	base := git(t, dir, "rev-parse", "HEAD")
-	secrets := map[string]string{".env": "hunter2", ".envrc": "envrc-secret", ".env-production": "prod-secret", ".env_local": "local-secret"}
+	if err := os.Remove(filepath.Join(dir, "nested")); err != nil {
+		t.Fatal(err)
+	}
+	secrets := map[string]string{".env": "hunter2", ".envrc": "envrc-secret", ".env-production": "prod-secret",
+		".env_local": "local-secret", "nested/.env": "nested-secret"}
 	for name, body := range secrets {
 		write(t, dir, name, body+"\n")
 	}

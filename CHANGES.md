@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 152
+version: 153
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -14,4 +14,6 @@ Changes since the last release. When a version is cut, its section moves to
 
 ## Unreleased
 
+- Live and bench code reviews get the full task goal and acceptance criteria first, followed by
+  the diff, full changed files where they fit, and bounded references to unchanged files.
 - `lucy-review` rejects findings with a blank file, title or detail. An empty findings array is valid.
