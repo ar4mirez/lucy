@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 21
+version: 22
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007, LUCY-VAL-011]
 ---
@@ -197,7 +197,10 @@ is not retried. The daemon reviews in the background and records `review.complet
 - **Findings.** The reviewer model must support Anthropic Messages JSON-schema output. The daemon
   validates the returned `{"findings": [{severity, file, line, title, detail}]}` object locally:
   every field present, no others, a `blocker`, `major` or `minor` severity, a nonnegative line and
-  at most 50 findings. Text past its size limit is trimmed, not refused. An invalid answer
+  at most 50 findings. An empty `findings` array is valid. Each finding needs a nonblank `file`,
+  `title` and `detail` within their size limits. The schema pattern `^[\s\S]+$` requires at least
+  one character per field, and the parser rejects whitespace-only text after truncating to those
+  limits. An invalid answer
   gets one retry if budget remains. Both calls count toward the budget, and a second invalid
   answer fails the review. A reviewer of the implementer's family (Claude Code's: `anthropic`)
   is allowed and recorded as
