@@ -89,7 +89,7 @@ type ClassReport struct {
 	Replayed     int
 	Failed       int
 	Pending      int
-	Blocking     int // the blocking catches of the replayed cases
+	Blocking     int // the correctness blocking catches of the replayed cases
 	Caught       int
 	Missed       []string // each missed catch, "case file:line title", at most MaxListed
 	MissedN      int      // how many were missed
@@ -97,8 +97,13 @@ type ClassReport struct {
 	Extras       []string // each of lucy's blockers that caught no catch, as Missed, at most MaxListed
 	Extra        int      // how many of lucy's blockers caught no catch
 	SameFamily   int      // replays by a reviewer of the implementer's family
-	Matching     bool     // some blocking catch to measure, every one caught, every case replayed
+	Matching     bool     // some correctness blocker to measure, every one caught, every case replayed
 	Why          string   // when not matching: why, in lucy's words
+
+	JudgmentCaught  int
+	JudgmentMissed  int
+	JudgmentCatches []string // listed caught judgments, at most MaxListed
+	JudgmentMisses  []string // listed missed judgments, at most MaxListed
 }
 
 // Report matches every case with its replay and reports per org and class, sorted.
@@ -128,21 +133,28 @@ func Report(cases []Case, replays map[string]Replayed) []ClassReport {
 			cr.SameFamily++
 		}
 		caught, missed, extra := Match(c, r)
-		cr.Blocking += len(caught) + len(missed)
-		cr.Caught += len(caught)
-		cr.MissedN += len(missed)
 		cr.Extra += len(extra)
+		for _, k := range caught {
+			if k.Kind == Judgment {
+				cr.JudgmentCaught++
+				cr.JudgmentCatches = listCatch(cr.JudgmentCatches, c.ID, k)
+				continue
+			}
+			cr.Blocking++
+			cr.Caught++
+		}
 		for _, k := range missed {
+			if k.Kind == Judgment {
+				cr.JudgmentMissed++
+				cr.JudgmentMisses = listCatch(cr.JudgmentMisses, c.ID, k)
+				continue
+			}
+			cr.Blocking++
+			cr.MissedN++
 			if k.Check {
 				cr.Unmeasurable++
 			}
-			if len(cr.Missed) < MaxListed {
-				m := listed(c.ID, k.File, k.Line, k.Title)
-				if k.Check {
-					m += " " + Unmeasurable
-				}
-				cr.Missed = append(cr.Missed, m)
-			}
+			cr.Missed = listCatch(cr.Missed, c.ID, k)
 		}
 		for _, f := range extra {
 			if len(cr.Extras) < MaxListed {
@@ -174,4 +186,15 @@ func Report(cases []Case, replays map[string]Replayed) []ClassReport {
 		out = append(out, *cr)
 	}
 	return out
+}
+
+func listCatch(list []string, id string, k Catch) []string {
+	if len(list) >= MaxListed {
+		return list
+	}
+	entry := listed(id, k.File, k.Line, k.Title)
+	if k.Check {
+		entry += " " + Unmeasurable
+	}
+	return append(list, entry)
 }

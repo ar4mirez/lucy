@@ -14,14 +14,14 @@ import (
 )
 
 // Gate is an org's takeover gate (LUCY-VAL-008): a task class may be taken over only when every one
-// of its cases replayed, at least CaughtPercent of its blocking catches were caught, and at least
+// of its cases replayed, at least CaughtPercent of its correctness blockers were caught, and at least
 // MinCaught were, so that a few lucky catches cannot qualify a class.
 type Gate struct {
 	CaughtPercent int `json:"caught_percent"`
 	MinCaught     int `json:"min_caught"`
 }
 
-// DefaultGate is the gate of an org whose Airspace sets none: every blocking catch caught, and at
+// DefaultGate is the gate of an org whose Airspace sets none: every correctness blocker caught, and at
 // least three.
 var DefaultGate = Gate{CaughtPercent: 100, MinCaught: 3}
 

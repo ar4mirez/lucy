@@ -115,7 +115,7 @@ func (b *benches) drain() {
 // run may replay it (a spent budget, an unavailable gateway or model, a clone not ready yet),
 // deterministic otherwise.
 func (b *benches) replay(ctx context.Context, c bench.Case) bench.Replayed {
-	r := bench.Replayed{Case: c.ID, Digest: bench.Digest(c), Engine: bench.Engine}
+	r := bench.Replayed{Case: c.ID, Digest: bench.ReplayDigest(c), Engine: bench.Engine}
 	fail := func(kind, why string) bench.Replayed {
 		r.Failure, r.Error = kind, capWhy(why)
 		return r

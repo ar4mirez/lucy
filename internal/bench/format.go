@@ -62,8 +62,15 @@ type Catch struct {
 	// Check marks a catch no-mistakes made by running the code (a failing build, test or lint),
 	// not by reading it: lucy can measure it only by running the Runway's check stages on the
 	// case, which a bench run does not do yet, so a blocking one counts as missed.
-	Check bool `json:"check,omitempty"`
+	Check bool   `json:"check,omitempty"`
+	Kind  string `json:"kind,omitempty"` // empty means Correctness
 }
+
+// The kinds of baseline catches.
+const (
+	Correctness = "correctness"
+	Judgment    = "judgment"
+)
 
 // Blocking returns the catches that blocked.
 func (c Case) Blocking() []Catch {
@@ -109,12 +116,13 @@ type line struct {
 	Title      *string `json:"title"`
 	Blocking   *bool   `json:"blocking"`
 	Check      *bool   `json:"check"`
+	Kind       *string `json:"kind"`
 }
 
 // fields each line type may carry; any other field is refused.
 var fields = map[string][]string{
 	"case":  {"v", "type", "org", "case", "class", "runway", "base", "head", "goal", "acceptance"},
-	"catch": {"v", "type", "case", "file", "line", "severity", "title", "blocking", "check"},
+	"catch": {"v", "type", "case", "file", "line", "severity", "title", "blocking", "check", "kind"},
 }
 
 // Parse reads an import file: a case line before its catches, every line a JSON object of version
@@ -172,6 +180,9 @@ func Parse(r io.Reader) ([]Case, error) {
 			}
 			if l.Check != nil {
 				k.Check = *l.Check
+			}
+			if l.Kind != nil {
+				k.Kind = *l.Kind
 			}
 			if err := validCatch(k); err != nil {
 				return nil, fmt.Errorf("line %d: %w", n, err)
@@ -234,6 +245,9 @@ func readLine(raw []byte) (line, error) {
 		if l.Case == nil || l.File == nil || l.Severity == nil || l.Title == nil || l.Blocking == nil {
 			return line{}, refuse("a catch line needs case, file, severity, title and blocking")
 		}
+		if keys["kind"] != nil && (l.Kind == nil || *l.Kind == "") {
+			return line{}, refuse("kind: correctness or judgment")
+		}
 	}
 	return l, nil
 }
@@ -283,6 +297,8 @@ func validCatch(k Catch) error {
 		return refuse("line: 0 (none) or a line number")
 	case !severityRE.MatchString(k.Severity):
 		return refuse("severity: lower-case letters, at most 16")
+	case k.Kind != "" && k.Kind != Correctness && k.Kind != Judgment:
+		return refuse("kind: correctness or judgment")
 	case k.Title == "" || len(k.Title) > MaxTitle || !utf8.ValidString(k.Title):
 		return refuse("title: 1 to %d bytes of UTF-8", MaxTitle)
 	case shadow.LooksLikeCredential(k.Title) || shadow.LooksLikeCredential(k.File):

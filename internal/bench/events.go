@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ar4mirez/lucy/internal/eventstore"
@@ -21,19 +22,40 @@ func Stream(org string) string { return StreamPrefix + org }
 
 // importedV1 is the original case record, before task context could be imported.
 type importedV1 struct {
+	Case   importCaseV1 `json:"case"`
+	Digest string       `json:"digest"`
+}
+
+type importCaseV1 struct {
+	Org     string    `json:"org"`
+	ID      string    `json:"case"`
+	Class   string    `json:"class"`
+	Runway  string    `json:"runway"`
+	Base    string    `json:"base"`
+	Head    string    `json:"head"`
+	Catches []catchV1 `json:"catches"`
+}
+
+type catchV1 struct {
+	File     string `json:"file"`
+	Line     int    `json:"line"`
+	Severity string `json:"severity"`
+	Title    string `json:"title"`
+	Blocking bool   `json:"blocking"`
+	Check    bool   `json:"check,omitempty"`
+}
+
+// importedV2 added task text. All its catches are implicitly correctness catches.
+type importedV2 struct {
 	Case struct {
-		Org     string  `json:"org"`
-		ID      string  `json:"case"`
-		Class   string  `json:"class"`
-		Runway  string  `json:"runway"`
-		Base    string  `json:"base"`
-		Head    string  `json:"head"`
-		Catches []Catch `json:"catches"`
+		importCaseV1
+		Goal       string `json:"goal,omitempty"`
+		Acceptance string `json:"acceptance,omitempty"`
 	} `json:"case"`
 	Digest string `json:"digest"`
 }
 
-// Imported records an imported case and its digest, including any prior task text retained.
+// Imported records an imported case and its digest, with task text and catch kinds.
 type Imported struct {
 	Case   Case   `json:"case"`
 	Digest string `json:"digest"`
@@ -56,7 +78,7 @@ type Finding struct {
 // or why the replay failed, which makes the case not comparable.
 type Replayed struct {
 	Case       string    `json:"case"`
-	Digest     string    `json:"digest"` // the case's, as replayed
+	Digest     string    `json:"digest"` // the case's ReplayDigest
 	Engine     int       `json:"engine"`
 	Model      string    `json:"model,omitempty"`
 	SameFamily bool      `json:"same_family,omitempty"`
@@ -78,21 +100,43 @@ const (
 // EventType and EventVersion implement eventstore.Payload.
 func (importedV1) EventType() string { return "bench.imported" }
 func (importedV1) EventVersion() int { return 1 }
+func (importedV2) EventType() string { return "bench.imported" }
+func (importedV2) EventVersion() int { return 2 }
 func (Imported) EventType() string   { return "bench.imported" }
-func (Imported) EventVersion() int   { return 2 }
+func (Imported) EventVersion() int   { return 3 }
 func (Replayed) EventType() string   { return "bench.replayed" }
 func (Replayed) EventVersion() int   { return 1 }
 
 // Payloads are the benchmark's events.
 func Payloads() []eventstore.Payload {
-	return []eventstore.Payload{importedV1{}, Imported{}, Replayed{}, GateSet{}}
+	return []eventstore.Payload{importedV1{}, importedV2{}, Imported{}, Replayed{}, GateSet{}}
 }
 
 // Digest is a case's digest: what an import compares to know the same case again.
 func Digest(c Case) string {
-	b, _ := json.Marshal(c) // a Case always marshals
+	b, _ := json.Marshal(withoutCatchKind(c, Correctness)) // a Case always marshals
 	d := sha256.Sum256(b)
 	return hex.EncodeToString(d[:])
+}
+
+// ReplayDigest identifies the inputs of a replay. Catch kinds only affect scoring, so a
+// kind-only update can use the same replay, including one recorded before kinds were added.
+func ReplayDigest(c Case) string {
+	return Digest(withoutCatchKind(c, Judgment))
+}
+
+func withoutCatchKind(c Case, kind string) Case {
+	first := slices.IndexFunc(c.Catches, func(k Catch) bool { return k.Kind == kind })
+	if first < 0 {
+		return c
+	}
+	c.Catches = slices.Clone(c.Catches)
+	for i := first; i < len(c.Catches); i++ {
+		if c.Catches[i].Kind == kind {
+			c.Catches[i].Kind = ""
+		}
+	}
+	return c
 }
 
 // Projector keeps each org's imported cases.
@@ -166,7 +210,7 @@ type Outcome string
 
 // Outcomes.
 const (
-	Recorded  Outcome = "recorded"  // a new case or an update to its task text, recorded
+	Recorded  Outcome = "recorded"  // a new case or an update to its task text or catch kinds
 	Unchanged Outcome = "unchanged" // the same case was imported before: nothing recorded
 )
 
@@ -203,7 +247,7 @@ type Recorder struct {
 	Commits Commits
 }
 
-// Import validates c again and records new cases and changes to their task text.
+// Import validates c again and records new cases and changes to their task text or catch kinds.
 // Other changes to an existing case return ErrConflict.
 func (r *Recorder) Import(ctx context.Context, actor string, c Case) (Outcome, error) {
 	if err := Validate(c); err != nil {
@@ -242,10 +286,10 @@ func (r *Recorder) Import(ctx context.Context, actor string, c Case) (Outcome, e
 			if err := json.Unmarshal([]byte(record), &old); err != nil {
 				return err
 			}
-			// Compare the existing baseline with the incoming one using the old task text.
+			// The baseline stays fixed except for catch kinds and task text.
 			baseline := c
 			baseline.Goal, baseline.Acceptance = old.Goal, old.Acceptance
-			if Digest(baseline) != prev {
+			if ReplayDigest(baseline) != ReplayDigest(old) {
 				return ErrConflict
 			}
 			if c.Goal == "" {
@@ -330,7 +374,7 @@ func Replays(ctx context.Context, q Querier, org string) (map[string]Replayed, e
 
 // Current reports whether r, when ok, is a replay of c by this engine: c needs no replay.
 func Current(c Case, r Replayed, ok bool) bool {
-	return ok && r.Digest == Digest(c) && r.Engine == Engine
+	return ok && r.Digest == ReplayDigest(c) && r.Engine == Engine
 }
 
 // Due reports whether c is to be replayed, given its latest replay r when ok: it has no current

@@ -34,8 +34,21 @@ func TestParse(t *testing.T) {
 	if b := cs[0].Blocking()[0]; b.File != "internal/auth/login.go" || b.Line != 42 {
 		t.Fatalf("blocking %+v", b)
 	}
+	if cs[0].Catches[0].Kind != "" {
+		t.Fatalf("omitted kind: %+v", cs[0].Catches[0])
+	}
 	if cs[0].Goal != "" || cs[0].Acceptance != "" || cs[1].Goal != "Fix failed login" || cs[1].Acceptance != "Return an error.\nKeep the session open." {
 		t.Fatalf("task text %+v", cs)
+	}
+}
+
+func TestParseCatchKinds(t *testing.T) {
+	for _, kind := range []string{bench.Correctness, bench.Judgment} {
+		file := caseLine("pr-12") + "\n" + strings.TrimSuffix(catchLine, "}") + `,"kind":"` + kind + `"}`
+		cs, err := bench.Parse(strings.NewReader(file))
+		if err != nil || len(cs) != 1 || len(cs[0].Catches) != 1 || cs[0].Catches[0].Kind != kind {
+			t.Fatalf("parse %s: %+v, err %v", kind, cs, err)
+		}
 	}
 }
 
@@ -56,6 +69,9 @@ func TestParseRefuses(t *testing.T) {
 		"a long acceptance":        strings.TrimSuffix(caseLine("pr-12"), "}") + `,"acceptance":"` + strings.Repeat("x", 1601) + `"}`,
 		"acceptance is a number":   strings.TrimSuffix(caseLine("pr-12"), "}") + `,"acceptance":1}`,
 		"a catch with a goal":      caseLine("pr-12") + "\n" + strings.TrimSuffix(catchLine, "}") + `,"goal":"Fix login"}`,
+		"an unknown catch kind":    caseLine("pr-12") + "\n" + strings.TrimSuffix(catchLine, "}") + `,"kind":"other"}`,
+		"an empty catch kind":      caseLine("pr-12") + "\n" + strings.TrimSuffix(catchLine, "}") + `,"kind":""}`,
+		"a null catch kind":        caseLine("pr-12") + "\n" + strings.TrimSuffix(catchLine, "}") + `,"kind":null}`,
 		"no blocking field":        caseLine("pr-12") + "\n" + strings.Replace(catchLine, `,"blocking":true`, "", 1),
 		"a negative line":          caseLine("pr-12") + "\n" + strings.Replace(catchLine, `"line":42`, `"line":-1`, 1),
 		"not JSON":                 "case pr-12",

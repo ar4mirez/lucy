@@ -2,7 +2,7 @@
 id: tech-bench
 title: The validation benchmark
 status: active
-version: 9
+version: 10
 owner: ar4mirez
 requirements: [LUCY-VAL-008]
 ---
@@ -42,22 +42,30 @@ before its catches:
 | `file`, `line` | where no-mistakes found it: a clean relative path, and a line (0 or absent for none) |
 | `severity`, `title` | as no-mistakes named it (lower-case letters; at most 200 bytes) |
 | `blocking` | whether it blocked the pull request: only blocking catches are matched |
+| `kind` | optional, `correctness` (the default) or `judgment` |
 | `check` | optional, `true` for a catch no-mistakes found by running the code (a failing build, test or lint); see below |
+
+A **correctness** catch identifies a defect against the task's intent, acceptance criteria,
+or a documented contract, or identifies an evident bug. A **judgment** catch asks the owner
+to choose between acceptable alternatives, such as keeping a documented design limit or
+accepting a simplification. A no-mistakes `ask-user` finding answered as a tradeoff is a
+judgment catch. Apply the rubric to what the finding establishes, since an `ask-user`
+finding can also establish a defect and ask the owner how to fix it.
 
 A check catch is recorded with its case, but lucy measures it only by running the Runway's
 lucy-check stages on the case, which a bench run does not do yet. Until it does, a blocking check
-catch counts as missed, listed as `(not measurable until check stages run in bench)`, and closes
-its class's takeover gate whatever the gate's share: a class whose blocking catches come from tests
-cannot pass the gate early.
+catch is listed as missed with `(not measurable until check stages run in bench)`. A blocking
+correctness catch that needs check stages closes its class's takeover gate at any caught share.
 
 ## Import
 
 `lucy bench import <file>` checks the file and sends each case to the daemon (`bench.import`,
 admin scope), which checks it again and records it (`bench.imported` on `bench/<org>`). Re-importing
-the same case can update its goal or acceptance criteria. Omitted and empty strings preserve any
-previously recorded text. An identical import changes nothing. Changes to an existing case's class,
-Runway, commits or catches require a new case id. New cases require an admitted Airspace, a
-configured Runway and commits present in lucy's clone.
+the same case can update its goal, acceptance criteria or catch kinds. Omitted and empty task
+strings preserve previously recorded text. An omitted kind means `correctness` on each import.
+An identical import changes nothing. Changes to an existing case's class, Runway, commits or
+other catch fields require a new case id. New cases require an admitted Airspace, a configured
+Runway and commits present in lucy's clone.
 `lucy bench ls [--org <org>]` lists the cases (`bench.list`).
 
 ## Replay
@@ -91,13 +99,14 @@ as failed, so the case is not comparable, with its failure's kind:
   after a retry, or commit messages that cannot be read. Only `lucy bench run --retry-failed`
   replays it again.
 
-An update to the goal or acceptance criteria makes a case pending again. A new replay engine,
-a transient failure on the next run, or `--retry-failed` also makes a case eligible to replay.
+An update to the goal or acceptance criteria makes a case pending again. A kind-only update
+rescores any current replay. A new replay engine, a transient failure on the next run, or
+`--retry-failed` also makes a case eligible to replay.
 `lucy bench ls` shows each case's replay status and the reason for any failure.
 
 ## Report
 
-`lucy bench report [--org <org>]` (`bench.report`) matches each replayed case's blocking catches
+`lucy bench report [--org <org>] [--json]` (`bench.report`) matches each replayed case's blocking catches
 with the blockers lucy reported (`internal/bench/match.go`):
 
 - **Caught.** A blocking catch is caught by a blocker lucy reported on the same file within 10
@@ -106,12 +115,13 @@ with the blockers lucy reported (`internal/bench/match.go`):
   the catch's file, does not count.
 - **Extra.** Each of lucy's blockers that caught no catch is an extra, never a miss: counted, and
   listed (up to 20, as `case file:line title`).
-- **Per org and task class:** cases, replayed, failed and pending; the blocking catches of the
-  replayed cases, how many were caught, and each one missed (up to 20, as `case file:line title`);
-  how many of the missed are check catches (`unmeasurable`; see [the file](#the-file)); the extras; and how many replays a reviewer of the implementer's family made.
+- **Per org and task class.** The report shows case counts, correctness blockers caught and
+  missed, extras, and replays by a reviewer of the implementer's family. It lists up to 20
+  correctness misses as `case file:line title` and counts how many of those misses are check
+  catches (`unmeasurable`, see [the file](#the-file)). Blocking judgments have separate
+  caught and missed counts and lists (up to 20 entries per list).
 - **Matching.** A class matches only when every case replayed (none failed, none pending), its
-  replayed cases hold at least one blocking catch, and every blocking catch was caught; otherwise
-  the report says why (with no blocking catch, "no blocking catches to measure").
+  replayed cases hold at least one correctness blocker, and every correctness blocker was caught.
 
 ## Takeover gate
 
@@ -119,9 +129,11 @@ A task class may be taken over only when its org's takeover gate is open for it
 (`internal/bench/gate.go`):
 
 - **Every case replayed:** none of the class's cases failed to replay or is pending.
-- **Caught share:** at least `caughtPercent` of its blocking catches were caught; 100 by default.
-- **Minimum caught:** at least `minCaught` blocking catches were caught; 3 by default, so a few
-  lucky catches cannot qualify a class.
+- **Caught share:** at least `caughtPercent` of its correctness blockers were caught (100 by default).
+- **Minimum caught:** at least `minCaught` correctness blockers were caught (3 by default).
+
+Judgment catches are informational. A missed judgment leaves the gate verdict unchanged, and
+a caught judgment contributes zero toward the minimum.
 
 Each org sets its gate in its Airspace, as `spec.bench`:
 

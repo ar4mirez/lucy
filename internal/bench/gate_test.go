@@ -47,6 +47,42 @@ func TestJudge(t *testing.T) {
 	}
 }
 
+func TestJudgeWithMixedCatchKinds(t *testing.T) {
+	c := bench.Case{ID: "c1", Org: "acme", Class: "ship", Catches: []bench.Catch{
+		{File: "a.go", Title: "implicit correctness", Blocking: true},
+		{File: "b.go", Title: "explicit correctness", Blocking: true, Kind: bench.Correctness},
+		{File: "c.go", Title: "judgment caught", Blocking: true, Kind: bench.Judgment},
+		{File: "d.go", Title: "judgment missed", Blocking: true, Kind: bench.Judgment, Check: true},
+	}}
+	r := bench.Replayed{Case: c.ID, Digest: bench.ReplayDigest(c), Engine: bench.Engine, Findings: []bench.Finding{
+		{File: "a.go", Severity: "blocker"},
+		{File: "c.go", Severity: "blocker"},
+		{File: "b.go", Severity: "blocker"},
+	}}
+	for _, tc := range []struct {
+		name     string
+		findings int
+		minimum  int
+		open     bool
+	}{
+		{"judgment miss leaves the gate open", 3, 2, true},
+		{"judgment catch cannot meet the minimum", 3, 3, false},
+		{"correctness miss closes the gate", 2, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r.Findings = r.Findings[:tc.findings]
+			report := bench.Report([]bench.Case{c}, map[string]bench.Replayed{"acme/c1": r})[0]
+			if report.Blocking != 2 || report.Caught != tc.findings-1 || report.JudgmentCaught != 1 ||
+				report.JudgmentMissed != 1 || report.Unmeasurable != 0 || report.Extra != 0 {
+				t.Fatalf("report %+v", report)
+			}
+			if open, why := bench.Judge(report, bench.Gate{CaughtPercent: 100, MinCaught: tc.minimum}); open != tc.open {
+				t.Fatalf("gate open = %v, want %v (%s)", open, tc.open, why)
+			}
+		})
+	}
+}
+
 func airspace(org string, b map[string]any) spec.Resource {
 	r := spec.Resource{APIVersion: spec.LucyAPIVersion, Kind: "Airspace", Metadata: spec.Metadata{Name: org, Namespace: org}, Spec: map[string]any{}}
 	if b != nil {
