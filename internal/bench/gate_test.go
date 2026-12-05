@@ -30,9 +30,9 @@ func TestJudge(t *testing.T) {
 		why  string
 	}{
 		"all three caught":       {bench.ClassReport{Blocking: 3, Caught: 3}, def, true, ""},
-		"two of two: too few":    {bench.ClassReport{Blocking: 2, Caught: 2}, def, false, "2 blocking catches caught, fewer than the 3 required"},
-		"nothing to measure":     {bench.ClassReport{}, def, false, "0 blocking catches caught, fewer than the 3 required"},
-		"one missed":             {bench.ClassReport{Blocking: 5, Caught: 4}, def, false, "4 of 5 blocking catches caught, under the 100% required"},
+		"two of two: too few":    {bench.ClassReport{Blocking: 2, Caught: 2}, def, false, "2 correctness blockers caught, fewer than the 3 required"},
+		"nothing to measure":     {bench.ClassReport{}, def, false, "0 correctness blockers caught, fewer than the 3 required"},
+		"one missed":             {bench.ClassReport{Blocking: 5, Caught: 4}, def, false, "4 of 5 correctness blockers caught, under the 100% required"},
 		"one missed under 80%":   {bench.ClassReport{Blocking: 5, Caught: 4}, bench.Gate{CaughtPercent: 80, MinCaught: 3}, true, ""},
 		"just under 80%":         {bench.ClassReport{Blocking: 100, Caught: 79}, bench.Gate{CaughtPercent: 80, MinCaught: 3}, false, "79 of 100"},
 		"a pending case":         {bench.ClassReport{Blocking: 3, Caught: 3, Pending: 1}, def, false, "1 cases not replayed yet"},

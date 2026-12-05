@@ -145,13 +145,13 @@ func Judge(cr ClassReport, g Gate) (bool, string) {
 		why = append(why, fmt.Sprintf("%d cases not replayed yet", cr.Pending))
 	}
 	if cr.Unmeasurable > 0 {
-		why = append(why, fmt.Sprintf("%d blocking catches %s", cr.Unmeasurable, Unmeasurable))
+		why = append(why, fmt.Sprintf("%d correctness blockers %s", cr.Unmeasurable, Unmeasurable))
 	}
 	if cr.Caught < g.MinCaught {
-		why = append(why, fmt.Sprintf("%d blocking catches caught, fewer than the %d required", cr.Caught, g.MinCaught))
+		why = append(why, fmt.Sprintf("%d correctness blockers caught, fewer than the %d required", cr.Caught, g.MinCaught))
 	}
 	if cr.Caught*100 < g.CaughtPercent*cr.Blocking {
-		why = append(why, fmt.Sprintf("%d of %d blocking catches caught, under the %d%% required", cr.Caught, cr.Blocking, g.CaughtPercent))
+		why = append(why, fmt.Sprintf("%d of %d correctness blockers caught, under the %d%% required", cr.Caught, cr.Blocking, g.CaughtPercent))
 	}
 	return len(why) == 0, strings.Join(why, "; ")
 }

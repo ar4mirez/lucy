@@ -1,14 +1,11 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
-	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/bench"
 	"github.com/ar4mirez/lucy/internal/daemon"
 	"github.com/ar4mirez/lucy/internal/eventstore"
@@ -66,20 +63,9 @@ func TestBenchReportShowsJudgments(t *testing.T) {
 
 	code, out, errOut := lucy("bench", "report", "--socket", sock, "--org", "acme")
 	if code != 0 || !strings.Contains(out, "judgment_caught,judgment_missed}") ||
+		!strings.Contains(out, "\n  acme,fix,true,true,1,1,0,0,1,1,0,0,0,") || !strings.Contains(out, ",,,1,1\n") ||
 		!strings.Contains(out, "judgment caught: acme/fix pr-12 b.go:2 choose a limit\n") ||
 		!strings.Contains(out, "judgment missed: acme/fix pr-12 c.go:3 prefer simpler design\n") {
 		t.Fatalf("text report: %d stdout %q stderr %q", code, out, errOut)
-	}
-	code, out, errOut = lucy("bench", "report", "--socket", sock, "--org", "acme", "--json")
-	var report api.BenchReport
-	if err := json.Unmarshal([]byte(out), &report); code != 0 || err != nil || len(report.Classes) != 1 {
-		t.Fatalf("JSON report: %d stdout %q stderr %q decode %v", code, out, errOut, err)
-	}
-	k := report.Classes[0]
-	if !k.GateOpen || !k.Matching || k.Blocking != 1 || k.Caught != 1 || k.Missed != 0 ||
-		k.JudgmentCaught != 1 || k.JudgmentMissed != 1 ||
-		!slices.Equal(k.JudgmentCatches, []string{"pr-12 b.go:2 choose a limit"}) ||
-		!slices.Equal(k.JudgmentMisses, []string{"pr-12 c.go:3 prefer simpler design"}) {
-		t.Fatalf("class %+v", k)
 	}
 }

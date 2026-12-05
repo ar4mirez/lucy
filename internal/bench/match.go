@@ -168,7 +168,7 @@ func Report(cases []Case, replays map[string]Replayed) []ClassReport {
 		cr := by[key]
 		var why []string
 		if cr.MissedN > 0 {
-			why = append(why, fmt.Sprintf("%d blocking catches missed", cr.MissedN))
+			why = append(why, fmt.Sprintf("%d correctness blockers missed", cr.MissedN))
 		}
 		if cr.Unmeasurable > 0 {
 			why = append(why, fmt.Sprintf("%d of them %s", cr.Unmeasurable, Unmeasurable))
@@ -180,7 +180,7 @@ func Report(cases []Case, replays map[string]Replayed) []ClassReport {
 			why = append(why, fmt.Sprintf("%d cases not replayed yet", cr.Pending))
 		}
 		if cr.Blocking == 0 {
-			why = append(why, "no blocking catches to measure")
+			why = append(why, "no correctness blockers to measure")
 		}
 		cr.Matching, cr.Why = len(why) == 0, strings.Join(why, "; ")
 		out = append(out, *cr)

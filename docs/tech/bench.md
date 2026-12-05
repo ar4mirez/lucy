@@ -106,7 +106,7 @@ rescores any current replay. A new replay engine, a transient failure on the nex
 
 ## Report
 
-`lucy bench report [--org <org>] [--json]` (`bench.report`) matches each replayed case's blocking catches
+`lucy bench report [--org <org>]` (`bench.report`) matches each replayed case's blocking catches
 with the blockers lucy reported (`internal/bench/match.go`):
 
 - **Caught.** A blocking catch is caught by a blocker lucy reported on the same file within 10

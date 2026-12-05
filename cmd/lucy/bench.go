@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -17,7 +16,7 @@ const benchUsage = `Usage:
   lucy bench import [--socket <path>] <file>
   lucy bench ls [--socket <path>] [--org <org>]
   lucy bench run [--socket <path>] [--org <org>] [--class <class>] [--limit <n>] [--retry-failed]
-  lucy bench report [--socket <path>] [--org <org>] [--json]
+  lucy bench report [--socket <path>] [--org <org>]
 
 The validation benchmark compares lucy's replay findings with recorded baseline findings from
 past pull requests. You provide the import file. lucy reads the commits from its bare clone of
@@ -74,13 +73,8 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 	class := classFlag(fs)
 	limit := fs.Int("limit", 0, "")
 	retryFailed := fs.Bool("retry-failed", false, "")
-	asJSON := fs.Bool("json", false, "")
 	if code, ok := parseFlagsAllowingArgs(fs, args[1:], benchUsage, "lucy bench --help", stdout, stderr); !ok {
 		return code
-	}
-	if *asJSON && args[0] != "report" {
-		fmt.Fprint(stderr, "error: --json is only available for bench report\nhelp: run `lucy bench --help`\n")
-		return 2
 	}
 	if args[0] == "import" && (fs.NArg() != 1 || *org != "" || *class != "" || *limit != 0 || *retryFailed) ||
 		(args[0] == "ls" || args[0] == "report") && (fs.NArg() != 0 || *class != "" || *limit != 0 || *retryFailed) ||
@@ -114,13 +108,6 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 		var rep api.BenchReport
 		if err := c.Call(ctx, api.MethodBenchReport, api.ShadowListParams{Org: *org}, &rep); err != nil {
 			return callFailed(err, c, stderr)
-		}
-		if *asJSON {
-			if err := json.NewEncoder(stdout).Encode(rep); err != nil {
-				fmt.Fprintf(stderr, "error: %v\n", err)
-				return 1
-			}
-			return 0
 		}
 		writeBenchReport(stdout, rep)
 		return 0

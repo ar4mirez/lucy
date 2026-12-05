@@ -15,7 +15,7 @@ Changes since the last release. When a version is cut, its section moves to
 ## Unreleased
 
 - Bench takeover thresholds count only correctness blockers. Baseline catches can be labeled
-  `judgment` and are reported separately in `lucy bench report` and its new `--json` output.
+  `judgment` and are reported separately in `lucy bench report`.
   Re-importing catch kinds rescores any current replay.
 
 - Live and bench code reviews get the full task goal and acceptance criteria first, followed by
