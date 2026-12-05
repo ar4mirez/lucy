@@ -7,30 +7,34 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/pathguard"
 	"github.com/ar4mirez/lucy/internal/policy"
 )
 
-// Pack is the context a review sees: the diff of the run's commit from its base, the touched files'
-// text up to the binding's cap, the repository's agent instructions, and the flight's goal and
-// acceptance test. Everything in it is untrusted data; secrets are redacted (policy.Redact), and a
-// secret-like file is never included, only named as omitted.
+// Pack is the review's context: the task, the diff, full changed files, referenced unchanged
+// files, and repository instructions. Everything is untrusted data, redacted before it is sent.
 type Pack struct {
 	Goal, Acceptance string
 	Diff             string
-	Files            []File
+	Files            []File   // changed files included in full
+	DiffOnly         []string // changed paths represented only in Diff
+	References       []File   // unchanged files included in full
 	Omitted          []string // "omitted: secret-like file <path>", or a cap reached
 	Instructions     string
 	Security         bool      // the diff touches a security-sensitive path: the security lens applies
 	SecurityPaths    []string  // the touched paths that did
 	Changed          []string  // every path the diff touches
 	Docs             *DocsPack // the touched documented surfaces, for the docs check; nil when none
+	omissionBytes    int       // space left for omission notices in the prompt
 }
 
-// File is one touched file's text at the commit.
+// File is a file's text at the commit.
 type File struct {
 	Path, Text string
 }
@@ -57,69 +61,201 @@ func matchAny(globs []string, p string) bool {
 func SecretLike(p string) bool { return matchAny(secretLike, p) }
 
 // BuildPack builds a review's pack from the git work tree at dir, from base to commit (both full
-// object ids the daemon resolved), within maxBytes.
+// object ids the daemon resolved). Only the mandatory task sections can exceed maxBytes.
 func BuildPack(ctx context.Context, dir, base, commit, goal, acceptance string, extraSecurity []string, maxBytes int) (Pack, error) {
 	p := Pack{Goal: policy.Redact(goal), Acceptance: policy.Redact(acceptance)}
 	names, err := gitText(ctx, dir, "diff", "--name-only", "--no-renames", "-z", "--end-of-options", base, commit, "--")
 	if err != nil {
 		return Pack{}, err
 	}
-	budget := maxBytes
-	take := func(s string) (string, bool) {
-		if len(s) > budget {
-			return "", false
+	for name := range strings.SplitSeq(names, "\x00") {
+		if name != "" {
+			p.Changed = append(p.Changed, name)
 		}
-		budget -= len(s)
-		return s, true
 	}
-	var diffs []string
-	for _, name := range strings.Split(strings.TrimRight(names, "\x00"), "\x00") {
-		if name == "" {
-			continue
-		}
-		p.Changed = append(p.Changed, name)
-		if SecretLike(name) || matchAny(securitySensitive, name) || matchAny(extraSecurity, name) {
+	slices.Sort(p.Changed)
+	budget := maxBytes - sectionBytes(goalSection, p.Goal) - sectionBytes(acceptanceSection, p.Acceptance)
+	patches := make(map[string]string)
+	var diff strings.Builder
+	for _, name := range p.Changed {
+		secret := SecretLike(name)
+		if secret || matchAny(securitySensitive, name) || matchAny(extraSecurity, name) {
 			p.Security = true
 			p.SecurityPaths = append(p.SecurityPaths, name)
 		}
-		if SecretLike(name) {
+		if secret {
 			p.Omitted = append(p.Omitted, "omitted: secret-like file "+name)
 			continue
 		}
-		d, err := gitText(ctx, dir, "diff", "--no-color", "--no-ext-diff", "--no-renames", "--end-of-options", base, commit, "--", name)
-		if err != nil {
-			return Pack{}, err
+		room := budget
+		if diff.Len() == 0 {
+			room -= sectionBytes(diffSection, "")
 		}
-		if d, ok := take(policy.Redact(d)); ok {
-			diffs = append(diffs, d)
+		var patch string
+		if room > 0 {
+			// Exclude descendants when a file became a directory or the reverse. Git
+			// otherwise expands even literal directory pathspecs to include their contents.
+			raw, err := gitText(ctx, dir, "--no-literal-pathspecs", "diff", "--no-color", "--no-ext-diff",
+				"--no-textconv", "--no-renames", "--end-of-options", base, commit, "--",
+				":(literal)"+name, ":(exclude,literal)"+name+"/")
+			if err != nil {
+				return Pack{}, err
+			}
+			redacted := policy.Redact(raw)
+			patch = fitPatch(redacted, room)
+			if len(patch) < len(redacted) {
+				p.Omitted = append(p.Omitted, "omitted: part or all of the diff of "+name+" (the context cap was reached)")
+			}
 		} else {
 			p.Omitted = append(p.Omitted, "omitted: the diff of "+name+" (the context cap was reached)")
 		}
-	}
-	p.Diff = strings.Join(diffs, "\n")
-	for _, name := range strings.Split(strings.TrimRight(names, "\x00"), "\x00") {
-		if name == "" || SecretLike(name) {
-			continue
-		}
-		text, err := gitText(ctx, dir, "show", "--end-of-options", commit+":"+name)
-		if err != nil || strings.ContainsRune(text, 0) {
-			continue // deleted, or binary
-		}
-		if t, ok := take(policy.Redact(text)); ok {
-			p.Files = append(p.Files, File{Path: name, Text: t})
-		} else {
-			p.Omitted = append(p.Omitted, "omitted: the text of "+name+" (the context cap was reached)")
+		if patch != "" {
+			patches[name] = patch
+			if diff.Len() == 0 {
+				budget -= sectionBytes(diffSection, "")
+			}
+			budget -= len(patch)
+			diff.WriteString(patch)
 		}
 	}
+	p.Diff = diff.String()
+	var tree map[string]int
+	if budget > 0 {
+		tree, err = reviewTree(ctx, dir, commit)
+		if err != nil {
+			return Pack{}, err
+		}
+	}
+	for _, name := range p.Changed {
+		if size, ok := tree[name]; ok {
+			room := budget - sectionBytes(fileSection(name), "")
+			if size <= room {
+				if body, ok := readReviewFile(ctx, dir, commit, name); ok {
+					body = policy.Redact(body)
+					if size = len(body); size <= room {
+						p.Files = append(p.Files, File{Path: name, Text: body})
+						budget -= sectionBytes(fileSection(name), body)
+						continue
+					}
+				}
+			}
+			if size > room {
+				p.Omitted = append(p.Omitted, "omitted: the text of "+name+" (the context cap was reached)")
+			}
+		}
+		if patches[name] != "" {
+			p.DiffOnly = append(p.DiffOnly, name)
+		}
+	}
+	p.References, budget = referencedFiles(ctx, dir, commit, p, tree, patches, budget)
 	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
-		if text, err := gitText(ctx, dir, "show", "--end-of-options", commit+":"+name); err == nil {
-			if t, ok := take(policy.Redact(text)); ok {
-				p.Instructions = t
+		if size, ok := tree[name]; ok {
+			if size <= budget-sectionBytes(instructionsSection, "") &&
+				!slices.ContainsFunc(p.Files, func(f File) bool { return f.Path == name }) &&
+				!slices.ContainsFunc(p.References, func(f File) bool { return f.Path == name }) {
+				if body, ok := readReviewFile(ctx, dir, commit, name); ok {
+					body = policy.Redact(body)
+					if cost := sectionBytes(instructionsSection, body); cost <= budget {
+						p.Instructions = body
+						budget -= cost
+					}
+				}
 			}
 			break
 		}
 	}
+	p.omissionBytes = budget
+	if err := ctx.Err(); err != nil {
+		return Pack{}, err
+	}
 	return p, nil
+}
+
+// included is the record of which paths p holds, for review.completed; nil when it holds none.
+func (p Pack) included() *PackFiles {
+	var pf PackFiles
+	list := func(paths []string) []string {
+		var out []string
+		for _, name := range paths {
+			if len(out) == maxPackPaths {
+				pf.Unlisted++
+				continue
+			}
+			out = append(out, capText(policy.Redact(name), maxFile))
+		}
+		return out
+	}
+	pf.Full, pf.DiffOnly, pf.Referenced = list(filePathsOf(p.Files)), list(p.DiffOnly), list(filePathsOf(p.References))
+	if pf.Full == nil && pf.DiffOnly == nil && pf.Referenced == nil {
+		return nil
+	}
+	return &pf
+}
+
+func filePathsOf(files []File) []string {
+	paths := make([]string, 0, len(files))
+	for _, f := range files {
+		paths = append(paths, f.Path)
+	}
+	return paths
+}
+
+// fitPatch keeps the file header and as many complete hunks as fit.
+func fitPatch(patch string, room int) string {
+	if len(patch) <= room {
+		return patch
+	}
+	header, hunks, ok := strings.Cut(patch, "\n@@ ")
+	if !ok {
+		return ""
+	}
+	var kept strings.Builder
+	for hunk := range strings.SplitSeq(hunks, "\n@@ ") {
+		hunk = strings.TrimSuffix(hunk, "\n")
+		cost := len("@@ ") + len(hunk) + 1
+		if kept.Len() == 0 {
+			cost += len(header) + 1
+		}
+		if cost > room-kept.Len() {
+			continue
+		}
+		if kept.Len() == 0 {
+			kept.WriteString(header + "\n")
+		}
+		kept.WriteString("@@ ")
+		kept.WriteString(hunk)
+		kept.WriteByte('\n')
+	}
+	return kept.String()
+}
+
+// reviewTree lists regular, non-secret blobs by path and byte size. Reading the tree and blobs
+// from Git keeps the pack independent of the checkout and also works for the bench's bare clone.
+func reviewTree(ctx context.Context, dir, commit string) (map[string]int, error) {
+	out, err := gitText(ctx, dir, "ls-tree", "-rlz", "--end-of-options", commit)
+	if err != nil {
+		return nil, err
+	}
+	tree := make(map[string]int)
+	for entry := range strings.SplitSeq(out, "\x00") {
+		info, name, ok := strings.Cut(entry, "\t")
+		if !ok || SecretLike(name) {
+			continue
+		}
+		fields := strings.Fields(info)
+		if len(fields) != 4 || (fields[0] != "100644" && fields[0] != "100755") {
+			continue
+		}
+		if size, err := strconv.Atoi(fields[3]); err == nil && size >= 0 {
+			tree[name] = size
+		}
+	}
+	return tree, nil
+}
+
+func readReviewFile(ctx context.Context, dir, commit, name string) (string, bool) {
+	text, err := gitText(ctx, dir, "cat-file", "blob", commit+":"+name)
+	return text, err == nil && !strings.ContainsRune(text, 0) && utf8.ValidString(text)
 }
 
 func gitText(ctx context.Context, dir string, args ...string) (string, error) {

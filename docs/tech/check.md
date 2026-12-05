@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 22
+version: 23
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007, LUCY-VAL-011]
 ---
@@ -181,11 +181,24 @@ family, a daily token budget, security-sensitive path globs, a context cap and, 
 and waits for it (`review.status`), asking again when a daemon restart lost it; a refused request
 is not retried. The daemon reviews in the background and records `review.completed`.
 
-- **Context pack.** Built by the daemon from the run's worktree slot: the diff from the base to the
-  commit, each touched file's text at the commit, the repository's agent instructions, the flight's
-  goal and acceptance test, within the cap, every part fenced as untrusted data. Every text goes
-  through the same redaction as policy records, and a secret-like file (`.env*`, `*.pem`, `*.key`,
-  `id_*` and the like) is never included, only named as "omitted: secret-like file".
+- **Context pack.** The reviewer judges the commit against the flight's full goal and acceptance
+  criteria, which appear before the code. After those sections, the daemon spends the context
+  budget (200,000 bytes by default) on complete diff hunks, then full changed files at the commit,
+  then referenced unchanged files. Changed paths are processed in lexical order. When a full file
+  exceeds the remaining space, the reviewer sees the hunks that fit. `review.completed` records
+  which paths the pack held in full, only as diff hunks, or as references, at most 100 per list
+  with a count of the rest; a bench replay links to that record. Repository agent instructions and
+  omission notices use any space left. If the task sections alone exceed a custom cap, they stay
+  intact and take all the space.
+  - References are limited to eight files and 32,000 rendered bytes within the shared budget.
+    The daemon looks for repository-relative and document-relative paths in changed documents,
+    Go functions and methods named in the retained hunks within the same directory or an imported
+    package in the root Go module, and other files in the changed Go packages, in that order.
+    Paths within each group are ordered lexically. The reference scan reads up to 128 additional
+    Git blobs or 2,000,000 bytes, whichever limit it reaches first.
+  - Every section is fenced as untrusted data and uses the same redaction as policy records.
+    Secret-like files (`.env*`, `*.pem`, `*.key`, `id_*` and the like) stay out of the pack's code.
+    The omission notice names them when it fits.
 - **Security lens.** When the diff touches a security-sensitive path (built-in: auth, crypto, secrets,
   CI workflows, dependency manifests and lockfiles, Dockerfiles, policies; plus the binding's; and
   every secret-like file, though its text stays out of the pack), the
