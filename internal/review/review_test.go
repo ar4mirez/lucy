@@ -308,7 +308,8 @@ func reviewerWithHandler(t *testing.T, handler http.Handler) (*review.Reviewer, 
 var cfg = review.Config{Org: "acme", Runway: "web", Route: "models", Model: "m-1", Family: "anthropic", DailyTokens: 500}
 
 func TestAReviewIsRecordedWithItsFindings(t *testing.T) {
-	r, st := reviewer(t, `{"findings": [{"severity": "blocker", "file": "a.go", "line": 3, "title": "nil deref", "detail": "check err"}]}`)
+	const detail = "docs/queue.md:12 requires releasing a slot on error. When setup fails, Retry reaches this return without releasing the slot and the next job stays queued."
+	r, st := reviewer(t, `{"findings":[{"severity":"blocker","file":"queue.go","line":42,"title":"Setup failure keeps slot reserved","detail":"`+detail+`"}]}`)
 	c, err := r.Review(ctx, cfg, "f1#1", strings.Repeat("a", 40), review.Pack{Security: true}, "anthropic")
 	if err != nil || c.Passed() || c.Blockers != 1 || !c.SameFamily || !c.Security || c.Tokens != 350 {
 		t.Fatalf("%+v %v", c, err)
@@ -316,6 +317,10 @@ func TestAReviewIsRecordedWithItsFindings(t *testing.T) {
 	got, ok, err := review.Latest(ctx, st, "acme", "f1#1", strings.Repeat("a", 40))
 	if err != nil || !ok || got.Blockers != 1 {
 		t.Fatalf("the recorded review %+v %v %v", got, ok, err)
+	}
+	want := review.Finding{Severity: review.Blocker, File: "queue.go", Line: 42, Title: "Setup failure keeps slot reserved", Detail: detail}
+	if len(got.Findings) != 1 || got.Findings[0] != want {
+		t.Fatalf("recorded findings %+v, want %+v", got.Findings, want)
 	}
 	if used, _ := supervise.Used(ctx, st, "acme", "2026-12-01"); used != 350 {
 		t.Fatalf("tokens counted %d", used)
@@ -430,8 +435,20 @@ func checkFindingsSchema(t *testing.T, req *http.Request) {
 		"violation of an explicit acceptance or scope rule, or a published contract materially contradicted by behavior. " +
 		"State the violated rule and concrete consequence. Use major for a material issue that can safely be fixed after delivery, " +
 		"and minor for a localized low-impact issue. A choice of remedy has no bearing on whether the defect blocks."
-	if !strings.Contains(body.System, "\n\n"+wantSeverityRubric+"\n\n") {
+	beforeRubric, _, ok := strings.Cut(body.System, "\n\n"+wantSeverityRubric+"\n\n")
+	if !ok {
 		t.Error("review system prompt is missing the severity rubric paragraph")
+	}
+	for _, want := range []string{
+		"map mandatory acceptance criteria to changed behavior",
+		"through one caller or sibling entry point to its observable result",
+		"failures immediately after a reservation, cross-boundary clocks or error mappings, and behavior that contradicts docs",
+		"name the violated rule or cite the contract site and state the traced consequence in one or two sentences",
+		"changed line in the head commit or the nearest verified causal line",
+	} {
+		if !strings.Contains(beforeRubric, want) {
+			t.Errorf("review system prompt is missing %q before the severity rubric", want)
+		}
 	}
 	severity, err := compiler.Compile(id + "#/properties/findings/items/properties/severity")
 	if err != nil {

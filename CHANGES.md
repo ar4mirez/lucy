@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 157
+version: 158
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -14,6 +14,8 @@ Changes since the last release. When a version is cut, its section moves to
 
 ## Unreleased
 
+- Ask lucy-review to trace a concrete failure before rating severity and give the violated contract
+  and observable consequence in each blocker or major finding.
 - Include short passages from paths named in review goals and acceptance criteria before full
   changed files and incidental references. The review record lists their paths under `linked`.
 - Define `blocker`, `major` and `minor` in the lucy-review rubric and share those definitions with
