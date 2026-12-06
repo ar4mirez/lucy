@@ -38,6 +38,8 @@ var (
 	taskPathPattern = regexp.MustCompile(`[\pL\pN_./:#%+@?&=~\\-]+`)
 	atxHeading      = regexp.MustCompile(`^ {0,3}(#{1,6})[ \t]+(.+?)\s*$`)
 	mdFence         = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
+	colonLocator    = regexp.MustCompile(`^([1-9][0-9]*)(?:-([1-9][0-9]*)|:[1-9][0-9]*)?$`)
+	anchorLocator   = regexp.MustCompile(`^L([1-9][0-9]*)(?:-L([1-9][0-9]*))?$`)
 )
 
 type taskReference struct {
@@ -45,7 +47,25 @@ type taskReference struct {
 	line         int
 }
 
-func taskReferences(acceptance, goal string, tree map[string]int) []taskReference {
+// citedLine returns the first line of a line, line range or line:column locator.
+func citedLine(locator string, pattern *regexp.Regexp) (int, bool) {
+	match := pattern.FindStringSubmatch(locator)
+	if match == nil {
+		return 0, false
+	}
+	first, err := strconv.Atoi(match[1])
+	if err != nil {
+		return 0, false
+	}
+	if match[2] != "" {
+		if last, err := strconv.Atoi(match[2]); err != nil || last < first {
+			return 0, false
+		}
+	}
+	return first, true
+}
+
+func taskReferences(acceptance, goal string, tree map[string]int, changed []string) []taskReference {
 	var located, plain []taskReference
 	seen := make(map[taskReference]bool)
 	for _, text := range []string{acceptance, goal} {
@@ -58,7 +78,7 @@ func taskReferences(acceptance, goal string, tree map[string]int) []taskReferenc
 				continue
 			}
 			if hasAnchor {
-				if line, err := strconv.Atoi(strings.TrimPrefix(anchor, "L")); strings.HasPrefix(anchor, "L") && err == nil && line > 0 {
+				if line, ok := citedLine(anchor, anchorLocator); ok {
 					ref.line = line
 				} else if decoded, err := url.PathUnescape(anchor); err == nil && decoded != "" {
 					ref.anchor = decoded
@@ -67,8 +87,8 @@ func taskReferences(acceptance, goal string, tree map[string]int) []taskReferenc
 				}
 			}
 			if hasLine {
-				line, err := strconv.Atoi(number)
-				if err != nil || line < 1 {
+				line, ok := citedLine(number, colonLocator)
+				if !ok {
 					continue
 				}
 				ref.line = line
@@ -79,7 +99,7 @@ func taskReferences(acceptance, goal string, tree map[string]int) []taskReferenc
 			seen[ref] = true
 			if hasAnchor || hasLine {
 				located = append(located, ref)
-			} else {
+			} else if !slices.Contains(changed, ref.path) {
 				plain = append(plain, ref)
 			}
 		}
@@ -95,7 +115,7 @@ func linkedPassages(ctx context.Context, dir, commit string, p Pack, tree map[st
 	var passages []LinkedPassage
 	linesByPath := make(map[string][]string)
 	scanFiles, scanBytes := maxLinkedScanFiles, maxLinkedScanBytes
-	for _, ref := range taskReferences(p.Acceptance, p.Goal, tree) {
+	for _, ref := range taskReferences(p.Acceptance, p.Goal, tree, p.Changed) {
 		if len(passages) == maxLinkedPassages || room <= sectionBytes("linked passage", "") {
 			break
 		}

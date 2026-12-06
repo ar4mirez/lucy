@@ -402,3 +402,52 @@ func TestAReviewRecordsHowThePackHeldEachPath(t *testing.T) {
 		t.Fatalf("an empty pack recorded paths: %+v", got.Pack)
 	}
 }
+
+func TestReviewPackLinksCitedRangesAndSkipsBareChangedPaths(t *testing.T) {
+	const acceptance = "Edit check/run.go near `check/run.go:35`. Keep `check/dep.go:20-24`, `check/dep.go:38:5` " +
+		"and [the helper](check/other.go#L10-L12). Ignore check/bad.go:12-, check/bad.go:9-3, " +
+		"check/bad.go:0:1, check/bad.go:4:x and check/bad.go#L4-5."
+	numbered := func(prefix string, count int) string {
+		var text strings.Builder
+		for i := 1; i <= count; i++ {
+			fmt.Fprintf(&text, "// %s line %d\n", prefix, i)
+		}
+		return text.String()
+	}
+	code := numbered("run", 40)
+	dir, base, head := packRepo(t, map[string]string{
+		"check/run.go":   code,
+		"check/dep.go":   numbered("dep", 40),
+		"check/other.go": numbered("other", 20),
+		"check/bad.go":   numbered("bad", 20),
+	}, map[string]string{"check/run.go": strings.Replace(code, "run line 40", "run line forty", 1)})
+	pack, err := review.BuildPack(ctx, dir, base, head, "", acceptance, nil, review.DefaultContextBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, passage := range pack.Linked {
+		got = append(got, fmt.Sprintf("%s:%d-%d", passage.Path, passage.FirstLine, passage.LastLine))
+	}
+	want := []string{"check/run.go:23-40", "check/dep.go:8-32", "check/dep.go:26-40", "check/other.go:1-20"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("linked passages %v, want %v", got, want)
+	}
+	prompt := review.Prompt(pack)
+	for _, section := range want {
+		if !strings.Contains(prompt, "=== linked passage "+section+" ") {
+			t.Errorf("prompt lacks linked passage %s", section)
+		}
+	}
+	for _, line := range []string{"// dep line 20\n", "// dep line 38\n", "// other line 10\n", "// run line 35\n"} {
+		if !strings.Contains(prompt, line) {
+			t.Errorf("prompt lacks cited line %q", line)
+		}
+	}
+	if strings.Contains(prompt, "linked passage check/run.go:1-") || strings.Contains(prompt, "bad line") {
+		t.Fatalf("prompt links a bare changed path or a malformed locator:\n%s", prompt)
+	}
+	if !slices.Contains(filePaths(pack.Files), "check/run.go") {
+		t.Fatalf("full changed files %v", filePaths(pack.Files))
+	}
+}

@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 25
+version: 26
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007, LUCY-VAL-011]
 ---
@@ -191,8 +191,11 @@ is not retried. The daemon reviews in the background and records `review.complet
   use any space left. If the task sections alone exceed a custom cap, they stay intact and take all
   the space.
   - A repository-relative path in the redacted goal or acceptance can link to a short passage. Use
-    `path:line` or `path#Lline` for up to 12 lines on either side, `path.md#heading-slug` for a
-    Markdown section starting at a hash-prefixed heading, or a bare path for its first 25 lines.
+    `path:line` or `path#Lline` for up to 12 lines on either side; `path:line-line`,
+    `path:line:column` and `path#Lline-Lline` center the same window on their first cited line.
+    Use `path.md#heading-slug` for a Markdown section starting at a hash-prefixed heading, or a
+    bare path for its first 25 lines. A bare path to a changed file adds no passage, since the
+    pack holds that file in full or as diff hunks; located links to changed files are kept.
     Located links come first, followed by bare paths, with acceptance before goal in each group.
     Passages use up to 2,400 text bytes each, eight passages, and 12,000 rendered bytes total
     from the space left after diff hunks. The scan reads at most 32 Git blobs or 2,000,000 bytes.
