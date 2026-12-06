@@ -341,6 +341,10 @@ func TestReviewPackLinkedCaps(t *testing.T) {
 			if len(pack.Linked) != tc.count {
 				t.Fatalf("got %d passages, want %d", len(pack.Linked), tc.count)
 			}
+			linkedBytes := len(review.Prompt(review.Pack{Linked: pack.Linked})) - len(review.Prompt(review.Pack{}))
+			if linkedBytes > 12_000 || len(review.Prompt(pack)) > review.DefaultContextBytes {
+				t.Fatalf("linked passages render %d bytes, the pack %d bytes", linkedBytes, len(review.Prompt(pack)))
+			}
 			for i, passage := range pack.Linked {
 				if passage.Path != fmt.Sprintf("dependency%02d.txt", i) || len(passage.Text) > 2_400 {
 					t.Fatalf("invalid passage %s (%d bytes)", passage.Path, len(passage.Text))
@@ -449,5 +453,39 @@ func TestReviewPackLinksCitedRangesAndSkipsBareChangedPaths(t *testing.T) {
 	}
 	if !slices.Contains(filePaths(pack.Files), "check/run.go") {
 		t.Fatalf("full changed files %v", filePaths(pack.Files))
+	}
+}
+
+func TestReviewPackConnectsARequirementRowToTheChangedGateHunk(t *testing.T) {
+	const acceptance = "Satisfy the row at docs/prd/quality.md:4 in internal/bench/gate.go:6-8. " +
+		"Ignore ../internal/bench/gate.go:6, internal/bench/../bench/gate.go:6, ./../docs/prd/quality.md:4 and /docs/prd/quality.md:4."
+	quality := "# Quality\n\n| ID | Requirement |\n| Q-07 | The takeover gate refuses a dirty checkout. |\n| Q-08 | Other row. |\n"
+	gate := "package bench\n\nfunc gate(dirty bool) error {\n\treturn nil\n}\n\n// tail\n"
+	changed := "package bench\n\nfunc gate(dirty bool) error {\n\tif dirty {\n\t\treturn errDirty\n\t}\n\treturn nil\n}\n\n// tail\n"
+	dir, base, head := packRepo(t, map[string]string{
+		"docs/prd/quality.md":    quality,
+		"internal/bench/gate.go": gate,
+	}, map[string]string{"internal/bench/gate.go": changed})
+	pack, err := review.BuildPack(ctx, dir, base, head, "", acceptance, nil, review.DefaultContextBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, passage := range pack.Linked {
+		got = append(got, fmt.Sprintf("%s:%d-%d", passage.Path, passage.FirstLine, passage.LastLine))
+	}
+	if want := []string{"docs/prd/quality.md:1-5", "internal/bench/gate.go:6-8"}; !slices.Equal(got, want) {
+		t.Fatalf("linked passages %v, want %v", got, want)
+	}
+	prompt := review.Prompt(pack)
+	last := -1
+	for _, section := range []string{"=== the diff ", "+\tif dirty {\n+\t\treturn errDirty\n+\t}\n",
+		"=== linked passage docs/prd/quality.md:1-5 ", "| Q-07 | The takeover gate refuses a dirty checkout. |",
+		"=== linked passage internal/bench/gate.go:6-8 ", "\t}\n\treturn nil\n}", "=== file internal/bench/gate.go "} {
+		index := strings.Index(prompt, section)
+		if index <= last {
+			t.Fatalf("prompt section missing or out of order: %q\n%s", section, prompt)
+		}
+		last = index
 	}
 }
