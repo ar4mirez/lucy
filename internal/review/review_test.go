@@ -397,11 +397,12 @@ func TestStructuredReviewRetriesAndAccountsForUsage(t *testing.T) {
 	}
 }
 
-// Check the schema actually sent over Messages against independent valid and invalid examples.
+// Check the Messages request against the review rubric and independent schema examples.
 func checkFindingsSchema(t *testing.T, req *http.Request) {
 	t.Helper()
 	var body struct {
 		Model        string `json:"model"`
+		System       string `json:"system"`
 		OutputConfig struct {
 			Format struct {
 				Type   string `json:"type"`
@@ -423,6 +424,20 @@ func checkFindingsSchema(t *testing.T, req *http.Request) {
 	if err != nil {
 		t.Error(err)
 		return
+	}
+	// The review-rubric specification requires the same definitions in both model inputs.
+	const wantSeverityRubric = "Use blocker for a source-supported, reachable regression in a required path, " +
+		"violation of an explicit acceptance or scope rule, or a published contract materially contradicted by behavior. " +
+		"State the violated rule and concrete consequence. Use major for a material issue that can safely be fixed after delivery, " +
+		"and minor for a localized low-impact issue. A choice of remedy has no bearing on whether the defect blocks."
+	if !strings.Contains(body.System, "\n\n"+wantSeverityRubric+"\n\n") {
+		t.Error("review system prompt is missing the severity rubric paragraph")
+	}
+	severity, err := compiler.Compile(id + "#/properties/findings/items/properties/severity")
+	if err != nil {
+		t.Error(err)
+	} else if severity.Description != wantSeverityRubric {
+		t.Errorf("severity schema description = %q, want %q", severity.Description, wantSeverityRubric)
 	}
 	for example, valid := range map[string]bool{
 		`{"findings":[]}`: true,
