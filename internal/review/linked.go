@@ -38,31 +38,37 @@ var (
 	taskPathPattern = regexp.MustCompile(`[\pL\pN_./:#%+@?&=~\\-]+`)
 	atxHeading      = regexp.MustCompile(`^ {0,3}(#{1,6})[ \t]+(.+?)\s*$`)
 	mdFence         = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
-	colonLocator    = regexp.MustCompile(`^([1-9][0-9]*)(?:-([1-9][0-9]*)|:[1-9][0-9]*)?$`)
+	colonLocator    = regexp.MustCompile(`^([1-9][0-9]*)(?:-([1-9][0-9]*)|(:[1-9][0-9]*))?$`)
 	anchorLocator   = regexp.MustCompile(`^L([1-9][0-9]*)(?:-L([1-9][0-9]*))?$`)
 )
 
 type taskReference struct {
 	path, anchor string
-	line         int
+	line, end    int // end is the last line of a window that starts at line, or 0 to center on line
 }
 
-// citedLine returns the first line of a line, line range or line:column locator.
-func citedLine(locator string, pattern *regexp.Regexp) (int, bool) {
+// citedLines returns the first cited line and, for a range or column locator, the last line
+// of a window that starts there.
+func citedLines(locator string, pattern *regexp.Regexp) (first, end int, ok bool) {
 	match := pattern.FindStringSubmatch(locator)
 	if match == nil {
-		return 0, false
+		return 0, 0, false
 	}
 	first, err := strconv.Atoi(match[1])
 	if err != nil {
-		return 0, false
+		return 0, 0, false
 	}
-	if match[2] != "" {
-		if last, err := strconv.Atoi(match[2]); err != nil || last < first {
-			return 0, false
+	switch {
+	case match[2] != "":
+		last, err := strconv.Atoi(match[2])
+		if err != nil || last < first {
+			return 0, 0, false
 		}
+		end = min(last, first+linkedLineRadius)
+	case len(match) > 3 && match[3] != "":
+		end = first + linkedLineRadius
 	}
-	return first, true
+	return first, end, true
 }
 
 func taskReferences(acceptance, goal string, tree map[string]int, changed []string) []taskReference {
@@ -78,8 +84,8 @@ func taskReferences(acceptance, goal string, tree map[string]int, changed []stri
 				continue
 			}
 			if hasAnchor {
-				if line, ok := citedLine(anchor, anchorLocator); ok {
-					ref.line = line
+				if line, end, ok := citedLines(anchor, anchorLocator); ok {
+					ref.line, ref.end = line, end
 				} else if decoded, err := url.PathUnescape(anchor); err == nil && decoded != "" {
 					ref.anchor = decoded
 				} else {
@@ -87,11 +93,11 @@ func taskReferences(acceptance, goal string, tree map[string]int, changed []stri
 				}
 			}
 			if hasLine {
-				line, ok := citedLine(number, colonLocator)
+				line, end, ok := citedLines(number, colonLocator)
 				if !ok {
 					continue
 				}
-				ref.line = line
+				ref.line, ref.end = line, end
 			}
 			if seen[ref] {
 				continue
@@ -172,7 +178,9 @@ func linkedPassage(ref taskReference, lines []string) (LinkedPassage, bool) {
 			return LinkedPassage{}, false
 		}
 	}
-	if ref.line > 0 {
+	if ref.end > 0 {
+		first, end = ref.line-1, min(len(lines), ref.end)
+	} else if ref.line > 0 {
 		first = ref.line - 1
 		end = min(len(lines), ref.line+linkedLineRadius)
 		// Reserve space for the cited line and nearby following lines before adding any lead-in.

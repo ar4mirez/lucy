@@ -191,8 +191,9 @@ is not retried. The daemon reviews in the background and records `review.complet
   use any space left. If the task sections alone exceed a custom cap, they stay intact and take all
   the space.
   - A repository-relative path in the redacted goal or acceptance can link to a short passage. Use
-    `path:line` or `path#Lline` for up to 12 lines on either side; `path:line-line`,
-    `path:line:column` and `path#Lline-Lline` center the same window on their first cited line.
+    `path:line` or `path#Lline` for up to 12 lines on either side. A range (`path:start-end` or
+    `path#Lstart-Lend`) starts at its first line and runs to its last, up to 13 lines;
+    `path:line:column` starts at the cited line and runs up to 12 lines past it.
     Use `path.md#heading-slug` for a Markdown section starting at a hash-prefixed heading, or a
     bare path for its first 25 lines. A bare path to a changed file adds no passage, since the
     pack holds that file in full or as diff hunks; located links to changed files are kept.

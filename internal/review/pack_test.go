@@ -404,8 +404,8 @@ func TestAReviewRecordsHowThePackHeldEachPath(t *testing.T) {
 }
 
 func TestReviewPackLinksCitedRangesAndSkipsBareChangedPaths(t *testing.T) {
-	const acceptance = "Edit check/run.go near `check/run.go:35`. Keep `check/dep.go:20-24`, `check/dep.go:38:5` " +
-		"and [the helper](check/other.go#L10-L12). Ignore check/bad.go:12-, check/bad.go:9-3, " +
+	const acceptance = "Edit check/run.go near `check/run.go:35`. Keep `check/dep.go:20-24`, `check/dep.go:2:5` " +
+		"and [the helper](check/other.go#L10-L12) within check/other.go#L2-L19. Ignore check/bad.go:12-, check/bad.go:9-3, " +
 		"check/bad.go:0:1, check/bad.go:4:x and check/bad.go#L4-5."
 	numbered := func(prefix string, count int) string {
 		var text strings.Builder
@@ -429,7 +429,7 @@ func TestReviewPackLinksCitedRangesAndSkipsBareChangedPaths(t *testing.T) {
 	for _, passage := range pack.Linked {
 		got = append(got, fmt.Sprintf("%s:%d-%d", passage.Path, passage.FirstLine, passage.LastLine))
 	}
-	want := []string{"check/run.go:23-40", "check/dep.go:8-32", "check/dep.go:26-40", "check/other.go:1-20"}
+	want := []string{"check/run.go:23-40", "check/dep.go:20-24", "check/dep.go:2-14", "check/other.go:10-12", "check/other.go:2-14"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("linked passages %v, want %v", got, want)
 	}
@@ -439,7 +439,7 @@ func TestReviewPackLinksCitedRangesAndSkipsBareChangedPaths(t *testing.T) {
 			t.Errorf("prompt lacks linked passage %s", section)
 		}
 	}
-	for _, line := range []string{"// dep line 20\n", "// dep line 38\n", "// other line 10\n", "// run line 35\n"} {
+	for _, line := range []string{"// dep line 20\n", "// dep line 2\n", "// other line 10\n", "// run line 35\n"} {
 		if !strings.Contains(prompt, line) {
 			t.Errorf("prompt lacks cited line %q", line)
 		}
