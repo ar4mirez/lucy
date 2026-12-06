@@ -37,11 +37,12 @@ type Completed struct {
 // maxPackPaths bounds each list of a PackFiles.
 const maxPackPaths = 100
 
-// PackFiles records how the reviewed pack held each path: in full, only as diff hunks, or as a
-// referenced unchanged file. Each list holds at most maxPackPaths paths; Unlisted counts the rest.
+// PackFiles records full files, paths whose diff had no full file, referenced unchanged files
+// and paths with linked passages. Each list holds at most maxPackPaths paths; Unlisted counts the rest.
 type PackFiles struct {
 	Full       []string `json:"full,omitempty"`
 	DiffOnly   []string `json:"diff_only,omitempty"`
+	Linked     []string `json:"linked,omitempty"`
 	Referenced []string `json:"referenced,omitempty"`
 	Unlisted   int      `json:"unlisted,omitempty"`
 }

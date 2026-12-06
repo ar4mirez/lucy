@@ -17,11 +17,12 @@ import (
 	"github.com/ar4mirez/lucy/internal/policy"
 )
 
-// Pack is the review's context: the task, the diff, full changed files, referenced unchanged
-// files, and repository instructions. Everything is untrusted data, redacted before it is sent.
+// Pack is the review's context: the task, the diff, linked passages, full changed files,
+// referenced unchanged files, and repository instructions. Everything is redacted untrusted data.
 type Pack struct {
 	Goal, Acceptance string
 	Diff             string
+	Linked           []LinkedPassage
 	Files            []File   // changed files included in full
 	DiffOnly         []string // changed paths represented only in Diff
 	References       []File   // unchanged files included in full
@@ -126,6 +127,7 @@ func BuildPack(ctx context.Context, dir, base, commit, goal, acceptance string, 
 			return Pack{}, err
 		}
 	}
+	p.Linked, budget = linkedPassages(ctx, dir, commit, p, tree, budget)
 	for _, name := range p.Changed {
 		if size, ok := tree[name]; ok {
 			room := budget - sectionBytes(fileSection(name), "")
@@ -186,7 +188,14 @@ func (p Pack) included() *PackFiles {
 		return out
 	}
 	pf.Full, pf.DiffOnly, pf.Referenced = list(filePathsOf(p.Files)), list(p.DiffOnly), list(filePathsOf(p.References))
-	if pf.Full == nil && pf.DiffOnly == nil && pf.Referenced == nil {
+	var linked []string
+	for _, passage := range p.Linked {
+		if !slices.Contains(linked, passage.Path) {
+			linked = append(linked, passage.Path)
+		}
+	}
+	pf.Linked = list(linked)
+	if pf.Full == nil && pf.DiffOnly == nil && pf.Referenced == nil && pf.Linked == nil {
 		return nil
 	}
 	return &pf
