@@ -222,8 +222,9 @@ is not retried. The daemon reviews in the background and records `review.complet
   changed behavior and traces a concrete failure through a caller or sibling entry point to its
   observable result. When relevant, it checks failures right after a reservation, clocks or error
   mappings across boundaries, and behavior that contradicts docs. Each blocker or major names the
-  violated rule or cites the contract site and gives the consequence in one or two sentences. Its
-  line points to the changed line in the head commit or the nearest verified causal line.
+  violated rule or cites the contract site and gives the consequence in one or two sentences. It
+  sets `line` to the changed line in the head commit, or the nearest verified causal line, and cites
+  the contract site in `detail`.
 - **Severity.** The review prompt and the findings schema share one rubric. A `blocker` is a
   source-supported, reachable regression in a required path, a violation of an explicit acceptance
   or scope rule, or a published contract materially contradicted by behavior. Blocker findings
