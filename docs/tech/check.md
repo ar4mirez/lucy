@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 24
+version: 26
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007, LUCY-VAL-011]
 ---
@@ -183,13 +183,24 @@ is not retried. The daemon reviews in the background and records `review.complet
 
 - **Context pack.** The reviewer judges the commit against the flight's full goal and acceptance
   criteria, which appear before the code. After those sections, the daemon spends the context
-  budget (200,000 bytes by default) on complete diff hunks, then full changed files at the commit,
-  then referenced unchanged files. Changed paths are processed in lexical order. When a full file
-  exceeds the remaining space, the reviewer sees the hunks that fit. `review.completed` records
-  which paths the pack held in full, only as diff hunks, or as references, at most 100 per list
-  with a count of the rest; a bench replay links to that record. Repository agent instructions and
-  omission notices use any space left. If the task sections alone exceed a custom cap, they stay
-  intact and take all the space.
+  budget (200,000 bytes by default) on complete diff hunks, linked passages at the commit, full
+  changed files, then referenced unchanged files. Changed paths are processed in lexical order.
+  `review.completed` records full changed paths, diff paths without a full copy, paths with
+  linked passages (`linked`), and referenced unchanged paths, at most 100 per list with a count of
+  the rest. A bench replay links to that record. Repository agent instructions and omission notices
+  use any space left. If the task sections alone exceed a custom cap, they stay intact and take all
+  the space.
+  - A repository-relative path in the redacted goal or acceptance can link to a short passage. Use
+    `path:line` or `path#Lline` for up to 12 lines on either side. A range (`path:start-end` or
+    `path#Lstart-Lend`) starts at its first line and runs to its last, up to 13 lines;
+    `path:line:column` starts at the cited line and runs up to 12 lines past it.
+    Use `path.md#heading-slug` for a Markdown section starting at a hash-prefixed heading, or a
+    bare path for its first 25 lines. A bare path to a changed file adds no passage, since the
+    pack holds that file in full or as diff hunks; located links to changed files are kept.
+    Located links come first, followed by bare paths, with acceptance before goal in each group.
+    Passages use up to 2,400 text bytes each, eight passages, and 12,000 rendered bytes total
+    from the space left after diff hunks. The scan reads at most 32 Git blobs or 2,000,000 bytes.
+    Unknown paths or locators, symlinks, binary and secret-like files are skipped.
   - References are limited to eight files and 32,000 rendered bytes within the shared budget.
     The daemon looks for repository-relative and document-relative paths in changed documents,
     Go functions and methods named in the retained hunks within the same directory or an imported

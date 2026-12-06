@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 156
+version: 157
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -14,5 +14,7 @@ Changes since the last release. When a version is cut, its section moves to
 
 ## Unreleased
 
+- Include short passages from paths named in review goals and acceptance criteria before full
+  changed files and incidental references. The review record lists their paths under `linked`.
 - Define `blocker`, `major` and `minor` in the lucy-review rubric and share those definitions with
   the findings schema so the reviewer can identify defects that must be fixed before delivery.

@@ -265,6 +265,9 @@ func Prompt(p Pack) string {
 	if p.Diff != "" {
 		section(diffSection, p.Diff)
 	}
+	for _, passage := range p.Linked {
+		section(passage.title(), passage.Text)
+	}
 	for _, f := range p.Files {
 		section(fileSection(f.Path), f.Text)
 	}
