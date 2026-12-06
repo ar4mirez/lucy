@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 26
+version: 27
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007, LUCY-VAL-011]
 ---
@@ -218,6 +218,13 @@ is not retried. The daemon reviews in the background and records `review.complet
 - **Model call.** Only through the org's credential gateway, with a short-lived capability bound to
   the review route; the daemon holds no key. Its tokens count with the supervisor's under the org's
   daily budget; a spent budget fails the review, to the owner, and never skips it.
+- **Failure trace.** Before rating severity, the reviewer maps mandatory acceptance criteria to
+  changed behavior and traces a concrete failure through a caller or sibling entry point to its
+  observable result. When relevant, it checks failures right after a reservation, clocks or error
+  mappings across boundaries, and behavior that contradicts docs. Each blocker or major names the
+  violated rule or cites the contract site and gives the consequence in one or two sentences. It
+  sets `line` to the changed line in the head commit, or the nearest verified causal line, and cites
+  the contract site in `detail`.
 - **Severity.** The review prompt and the findings schema share one rubric. A `blocker` is a
   source-supported, reachable regression in a required path, a violation of an explicit acceptance
   or scope rule, or a published contract materially contradicted by behavior. Blocker findings
