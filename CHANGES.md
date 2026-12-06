@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 158
+version: 159
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -13,6 +13,10 @@ Changes since the last release. When a version is cut, its section moves to
 `docs/changes/<version>.md` and a fresh `## Unreleased` starts here ([rotation](docs/changes/README.md)).
 
 ## Unreleased
+
+- Require a same-issue adjudication for benchmark credit. Imports can correct blocking labels
+  and specify verified anchors while keeping the original locations. Reports list same-issue
+  findings rated below blocker.
 
 - Ask lucy-review to trace a concrete failure before rating severity and give the violated contract
   and observable consequence in each blocker or major finding.

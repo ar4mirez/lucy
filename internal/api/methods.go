@@ -154,9 +154,9 @@ var methods = []Method{
 	{MethodWtList, "The worktree pool's slots, by org, repository and number: each with its state, the run that holds or last held it, its branch, and why it is held when quarantined or broken.", "query", ScopeRead, false, typeOf[WorktreeListParams](), typeOf[WorktreeList]()},
 	{MethodWtDiscard, "Discard a quarantined or broken slot of the worktree pool: recorded first, then its directory is removed through the path guard. Its branch stays in the repository's clone, so its commits are recoverable until git gc. Refused unless confirm repeats slot exactly, and for a free or leased slot.", "command", ScopeAdmin, true, typeOf[WorktreeDiscardParams](), typeOf[WorktreeSlot]()},
 	{MethodShImport, "Record one task of the existing supervisor, as an offline import file holds it (shadow mode, LUCY-RUN-012): its org, class, goal, repository, posture and actions. The daemon checks it against the import format again and refuses a task of an org it has no admitted Airspace for, or one with any value that looks like a credential. The same task again records nothing; a task id imported before with other contents is refused. The task is then replayed in simulation and its verdict returned; a replay that does not succeed leaves the task recorded and returns replay_error, with replay_failed when the failure is recorded as failed, which shadow.replay retries only with retry_failed_before. Nothing is fetched and nothing acts.", "command", ScopeAdmin, true, typeOf[ShadowTask](), typeOf[ShadowImported]()},
-	{MethodBenchImport, "Record one case of the validation benchmark (LUCY-VAL-008), as an offline import file holds it: a past pull request's org, class, Runway, base and head commits, optional task text, and the findings no-mistakes made on it, each with whether it blocked and its optional kind. The daemon checks it against the import format again and refuses a case of an org it has no admitted Airspace for, one with any value that looks like a credential, one naming a Runway the org does not configure, and one whose commits lucy's own bare clone of the Runway's repository does not hold; it fetches nothing, pushes nothing and touches no working copy. Re-importing a case can update its goal, acceptance criteria and catch kinds. Empty task fields preserve any previously imported text. Other changes to an existing case are refused.", "command", ScopeAdmin, true, typeOf[BenchCase](), typeOf[BenchImported]()},
+	{MethodBenchImport, "Record one case of the validation benchmark (LUCY-VAL-008), as an offline import file holds it: a past pull request's org, class, Runway, base and head commits, optional task text, and the findings no-mistakes made on it, each with whether it blocked, plus optional catch kinds, issue keys, verified sites and adjudications. The daemon checks it against the import format again and refuses a case of an org it has no admitted Airspace for, one with any value that looks like a credential, one naming a Runway the org does not configure, and one whose commits lucy's own bare clone of the Runway's repository does not hold; it fetches nothing, pushes nothing and touches no working copy. Re-importing a case can update task text, blocking labels and scoring evidence. Empty task fields preserve any previously imported text. Other changes to an existing case are refused.", "command", ScopeAdmin, true, typeOf[BenchCase](), typeOf[BenchImported]()},
 	{MethodBenchRun, "Replay the validation benchmark's cases through lucy's own pipeline (LUCY-VAL-008): each case not yet replayed by this lucy in its current contents, or whose replay failed transiently (or at all, with retry_failed), and not already queued or under replay, up to limit (at most 50), is reviewed by the Runway's lucy-review binding (the docs check among it) through the org's gateway within its daily budget, and its commit messages linted, on lucy's own bare clone at the case's commits, in the background, one at a time. It fetches nothing, pushes nothing, opens no pull request and touches no working copy. Each result is recorded (bench.replayed); a replay that cannot run is recorded as failed, transient or deterministic, so the case is not comparable. bench.list shows each case's replay.", "command", ScopeAdmin, true, typeOf[BenchRunParams](), typeOf[BenchRun]()},
-	{MethodBenchReport, "The validation benchmark's report (LUCY-VAL-008), per org and task class: cases, replayed, failed and pending; the correctness blockers of the replayed cases, how many lucy caught (a blocker on the same file within 10 lines, or anywhere in it when either names no line) and each one it missed; caught and missed judgment blockers reported separately; lucy's blockers that caught none (extras, never misses); replays by a reviewer of the implementer's family; and whether the class matches: every case replayed, some correctness blocker to measure, and every one caught. Each class also shows whether its org's takeover gate is open (every case replayed, at least the gate's share of the correctness blockers caught, 100% by default, and at least its minimum, 3 by default), and the report lists each org's gate, recorded whenever its Airspace changes it.", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[BenchReport]()},
+	{MethodBenchReport, "The validation benchmark's report (LUCY-VAL-008), per org and task class: cases, replayed, failed and pending; the correctness blockers of the replayed cases, how many lucy caught (one adjudicated same-issue blocker within the candidate window of a scoring site) and each one it missed; caught and missed judgment blockers and same-issue findings rated below blocker reported separately; lucy's blockers that caught none (extras, never misses); replays by a reviewer of the implementer's family; and whether the class matches: every case replayed, some correctness blocker to measure, and every one caught. Each class also shows whether its org's takeover gate is open (every case replayed, at least the gate's share of the correctness blockers caught, 100% by default, and at least its minimum, 3 by default), and the report lists each org's gate, recorded whenever its Airspace changes it.", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[BenchReport]()},
 	{MethodBenchList, "The validation benchmark's imported cases, by org and id, with their blocking catches.", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[BenchList]()},
 	{MethodShList, "The imported tasks of the existing supervisor, by org, class and task.", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[ShadowList]()},
 	{MethodShReplay, "Replay, through lucy's Tower in simulation only (no Pilot, no forge, no network), each imported task that no replay by this lucy covers, and record what lucy would have done (shadow.task_replayed). shadow.import replays each task it records; this replays the rest, such as tasks imported by an older lucy. One call replays at most 20 tasks and says how many remain; call again while any do. Tasks replayed before an error stay recorded. A task whose replay fails is recorded as failed (shadow.task_replay_failed), named in the result and skipped from then on, until its record or this lucy's replay engine changes, or a call retries failures recorded before retry_failed_before; meanwhile its class is not comparable and stays blocked.", "command", ScopeAdmin, true, typeOf[ShadowReplayParams](), typeOf[ShadowReplayed]()},
@@ -1248,33 +1248,53 @@ type MergeResult struct {
 
 // BenchCase is one case of the validation benchmark, as bench.import records it (docs/tech/bench.md).
 type BenchCase struct {
-	Org        string       `json:"org" lucy:"required,maxlen=63" doc:"The org, which must have an admitted Airspace."`
-	Case       string       `json:"case" lucy:"required,maxlen=64" doc:"The case's id in the import file."`
-	Class      string       `json:"class" lucy:"required,maxlen=32" doc:"The task class the benchmark is matched by."`
-	Runway     string       `json:"runway" lucy:"required,maxlen=32" doc:"The Runway whose repository holds the case's commits."`
-	Base       string       `json:"base" lucy:"required,maxlen=64" doc:"The commit the pull request was based on, in full."`
-	Head       string       `json:"head" lucy:"required,maxlen=64" doc:"The pull request's head commit, in full."`
-	Catches    []BenchCatch `json:"catches" lucy:"maxitems=50" doc:"What no-mistakes found on it."`
-	Goal       string       `json:"goal,omitempty" lucy:"maxlen=1600" doc:"The original task's goal. Untrusted."`
-	Acceptance string       `json:"acceptance,omitempty" lucy:"maxlen=1600" doc:"The original task's acceptance criteria. Untrusted."`
+	Org           string              `json:"org" lucy:"required,maxlen=63" doc:"The org, which must have an admitted Airspace."`
+	Case          string              `json:"case" lucy:"required,maxlen=64" doc:"The case's id in the import file."`
+	Class         string              `json:"class" lucy:"required,maxlen=32" doc:"The task class the benchmark is matched by."`
+	Runway        string              `json:"runway" lucy:"required,maxlen=32" doc:"The Runway whose repository holds the case's commits."`
+	Base          string              `json:"base" lucy:"required,maxlen=64" doc:"The commit the pull request was based on, in full."`
+	Head          string              `json:"head" lucy:"required,maxlen=64" doc:"The pull request's head commit, in full."`
+	Catches       []BenchCatch        `json:"catches" lucy:"maxitems=50" doc:"What no-mistakes found on it."`
+	Goal          string              `json:"goal,omitempty" lucy:"maxlen=1600" doc:"The original task's goal. Untrusted."`
+	Acceptance    string              `json:"acceptance,omitempty" lucy:"maxlen=1600" doc:"The original task's acceptance criteria. Untrusted."`
+	Adjudications []BenchAdjudication `json:"adjudications,omitempty" lucy:"maxitems=100" doc:"Offline issue verdicts for the case's recorded reviews."`
 }
 
 // BenchCatch is one finding no-mistakes made on a case.
 type BenchCatch struct {
-	File     string `json:"file" lucy:"required,maxlen=512" doc:"The file, relative to the repository."`
-	Line     int    `json:"line" doc:"The line; 0 when it names none."`
-	Severity string `json:"severity" lucy:"required,maxlen=16" doc:"Its severity, as no-mistakes named it."`
-	Title    string `json:"title" lucy:"required,maxlen=200" doc:"Its title. Untrusted."`
-	Blocking bool   `json:"blocking" doc:"Whether it blocked the pull request."`
-	Check    bool   `json:"check,omitempty" doc:"Whether no-mistakes found it by running the code (a failing build, test or lint): not measurable until check stages run in a bench run, so a blocking one counts as missed."`
-	Kind     string `json:"kind,omitempty" lucy:"maxlen=11" doc:"correctness (default) or judgment. Only correctness blockers count toward the gate."`
+	File     string        `json:"file" lucy:"required,maxlen=512" doc:"The file, relative to the repository."`
+	Line     int           `json:"line" doc:"The line; 0 when it names none."`
+	Severity string        `json:"severity" lucy:"required,maxlen=16" doc:"Its severity, as no-mistakes named it."`
+	Title    string        `json:"title" lucy:"required,maxlen=200" doc:"Its title. Untrusted."`
+	Blocking bool          `json:"blocking" doc:"Whether it blocked the pull request."`
+	Check    bool          `json:"check,omitempty" doc:"Whether no-mistakes found it by running the code (a failing build, test or lint): not measurable until check stages run in a bench run, so a blocking one counts as missed."`
+	Kind     string        `json:"kind,omitempty" lucy:"maxlen=11" doc:"correctness (default) or judgment. Only correctness blockers count toward the gate."`
+	Key      string        `json:"key,omitempty" lucy:"maxlen=64" doc:"Stable issue key within the case."`
+	Anchors  []BenchAnchor `json:"anchors,omitempty" lucy:"maxitems=4" doc:"Verified scoring sites, primary first, when overriding the native file and line."`
+}
+
+// BenchAnchor is a verified site on the reviewed head.
+type BenchAnchor struct {
+	File    string `json:"file" lucy:"required,maxlen=512" doc:"Path relative to the repository."`
+	Line    int    `json:"line" lucy:"min=1,max=10000000" doc:"First line at the site."`
+	EndLine int    `json:"end_line,omitempty" lucy:"max=10000000" doc:"Optional inclusive last line at the site."`
+}
+
+// BenchAdjudication is an offline verdict for a catch and a recorded review finding.
+type BenchAdjudication struct {
+	Head      string `json:"head" lucy:"required,maxlen=64" doc:"Reviewed head, in full."`
+	CatchKey  string `json:"catch_key" lucy:"required,maxlen=64" doc:"Stable issue key of the baseline catch."`
+	ReviewSeq int64  `json:"review_seq" lucy:"min=1" doc:"Sequence of the review.completed event."`
+	Finding   int    `json:"finding" lucy:"min=1" doc:"One-based ordinal of the finding in that review."`
+	Verdict   string `json:"verdict" lucy:"required,maxlen=15" doc:"same-issue or different-issue."`
+	Reason    string `json:"reason" lucy:"required,maxlen=240" doc:"Short rationale for the verdict. Untrusted."`
 }
 
 // BenchImported answers bench.import.
 type BenchImported struct {
 	Org      string `json:"org"`
 	Case     string `json:"case"`
-	Outcome  string `json:"outcome" doc:"recorded for a new case or an update to its task text or catch kinds, otherwise unchanged."`
+	Outcome  string `json:"outcome" doc:"recorded for a new case or an update to its task text, blocking labels or scoring evidence, otherwise unchanged."`
 	Blocking int    `json:"blocking" doc:"How many of its catches blocked."`
 }
 
@@ -1285,17 +1305,18 @@ type BenchList struct {
 
 // BenchCaseInfo is one imported case.
 type BenchCaseInfo struct {
-	Org      string `json:"org"`
-	Case     string `json:"case"`
-	Class    string `json:"class"`
-	Runway   string `json:"runway"`
-	Head     string `json:"head"`
-	Catches  int    `json:"catches"`
-	Blocking int    `json:"blocking"`
-	Replay   string `json:"replay" doc:"Its replay by this lucy: pending (not replayed in its current contents), replayed, or failed (not comparable)."`
-	Findings int    `json:"findings,omitempty" doc:"When replayed: how many findings lucy's review made."`
-	Error    string `json:"error,omitempty" doc:"When failed: why."`
-	Failure  string `json:"failure,omitempty" doc:"When failed: transient (a spent budget, an unavailable gateway or model, a clone not ready yet; the next bench.run replays it again) or deterministic (only bench.run with retry_failed replays it again)."`
+	Org       string `json:"org"`
+	Case      string `json:"case"`
+	Class     string `json:"class"`
+	Runway    string `json:"runway"`
+	Head      string `json:"head"`
+	Catches   int    `json:"catches"`
+	Blocking  int    `json:"blocking"`
+	Replay    string `json:"replay" doc:"Its replay by this lucy: pending (not replayed in its current contents), replayed, or failed (not comparable)."`
+	Findings  int    `json:"findings,omitempty" doc:"When replayed: how many findings lucy's review made."`
+	ReviewSeq int64  `json:"review_seq,omitempty" doc:"Sequence of the replay's review.completed event, when known."`
+	Error     string `json:"error,omitempty" doc:"When failed: why."`
+	Failure   string `json:"failure,omitempty" doc:"When failed: transient (a spent budget, an unavailable gateway or model, a clone not ready yet; the next bench.run replays it again) or deterministic (only bench.run with retry_failed replays it again)."`
 }
 
 // BenchRunParams selects the cases to replay.
@@ -1348,10 +1369,12 @@ type BenchClass struct {
 	GateOpen     bool     `json:"gate_open" doc:"Whether the org's takeover gate lets the class be taken over: every case replayed, at least the gate's share of its correctness blockers caught, and at least its minimum."`
 	GateWhy      string   `json:"gate_why,omitempty" doc:"When the gate is closed: why."`
 
-	JudgmentCaught  int      `json:"judgment_caught" doc:"Blocking judgment catches caught."`
-	JudgmentMissed  int      `json:"judgment_missed" doc:"Blocking judgment catches missed."`
-	JudgmentCatches []string `json:"judgment_catches" doc:"Caught blocking judgments, as case file:line title, at most 20. Untrusted."`
-	JudgmentMisses  []string `json:"judgment_misses" doc:"Missed blocking judgments, as case file:line title, at most 20. Untrusted."`
+	JudgmentCaught        int      `json:"judgment_caught" doc:"Blocking judgment catches caught."`
+	JudgmentMissed        int      `json:"judgment_missed" doc:"Blocking judgment catches missed."`
+	JudgmentCatches       []string `json:"judgment_catches" doc:"Caught blocking judgments, as case file:line title, at most 20. Untrusted."`
+	JudgmentMisses        []string `json:"judgment_misses" doc:"Missed blocking judgments, as case file:line title, at most 20. Untrusted."`
+	LowerSeverity         int      `json:"lower_severity" doc:"Same-issue major or minor findings assigned to catches with no credit."`
+	LowerSeverityFindings []string `json:"lower_severity_findings" doc:"Same-issue major or minor findings and their catch keys, at most 20. Untrusted."`
 }
 
 // MaxAttachWait bounds how long attach.read waits for a new event.

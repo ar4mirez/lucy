@@ -24,11 +24,13 @@ the Runway's repository and refuses cases with missing commits. Replay runs loca
 fetching commits, pushing, opening pull requests or changing working copies.
 
   import   checks the file and records each case: the same case again changes nothing, a case
-           imported again can update its goal, acceptance criteria or catch kinds. Changes to task
-           text queue it for replay again. Other changes to an existing case id are refused.
+           imported again can update task text, blocking labels and scoring evidence. Changes to
+           task text or blocking labels make it eligible for replay again. Other changes to an
+           existing case id are refused.
   ls       lists the imported cases, with their findings and how many blocked, and each case's
            replay: pending, replayed (with how many findings lucy's review made; the public-text
-           lint's are separate) or failed (transient or deterministic, and why).
+           lint's are separate, and review_seq identifies the review event) or failed (transient
+           or deterministic, and why).
   run      replays, in the daemon's background, each case not yet replayed by this lucy in its
            current contents, or whose replay failed transiently (at most --limit, 50 at most): the
            Runway's lucy-review binding reviews it (the docs check among it) through the org's
@@ -38,11 +40,9 @@ fetching commits, pushing, opening pull requests or changing working copies.
            transient failure (a spent budget, an unavailable gateway or model, a clone not ready
            yet) is replayed by the next run; a deterministic one only with --retry-failed. lucy
            bench ls shows the progress.
-  report   matches each replayed case's blocking catches with lucy's blockers (same file, within
-           10 lines, or anywhere in it when either names no line) and reports per org and task class:
-           caught, each miss, separately reported judgment catches and misses, each of lucy's
-           extra blockers, failed and pending cases, and whether the class matches: every case
-           replayed, some correctness blocker to measure, and every one caught.
+  report   gives each blocking catch credit for one adjudicated same-issue blocker near a scoring
+           site. The class report includes misses, judgment catches and misses, same-issue
+           findings below blocker, extra blockers, and replay status.
            The gate_open field reports whether a class meets the benchmark criteria. Every case
            must replay and every correctness blocker must be measurable. The replay must
            catch the required share of those findings (100% by default) and reach the minimum
@@ -133,10 +133,10 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprint(stdout, "cases[0]: none\n")
 			return 0
 		}
-		fmt.Fprintf(stdout, "cases[%d]{org,class,case,runway,head,catches,blocking,replay,findings,failure,error}:\n", len(list.Cases))
+		fmt.Fprintf(stdout, "cases[%d]{org,class,case,runway,head,catches,blocking,replay,findings,failure,error,review_seq}:\n", len(list.Cases))
 		for _, k := range list.Cases {
-			fmt.Fprintf(stdout, "  %s,%s,%s,%s,%s,%d,%d,%s,%d,%s,%s\n", csv(k.Org), csv(k.Class), csv(k.Case), csv(k.Runway), k.Head[:12], k.Catches, k.Blocking,
-				k.Replay, k.Findings, csv(k.Failure), csv(untrusted(k.Error)))
+			fmt.Fprintf(stdout, "  %s,%s,%s,%s,%s,%d,%d,%s,%d,%s,%s,%d\n", csv(k.Org), csv(k.Class), csv(k.Case), csv(k.Runway), k.Head[:12], k.Catches, k.Blocking,
+				k.Replay, k.Findings, csv(k.Failure), csv(untrusted(k.Error)), k.ReviewSeq)
 		}
 		return 0
 	}
@@ -146,8 +146,15 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 		p := api.BenchCase{Org: k.Org, Case: k.ID, Class: k.Class, Runway: k.Runway, Base: k.Base, Head: k.Head,
 			Goal: k.Goal, Acceptance: k.Acceptance, Catches: []api.BenchCatch{}}
 		for _, x := range k.Catches {
-			p.Catches = append(p.Catches, api.BenchCatch{File: x.File, Line: x.Line, Severity: x.Severity, Title: x.Title,
-				Blocking: x.Blocking, Check: x.Check, Kind: x.Kind})
+			catch := api.BenchCatch{File: x.File, Line: x.Line, Severity: x.Severity, Title: x.Title,
+				Blocking: x.Blocking, Check: x.Check, Kind: x.Kind, Key: x.Key}
+			for _, a := range x.Anchors {
+				catch.Anchors = append(catch.Anchors, api.BenchAnchor(a))
+			}
+			p.Catches = append(p.Catches, catch)
+		}
+		for _, a := range k.Adjudications {
+			p.Adjudications = append(p.Adjudications, api.BenchAdjudication(a))
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), client.DefaultTimeout)
 		var res api.BenchImported
@@ -179,10 +186,10 @@ func writeBenchReport(stdout io.Writer, rep api.BenchReport) {
 		fmt.Fprint(stdout, "classes[0]: none\n")
 		return
 	}
-	fmt.Fprintf(stdout, "classes[%d]{org,class,gate_open,matching,cases,replayed,failed,pending,blocking,caught,missed,unmeasurable,extra,same_family,gate_why,why,judgment_caught,judgment_missed}:\n", len(rep.Classes))
+	fmt.Fprintf(stdout, "classes[%d]{org,class,gate_open,matching,cases,replayed,failed,pending,blocking,caught,missed,unmeasurable,extra,same_family,gate_why,why,judgment_caught,judgment_missed,lower_severity}:\n", len(rep.Classes))
 	for _, k := range rep.Classes {
-		fmt.Fprintf(stdout, "  %s,%s,%t,%t,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%s,%s,%d,%d\n", csv(k.Org), csv(k.Class), k.GateOpen, k.Matching, k.Cases, k.Replayed,
-			k.Failed, k.Pending, k.Blocking, k.Caught, k.Missed, k.Unmeasurable, k.Extra, k.SameFamily, csv(k.GateWhy), csv(k.Why), k.JudgmentCaught, k.JudgmentMissed)
+		fmt.Fprintf(stdout, "  %s,%s,%t,%t,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%s,%s,%d,%d,%d\n", csv(k.Org), csv(k.Class), k.GateOpen, k.Matching, k.Cases, k.Replayed,
+			k.Failed, k.Pending, k.Blocking, k.Caught, k.Missed, k.Unmeasurable, k.Extra, k.SameFamily, csv(k.GateWhy), csv(k.Why), k.JudgmentCaught, k.JudgmentMissed, k.LowerSeverity)
 	}
 	for _, k := range rep.Classes {
 		for _, m := range k.Misses {
@@ -193,6 +200,9 @@ func writeBenchReport(stdout io.Writer, rep api.BenchReport) {
 		}
 		for _, m := range k.JudgmentMisses {
 			fmt.Fprintf(stdout, "judgment missed: %s/%s %s\n", untrusted(k.Org), untrusted(k.Class), untrusted(m))
+		}
+		for _, f := range k.LowerSeverityFindings {
+			fmt.Fprintf(stdout, "lower severity: %s/%s %s\n", untrusted(k.Org), untrusted(k.Class), untrusted(f))
 		}
 	}
 	for _, k := range rep.Classes {

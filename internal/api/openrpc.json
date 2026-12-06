@@ -5266,7 +5266,7 @@
     },
     {
       "name": "bench.import",
-      "summary": "Record one case of the validation benchmark (LUCY-VAL-008), as an offline import file holds it: a past pull request's org, class, Runway, base and head commits, optional task text, and the findings no-mistakes made on it, each with whether it blocked and its optional kind. The daemon checks it against the import format again and refuses a case of an org it has no admitted Airspace for, one with any value that looks like a credential, one naming a Runway the org does not configure, and one whose commits lucy's own bare clone of the Runway's repository does not hold; it fetches nothing, pushes nothing and touches no working copy. Re-importing a case can update its goal, acceptance criteria and catch kinds. Empty task fields preserve any previously imported text. Other changes to an existing case are refused.",
+      "summary": "Record one case of the validation benchmark (LUCY-VAL-008), as an offline import file holds it: a past pull request's org, class, Runway, base and head commits, optional task text, and the findings no-mistakes made on it, each with whether it blocked, plus optional catch kinds, issue keys, verified sites and adjudications. The daemon checks it against the import format again and refuses a case of an org it has no admitted Airspace for, one with any value that looks like a credential, one naming a Runway the org does not configure, and one whose commits lucy's own bare clone of the Runway's repository does not hold; it fetches nothing, pushes nothing and touches no working copy. Re-importing a case can update task text, blocking labels and scoring evidence. Empty task fields preserve any previously imported text. Other changes to an existing case are refused.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -5337,6 +5337,38 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "anchors": {
+                  "description": "Verified scoring sites, primary first, when overriding the native file and line.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "end_line": {
+                        "description": "Optional inclusive last line at the site.",
+                        "maximum": 10000000,
+                        "type": "integer"
+                      },
+                      "file": {
+                        "description": "Path relative to the repository.",
+                        "maxLength": 512,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "line": {
+                        "description": "First line at the site.",
+                        "maximum": 10000000,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "file",
+                      "line"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 4,
+                  "type": "array"
+                },
                 "blocking": {
                   "description": "Whether it blocked the pull request.",
                   "type": "boolean"
@@ -5349,6 +5381,11 @@
                   "description": "The file, relative to the repository.",
                   "maxLength": 512,
                   "minLength": 1,
+                  "type": "string"
+                },
+                "key": {
+                  "description": "Stable issue key within the case.",
+                  "maxLength": 64,
                   "type": "string"
                 },
                 "kind": {
@@ -5403,6 +5440,63 @@
             "maxLength": 1600,
             "type": "string"
           }
+        },
+        {
+          "name": "adjudications",
+          "description": "Offline issue verdicts for the case's recorded reviews.",
+          "required": false,
+          "schema": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "catch_key": {
+                  "description": "Stable issue key of the baseline catch.",
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "finding": {
+                  "description": "One-based ordinal of the finding in that review.",
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "head": {
+                  "description": "Reviewed head, in full.",
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "reason": {
+                  "description": "Short rationale for the verdict. Untrusted.",
+                  "maxLength": 240,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "review_seq": {
+                  "description": "Sequence of the review.completed event.",
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "verdict": {
+                  "description": "same-issue or different-issue.",
+                  "maxLength": 15,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "head",
+                "catch_key",
+                "review_seq",
+                "finding",
+                "verdict",
+                "reason"
+              ],
+              "type": "object"
+            },
+            "maxItems": 100,
+            "type": "array"
+          }
         }
       ],
       "result": {
@@ -5421,7 +5515,7 @@
               "type": "string"
             },
             "outcome": {
-              "description": "recorded for a new case or an update to its task text or catch kinds, otherwise unchanged.",
+              "description": "recorded for a new case or an update to its task text, blocking labels or scoring evidence, otherwise unchanged.",
               "type": "string"
             }
           },
@@ -5510,7 +5604,7 @@
     },
     {
       "name": "bench.report",
-      "summary": "The validation benchmark's report (LUCY-VAL-008), per org and task class: cases, replayed, failed and pending; the correctness blockers of the replayed cases, how many lucy caught (a blocker on the same file within 10 lines, or anywhere in it when either names no line) and each one it missed; caught and missed judgment blockers reported separately; lucy's blockers that caught none (extras, never misses); replays by a reviewer of the implementer's family; and whether the class matches: every case replayed, some correctness blocker to measure, and every one caught. Each class also shows whether its org's takeover gate is open (every case replayed, at least the gate's share of the correctness blockers caught, 100% by default, and at least its minimum, 3 by default), and the report lists each org's gate, recorded whenever its Airspace changes it.",
+      "summary": "The validation benchmark's report (LUCY-VAL-008), per org and task class: cases, replayed, failed and pending; the correctness blockers of the replayed cases, how many lucy caught (one adjudicated same-issue blocker within the candidate window of a scoring site) and each one it missed; caught and missed judgment blockers and same-issue findings rated below blocker reported separately; lucy's blockers that caught none (extras, never misses); replays by a reviewer of the implementer's family; and whether the class matches: every case replayed, some correctness blocker to measure, and every one caught. Each class also shows whether its org's takeover gate is open (every case replayed, at least the gate's share of the correctness blockers caught, 100% by default, and at least its minimum, 3 by default), and the report lists each org's gate, recorded whenever its Airspace changes it.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -5590,6 +5684,17 @@
                     },
                     "type": "array"
                   },
+                  "lower_severity": {
+                    "description": "Same-issue major or minor findings assigned to catches with no credit.",
+                    "type": "integer"
+                  },
+                  "lower_severity_findings": {
+                    "description": "Same-issue major or minor findings and their catch keys, at most 20. Untrusted.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "matching": {
                     "description": "Every case replayed, some correctness blocker to measure, and every one caught.",
                     "type": "boolean"
@@ -5648,7 +5753,9 @@
                   "judgment_caught",
                   "judgment_missed",
                   "judgment_catches",
-                  "judgment_misses"
+                  "judgment_misses",
+                  "lower_severity",
+                  "lower_severity_findings"
                 ],
                 "type": "object"
               },
@@ -5752,6 +5859,10 @@
                   "replay": {
                     "description": "Its replay by this lucy: pending (not replayed in its current contents), replayed, or failed (not comparable).",
                     "type": "string"
+                  },
+                  "review_seq": {
+                    "description": "Sequence of the replay's review.completed event, when known.",
+                    "type": "integer"
                   },
                   "runway": {
                     "type": "string"
