@@ -32,9 +32,11 @@ func evidence(t *testing.T, s *eventstore.Store) {
 	}
 	for _, id := range []string{"c1", "c2", "c3"} {
 		c := bench.Case{Org: "acme", ID: id, Class: "ship-lucy", Runway: "lucy", Base: strings.Repeat("1", 40), Head: strings.Repeat("2", 40),
-			Catches: []bench.Catch{{File: "a.go", Line: 3, Severity: "error", Title: "t", Blocking: true}}}
+			Catches: []bench.Catch{{File: "a.go", Line: 3, Severity: "error", Title: "t", Blocking: true, Key: "issue"}},
+			Adjudications: []bench.Adjudication{{Head: strings.Repeat("2", 40), CatchKey: "issue", ReviewSeq: 1, Finding: 1,
+				Verdict: bench.SameIssue, Reason: "Same synthetic contract and failure."}}}
 		if _, err := s.Append(ctx, bench.Stream("acme"), eventstore.AnyVersion, "owner", bench.Imported{Case: c, Digest: bench.Digest(c)},
-			bench.Replayed{Case: id, Digest: bench.Digest(c), Engine: bench.Engine, Findings: []bench.Finding{{Severity: "blocker", File: "a.go", Line: 3, Title: "t"}}}); err != nil {
+			bench.Replayed{Case: id, Digest: bench.ReplayDigest(c), Engine: bench.Engine, ReviewSeq: 1, Findings: []bench.Finding{{Severity: "blocker", File: "a.go", Line: 3, Title: "t"}}}); err != nil {
 			t.Fatal(err)
 		}
 	}

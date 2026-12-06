@@ -54,7 +54,8 @@ func TestJudgeWithMixedCatchKinds(t *testing.T) {
 		{File: "c.go", Title: "judgment caught", Blocking: true, Kind: bench.Judgment},
 		{File: "d.go", Title: "judgment missed", Blocking: true, Kind: bench.Judgment, Check: true},
 	}}
-	r := bench.Replayed{Case: c.ID, Digest: bench.ReplayDigest(c), Engine: bench.Engine, Findings: []bench.Finding{
+	adjudicate(&c, 0, 2, 1)
+	r := bench.Replayed{Case: c.ID, Digest: bench.ReplayDigest(c), Engine: bench.Engine, ReviewSeq: 1, Findings: []bench.Finding{
 		{File: "a.go", Severity: "blocker"},
 		{File: "c.go", Severity: "blocker"},
 		{File: "b.go", Severity: "blocker"},
@@ -165,7 +166,8 @@ func TestGatesAreRecordedAndOpenDecides(t *testing.T) {
 	for _, id := range []string{"c1", "c2", "c3"} {
 		c := bench.Case{Org: "acme", ID: id, Class: "bugfix", Runway: "web", Base: base, Head: head,
 			Catches: []bench.Catch{{File: "a.go", Line: 10, Severity: "error", Title: "t", Blocking: true}}}
-		r := bench.Replayed{Case: id, Digest: bench.Digest(c), Engine: bench.Engine,
+		adjudicate(&c, 0)
+		r := bench.Replayed{Case: id, Digest: bench.ReplayDigest(c), Engine: bench.Engine, ReviewSeq: 1,
 			Findings: []bench.Finding{{Severity: "blocker", File: "a.go", Line: 11, Title: "t"}}}
 		if _, err := s.Append(ctx, bench.Stream("acme"), eventstore.AnyVersion, "owner", bench.Imported{Case: c, Digest: bench.Digest(c)}, r); err != nil {
 			t.Fatal(err)

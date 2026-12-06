@@ -104,3 +104,52 @@ func TestImportUpdatesCatchKindOnAnExistingV2Event(t *testing.T) {
 		t.Fatalf("restore default: %q, err %v", out, err)
 	}
 }
+
+func TestImportUpdatesScoringAndRegradesAnExistingCase(t *testing.T) {
+	reg, err := eventstore.NewRegistry(bench.Payloads()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const digest = "dc0ca7114be33f7f3e1c4b0f391f22550341a22d39fdfc03233fa9c6dc4ee9dc"
+	payload := `{"case":{"org":"acme","case":"pr-12","class":"bugfix","runway":"web","base":"` + base + `","head":"` + head + `","catches":[{"file":"a.go","line":1,"severity":"warning","title":"pick a timeout","blocking":true,"kind":"correctness"}],"goal":"Handle timeouts"},"digest":"` + digest + `"}`
+	old, err := reg.Decode(eventstore.Event{Type: "bench.imported", TypeVersion: 3, Payload: []byte(payload)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := openStore(t)
+	r := bench.Replayed{Case: "pr-12", Digest: digest, Engine: bench.Engine, ReviewSeq: 7,
+		Findings: []bench.Finding{{File: "a.go", Line: 44, Severity: "blocker"}}}
+	if _, err := store.Append(t.Context(), bench.Stream("acme"), eventstore.AnyVersion, "owner", old, r); err != nil {
+		t.Fatal(err)
+	}
+	cases, err := bench.List(t.Context(), store, "acme")
+	if err != nil || len(cases) != 1 || !bench.Current(cases[0], r, true) {
+		t.Fatalf("legacy case: %+v, err %v", cases, err)
+	}
+	recorder := bench.Recorder{Store: store, Known: func(org string) bool { return org == "acme" }}
+	c := cases[0]
+	c.Catches[0].Key = "timeout"
+	c.Catches[0].Anchors = []bench.Anchor{{File: "a.go", Line: 41, EndLine: 44}}
+	c.Adjudications = []bench.Adjudication{{Head: c.Head, CatchKey: "timeout", ReviewSeq: 7, Finding: 1,
+		Verdict: bench.SameIssue, Reason: "Same synthetic contract and failure."}}
+	if out, err := recorder.Import(t.Context(), "owner", c); err != nil || out != bench.Recorded || !bench.Current(c, r, true) {
+		t.Fatalf("scoring update: %q, err %v", out, err)
+	}
+	if err := store.Rebuild(t.Context(), "bench"); err != nil {
+		t.Fatal(err)
+	}
+	cases, err = bench.List(t.Context(), store, "acme")
+	if err != nil || len(cases) != 1 || !bench.Current(cases[0], r, true) || cases[0].Catches[0].Line != 1 {
+		t.Fatalf("rebuilt cases: %+v, err %v", cases, err)
+	}
+	if caught, _, _, _ := bench.Match(cases[0], r); len(caught) != 1 {
+		t.Fatalf("scoring evidence after rebuild: %+v", cases[0])
+	}
+	c.Catches[0].Blocking = false
+	if out, err := recorder.Import(t.Context(), "owner", c); err != nil || out != bench.Recorded || bench.Current(c, r, true) {
+		t.Fatalf("blocking label correction: %q, err %v", out, err)
+	}
+	if out, err := recorder.Import(t.Context(), "owner", c); err != nil || out != bench.Unchanged {
+		t.Fatalf("identical correction: %q, err %v", out, err)
+	}
+}

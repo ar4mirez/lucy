@@ -55,7 +55,21 @@ type importedV2 struct {
 	Digest string `json:"digest"`
 }
 
-// Imported records an imported case and its digest, with task text and catch kinds.
+// importedV3 added catch kinds.
+type importedV3 struct {
+	Case struct {
+		importCaseV1
+		Goal       string `json:"goal,omitempty"`
+		Acceptance string `json:"acceptance,omitempty"`
+		Catches    []struct {
+			catchV1
+			Kind string `json:"kind,omitempty"`
+		} `json:"catches"`
+	} `json:"case"`
+	Digest string `json:"digest"`
+}
+
+// Imported records an imported case and its digest, including issue scoring evidence.
 type Imported struct {
 	Case   Case   `json:"case"`
 	Digest string `json:"digest"`
@@ -102,14 +116,16 @@ func (importedV1) EventType() string { return "bench.imported" }
 func (importedV1) EventVersion() int { return 1 }
 func (importedV2) EventType() string { return "bench.imported" }
 func (importedV2) EventVersion() int { return 2 }
+func (importedV3) EventType() string { return "bench.imported" }
+func (importedV3) EventVersion() int { return 3 }
 func (Imported) EventType() string   { return "bench.imported" }
-func (Imported) EventVersion() int   { return 3 }
+func (Imported) EventVersion() int   { return 4 }
 func (Replayed) EventType() string   { return "bench.replayed" }
 func (Replayed) EventVersion() int   { return 1 }
 
 // Payloads are the benchmark's events.
 func Payloads() []eventstore.Payload {
-	return []eventstore.Payload{importedV1{}, importedV2{}, Imported{}, Replayed{}, GateSet{}}
+	return []eventstore.Payload{importedV1{}, importedV2{}, importedV3{}, Imported{}, Replayed{}, GateSet{}}
 }
 
 // Digest is a case's digest: what an import compares to know the same case again.
@@ -119,10 +135,15 @@ func Digest(c Case) string {
 	return hex.EncodeToString(d[:])
 }
 
-// ReplayDigest identifies the inputs of a replay. Catch kinds only affect scoring, so a
-// kind-only update can use the same replay, including one recorded before kinds were added.
+// ReplayDigest ignores scoring updates so they can use the same replay, including one
+// recorded before scoring evidence was added.
 func ReplayDigest(c Case) string {
-	return Digest(withoutCatchKind(c, Judgment))
+	c.Adjudications = nil
+	c.Catches = slices.Clone(c.Catches)
+	for i := range c.Catches {
+		c.Catches[i].Kind, c.Catches[i].Key, c.Catches[i].Anchors = "", "", nil
+	}
+	return Digest(c)
 }
 
 func withoutCatchKind(c Case, kind string) Case {
@@ -210,7 +231,7 @@ type Outcome string
 
 // Outcomes.
 const (
-	Recorded  Outcome = "recorded"  // a new case or an update to its task text or catch kinds
+	Recorded  Outcome = "recorded"  // a new case or an update to its task text or scoring evidence
 	Unchanged Outcome = "unchanged" // the same case was imported before: nothing recorded
 )
 
@@ -247,7 +268,7 @@ type Recorder struct {
 	Commits Commits
 }
 
-// Import validates c again and records new cases and changes to their task text or catch kinds.
+// Import validates c again and records new cases and changes to task text or scoring evidence.
 // Other changes to an existing case return ErrConflict.
 func (r *Recorder) Import(ctx context.Context, actor string, c Case) (Outcome, error) {
 	if err := Validate(c); err != nil {
@@ -286,9 +307,17 @@ func (r *Recorder) Import(ctx context.Context, actor string, c Case) (Outcome, e
 			if err := json.Unmarshal([]byte(record), &old); err != nil {
 				return err
 			}
-			// The baseline stays fixed except for catch kinds and task text.
+			// Preserve the native baseline. A regrade can change blocking labels, but it
+			// changes the replay digest so the corrected case requires current evidence.
 			baseline := c
 			baseline.Goal, baseline.Acceptance = old.Goal, old.Acceptance
+			if len(c.Catches) != len(old.Catches) {
+				return ErrConflict
+			}
+			baseline.Catches = slices.Clone(c.Catches)
+			for i := range baseline.Catches {
+				baseline.Catches[i].Blocking = old.Catches[i].Blocking
+			}
 			if ReplayDigest(baseline) != ReplayDigest(old) {
 				return ErrConflict
 			}

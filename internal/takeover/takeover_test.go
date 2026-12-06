@@ -116,8 +116,10 @@ func (w *world) benchCases(t *testing.T, n int) {
 	for i := range n {
 		id := "c" + string(rune('a'+i))
 		c := bench.Case{Org: org, ID: id, Class: class, Runway: "lucy", Base: sha1, Head: sha2,
-			Catches: []bench.Catch{{File: "a.go", Line: 10, Severity: "error", Title: "t", Blocking: true}}}
-		r := bench.Replayed{Case: id, Digest: bench.Digest(c), Engine: bench.Engine,
+			Catches: []bench.Catch{{File: "a.go", Line: 10, Severity: "error", Title: "t", Blocking: true, Key: "issue"}},
+			Adjudications: []bench.Adjudication{{Head: sha2, CatchKey: "issue", ReviewSeq: 1, Finding: 1,
+				Verdict: bench.SameIssue, Reason: "Same synthetic contract and failure."}}}
+		r := bench.Replayed{Case: id, Digest: bench.ReplayDigest(c), Engine: bench.Engine, ReviewSeq: 1,
 			Findings: []bench.Finding{{Severity: "blocker", File: "a.go", Line: 11, Title: "t"}}}
 		if _, err := w.store.Append(ctx, bench.Stream(org), eventstore.AnyVersion, "owner", bench.Imported{Case: c, Digest: bench.Digest(c)}, r); err != nil {
 			t.Fatal(err)

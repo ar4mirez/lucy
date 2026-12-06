@@ -2,7 +2,7 @@
 id: tech-bench
 title: The validation benchmark
 status: active
-version: 10
+version: 11
 owner: ar4mirez
 requirements: [LUCY-VAL-008]
 ---
@@ -24,12 +24,13 @@ through the gateway once takeover allows it).
 The owner produces the file; lucy contains no exporter and fetches nothing. It is JSON Lines,
 version 1, read through an allowlist (every field named and bounded; anything else, and any value
 that looks like a credential, refuses the whole file, naming the line), at most 8 MiB, 1000 cases
-and 50 catches a case. Each encoded line must fit within the 4 KiB scanner limit. A case line comes
-before its catches:
+and 50 catches a case. Each encoded line must fit within the 4 KiB scanner limit, and each
+assembled case must fit within 60 KiB. A case line comes before its catches and adjudications.
 
 ```json
 {"v":1,"type":"case","org":"acme","case":"pr-12","class":"bugfix","runway":"web","base":"<40 or 64 hex>","head":"<40 or 64 hex>","goal":"Handle failed logins","acceptance":"A failed login returns an error without panicking."}
-{"v":1,"type":"catch","case":"pr-12","file":"internal/auth/login.go","line":42,"severity":"error","title":"nil deref on a failed login","blocking":true}
+{"v":1,"type":"catch","case":"pr-12","file":"internal/auth/login.go","line":42,"severity":"error","title":"nil deref on a failed login","blocking":true,"key":"failed-login","anchors":[{"file":"internal/auth/login.go","line":40,"end_line":44},{"file":"internal/auth/handler.go","line":36}]}
+{"v":1,"type":"adjudication","case":"pr-12","head":"<same full head>","catch_key":"failed-login","review_seq":73,"finding":2,"verdict":"same-issue","reason":"Both identify the nil session dereference after failed authentication."}
 ```
 
 | Field | Meaning |
@@ -39,11 +40,28 @@ before its catches:
 | `runway` | the Runway whose repository holds the commits |
 | `base`, `head` | the pull request's base and head commits, in full |
 | `goal`, `acceptance` | optional strings on the case line for the original task's goal and acceptance criteria, at most 1600 UTF-8 bytes each |
-| `file`, `line` | where no-mistakes found it: a clean relative path, and a line (0 or absent for none) |
+| `file`, `line` | native no-mistakes anchor, kept as provenance: a clean relative path and a line (0 or absent for none) |
 | `severity`, `title` | as no-mistakes named it (lower-case letters; at most 200 bytes) |
-| `blocking` | whether it blocked the pull request: only blocking catches are matched |
+| `blocking` | whether the source pipeline gated delivery on the catch |
 | `kind` | optional, `correctness` (the default) or `judgment` |
 | `check` | optional, `true` for a catch no-mistakes found by running the code (a failing build, test or lint); see below |
+| `key` | optional stable issue identifier, unique within the case and following the case ID syntax |
+| `anchors` | optional list of up to four verified scoring sites on the reviewed head, primary first. Each has a clean relative `file`, a positive `line` and an optional inclusive `end_line`. Supply the complete list when overriding the native anchor. |
+
+Set `blocking` from the source pipeline's gate. For a no-mistakes review catch, verify the
+native error or blocker label and the recorded decision to require a fix. Keep warnings and
+informational findings as non-gating evidence, including warnings selected for a fix or answered
+at an ask-user step. Use `check` for a source build, test or lint failure that gated delivery.
+
+An adjudication compares the native finding with the full detail in a recorded `review.completed`
+event and the actual source at the reviewed head. Use one catch key per baseline issue. Record
+`same-issue` when both descriptions identify the same violated contract and failure mechanism,
+or `different-issue` when they concern different behavior. Each record names the case, its full
+`head`, the `catch_key`, the event's `review_seq`, and the one-based `finding` ordinal in that
+event's findings array. Supply a short `reason` (up to 240 UTF-8 bytes). There may be up to 100
+records per case with one verdict per catch and finding pair. Event sequences identify reviews in
+the store that recorded them. `lucy bench ls` shows the event sequence for each recorded replay
+when available. Existing version 1 files without these optional fields still import.
 
 A **correctness** catch identifies a defect against the task's intent, acceptance criteria,
 or a documented contract, or identifies an evident bug. A **judgment** catch asks the owner
@@ -61,11 +79,12 @@ correctness catch that needs check stages closes its class's takeover gate at an
 
 `lucy bench import <file>` checks the file and sends each case to the daemon (`bench.import`,
 admin scope), which checks it again and records it (`bench.imported` on `bench/<org>`). Re-importing
-the same case can update its goal, acceptance criteria or catch kinds. Omitted and empty task
-strings preserve previously recorded text. An omitted kind means `correctness` on each import.
-An identical import changes nothing. Changes to an existing case's class, Runway, commits or
-other catch fields require a new case id. New cases require an admitted Airspace, a configured
-Runway and commits present in lucy's clone.
+the same case can update its goal, acceptance criteria, blocking labels, catch kinds, keys and
+verified anchors, and replaces its adjudication list. Omitted and empty task strings preserve
+previously recorded text. Other optional fields use their defaults when omitted. An identical
+import changes nothing. Changes to an existing case's class, Runway, commits or other native
+catch fields require a new case id. New cases require an admitted Airspace, a configured Runway
+and commits present in lucy's clone.
 `lucy bench ls [--org <org>]` lists the cases (`bench.list`).
 
 ## Replay
@@ -99,25 +118,34 @@ as failed, so the case is not comparable, with its failure's kind:
   after a retry, or commit messages that cannot be read. Only `lucy bench run --retry-failed`
   replays it again.
 
-An update to the goal or acceptance criteria makes a case pending again. A kind-only update
-rescores any current replay. A new replay engine, a transient failure on the next run, or
-`--retry-failed` also makes a case eligible to replay.
+An update to task text or blocking labels makes a case pending again. Updates limited to kinds,
+keys, anchors or adjudications rescore any current replay. A new replay engine, a transient
+failure on the next run, or `--retry-failed` also makes a case eligible to replay. Adjudications
+for earlier reviews give no credit after a new review event.
 `lucy bench ls` shows each case's replay status and the reason for any failure.
 
 ## Report
 
-`lucy bench report [--org <org>]` (`bench.report`) matches each replayed case's blocking catches
-with the blockers lucy reported (`internal/bench/match.go`):
+`lucy bench report [--org <org>]` (`bench.report`) scores each replayed case
+(`internal/bench/match.go`).
 
-- **Caught.** A blocking catch is caught by a blocker lucy reported on the same file within 10
-  lines of it, or anywhere in the file when either names no line. Majors and minors never catch.
-  lucy's path is cleaned first: a leading `./`, or a diff header's `a/` or `b/` when the rest names
-  the catch's file, does not count.
+- **Candidate.** A finding qualifies for lookup on the same file within 10 lines of a scoring line
+  or range, or anywhere in the file when either names no line. Lucy cleans paths and recognizes
+  diff headers' `a/` and `b/` prefixes.
+- **Caught.** A blocking catch earns credit for a candidate blocker with a `same-issue` verdict
+  for the current case, head and recorded review. Unadjudicated candidates earn zero credit.
+  Assignment covers as many correctness catches as possible before assigning judgment catches.
+  It visits catches in import order and findings in review order. Each catch and finding is
+  assigned at most once.
+- **Lower severity.** A `same-issue` candidate rated major or minor can be assigned to a catch
+  without credit, including a non-gating warning. This diagnostic counts those pairs separately
+  and lists up to 20 as `case catch-key severity file:line title`.
 - **Extra.** Each of lucy's blockers that caught no catch is an extra, never a miss: counted, and
   listed (up to 20, as `case file:line title`).
 - **Per org and task class.** The report shows case counts, correctness blockers caught and
   missed, extras, and replays by a reviewer of the implementer's family. It lists up to 20
-  correctness misses as `case file:line title` and counts how many of those misses are check
+  correctness misses at their primary scoring sites as `case file:line title` (including the
+  end line for a range) and counts how many of those misses are check
   catches (`unmeasurable`, see [the file](#the-file)). Blocking judgments have separate
   caught and missed counts and lists (up to 20 entries per list).
 - **Matching.** A class matches only when every case replayed (none failed, none pending), its

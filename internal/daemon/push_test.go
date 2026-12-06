@@ -948,7 +948,7 @@ func TestTheBenchReplaysCasesThroughLucysPipeline(t *testing.T) {
 		t.Fatalf("run %+v", run)
 	}
 	list := benchReplays(t, f, map[string]string{"pr-12": "replayed", "pr-13": "pending"})
-	if list.Cases[0].Findings != 1 || list.Cases[0].Failure != "" {
+	if list.Cases[0].Findings != 1 || list.Cases[0].Failure != "" || list.Cases[0].ReviewSeq <= 0 {
 		t.Fatalf("the replay's findings %+v", list.Cases[0])
 	}
 	// A review that cannot run (an answer that is not the JSON asked for) fails the replay, and the
@@ -981,12 +981,28 @@ func TestTheBenchReplaysCasesThroughLucysPipeline(t *testing.T) {
 	if got := gitOutput(t, f.remote, "for-each-ref"); got != refs {
 		t.Fatalf("the remote changed:\n%s\nwas\n%s", got, refs)
 	}
-	// The report: pr-12's blocking catch is caught by lucy's blocker on the same line; pr-13's, after
-	// its retried replay found nothing, is missed, so the class is not matching.
-	var rep api.BenchReport
-	if err := f.c.Call(context.Background(), api.MethodBenchReport, api.ShadowListParams{Org: "acme"}, &rep); err != nil || len(rep.Classes) != 1 {
-		t.Fatalf("report %+v %v", rep, err)
+	report := func() api.BenchReport {
+		t.Helper()
+		var rep api.BenchReport
+		if err := f.c.Call(t.Context(), api.MethodBenchReport, api.ShadowListParams{Org: "acme"}, &rep); err != nil || len(rep.Classes) != 1 {
+			t.Fatalf("report %+v %v", rep, err)
+		}
+		return rep
 	}
+	if k := report().Classes[0]; k.Caught != 0 || k.Missed != 2 || k.Extra != 1 {
+		t.Fatalf("report before adjudication: %+v", k)
+	}
+	// Import a verdict about the recorded finding and rescore the same replay.
+	c := api.BenchCase{Org: "acme", Case: "pr-12", Class: "bugfix", Runway: "web",
+		Base: strings.TrimSpace(f.git("rev-parse", "HEAD~1")), Head: list.Cases[0].Head,
+		Catches: []api.BenchCatch{{File: "ok.txt", Line: 1, Severity: "error", Title: "wrong", Blocking: true, Key: "issue"}}}
+	c.Adjudications = []api.BenchAdjudication{{Head: c.Head, CatchKey: "issue", ReviewSeq: list.Cases[0].ReviewSeq, Finding: 1,
+		Verdict: bench.SameIssue, Reason: "Same synthetic contract and failure."}}
+	var imported api.BenchImported
+	if err := f.c.Call(t.Context(), api.MethodBenchImport, c, &imported); err != nil || imported.Outcome != "recorded" {
+		t.Fatalf("adjudication import %+v %v", imported, err)
+	}
+	rep := report()
 	if k := rep.Classes[0]; k.Class != "bugfix" || k.Cases != 2 || k.Replayed != 2 || k.Failed != 0 || k.Blocking != 2 || k.Caught != 1 ||
 		k.Missed != 1 || len(k.Misses) != 1 || !strings.HasPrefix(k.Misses[0], "pr-13 ok.txt:1 ") || k.Matching || !strings.Contains(k.Why, "1 correctness blockers missed") {
 		t.Fatalf("the class %+v", k)

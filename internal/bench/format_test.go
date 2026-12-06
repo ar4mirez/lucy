@@ -93,3 +93,37 @@ func TestParseRefuses(t *testing.T) {
 		t.Fatalf("too many catches: %v", err)
 	}
 }
+
+func TestAdjudicationFormat(t *testing.T) {
+	catch := strings.TrimSuffix(catchLine, "}") + `,"key":"issue","anchors":[{"file":"internal/server/runner.go","line":45,"end_line":48}]}`
+	pair := `{"v":1,"type":"adjudication","case":"pr-12","head":"` + head + `","catch_key":"issue","review_seq":42,"finding":1,"verdict":"same-issue","reason":"Same contract and failure."}`
+	file := caseLine("pr-12") + "\n" + catch + "\n" + pair
+	cases, err := bench.Parse(strings.NewReader(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := cases[0].Catches[0]
+	if k.File != "internal/auth/login.go" || k.Line != 42 || k.Anchors[0].EndLine != 48 || cases[0].Adjudications[0].ReviewSeq != 42 {
+		t.Fatalf("native location or scoring evidence lost: %+v", cases)
+	}
+	for name, bad := range map[string]string{
+		"duplicate catch key":  file + "\n" + catch,
+		"duplicate pair":       file + "\n" + strings.Replace(pair, "same-issue", "different-issue", 1),
+		"unknown catch key":    strings.Replace(file, `"catch_key":"issue"`, `"catch_key":"other"`, 1),
+		"wrong reviewed head":  strings.Replace(file, pair, strings.Replace(pair, head, base, 1), 1),
+		"missing review event": strings.Replace(file, `"review_seq":42,`, "", 1),
+		"zero finding ordinal": strings.Replace(file, `"finding":1`, `"finding":0`, 1),
+		"empty reason":         strings.Replace(file, "Same contract and failure.", " ", 1),
+		"unknown verdict":      strings.Replace(file, "same-issue", "maybe", 1),
+		"outside repo":         strings.Replace(file, "internal/server/runner.go", "../runner.go", 1),
+		"reversed range":       strings.Replace(file, `"end_line":48`, `"end_line":44`, 1),
+		"zero anchor line":     strings.Replace(file, `"line":45`, `"line":0`, 1),
+		"unknown anchor field": strings.Replace(file, `"end_line":48`, `"length":48`, 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := bench.Parse(strings.NewReader(bad)); !errors.Is(err, bench.ErrRefused) {
+				t.Fatalf("got %v, want a refusal", err)
+			}
+		})
+	}
+}

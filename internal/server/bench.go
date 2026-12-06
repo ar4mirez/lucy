@@ -18,8 +18,15 @@ func (s *Server) benchImport(ctx context.Context, p *api.BenchCase) (api.BenchIm
 	c := bench.Case{Org: p.Org, ID: p.Case, Class: p.Class, Runway: p.Runway, Base: p.Base, Head: p.Head,
 		Goal: p.Goal, Acceptance: p.Acceptance}
 	for _, k := range p.Catches {
-		c.Catches = append(c.Catches, bench.Catch{File: k.File, Line: k.Line, Severity: k.Severity, Title: k.Title,
-			Blocking: k.Blocking, Check: k.Check, Kind: k.Kind})
+		catch := bench.Catch{File: k.File, Line: k.Line, Severity: k.Severity, Title: k.Title,
+			Blocking: k.Blocking, Check: k.Check, Kind: k.Kind, Key: k.Key}
+		for _, a := range k.Anchors {
+			catch.Anchors = append(catch.Anchors, bench.Anchor(a))
+		}
+		c.Catches = append(c.Catches, catch)
+	}
+	for _, a := range p.Adjudications {
+		c.Adjudications = append(c.Adjudications, bench.Adjudication(a))
 	}
 	caller, _ := api.CallerFrom(ctx)
 	out, err := s.opts.Bench.Import(ctx, caller.Actor(), c)
@@ -57,6 +64,7 @@ func (s *Server) benchList(ctx context.Context, p *api.ShadowListParams) (api.Be
 			Catches: len(c.Catches), Blocking: len(c.Blocking()), Replay: "pending"}
 		if r, ok := replays[c.Org+"/"+c.ID]; bench.Current(c, r, ok) {
 			info.Replay, info.Findings, info.Error, info.Failure = "replayed", len(r.Findings), r.Error, r.Failure
+			info.ReviewSeq = r.ReviewSeq
 			if r.Error != "" {
 				info.Replay = "failed"
 			}
@@ -121,7 +129,8 @@ func (s *Server) benchReport(ctx context.Context, p *api.ShadowListParams) (api.
 			Pending: r.Pending, Blocking: r.Blocking, Caught: r.Caught, Missed: r.MissedN, Unmeasurable: r.Unmeasurable, Misses: append([]string{}, r.Missed...),
 			Extra: r.Extra, Extras: append([]string{}, r.Extras...), SameFamily: r.SameFamily, Matching: r.Matching, Why: r.Why,
 			GateOpen: open, GateWhy: why, JudgmentCaught: r.JudgmentCaught, JudgmentMissed: r.JudgmentMissed,
-			JudgmentCatches: append([]string{}, r.JudgmentCatches...), JudgmentMisses: append([]string{}, r.JudgmentMisses...)})
+			JudgmentCatches: append([]string{}, r.JudgmentCatches...), JudgmentMisses: append([]string{}, r.JudgmentMisses...),
+			LowerSeverity: r.LowerSeverity, LowerSeverityFindings: append([]string{}, r.LowerSeverityFindings...)})
 	}
 	return out, nil
 }

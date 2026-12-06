@@ -7,8 +7,7 @@ import (
 	"strings"
 )
 
-// Window is how many lines away from a blocking catch a blocker lucy reported on the same file may
-// be and still catch it (LUCY-VAL-008).
+// Window is how far outside a catch's site a finding can be and still be a candidate.
 const Window = 10
 
 // MaxListed bounds the misses, and the extras, a class's report lists.
@@ -19,20 +18,20 @@ const MaxListed = 20
 // OS boundary of their own, issue #36).
 const Unmeasurable = "(not measurable until check stages run in bench)"
 
-// Caught reports whether finding f, lucy's, catches catch k: a blocker on the same file within
-// Window lines of it, or anywhere in the file when either names no line.
-func Caught(k Catch, f Finding) bool {
-	if k.Check { // found by running the code: not measurable until check stages run in bench
+// Candidate reports whether the finding is near a catch's scoring site.
+func Candidate(k Catch, f Finding) bool {
+	if k.Check {
 		return false
 	}
-	if f.Severity != "blocker" || !sameFile(k.File, f.File) {
-		return false
+	if len(k.Anchors) == 0 {
+		return near(Anchor{File: k.File, Line: k.Line}, f)
 	}
-	if k.Line == 0 || f.Line == 0 {
-		return true
-	}
-	d := f.Line - k.Line
-	return d >= -Window && d <= Window
+	return slices.ContainsFunc(k.Anchors, func(a Anchor) bool { return near(a, f) })
+}
+
+func near(a Anchor, f Finding) bool {
+	return f.File != "" && sameFile(a.File, f.File) &&
+		(a.Line == 0 || f.Line == 0 || f.Line >= a.Line-Window && f.Line <= max(a.Line, a.EndLine)+Window)
 }
 
 // sameFile reports whether file, as lucy's reviewer named it, names a catch's file: cleaned, so a
@@ -57,21 +56,27 @@ func listed(id, file string, line int, title string) string {
 	return fmt.Sprintf("%s %s %s", id, file, title)
 }
 
-// Match matches a case's blocking catches with a replay's findings: the catches lucy caught, those
-// it missed, and lucy's blockers that caught none (extras, never misses).
-func Match(c Case, r Replayed) (caught, missed []Catch, extra []Finding) {
+// LowerSeverity pairs a catch with a same-issue major or minor finding.
+type LowerSeverity struct {
+	Catch   Catch
+	Finding Finding
+}
+
+// Match assigns adjudicated findings to a case's catches. A blocking catch needs a blocker;
+// same-issue major and minor findings on the remaining catches are diagnostic only.
+func Match(c Case, r Replayed) (caught, missed []Catch, extra []Finding, lower []LowerSeverity) {
+	blockers, below := candidates(c, r)
+	hits := assign(c.Catches, blockers, len(r.Findings))
 	used := make([]bool, len(r.Findings))
-	for _, k := range c.Blocking() {
-		hit := false
-		for i, f := range r.Findings {
-			if Caught(k, f) {
-				hit, used[i] = true, true
+	for i, k := range c.Catches {
+		if k.Blocking {
+			if hits[i] > 0 {
+				caught = append(caught, k)
+				used[hits[i]-1] = true
+				below[i] = nil
+			} else {
+				missed = append(missed, k)
 			}
-		}
-		if hit {
-			caught = append(caught, k)
-		} else {
-			missed = append(missed, k)
 		}
 	}
 	for i, f := range r.Findings {
@@ -79,7 +84,83 @@ func Match(c Case, r Replayed) (caught, missed []Catch, extra []Finding) {
 			extra = append(extra, f)
 		}
 	}
-	return caught, missed, extra
+	for i, ord := range assign(c.Catches, below, len(r.Findings)) {
+		if ord > 0 {
+			lower = append(lower, LowerSeverity{Catch: c.Catches[i], Finding: r.Findings[ord-1]})
+		}
+	}
+	return caught, missed, extra, lower
+}
+
+func candidates(c Case, r Replayed) (blockers, below [][]int) {
+	blockers, below = make([][]int, len(c.Catches)), make([][]int, len(c.Catches))
+	if c.ID != r.Case || r.ReviewSeq <= 0 || r.Error != "" {
+		return blockers, below
+	}
+	byKey := make(map[string]int)
+	for i, k := range c.Catches {
+		if k.Key != "" {
+			byKey[k.Key] = i
+		}
+	}
+	for _, a := range c.Adjudications {
+		if a.Verdict != SameIssue || a.Head != c.Head || a.ReviewSeq != r.ReviewSeq ||
+			a.Finding <= 0 || a.Finding > len(r.Findings) {
+			continue
+		}
+		i, ok := byKey[a.CatchKey]
+		f := r.Findings[a.Finding-1]
+		if !ok || !Candidate(c.Catches[i], f) {
+			continue
+		}
+		switch f.Severity {
+		case "blocker":
+			if c.Catches[i].Blocking {
+				blockers[i] = append(blockers[i], a.Finding-1)
+			}
+		case "major", "minor":
+			below[i] = append(below[i], a.Finding-1)
+		}
+	}
+	return blockers, below
+}
+
+// assign finds a maximum one-to-one assignment, first covering as many correctness catches as
+// possible. Within a kind it visits catches in import order and findings in review order.
+// The result gives each catch its finding ordinal, or zero.
+func assign(catches []Catch, edges [][]int, findings int) []int {
+	owners := make([]int, findings) // catch index + 1 for each finding
+	seen := make([]bool, findings)
+	var claim func(int) bool
+	claim = func(i int) bool {
+		for _, f := range edges[i] {
+			if seen[f] {
+				continue
+			}
+			seen[f] = true
+			if owners[f] == 0 || claim(owners[f]-1) {
+				owners[f] = i + 1
+				return true
+			}
+		}
+		return false
+	}
+	for _, judgment := range []bool{false, true} {
+		for i, k := range catches {
+			if len(edges[i]) > 0 && (k.Kind == Judgment) == judgment {
+				slices.Sort(edges[i])
+				clear(seen)
+				claim(i)
+			}
+		}
+	}
+	assigned := make([]int, len(catches))
+	for f, owner := range owners {
+		if owner > 0 {
+			assigned[owner-1] = f + 1
+		}
+	}
+	return assigned
 }
 
 // ClassReport is one org's task class in the benchmark's report.
@@ -100,10 +181,12 @@ type ClassReport struct {
 	Matching     bool     // some correctness blocker to measure, every one caught, every case replayed
 	Why          string   // when not matching: why, in lucy's words
 
-	JudgmentCaught  int
-	JudgmentMissed  int
-	JudgmentCatches []string // listed caught judgments, at most MaxListed
-	JudgmentMisses  []string // listed missed judgments, at most MaxListed
+	JudgmentCaught        int
+	JudgmentMissed        int
+	JudgmentCatches       []string // listed caught judgments, at most MaxListed
+	JudgmentMisses        []string // listed missed judgments, at most MaxListed
+	LowerSeverity         int
+	LowerSeverityFindings []string // same-issue major or minor findings, at most MaxListed
 }
 
 // Report matches every case with its replay and reports per org and class, sorted.
@@ -132,7 +215,16 @@ func Report(cases []Case, replays map[string]Replayed) []ClassReport {
 		if r.SameFamily {
 			cr.SameFamily++
 		}
-		caught, missed, extra := Match(c, r)
+		caught, missed, extra, lower := Match(c, r)
+		cr.LowerSeverity += len(lower)
+		for _, pair := range lower {
+			if len(cr.LowerSeverityFindings) == MaxListed {
+				break
+			}
+			k, f := pair.Catch, pair.Finding
+			entry := listed(fmt.Sprintf("%s %s %s", c.ID, k.Key, f.Severity), f.File, f.Line, f.Title)
+			cr.LowerSeverityFindings = append(cr.LowerSeverityFindings, entry)
+		}
 		cr.Extra += len(extra)
 		for _, k := range caught {
 			if k.Kind == Judgment {
@@ -192,7 +284,15 @@ func listCatch(list []string, id string, k Catch) []string {
 	if len(list) >= MaxListed {
 		return list
 	}
-	entry := listed(id, k.File, k.Line, k.Title)
+	file, line := k.File, k.Line
+	if len(k.Anchors) != 0 {
+		primary := k.Anchors[0]
+		file, line = primary.File, primary.Line
+		if primary.EndLine > line {
+			file, line = fmt.Sprintf("%s:%d-%d", file, line, primary.EndLine), 0
+		}
+	}
+	entry := listed(id, file, line, k.Title)
 	if k.Check {
 		entry += " " + Unmeasurable
 	}

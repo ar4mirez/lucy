@@ -11,7 +11,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/eventstore"
 )
 
-func TestBenchReportShowsJudgments(t *testing.T) {
+func TestBenchReportShowsJudgmentsAndLowerSeverity(t *testing.T) {
 	sock := startDaemonWith(t, func(db string) {
 		res := filepath.Join(filepath.Dir(filepath.Dir(db)), "config", "lucy", "resources")
 		if err := os.MkdirAll(res, 0o700); err != nil {
@@ -36,9 +36,10 @@ func TestBenchReportShowsJudgments(t *testing.T) {
 				{File: "b.go", Line: 2, Severity: "warning", Title: "choose a limit", Blocking: true},
 				{File: "c.go", Line: 3, Severity: "warning", Title: "prefer simpler design", Blocking: true},
 			}}
-		r := bench.Replayed{Case: c.ID, Digest: bench.ReplayDigest(c), Engine: bench.Engine, Findings: []bench.Finding{
-			{File: "a.go", Line: 1, Severity: "blocker"},
+		r := bench.Replayed{Case: c.ID, Digest: bench.ReplayDigest(c), Engine: bench.Engine, ReviewSeq: 100, Findings: []bench.Finding{
+			{File: "a.go", Line: 51, Severity: "blocker"},
 			{File: "b.go", Line: 2, Severity: "blocker"},
+			{File: "c.go", Line: 3, Severity: "minor", Title: "prefer simpler design"},
 		}}
 		if _, err := st.Append(t.Context(), bench.Stream(c.Org), eventstore.AnyVersion, "owner",
 			bench.Imported{Case: c, Digest: bench.Digest(c)}, r); err != nil {
@@ -49,9 +50,12 @@ func TestBenchReportShowsJudgments(t *testing.T) {
 	// Reclassify two catches through the CLI and RPC, using the replay already recorded.
 	file := filepath.Join(t.TempDir(), "bench.jsonl")
 	data := strings.ReplaceAll(`{"v":1,"type":"case","org":"acme","case":"pr-12","class":"fix","runway":"web","base":"BASE","head":"HEAD"}
-{"v":1,"type":"catch","case":"pr-12","file":"a.go","line":1,"severity":"error","title":"broken behavior","blocking":true,"kind":"correctness"}
-{"v":1,"type":"catch","case":"pr-12","file":"b.go","line":2,"severity":"warning","title":"choose a limit","blocking":true,"kind":"judgment"}
-{"v":1,"type":"catch","case":"pr-12","file":"c.go","line":3,"severity":"warning","title":"prefer simpler design","blocking":true,"kind":"judgment"}
+{"v":1,"type":"catch","case":"pr-12","file":"a.go","line":1,"severity":"error","title":"broken behavior","blocking":true,"kind":"correctness","key":"broken","anchors":[{"file":"a.go","line":50,"end_line":52}]}
+{"v":1,"type":"catch","case":"pr-12","file":"b.go","line":2,"severity":"warning","title":"choose a limit","blocking":true,"kind":"judgment","key":"limit"}
+{"v":1,"type":"catch","case":"pr-12","file":"c.go","line":3,"severity":"warning","title":"prefer simpler design","blocking":true,"kind":"judgment","key":"simpler"}
+{"v":1,"type":"adjudication","case":"pr-12","head":"HEAD","review_seq":100,"finding":1,"catch_key":"broken","verdict":"same-issue","reason":"Same synthetic issue."}
+{"v":1,"type":"adjudication","case":"pr-12","head":"HEAD","review_seq":100,"finding":2,"catch_key":"limit","verdict":"same-issue","reason":"Same synthetic issue."}
+{"v":1,"type":"adjudication","case":"pr-12","head":"HEAD","review_seq":100,"finding":3,"catch_key":"simpler","verdict":"same-issue","reason":"Same synthetic issue."}
 `, "BASE", strings.Repeat("a", 40))
 	data = strings.ReplaceAll(data, "HEAD", strings.Repeat("b", 40))
 	if err := os.WriteFile(file, []byte(data), 0o600); err != nil {
@@ -62,10 +66,11 @@ func TestBenchReportShowsJudgments(t *testing.T) {
 	}
 
 	code, out, errOut := lucy("bench", "report", "--socket", sock, "--org", "acme")
-	if code != 0 || !strings.Contains(out, "judgment_caught,judgment_missed}") ||
-		!strings.Contains(out, "\n  acme,fix,true,true,1,1,0,0,1,1,0,0,0,") || !strings.Contains(out, ",,,1,1\n") ||
+	if code != 0 || !strings.Contains(out, "judgment_caught,judgment_missed,lower_severity}") ||
+		!strings.Contains(out, "\n  acme,fix,true,true,1,1,0,0,1,1,0,0,0,") || !strings.Contains(out, ",,,1,1,1\n") ||
 		!strings.Contains(out, "judgment caught: acme/fix pr-12 b.go:2 choose a limit\n") ||
-		!strings.Contains(out, "judgment missed: acme/fix pr-12 c.go:3 prefer simpler design\n") {
+		!strings.Contains(out, "judgment missed: acme/fix pr-12 c.go:3 prefer simpler design\n") ||
+		!strings.Contains(out, "lower severity: acme/fix pr-12 simpler minor c.go:3 prefer simpler design\n") {
 		t.Fatalf("text report: %d stdout %q stderr %q", code, out, errOut)
 	}
 }
