@@ -8,8 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -67,7 +67,7 @@ var findingsSchema = map[string]any{
 				"required": []string{"severity", "file", "line", "title", "detail"},
 				"properties": map[string]any{
 					"severity": map[string]any{"type": "string", "enum": []string{Blocker, Major, Minor}, "description": severityRubric},
-					"file":     map[string]any{"type": "string", "pattern": `^[\s\S]+$`, "description": fmt.Sprintf("Nonblank repository path, at most %d UTF-8 bytes.", maxFile)},
+					"file":     map[string]any{"type": "string", "pattern": `^[\s\S]+$`, "description": fmt.Sprintf("Nonblank repository-relative path, at most %d UTF-8 bytes.", maxFile)},
 					"line":     map[string]any{"type": "integer", "description": "A nonnegative line number. Use 0 when there is no line."},
 					"title":    map[string]any{"type": "string", "pattern": `^[\s\S]+$`, "description": fmt.Sprintf("Nonblank short description, at most %d UTF-8 bytes.", maxTitle)},
 					"detail":   map[string]any{"type": "string", "pattern": `^[\s\S]+$`, "description": fmt.Sprintf("Why it matters and how to fix it, at most %d UTF-8 bytes.", maxDetail)},
@@ -153,7 +153,7 @@ func (r *Reviewer) Review(ctx context.Context, cfg Config, run, commit string, p
 			c.Error, c.Failure = capText(err.Error(), 512), failure(err)
 			return c, r.record(ctx, cfg.Org, c)
 		}
-		system += " On this retry, return complete findings in the requested schema. Prioritize blockers and keep the details brief."
+		system += " On this retry, return complete findings in the requested schema. Prioritize blockers and keep the details brief. The previous answer was rejected: " + capText(err.Error(), 512) + "."
 	}
 	if cfg.Docs != nil {
 		if err := r.docs(ctx, cfg, run, pack, &c); err != nil {
@@ -429,8 +429,8 @@ func parseFindings(text string, pack Pack) ([]Finding, error) {
 		if isPlaceholder(finding.Title) || isPlaceholder(finding.Detail) {
 			return nil, fmt.Errorf("%w: finding %d has a placeholder title or detail", errMalformedAnswer, i+1)
 		}
-		if !plausibleFindingPath(file, pack) {
-			return nil, fmt.Errorf("%w: finding %d has an implausible repository path", errMalformedAnswer, i+1)
+		if reason := implausiblePath(file, pack); reason != "" {
+			return nil, fmt.Errorf("%w: finding %d has %s", errMalformedAnswer, i+1, reason)
 		}
 		out = append(out, finding)
 	}
@@ -446,17 +446,31 @@ func isPlaceholder(text string) bool {
 	return false
 }
 
-func plausibleFindingPath(file string, pack Pack) bool {
-	if file == "." || !fs.ValidPath(file) || strings.ContainsRune(file, 0) {
-		return false
+// implausiblePath names why file is not a usable repository path, or returns "" when it is.
+// The path is normalized first, so ./a.go, dir/ and a//b.go are accepted.
+func implausiblePath(file string, pack Pack) string {
+	if strings.ContainsRune(file, 0) {
+		return "a path containing a NUL byte"
 	}
-	// A one-character path can be real when the pack names it.
-	if utf8.RuneCountInString(file) > 1 {
-		return true
+	if strings.HasPrefix(file, "/") {
+		return "an absolute path; use a repository-relative path"
 	}
-	hasPath := func(f File) bool { return f.Path == file }
-	return slices.Contains(pack.Changed, file) || slices.Contains(pack.DiffOnly, file) ||
-		slices.ContainsFunc(pack.Files, hasPath) || slices.ContainsFunc(pack.References, hasPath)
+	clean := path.Clean(file)
+	if clean == "." {
+		return "a path naming the repository root; name a file or directory"
+	}
+	if clean == ".." || strings.HasPrefix(clean, "../") {
+		return "a path with a .. component outside the repository"
+	}
+	if utf8.RuneCountInString(clean) > 1 {
+		return ""
+	}
+	hasPath := func(f File) bool { return f.Path == clean }
+	if slices.Contains(pack.Changed, clean) || slices.Contains(pack.DiffOnly, clean) ||
+		slices.ContainsFunc(pack.Files, hasPath) || slices.ContainsFunc(pack.References, hasPath) {
+		return ""
+	}
+	return "a one-character path the review pack does not list"
 }
 
 func capText(s string, n int) string {

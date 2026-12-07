@@ -238,10 +238,11 @@ is not retried. The daemon reviews in the background and records `review.complet
   `title` and `detail` within their size limits. The schema pattern `^[\s\S]+$` requires at least
   one character per field, and the parser rejects whitespace-only text after truncating to those
   limits. It also rejects a title or detail that consists solely of `placeholder`, `todo`, `tbd`,
-  `n/a`, `x`, `lorem ipsum`, `...` or `…` after trimming and ignoring case. The file must be a
-  slash-separated repository-relative path without empty, `.` or `..` components. A
-  one-character path is accepted only when the review pack lists it as changed or referenced.
-  An invalid answer gets one retry if budget remains. Both calls count toward the budget, and a
+  `n/a`, `x`, `lorem ipsum`, `...` or `…` after trimming and ignoring case. The file is trimmed
+  and cleaned first, so `./a.go`, `dir/` and `a//b.go` are accepted. It is rejected when it is
+  absolute, names the repository root, escapes it through `..`, or is a one-character path the
+  review pack does not list as changed or referenced. An invalid answer gets one retry if budget
+  remains, and the retry prompt names the rule the first answer broke. Both calls count toward the budget, and a
   second invalid answer is recorded as a failed review. A reviewer of the implementer's family
   (Claude Code's: `anthropic`) is allowed and recorded as same-family. The run stores reviewer text
   as data in its events and gives it to the Pilot only inside a fix-round message.

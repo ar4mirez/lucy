@@ -1,6 +1,7 @@
 package review_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -224,6 +225,12 @@ func TestParseFindingsIsStrict(t *testing.T) {
 		fs[0].Title != strings.Repeat("é", 100) || len(fs[0].Detail) != 2000 || len(fs[0].File) != 512 {
 		t.Fatalf("a long finding was not trimmed: %v %v", fs, err)
 	}
+	for _, file := range []string{"./x.go", "dir/", "a//b.go", " ./internal/review/ "} {
+		text := `{"findings":[` + strings.Replace(finding, `"file":"a.go"`, `"file":"`+file+`"`, 1) + `]}`
+		if fs, err := review.ParseFindings(text); err != nil || len(fs) != 1 {
+			t.Errorf("path %q: expected acceptance, got %v %v", file, fs, err)
+		}
+	}
 	for name, text := range map[string]string{
 		"prose":              "Looks good to me!",
 		"a fenced block":     "```json\n{\"findings\": []}\n```",
@@ -249,6 +256,10 @@ func TestParseFindingsIsStrict(t *testing.T) {
 		"unknown short path": `{"findings":[` + strings.Replace(finding, `"file":"a.go"`, `"file":"x"`, 1) + `]}`,
 		"absolute path":      `{"findings":[` + strings.Replace(finding, `"file":"a.go"`, `"file":"/a.go"`, 1) + `]}`,
 		"parent path":        `{"findings":[` + strings.Replace(finding, `"file":"a.go"`, `"file":"../a.go"`, 1) + `]}`,
+		"etc passwd":         `{"findings":[` + strings.Replace(finding, `"file":"a.go"`, `"file":"/etc/passwd"`, 1) + `]}`,
+		"parent short path":  `{"findings":[` + strings.Replace(finding, `"file":"a.go"`, `"file":"../x"`, 1) + `]}`,
+		"escaping path":      `{"findings":[` + strings.Replace(finding, `"file":"a.go"`, `"file":"a/../../x.go"`, 1) + `]}`,
+		"root path":          `{"findings":[` + strings.Replace(finding, `"file":"a.go"`, `"file":"./"`, 1) + `]}`,
 		"null line":          `{"findings":[` + strings.Replace(finding, `"line":3`, `"line":null`, 1) + `]}`,
 		"negative line":      `{"findings":[` + strings.Replace(finding, `"line":3`, `"line":-1`, 1) + `]}`,
 		"too many":           `{"findings":[` + strings.Repeat(finding+",", 50) + finding + `]}`,
@@ -359,17 +370,20 @@ func TestStructuredReviewRetriesAndAccountsForUsage(t *testing.T) {
 		concise = `{"findings":[{"severity":"minor","file":"x","line":3,"title":"Race","detail":"Lock it."}]}`
 	)
 	for _, tc := range []struct {
-		name, first, second, stop, failure, errorText string
-		budget                                        int64
-		pack                                          review.Pack
-		findings                                      int
+		name, first, second, stop, failure, errorText, retryHint string
+		budget                                                   int64
+		pack                                                     review.Pack
+		findings                                                 int
 	}{
 		{name: "valid", first: valid, budget: 500},
 		{name: "malformed then valid", first: "Looks good, ship it.", second: valid, budget: 500},
 		{name: "schema violation then valid", first: bad, second: valid, budget: 500},
 		{name: "blank finding then valid", first: blank, second: valid, budget: 500},
 		{name: "placeholder then valid", first: b02Placeholder, second: concise, budget: 500,
-			pack: review.Pack{Files: []review.File{{Path: "x"}}}, findings: 1},
+			pack: review.Pack{Files: []review.File{{Path: "x"}}}, findings: 1, retryHint: "finding 1 has a placeholder title or detail"},
+		{name: "unlisted short path then valid", first: strings.Replace(concise, `"file":"x"`, `"file":"y"`, 1), second: concise,
+			budget: 500, pack: review.Pack{Changed: []string{"x"}}, findings: 1,
+			retryHint: "finding 1 has a one-character path the review pack does not list"},
 		{name: "truncated then valid", first: valid, stop: "max_tokens", second: valid, budget: 500},
 		{name: "two invalid answers", first: bad, second: "Looks good, ship it.", failure: review.FailAnswer, budget: 500},
 		{name: "two blank finding answers", first: blank, second: blank, failure: review.FailAnswer, budget: 500},
@@ -381,7 +395,18 @@ func TestStructuredReviewRetriesAndAccountsForUsage(t *testing.T) {
 			var calls atomic.Int32
 			r, st := reviewerWithHandler(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				call := calls.Add(1)
+				body, _ := io.ReadAll(req.Body)
+				req.Body = io.NopCloser(bytes.NewReader(body))
 				checkFindingsSchema(t, req)
+				var sent struct {
+					System string `json:"system"`
+				}
+				if err := json.Unmarshal(body, &sent); err != nil {
+					t.Error(err)
+				}
+				if call > 1 && tc.retryHint != "" && !strings.Contains(sent.System, "The previous answer was rejected: the reviewer did not answer with the JSON asked for: "+tc.retryHint+".") {
+					t.Errorf("retry system prompt does not name the failed rule %q", tc.retryHint)
+				}
 				reply, stop := tc.first, tc.stop
 				if call > 1 {
 					reply, stop = tc.second, ""
