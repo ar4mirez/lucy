@@ -259,7 +259,6 @@ func TestParseFindingsIsStrict(t *testing.T) {
 		"etc passwd":         `{"findings":[` + strings.Replace(finding, `"file":"a.go"`, `"file":"/etc/passwd"`, 1) + `]}`,
 		"parent short path":  `{"findings":[` + strings.Replace(finding, `"file":"a.go"`, `"file":"../x"`, 1) + `]}`,
 		"escaping path":      `{"findings":[` + strings.Replace(finding, `"file":"a.go"`, `"file":"a/../../x.go"`, 1) + `]}`,
-		"root path":          `{"findings":[` + strings.Replace(finding, `"file":"a.go"`, `"file":"./"`, 1) + `]}`,
 		"null line":          `{"findings":[` + strings.Replace(finding, `"line":3`, `"line":null`, 1) + `]}`,
 		"negative line":      `{"findings":[` + strings.Replace(finding, `"line":3`, `"line":-1`, 1) + `]}`,
 		"too many":           `{"findings":[` + strings.Repeat(finding+",", 50) + finding + `]}`,

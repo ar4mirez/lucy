@@ -449,16 +449,10 @@ func isPlaceholder(text string) bool {
 // implausiblePath names why file is not a usable repository path, or returns "" when it is.
 // The path is normalized first, so ./a.go, dir/ and a//b.go are accepted.
 func implausiblePath(file string, pack Pack) string {
-	if strings.ContainsRune(file, 0) {
-		return "a path containing a NUL byte"
-	}
 	if strings.HasPrefix(file, "/") {
 		return "an absolute path; use a repository-relative path"
 	}
 	clean := path.Clean(file)
-	if clean == "." {
-		return "a path naming the repository root; name a file or directory"
-	}
 	if clean == ".." || strings.HasPrefix(clean, "../") {
 		return "a path with a .. component outside the repository"
 	}

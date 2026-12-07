@@ -240,7 +240,7 @@ is not retried. The daemon reviews in the background and records `review.complet
   limits. It also rejects a title or detail that consists solely of `placeholder`, `todo`, `tbd`,
   `n/a`, `x`, `lorem ipsum`, `...` or `…` after trimming and ignoring case. The file is trimmed
   and cleaned first, so `./a.go`, `dir/` and `a//b.go` are accepted. It is rejected when it is
-  absolute, names the repository root, escapes it through `..`, or is a one-character path the
+  absolute, escapes the repository through `..`, or is a one-character path the
   review pack does not list as changed or referenced. An invalid answer gets one retry if budget
   remains, and the retry prompt names the rule the first answer broke. Both calls count toward the budget, and a
   second invalid answer is recorded as a failed review. A reviewer of the implementer's family
