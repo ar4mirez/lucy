@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ar4mirez/lucy/internal/capability"
 	"github.com/ar4mirez/lucy/internal/eventstore"
@@ -53,8 +55,8 @@ const (
 
 // Anthropic's structured output schema supports pattern but omits string length keywords.
 // The anchored pattern requires at least one character whether or not the decoder anchors it.
-// ParseFindings enforces nonblank text, the count, and the line bound, and caps text at the
-// stated limits.
+// Local parsing also validates finding text, the count, and the line bound, and caps text
+// at the stated limits.
 var findingsSchema = map[string]any{
 	"type": "object", "additionalProperties": false, "required": []string{"findings"},
 	"properties": map[string]any{
@@ -113,7 +115,7 @@ func (r *Reviewer) now() time.Time {
 }
 
 // Review reviews pack for run's commit and records the outcome (review.completed). A spent daily
-// budget, a failed call or an answer still not the strict JSON asked for after one retry is a
+// budget, a failed call or a malformed answer after one retry is a
 // failed review: the gate fails to the owner, it is never skipped. implFamily is the implementer's
 // model family.
 func (r *Reviewer) Review(ctx context.Context, cfg Config, run, commit string, pack Pack, implFamily string) (Completed, error) {
@@ -142,7 +144,7 @@ func (r *Reviewer) Review(ctx context.Context, cfg Config, run, commit string, p
 		}
 		c.Tokens += input + output
 		if err == nil {
-			c.Findings, err = ParseFindings(text)
+			c.Findings, err = parseFindings(text, pack)
 		}
 		if err == nil {
 			break
@@ -386,9 +388,12 @@ func (r *Reviewer) ask(ctx context.Context, org, route, model, system, user stri
 }
 
 // ParseFindings reads a reviewer's answer strictly: one JSON object with only a findings list, each
-// finding with every field and a known severity. The file, title and detail must
-// contain non-whitespace text within their size limits.
+// finding with every field, a known severity, a repository path and usable title and detail.
 func ParseFindings(text string) ([]Finding, error) {
+	return parseFindings(text, Pack{})
+}
+
+func parseFindings(text string, pack Pack) ([]Finding, error) {
 	var a struct {
 		Findings []struct {
 			Severity *string `json:"severity"`
@@ -417,12 +422,41 @@ func ParseFindings(text string) ([]Finding, error) {
 		}
 		finding := Finding{Severity: *f.Severity, File: capText(*f.File, maxFile), Line: *f.Line,
 			Title: capText(*f.Title, maxTitle), Detail: capText(*f.Detail, maxDetail)}
-		if strings.TrimSpace(finding.File) == "" || strings.TrimSpace(finding.Title) == "" || strings.TrimSpace(finding.Detail) == "" {
+		file := strings.TrimSpace(finding.File)
+		if file == "" || strings.TrimSpace(finding.Title) == "" || strings.TrimSpace(finding.Detail) == "" {
 			return nil, fmt.Errorf("%w: finding %d requires a nonblank file, title and detail", errMalformedAnswer, i+1)
+		}
+		if isPlaceholder(finding.Title) || isPlaceholder(finding.Detail) {
+			return nil, fmt.Errorf("%w: finding %d has a placeholder title or detail", errMalformedAnswer, i+1)
+		}
+		if !plausibleFindingPath(file, pack) {
+			return nil, fmt.Errorf("%w: finding %d has an implausible repository path", errMalformedAnswer, i+1)
 		}
 		out = append(out, finding)
 	}
 	return out, nil
+}
+
+// Only whole trimmed fields are matched so concise descriptions remain valid.
+func isPlaceholder(text string) bool {
+	switch strings.ToLower(strings.TrimSpace(text)) {
+	case "placeholder", "todo", "tbd", "n/a", "x", "lorem ipsum", "...", "…":
+		return true
+	}
+	return false
+}
+
+func plausibleFindingPath(file string, pack Pack) bool {
+	if file == "." || !fs.ValidPath(file) || strings.ContainsRune(file, 0) {
+		return false
+	}
+	// A one-character path can be real when the pack names it.
+	if utf8.RuneCountInString(file) > 1 {
+		return true
+	}
+	hasPath := func(f File) bool { return f.Path == file }
+	return slices.Contains(pack.Changed, file) || slices.Contains(pack.DiffOnly, file) ||
+		slices.ContainsFunc(pack.Files, hasPath) || slices.ContainsFunc(pack.References, hasPath)
 }
 
 func capText(s string, n int) string {

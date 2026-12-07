@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 27
+version: 28
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007, LUCY-VAL-011]
 ---
@@ -237,12 +237,14 @@ is not retried. The daemon reviews in the background and records `review.complet
   at most 50 findings. An empty `findings` array is valid. Each finding needs a nonblank `file`,
   `title` and `detail` within their size limits. The schema pattern `^[\s\S]+$` requires at least
   one character per field, and the parser rejects whitespace-only text after truncating to those
-  limits. An invalid answer
-  gets one retry if budget remains. Both calls count toward the budget, and a second invalid
-  answer fails the review. A reviewer of the implementer's family (Claude Code's: `anthropic`)
-  is allowed and recorded as
-  same-family. What the reviewer says can never run or act: it is data, recorded in the run's
-  events and given to the Pilot only inside a fix-round message.
+  limits. It also rejects a title or detail that consists solely of `placeholder`, `todo`, `tbd`,
+  `n/a`, `x`, `lorem ipsum`, `...` or `…` after trimming and ignoring case. The file must be a
+  slash-separated repository-relative path without empty, `.` or `..` components. A
+  one-character path is accepted only when the review pack lists it as changed or referenced.
+  An invalid answer gets one retry if budget remains. Both calls count toward the budget, and a
+  second invalid answer is recorded as a failed review. A reviewer of the implementer's family
+  (Claude Code's: `anthropic`) is allowed and recorded as same-family. The run stores reviewer text
+  as data in its events and gives it to the Pilot only inside a fix-round message.
 - **Outcome.** No blocker: the push gate's `review-passed` passes. Blockers go back to the same warm
   session within the same two fix rounds as check failures; after them, or when the review could
   not run, the run ends `needs_owner` with `review_failed`, and nothing is pushed. A Runway without

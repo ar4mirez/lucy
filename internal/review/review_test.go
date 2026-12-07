@@ -207,43 +207,51 @@ func TestASecretLikeFileAloneAppliesTheSecurityLens(t *testing.T) {
 	}
 }
 
+const b02Placeholder = `{"findings":[{"severity":"minor","file":"x","line":0,"title":"x","detail":"placeholder"}]}`
+
 func TestParseFindingsIsStrict(t *testing.T) {
-	const finding = `{"severity":"blocker","file":"a.go","line":3,"title":"t","detail":"d"}`
+	const finding = `{"severity":"blocker","file":"a.go","line":3,"title":"Race","detail":"Lock it."}`
 	if fs, err := review.ParseFindings(`{"findings":[]}`); err != nil || len(fs) != 0 {
 		t.Fatalf("empty findings: %v %v", fs, err)
 	}
 	if fs, err := review.ParseFindings(`{"findings":[` + finding + `]}`); err != nil || len(fs) != 1 {
 		t.Fatalf("%v %v", fs, err)
 	}
-	long := strings.Replace(finding, `"title":"t"`, `"title":"`+strings.Repeat("é", 101)+`"`, 1)
-	long = strings.Replace(long, `"detail":"d"`, `"detail":"`+strings.Repeat("d", 2001)+`"`, 1)
+	long := strings.Replace(finding, `"title":"Race"`, `"title":"`+strings.Repeat("é", 101)+`"`, 1)
+	long = strings.Replace(long, `"detail":"Lock it."`, `"detail":"`+strings.Repeat("d", 2001)+`"`, 1)
 	long = strings.Replace(long, `"file":"a.go"`, `"file":"`+strings.Repeat("f", 513)+`"`, 1)
 	if fs, err := review.ParseFindings(`{"findings":[` + long + `]}`); err != nil || len(fs) != 1 ||
 		fs[0].Title != strings.Repeat("é", 100) || len(fs[0].Detail) != 2000 || len(fs[0].File) != 512 {
 		t.Fatalf("a long finding was not trimmed: %v %v", fs, err)
 	}
 	for name, text := range map[string]string{
-		"prose":            "Looks good to me!",
-		"a fenced block":   "```json\n{\"findings\": []}\n```",
-		"an unknown field": `{"findings": [], "approve": true}`,
-		"a bad severity":   `{"findings": [{"severity": "critical", "file": "a", "line": 1, "title": "t", "detail": "d"}]}`,
-		"no findings key":  `{}`,
-		"null findings":    `{"findings": null}`,
-		"duplicate key":    `{"findings": [], "findings": []}`,
-		"wrong case":       `{"Findings": []}`,
-		"two objects":      `{"findings": []} {"findings": []}`,
-		"trailing garbage": `{"findings": []} ]`,
-		"missing file":     `{"findings":[` + strings.Replace(finding, `"file":"a.go",`, "", 1) + `]}`,
-		"empty file":       `{"findings":[` + strings.Replace(finding, `"file":"a.go"`, `"file":""`, 1) + `]}`,
-		"blank file":       `{"findings":[` + strings.Replace(finding, `"file":"a.go"`, `"file":"\t "`, 1) + `]}`,
-		"empty title":      `{"findings":[` + strings.Replace(finding, `"title":"t"`, `"title":""`, 1) + `]}`,
-		"blank title":      `{"findings":[` + strings.Replace(finding, `"title":"t"`, `"title":" \u00a0"`, 1) + `]}`,
-		"truncated blank":  `{"findings":[` + strings.Replace(finding, `"title":"t"`, `"title":"`+strings.Repeat(" ", 200)+`t"`, 1) + `]}`,
-		"empty detail":     `{"findings":[` + strings.Replace(finding, `"detail":"d"`, `"detail":""`, 1) + `]}`,
-		"blank detail":     `{"findings":[` + finding + "," + strings.Replace(finding, `"detail":"d"`, `"detail":"\r\n"`, 1) + `]}`,
-		"null line":        `{"findings":[` + strings.Replace(finding, `"line":3`, `"line":null`, 1) + `]}`,
-		"negative line":    `{"findings":[` + strings.Replace(finding, `"line":3`, `"line":-1`, 1) + `]}`,
-		"too many":         `{"findings":[` + strings.Repeat(finding+",", 50) + finding + `]}`,
+		"prose":              "Looks good to me!",
+		"a fenced block":     "```json\n{\"findings\": []}\n```",
+		"an unknown field":   `{"findings": [], "approve": true}`,
+		"a bad severity":     `{"findings": [{"severity": "critical", "file": "a", "line": 1, "title": "t", "detail": "d"}]}`,
+		"no findings key":    `{}`,
+		"null findings":      `{"findings": null}`,
+		"duplicate key":      `{"findings": [], "findings": []}`,
+		"wrong case":         `{"Findings": []}`,
+		"two objects":        `{"findings": []} {"findings": []}`,
+		"trailing garbage":   `{"findings": []} ]`,
+		"missing file":       `{"findings":[` + strings.Replace(finding, `"file":"a.go",`, "", 1) + `]}`,
+		"empty file":         `{"findings":[` + strings.Replace(finding, `"file":"a.go"`, `"file":""`, 1) + `]}`,
+		"blank file":         `{"findings":[` + strings.Replace(finding, `"file":"a.go"`, `"file":"\t "`, 1) + `]}`,
+		"empty title":        `{"findings":[` + strings.Replace(finding, `"title":"Race"`, `"title":""`, 1) + `]}`,
+		"blank title":        `{"findings":[` + strings.Replace(finding, `"title":"Race"`, `"title":" \u00a0"`, 1) + `]}`,
+		"truncated blank":    `{"findings":[` + strings.Replace(finding, `"title":"Race"`, `"title":"`+strings.Repeat(" ", 200)+`t"`, 1) + `]}`,
+		"empty detail":       `{"findings":[` + strings.Replace(finding, `"detail":"Lock it."`, `"detail":""`, 1) + `]}`,
+		"blank detail":       `{"findings":[` + finding + "," + strings.Replace(finding, `"detail":"Lock it."`, `"detail":"\r\n"`, 1) + `]}`,
+		"B02 placeholder":    b02Placeholder,
+		"placeholder title":  `{"findings":[` + strings.Replace(finding, `"title":"Race"`, `"title":" \tTODO "`, 1) + `]}`,
+		"placeholder detail": `{"findings":[` + finding + "," + strings.Replace(finding, `"detail":"Lock it."`, `"detail":" N/A "`, 1) + `]}`,
+		"unknown short path": `{"findings":[` + strings.Replace(finding, `"file":"a.go"`, `"file":"x"`, 1) + `]}`,
+		"absolute path":      `{"findings":[` + strings.Replace(finding, `"file":"a.go"`, `"file":"/a.go"`, 1) + `]}`,
+		"parent path":        `{"findings":[` + strings.Replace(finding, `"file":"a.go"`, `"file":"../a.go"`, 1) + `]}`,
+		"null line":          `{"findings":[` + strings.Replace(finding, `"line":3`, `"line":null`, 1) + `]}`,
+		"negative line":      `{"findings":[` + strings.Replace(finding, `"line":3`, `"line":-1`, 1) + `]}`,
+		"too many":           `{"findings":[` + strings.Repeat(finding+",", 50) + finding + `]}`,
 	} {
 		if fs, err := review.ParseFindings(text); err == nil || len(fs) != 0 {
 			t.Errorf("%s: expected rejection of the whole answer, got %v %v", name, fs, err)
@@ -345,22 +353,29 @@ func TestASpentBudgetFailsTheReview(t *testing.T) {
 
 func TestStructuredReviewRetriesAndAccountsForUsage(t *testing.T) {
 	const (
-		valid = `{"findings":[]}`
-		bad   = `{"findings":[{"severity":"blocker","line":1,"title":"missing file","detail":"add it"}]}`
-		blank = `{"findings":[{"severity":"minor","file":"","line":0,"title":"","detail":""}]}`
+		valid   = `{"findings":[]}`
+		bad     = `{"findings":[{"severity":"blocker","line":1,"title":"missing file","detail":"add it"}]}`
+		blank   = `{"findings":[{"severity":"minor","file":"","line":0,"title":"","detail":""}]}`
+		concise = `{"findings":[{"severity":"minor","file":"x","line":3,"title":"Race","detail":"Lock it."}]}`
 	)
 	for _, tc := range []struct {
-		name, first, second, stop, failure string
-		budget                             int64
+		name, first, second, stop, failure, errorText string
+		budget                                        int64
+		pack                                          review.Pack
+		findings                                      int
 	}{
 		{name: "valid", first: valid, budget: 500},
 		{name: "malformed then valid", first: "Looks good, ship it.", second: valid, budget: 500},
 		{name: "schema violation then valid", first: bad, second: valid, budget: 500},
 		{name: "blank finding then valid", first: blank, second: valid, budget: 500},
+		{name: "placeholder then valid", first: b02Placeholder, second: concise, budget: 500,
+			pack: review.Pack{Files: []review.File{{Path: "x"}}}, findings: 1},
 		{name: "truncated then valid", first: valid, stop: "max_tokens", second: valid, budget: 500},
 		{name: "two invalid answers", first: bad, second: "Looks good, ship it.", failure: review.FailAnswer, budget: 500},
 		{name: "two blank finding answers", first: blank, second: blank, failure: review.FailAnswer, budget: 500},
-		{name: "retry would start past budget", first: bad, failure: review.FailBudget, budget: 350},
+		{name: "two placeholder answers", first: b02Placeholder, second: b02Placeholder, failure: review.FailAnswer,
+			errorText: "placeholder", budget: 500},
+		{name: "placeholder retry would start past budget", first: b02Placeholder, failure: review.FailBudget, budget: 350},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
@@ -383,19 +398,21 @@ func TestStructuredReviewRetriesAndAccountsForUsage(t *testing.T) {
 			cfg.Model = "claude-sonnet-4-6"
 			cfg.DailyTokens = tc.budget
 			commit := strings.Repeat("a", 40)
-			c, err := r.Review(ctx, cfg, "f1#1", commit, review.Pack{}, "openai")
+			c, err := r.Review(ctx, cfg, "f1#1", commit, tc.pack, "openai")
 			wantCalls := int32(1)
 			if tc.second != "" {
 				wantCalls = 2
 			}
 			wantTokens := int64(wantCalls) * 350
-			if err != nil || c.Passed() != (tc.failure == "") || c.Failure != tc.failure || len(c.Findings) != 0 || c.Tokens != wantTokens || calls.Load() != wantCalls {
+			if err != nil || c.Passed() != (tc.failure == "") || c.Failure != tc.failure || len(c.Findings) != tc.findings ||
+				c.Tokens != wantTokens || calls.Load() != wantCalls {
 				t.Fatalf("review %+v, calls %d, err %v", c, calls.Load(), err)
 			}
 			if used, err := supervise.Used(ctx, st, "acme", "2026-12-01"); err != nil || used != wantTokens {
 				t.Fatalf("daily tokens %d, want %d, err %v", used, wantTokens, err)
 			}
-			if saved, ok, err := review.Latest(ctx, st, "acme", "f1#1", commit); err != nil || !ok || saved.Failure != tc.failure || saved.Tokens != wantTokens {
+			if saved, ok, err := review.Latest(ctx, st, "acme", "f1#1", commit); err != nil || !ok || saved.Failure != tc.failure ||
+				saved.Tokens != wantTokens || saved.Passed() != (tc.failure == "") || !strings.Contains(saved.Error, tc.errorText) {
 				t.Fatalf("recorded review %+v, found %v, err %v", saved, ok, err)
 			}
 		})
