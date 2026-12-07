@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 28
+version: 29
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007, LUCY-VAL-011]
 ---
@@ -227,7 +227,10 @@ is not retried. The daemon reviews in the background and records `review.complet
   the contract site in `detail`.
 - **Severity.** The review prompt and the findings schema share one rubric. A `blocker` is a
   source-supported, reachable regression in a required path, a violation of an explicit acceptance
-  or scope rule, or a published contract materially contradicted by behavior. Blocker findings
+  or scope rule, or a published contract materially contradicted by behavior. A security or policy
+  boundary mismatch also blocks when a check, allowlist, or guard evaluates one representation of
+  an input but the system uses or forwards another, such as after normalization or decoding,
+  letting a disallowed action through. Blocker findings
   state the violated rule and concrete consequence. A `major` issue is material and can safely be
   fixed after delivery. A `minor` issue is localized and low impact. The choice of remedy has no
   bearing on whether a defect blocks. Optional tradeoffs remain judgment calls.
