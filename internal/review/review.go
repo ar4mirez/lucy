@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ar4mirez/lucy/internal/capability"
 	"github.com/ar4mirez/lucy/internal/eventstore"
@@ -53,8 +55,8 @@ const (
 
 // Anthropic's structured output schema supports pattern but omits string length keywords.
 // The anchored pattern requires at least one character whether or not the decoder anchors it.
-// ParseFindings enforces nonblank text, the count, and the line bound, and caps text at the
-// stated limits.
+// Local parsing also validates finding text, the count, and the line bound, and caps text
+// at the stated limits.
 var findingsSchema = map[string]any{
 	"type": "object", "additionalProperties": false, "required": []string{"findings"},
 	"properties": map[string]any{
@@ -65,7 +67,7 @@ var findingsSchema = map[string]any{
 				"required": []string{"severity", "file", "line", "title", "detail"},
 				"properties": map[string]any{
 					"severity": map[string]any{"type": "string", "enum": []string{Blocker, Major, Minor}, "description": severityRubric},
-					"file":     map[string]any{"type": "string", "pattern": `^[\s\S]+$`, "description": fmt.Sprintf("Nonblank repository path, at most %d UTF-8 bytes.", maxFile)},
+					"file":     map[string]any{"type": "string", "pattern": `^[\s\S]+$`, "description": fmt.Sprintf("Nonblank repository-relative path, at most %d UTF-8 bytes.", maxFile)},
 					"line":     map[string]any{"type": "integer", "description": "A nonnegative line number. Use 0 when there is no line."},
 					"title":    map[string]any{"type": "string", "pattern": `^[\s\S]+$`, "description": fmt.Sprintf("Nonblank short description, at most %d UTF-8 bytes.", maxTitle)},
 					"detail":   map[string]any{"type": "string", "pattern": `^[\s\S]+$`, "description": fmt.Sprintf("Why it matters and how to fix it, at most %d UTF-8 bytes.", maxDetail)},
@@ -113,7 +115,7 @@ func (r *Reviewer) now() time.Time {
 }
 
 // Review reviews pack for run's commit and records the outcome (review.completed). A spent daily
-// budget, a failed call or an answer still not the strict JSON asked for after one retry is a
+// budget, a failed call or a malformed answer after one retry is a
 // failed review: the gate fails to the owner, it is never skipped. implFamily is the implementer's
 // model family.
 func (r *Reviewer) Review(ctx context.Context, cfg Config, run, commit string, pack Pack, implFamily string) (Completed, error) {
@@ -142,7 +144,7 @@ func (r *Reviewer) Review(ctx context.Context, cfg Config, run, commit string, p
 		}
 		c.Tokens += input + output
 		if err == nil {
-			c.Findings, err = ParseFindings(text)
+			c.Findings, err = parseFindings(text, pack)
 		}
 		if err == nil {
 			break
@@ -151,7 +153,7 @@ func (r *Reviewer) Review(ctx context.Context, cfg Config, run, commit string, p
 			c.Error, c.Failure = capText(err.Error(), 512), failure(err)
 			return c, r.record(ctx, cfg.Org, c)
 		}
-		system += " On this retry, return complete findings in the requested schema. Prioritize blockers and keep the details brief."
+		system += " On this retry, return complete findings in the requested schema. Prioritize blockers and keep the details brief. The previous answer was rejected: " + capText(err.Error(), 512) + "."
 	}
 	if cfg.Docs != nil {
 		if err := r.docs(ctx, cfg, run, pack, &c); err != nil {
@@ -386,9 +388,12 @@ func (r *Reviewer) ask(ctx context.Context, org, route, model, system, user stri
 }
 
 // ParseFindings reads a reviewer's answer strictly: one JSON object with only a findings list, each
-// finding with every field and a known severity. The file, title and detail must
-// contain non-whitespace text within their size limits.
+// finding with every field, a known severity, a repository path and usable title and detail.
 func ParseFindings(text string) ([]Finding, error) {
+	return parseFindings(text, Pack{})
+}
+
+func parseFindings(text string, pack Pack) ([]Finding, error) {
 	var a struct {
 		Findings []struct {
 			Severity *string `json:"severity"`
@@ -417,12 +422,49 @@ func ParseFindings(text string) ([]Finding, error) {
 		}
 		finding := Finding{Severity: *f.Severity, File: capText(*f.File, maxFile), Line: *f.Line,
 			Title: capText(*f.Title, maxTitle), Detail: capText(*f.Detail, maxDetail)}
-		if strings.TrimSpace(finding.File) == "" || strings.TrimSpace(finding.Title) == "" || strings.TrimSpace(finding.Detail) == "" {
+		file := strings.TrimSpace(finding.File)
+		if file == "" || strings.TrimSpace(finding.Title) == "" || strings.TrimSpace(finding.Detail) == "" {
 			return nil, fmt.Errorf("%w: finding %d requires a nonblank file, title and detail", errMalformedAnswer, i+1)
+		}
+		if isPlaceholder(finding.Title) || isPlaceholder(finding.Detail) {
+			return nil, fmt.Errorf("%w: finding %d has a placeholder title or detail", errMalformedAnswer, i+1)
+		}
+		if reason := implausiblePath(file, pack); reason != "" {
+			return nil, fmt.Errorf("%w: finding %d has %s", errMalformedAnswer, i+1, reason)
 		}
 		out = append(out, finding)
 	}
 	return out, nil
+}
+
+// Only whole trimmed fields are matched so concise descriptions remain valid.
+func isPlaceholder(text string) bool {
+	switch strings.ToLower(strings.TrimSpace(text)) {
+	case "placeholder", "todo", "tbd", "n/a", "x", "lorem ipsum", "...", "…":
+		return true
+	}
+	return false
+}
+
+// implausiblePath names why file is not a usable repository path, or returns "" when it is.
+// The path is normalized first, so ./a.go, dir/ and a//b.go are accepted.
+func implausiblePath(file string, pack Pack) string {
+	if strings.HasPrefix(file, "/") {
+		return "an absolute path; use a repository-relative path"
+	}
+	clean := path.Clean(file)
+	if clean == ".." || strings.HasPrefix(clean, "../") {
+		return "a path with a .. component outside the repository"
+	}
+	if utf8.RuneCountInString(clean) > 1 {
+		return ""
+	}
+	hasPath := func(f File) bool { return f.Path == clean }
+	if slices.Contains(pack.Changed, clean) || slices.Contains(pack.DiffOnly, clean) ||
+		slices.ContainsFunc(pack.Files, hasPath) || slices.ContainsFunc(pack.References, hasPath) {
+		return ""
+	}
+	return "a one-character path the review pack does not list"
 }
 
 func capText(s string, n int) string {
