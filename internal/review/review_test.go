@@ -58,6 +58,10 @@ func TestBindings(t *testing.T) {
 			t.Errorf("%s: %v %v", name, ok, err)
 		}
 	}
+	// The org's review cap is set explicitly per binding; a 1M/day cap is admitted unchanged.
+	if c, _, ok, err := review.BindingFrom(binding(t, "{ runway: web, route: models, model: m, family: openai, dailyTokens: 1000000 }")); err != nil || !ok || c.DailyTokens != 1_000_000 {
+		t.Fatalf("a 1M/day cap: %+v %v %v", c, ok, err)
+	}
 	good := binding(t, "{ runway: web, route: models, model: m, family: openai, dailyTokens: 1 }")
 	bad := binding(t, "{ runway: web, route: models, model: m, family: openai, dailyTokens: 1, extra: 1 }")
 	bad.Metadata.Name = "other"
@@ -342,6 +346,24 @@ func TestAReviewIsRecordedWithItsFindings(t *testing.T) {
 	}
 	if used, _ := supervise.Used(ctx, st, "acme", "2026-12-01"); used != 350 {
 		t.Fatalf("tokens counted %d", used)
+	}
+}
+
+// B01: a guard that checks one representation of a path and forwards another is a blocker,
+// and a blocker fails the review gate.
+func TestABoundaryMismatchBlockerFailsTheReview(t *testing.T) {
+	const detail = "The merge guard classifies the incoming worker-facing path before the route's upstream base is applied, " +
+		"so the request is checked on one representation and forwarded on another; a merge the policy refuses reaches the upstream."
+	r, st := reviewer(t, `{"findings":[{"severity":"blocker","file":"internal/gateway/gateway.go","line":486,"title":"Merge guard checks the worker path but forwards the upstream path","detail":"`+detail+`"}]}`)
+	commit := strings.Repeat("c", 40)
+	c, err := r.Review(ctx, cfg, "f1#1", commit, review.Pack{Security: true, Changed: []string{"internal/gateway/gateway.go"}}, "anthropic")
+	if err != nil || c.Passed() || c.Blockers != 1 || c.Failure != "" {
+		t.Fatalf("a boundary-mismatch blocker: %+v %v", c, err)
+	}
+	got, ok, err := review.Latest(ctx, st, "acme", "f1#1", commit)
+	if err != nil || !ok || got.Passed() || got.Blockers != 1 || len(got.Findings) != 1 ||
+		got.Findings[0].Severity != review.Blocker || got.Findings[0].File != "internal/gateway/gateway.go" || got.Findings[0].Line != 486 {
+		t.Fatalf("the recorded review %+v %v %v", got, ok, err)
 	}
 }
 
