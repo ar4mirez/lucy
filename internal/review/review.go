@@ -30,6 +30,8 @@ const (
 
 const severityRubric = "Use blocker for a source-supported, reachable regression in a required path, " +
 	"violation of an explicit acceptance or scope rule, or a published contract materially contradicted by behavior. " +
+	"A security or policy boundary mismatch is a blocker when a check, allowlist, or guard evaluates one representation " +
+	"of an input but the system uses or forwards another (such as after normalization or decoding), letting a disallowed action through. " +
 	"State the violated rule and concrete consequence. Use major for a material issue that can safely be fixed after delivery, " +
 	"and minor for a localized low-impact issue. A choice of remedy has no bearing on whether the defect blocks."
 
