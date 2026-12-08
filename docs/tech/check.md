@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 29
+version: 30
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007, LUCY-VAL-011]
 ---
@@ -184,7 +184,8 @@ is not retried. The daemon reviews in the background and records `review.complet
 - **Context pack.** The reviewer judges the commit against the flight's full goal and acceptance
   criteria, which appear before the code. After those sections, the daemon spends the context
   budget (200,000 bytes by default) on complete diff hunks, linked passages at the commit, full
-  changed files, then referenced unchanged files. Changed paths are processed in lexical order.
+  changed files or regions of those that do not fit, then referenced unchanged files. Changed
+  paths are processed in lexical order.
   `review.completed` records full changed paths, diff paths without a full copy, paths with
   linked passages (`linked`), and referenced unchanged paths, at most 100 per list with a count of
   the rest. A bench replay links to that record. Repository agent instructions and omission notices
@@ -201,6 +202,13 @@ is not retried. The daemon reviews in the background and records `review.complet
     Passages use up to 2,400 text bytes each, eight passages, and 12,000 rendered bytes total
     from the space left after diff hunks. The scan reads at most 32 Git blobs or 2,000,000 bytes.
     Unknown paths or locators, symlinks, binary and secret-like files are skipped.
+  - A changed source file that does not fit whole still shows regions with their line numbers:
+    for Go, the declarations holding a change, the file's functions they name, and the functions
+    that build the file's own types which those take; for other files, or Go that does not parse,
+    20 lines around each change. A function too large to fit is shown that way too. Room for
+    regions is held before any whole file takes it, up to 16,000 rendered bytes per file and
+    96,000 in total, shared when files want more. Documents, tests and lock files get none. The
+    region scan reads at most 2,000,000 bytes.
   - References are limited to eight files and 32,000 rendered bytes within the shared budget.
     The daemon looks for repository-relative and document-relative paths in changed documents,
     Go functions and methods named in the retained hunks within the same directory or an imported
