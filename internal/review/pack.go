@@ -17,14 +17,15 @@ import (
 	"github.com/ar4mirez/lucy/internal/policy"
 )
 
-// Pack is the review's context: the task, the diff, linked passages, full changed files,
-// referenced unchanged files, and repository instructions. Everything is redacted untrusted data.
+// Pack is the review's context: the task, the diff, linked passages, full changed files, regions
+// of changed files that did not fit, referenced unchanged files, and repository instructions. Everything is redacted untrusted data.
 type Pack struct {
 	Goal, Acceptance string
 	Diff             string
 	Linked           []LinkedPassage
 	Files            []File   // changed files included in full
-	DiffOnly         []string // changed paths represented only in Diff
+	DiffOnly         []string // changed paths whose full text is not included
+	Regions          []Region // excerpts of DiffOnly source files: what their changed lines depend on
 	References       []File   // unchanged files included in full
 	Omitted          []string // "omitted: secret-like file <path>", or a cap reached
 	Instructions     string
@@ -77,6 +78,7 @@ func BuildPack(ctx context.Context, dir, base, commit, goal, acceptance string, 
 	slices.Sort(p.Changed)
 	budget := maxBytes - sectionBytes(goalSection, p.Goal) - sectionBytes(acceptanceSection, p.Acceptance)
 	patches := make(map[string]string)
+	changes := make(map[string]lineChanges)
 	var diff strings.Builder
 	for _, name := range p.Changed {
 		secret := SecretLike(name)
@@ -104,7 +106,10 @@ func BuildPack(ctx context.Context, dir, base, commit, goal, acceptance string, 
 			}
 			redacted := policy.Redact(raw)
 			patch = fitPatch(redacted, room)
-			if len(patch) < len(redacted) {
+			c := changedLines(raw)
+			c.trimmed = len(patch) < len(redacted)
+			changes[name] = c
+			if c.trimmed {
 				p.Omitted = append(p.Omitted, "omitted: part or all of the diff of "+name+" (the context cap was reached)")
 			}
 		} else {
@@ -128,9 +133,18 @@ func BuildPack(ctx context.Context, dir, base, commit, goal, acceptance string, 
 		}
 	}
 	p.Linked, budget = linkedPassages(ctx, dir, commit, p, tree, budget)
+	// Hold room for each source file's regions before any whole file takes it, so a file that
+	// does not fit still shows what its changes depend on.
+	regions := changedRegions(ctx, dir, commit, tree, changes, budget)
+	held := 0
+	for _, r := range regions {
+		held += regionBytes(r)
+	}
 	for _, name := range p.Changed {
+		own := regions[name]
+		held -= regionBytes(own)
 		if size, ok := tree[name]; ok {
-			room := budget - sectionBytes(fileSection(name), "")
+			room := budget - held - sectionBytes(fileSection(name), "")
 			if size <= room {
 				if body, ok := readReviewFile(ctx, dir, commit, name); ok {
 					body = policy.Redact(body)
@@ -145,6 +159,8 @@ func BuildPack(ctx context.Context, dir, base, commit, goal, acceptance string, 
 				p.Omitted = append(p.Omitted, "omitted: the text of "+name+" (the context cap was reached)")
 			}
 		}
+		p.Regions = append(p.Regions, own...)
+		budget -= regionBytes(own)
 		if patches[name] != "" {
 			p.DiffOnly = append(p.DiffOnly, name)
 		}

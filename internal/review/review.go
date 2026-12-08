@@ -281,6 +281,9 @@ func Prompt(p Pack) string {
 	for _, f := range p.Files {
 		section(fileSection(f.Path), f.Text)
 	}
+	for _, r := range p.Regions {
+		section(r.title(), r.Text)
+	}
 	for _, f := range p.References {
 		section(referenceSection(f.Path), f.Text)
 	}
