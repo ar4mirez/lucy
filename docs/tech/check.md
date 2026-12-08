@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 30
+version: 31
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007, LUCY-VAL-011]
 ---
@@ -238,9 +238,11 @@ is not retried. The daemon reviews in the background and records `review.complet
   or scope rule, or a published contract materially contradicted by behavior. A security or policy
   boundary mismatch also blocks when a check, allowlist, or guard evaluates one representation of
   an input but the system uses or forwards another, such as after normalization or decoding,
-  letting a disallowed action through. Blocker findings
-  state the violated rule and concrete consequence. A `major` issue is material and can safely be
-  fixed after delivery. A `minor` issue is localized and low impact. The choice of remedy has no
+  letting a disallowed action through. Dropping or cutting short output, data, or events that a
+  feature's published contract or documented field semantics promise also blocks when it happens on
+  a reachable normal path, not only a crash or error path, even when a later fix is possible.
+  Blocker findings state the violated rule and concrete consequence. A `major` issue is material and
+  can safely be fixed after delivery. A `minor` issue is localized and low impact. The choice of remedy has no
   bearing on whether a defect blocks. Optional tradeoffs remain judgment calls.
 - **Findings.** The reviewer model must support Anthropic Messages JSON-schema output. The daemon
   validates the returned `{"findings": [{severity, file, line, title, detail}]}` object locally:
