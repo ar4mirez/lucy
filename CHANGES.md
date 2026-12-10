@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 167
+version: 168
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -15,6 +15,3 @@ Changes since the last release. When a version is cut, its section moves to
 ## Unreleased
 
 ### Changed
-
-- lucy-review now allows the reviewer up to 8,192 tokens per reply, up from 4,096, so long
-  findings lists are cut off less often and need fewer retries.
