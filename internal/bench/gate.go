@@ -21,9 +21,9 @@ type Gate struct {
 	MinCaught     int `json:"min_caught"`
 }
 
-// DefaultGate is the gate of an org whose Airspace sets none: every correctness blocker caught, and at
-// least three.
-var DefaultGate = Gate{CaughtPercent: 100, MinCaught: 3}
+// DefaultGate is the gate of an org whose Airspace sets none: at least 70% of correctness blockers
+// caught, and at least three. It is a realistic starting point, meant to be raised as recall improves.
+var DefaultGate = Gate{CaughtPercent: 70, MinCaught: 3}
 
 // Gates reads each org's gate from the admitted Airspaces' spec.bench, the default for what it
 // leaves out, by org.

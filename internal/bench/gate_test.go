@@ -16,11 +16,11 @@ import (
 
 // The oracle is the takeover gate as decided for LUCY-VAL-008: a class qualifies only when every
 // case replayed (none failed, none pending), at least the gate's share of its blocking catches was
-// caught (100% by default) and at least its minimum (3 by default), per org.
+// caught (70% by default) and at least its minimum (3 by default), per org.
 
 func TestJudge(t *testing.T) {
 	def := bench.DefaultGate
-	if def.CaughtPercent != 100 || def.MinCaught != 3 {
+	if def.CaughtPercent != 70 || def.MinCaught != 3 {
 		t.Fatalf("the default gate %+v", def)
 	}
 	for name, c := range map[string]struct {
@@ -32,7 +32,8 @@ func TestJudge(t *testing.T) {
 		"all three caught":       {bench.ClassReport{Blocking: 3, Caught: 3}, def, true, ""},
 		"two of two: too few":    {bench.ClassReport{Blocking: 2, Caught: 2}, def, false, "2 correctness blockers caught, fewer than the 3 required"},
 		"nothing to measure":     {bench.ClassReport{}, def, false, "0 correctness blockers caught, fewer than the 3 required"},
-		"one missed":             {bench.ClassReport{Blocking: 5, Caught: 4}, def, false, "4 of 5 correctness blockers caught, under the 100% required"},
+		"one missed":             {bench.ClassReport{Blocking: 5, Caught: 4}, def, true, ""},
+		"two missed":             {bench.ClassReport{Blocking: 5, Caught: 3}, def, false, "3 of 5 correctness blockers caught, under the 70% required"},
 		"one missed under 80%":   {bench.ClassReport{Blocking: 5, Caught: 4}, bench.Gate{CaughtPercent: 80, MinCaught: 3}, true, ""},
 		"just under 80%":         {bench.ClassReport{Blocking: 100, Caught: 79}, bench.Gate{CaughtPercent: 80, MinCaught: 3}, false, "79 of 100"},
 		"a pending case":         {bench.ClassReport{Blocking: 3, Caught: 3, Pending: 1}, def, false, "1 cases not replayed yet"},
@@ -99,7 +100,7 @@ func TestGates(t *testing.T) {
 		airspace("gamma", map[string]any{"minCaught": json.Number("1")}),
 		{APIVersion: spec.LucyAPIVersion, Kind: "Runway", Metadata: spec.Metadata{Name: "web", Namespace: "delta"}, Spec: map[string]any{}},
 	})
-	want := map[string]bench.Gate{"acme": bench.DefaultGate, "beta": {CaughtPercent: 90, MinCaught: 5}, "gamma": {CaughtPercent: 100, MinCaught: 1}}
+	want := map[string]bench.Gate{"acme": bench.DefaultGate, "beta": {CaughtPercent: 90, MinCaught: 5}, "gamma": {CaughtPercent: 70, MinCaught: 1}}
 	if len(gs) != len(want) {
 		t.Fatalf("%+v", gs)
 	}

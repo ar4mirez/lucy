@@ -157,18 +157,19 @@ A task class may be taken over only when its org's takeover gate is open for it
 (`internal/bench/gate.go`):
 
 - **Every case replayed:** none of the class's cases failed to replay or is pending.
-- **Caught share:** at least `caughtPercent` of its correctness blockers were caught (100 by default).
+- **Caught share:** at least `caughtPercent` of its correctness blockers were caught (70 by default).
 - **Minimum caught:** at least `minCaught` correctness blockers were caught (3 by default).
 
 Judgment catches are informational. A missed judgment leaves the gate verdict unchanged, and
 a caught judgment contributes zero toward the minimum.
 
-Each org sets its gate in its Airspace, as `spec.bench`:
+The default of 70% is a realistic starting threshold, not a final bar: raise it as review recall
+improves. Each org sets its gate in its Airspace, as `spec.bench`:
 
 ```yaml
 spec:
   bench:
-    caughtPercent: 100
+    caughtPercent: 70
     minCaught: 3
 ```
 

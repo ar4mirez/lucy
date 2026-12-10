@@ -160,7 +160,7 @@ func TestTakeRecordsTheEvidence(t *testing.T) {
 			Posture: "owner", RequiredChecks: []string{"ci", "lint"}}},
 		Evidence: takeover.Evidence{
 			Shadow:  takeover.ShadowEvidence{Tasks: 2, Matching: 1, Stricter: 1, Verdict: shadow.Stricter},
-			Bench:   takeover.BenchEvidence{Cases: 3, Blocking: 3, Caught: 3, CaughtPercent: 100, MinCaught: 3, Open: true},
+			Bench:   takeover.BenchEvidence{Cases: 3, Blocking: 3, Caught: 3, CaughtPercent: 70, MinCaught: 3, Open: true},
 			Sandbox: takeover.SandboxEvidence{Binding: "acme/AdapterBinding/berth", Type: "berth"}}}
 	if !reflect.DeepEqual(rec.Taken, want) {
 		t.Fatalf("recorded\n%+v\nwant\n%+v", rec.Taken, want)
