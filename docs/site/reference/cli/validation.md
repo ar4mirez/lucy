@@ -69,7 +69,7 @@ fetching commits, pushing, opening pull requests or changing working copies.
            caught.
            The gate_open field reports whether a class meets the benchmark criteria. Every case
            must replay and every baseline blocking finding must be measurable. The replay must
-           catch the required share of those findings (100% by default) and reach the minimum
+           catch the required share of those findings (70% by default) and reach the minimum
            count (3 by default). The org's Airspace sets these thresholds
            (spec.bench.caughtPercent and spec.bench.minCaught). An open gate alone flies nothing:
            a real repository is dispatched only for a class lucy holds (lucy takeover), and each

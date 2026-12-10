@@ -1009,10 +1009,10 @@ func TestTheBenchReplaysCasesThroughLucysPipeline(t *testing.T) {
 	}
 	// The takeover gate: the org's default, recorded when the daemon started, and closed for the
 	// class, with one catch missed and fewer than three caught.
-	if len(rep.Gates) != 1 || rep.Gates[0].Org != "acme" || rep.Gates[0].CaughtPercent != 100 || rep.Gates[0].MinCaught != 3 || rep.Gates[0].Seq == 0 {
+	if len(rep.Gates) != 1 || rep.Gates[0].Org != "acme" || rep.Gates[0].CaughtPercent != 70 || rep.Gates[0].MinCaught != 3 || rep.Gates[0].Seq == 0 {
 		t.Fatalf("the gates %+v", rep.Gates)
 	}
-	if k := rep.Classes[0]; k.GateOpen || !strings.Contains(k.GateWhy, "fewer than the 3 required") || !strings.Contains(k.GateWhy, "under the 100% required") {
+	if k := rep.Classes[0]; k.GateOpen || !strings.Contains(k.GateWhy, "fewer than the 3 required") || !strings.Contains(k.GateWhy, "under the 70% required") {
 		t.Fatalf("the class's gate %+v", k)
 	}
 }
