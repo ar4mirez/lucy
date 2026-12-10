@@ -420,10 +420,14 @@ func TestStructuredReviewRetriesAndAccountsForUsage(t *testing.T) {
 				req.Body = io.NopCloser(bytes.NewReader(body))
 				checkFindingsSchema(t, req)
 				var sent struct {
-					System string `json:"system"`
+					System    string `json:"system"`
+					MaxTokens int    `json:"max_tokens"`
 				}
 				if err := json.Unmarshal(body, &sent); err != nil {
 					t.Error(err)
+				}
+				if sent.MaxTokens != 8192 {
+					t.Errorf("max_tokens %d, want 8192", sent.MaxTokens)
 				}
 				if call > 1 && tc.retryHint != "" && !strings.Contains(sent.System, "The previous answer was rejected: the reviewer did not answer with the JSON asked for: "+tc.retryHint+".") {
 					t.Errorf("retry system prompt does not name the failed rule %q", tc.retryHint)

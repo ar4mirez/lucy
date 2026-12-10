@@ -54,7 +54,7 @@ const (
 	maxDetail      = 2000
 	maxResponse    = 1 << 20
 	callTimeout    = 5 * time.Minute
-	maxTokensReply = 4096
+	maxTokensReply = 8192
 )
 
 // Anthropic's structured output schema supports pattern but omits string length keywords.
