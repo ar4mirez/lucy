@@ -32,6 +32,9 @@ const severityRubric = "Use blocker for a source-supported, reachable regression
 	"violation of an explicit acceptance or scope rule, or a published contract materially contradicted by behavior. " +
 	"A security or policy boundary mismatch is a blocker when a check, allowlist, or guard evaluates one representation " +
 	"of an input but the system uses or forwards another (such as after normalization or decoding), letting a disallowed action through. " +
+	"This includes a guard that inspects the incoming or worker-side value while the system forwards a rewritten, prefixed, joined, " +
+	"or route-mapped value (such as a path under a configured upstream base); that is a blocker even when reaching it depends " +
+	"on an ordinary supported configuration. " +
 	"Dropping or cutting short output, data, or events that a feature's published contract or documented field semantics promise " +
 	"is a blocker when it happens on a reachable normal path (not only a crash or error path), even when a later fix is possible. " +
 	"State the violated rule and concrete consequence. Use major for a material issue that can safely be fixed after delivery, " +
