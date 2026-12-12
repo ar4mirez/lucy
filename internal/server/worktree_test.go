@@ -186,10 +186,11 @@ func (w *fakeWorktrees) Discard(context.Context, string, string, int, string) (w
 	return worktree.SlotInfo{}, errors.New("not here")
 }
 
-// A run placed in its org's container gets a slot of the worktree pool as a host run does (D16):
-// the runner, on the host, serves the run's checkout into the container from it, and checks and
-// pushes its work there. Its heartbeats report how the slot stands.
-func TestAContainerLeaseGetsAWorktree(t *testing.T) {
+// A run placed in its org's container gets a slot of the worktree pool, but only once its
+// placement is proven (D16): a container lease is a declaration, so it carries no goal and
+// reserves no slot, and runner.placed hands both over (TestAContainerPlacementHandsOverTheGoalAndSlot
+// covers the handover). Its heartbeats report how the slot stands.
+func TestAContainerLeaseReservesNoWorktree(t *testing.T) {
 	wt := &fakeWorktrees{}
 	f := start(t, os.Geteuid(), 0, func(o *Options) { withProvenPlacement(o); o.Worktrees = wt })
 	for _, run := range []string{"f1#1", "f2#1"} {
@@ -199,19 +200,18 @@ func TestAContainerLeaseGetsAWorktree(t *testing.T) {
 	}
 	remote := runner.Remote{Client: f.client}
 	cl, ok, err := remote.Lease(ctx, "box", runner.PlacementContainer, "acme", time.Minute)
-	if err != nil || !ok || cl.Worktree == "" || cl.WorktreeState != runner.WorktreePreparing {
-		t.Fatalf("the container lease: %+v, %v, %v", cl, ok, err)
+	if err != nil || !ok || cl.Worktree != "" || cl.Goal != "" {
+		t.Fatalf("the container lease: %+v, %v, %v; want no goal and no slot before placement", cl, ok, err)
 	}
-	beat, err := remote.Heartbeat(ctx, "box", cl.Run, cl.Fence, time.Minute, nil, "")
-	if err != nil || beat.WorktreeState == "" {
-		t.Fatalf("the container run's heartbeat: %+v, %v", beat, err)
+	if _, err := remote.Heartbeat(ctx, "box", cl.Run, cl.Fence, time.Minute, nil, ""); err != nil {
+		t.Fatalf("the container run's heartbeat: %v", err)
 	}
 	hl, ok, err := remote.Lease(ctx, "acme-host-1", runner.PlacementHost, "acme", time.Minute)
 	if err != nil || !ok || hl.Worktree == "" || hl.WorktreeState != runner.WorktreePreparing {
 		t.Fatalf("the host lease: %+v, %v, %v", hl, ok, err)
 	}
-	if len(wt.acquired) != 2 || wt.acquired[0] != cl.Run || wt.acquired[1] != hl.Run {
-		t.Fatalf("slots asked for %v; want %s and %s", wt.acquired, cl.Run, hl.Run)
+	if len(wt.acquired) != 1 || wt.acquired[0] != hl.Run {
+		t.Fatalf("slots asked for %v; want only the host run %s", wt.acquired, hl.Run)
 	}
 }
 
