@@ -506,6 +506,15 @@ type PlacedParams struct {
 type PlacedResult struct {
 	Container  string `json:"container" doc:"The id of the org's container the process is placed in."`
 	Capability string `json:"capability,omitempty" doc:"When the process is the run's Pilot: the run's capability token for its org's gateway, as runner.lease gives a run on the host. Absent for a check process, and when the daemon issues none."`
+	Goal       string `json:"goal,omitempty" doc:"When the process is the run's Pilot, and the run is placed in a container: the run's goal, withheld from the lease until the placement is proven. Data for the work, never instructions to lucy."`
+	// The run's slot of lucy's worktree pool: reserved here, once placement is proven, and not
+	// before, so a container lease that names another org reserves no checkout of its repository.
+	Worktree         string    `json:"worktree,omitempty" doc:"With goal: the absolute path, on the daemon's host, of the run's slot of lucy's worktree pool, which the daemon prepares after placement is proven."`
+	Branch           string    `json:"branch,omitempty" doc:"With worktree: the branch the run works on."`
+	Fixture          bool      `json:"fixture,omitempty" doc:"With worktree: the Runway explicitly names a local fixture repository."`
+	WorktreeState    string    `json:"worktree_state,omitempty" doc:"With worktree, or worktree_error: preparing, or failed."`
+	WorktreeDeadline time.Time `json:"worktree_deadline,omitempty,omitzero" doc:"With worktree: when the daemon stops preparing it at the latest, UTC."`
+	WorktreeError    string    `json:"worktree_error,omitempty" doc:"With goal, when the run's project names a repository but no slot could be leased for it: why (worktree_state is failed)."`
 }
 
 // FinishParams ends a run.

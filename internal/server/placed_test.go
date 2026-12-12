@@ -11,6 +11,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/sandbox/berth"
 	"github.com/ar4mirez/lucy/internal/sandbox/berth/berthtest"
+	"github.com/ar4mirez/lucy/internal/worktree"
 )
 
 // placedFixture is a daemon with a broker, a capability issuer and acme's Sandbox binding open, as
@@ -139,4 +140,62 @@ func countOf(xs []string, x string) int {
 		}
 	}
 	return n
+}
+
+// A container lease hands out nothing sensitive before its placement is proven: no goal and no
+// slot of the worktree pool. runner.placed, on the first proven process, hands both over, so a
+// runner that declares container placement for another org receives neither until it proves it.
+func TestAContainerPlacementHandsOverTheGoalAndSlot(t *testing.T) {
+	wt := &fakeWorktrees{}
+	b := berthtest.Start(t, "acme")
+	b.SetRunning("acme", true)
+	cl, err := berth.New(berth.Options{Socket: b.Socket})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := start(t, os.Geteuid(), 0, func(o *Options) {
+		o.Runs = runner.NewBroker(o.Store, nil)
+		o.Capabilities = &capability.Issuer{Store: o.Store, Leases: o.Runs}
+		o.Worktrees = wt
+		o.Placements = func(org string) (PlacementSource, error) {
+			if org != "acme" {
+				return nil, nil
+			}
+			return cl, nil
+		}
+	})
+	if err := f.srv.opts.Runs.Submit(ctx, runner.Task{Run: "f1#1", Org: "acme", Project: "web", Flight: "f1", Generation: 1, Goal: "g"}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := f.client.RunnerLease(ctx, api.LeaseParams{Runner: "box", Placement: "container", Org: "acme"})
+	if err != nil || !res.Leased {
+		t.Fatalf("a container lease: %+v, %v", res, err)
+	}
+	if res.Run.Goal != "" || res.Run.Worktree != "" || res.Run.WorktreeState != "" {
+		t.Fatalf("a container lease handed out %+v before placement; want no goal and no slot", res.Run)
+	}
+	if len(wt.acquired) != 0 {
+		t.Fatalf("a slot was reserved before placement: %v", wt.acquired)
+	}
+	pilot := runner.ProcessName("f1#1")
+	placed, err := f.client.RunnerPlaced(ctx, api.PlacedParams{Runner: "box", Run: "f1#1", Fence: res.Run.Fence, Process: pilot,
+		Token: berthtest.PlacementToken("acme", pilot, time.Now(), nil)})
+	if err != nil {
+		t.Fatalf("a valid placement: %v", err)
+	}
+	if placed.Goal != "g" || placed.Worktree != "/pool/acme/web/slot-1" || placed.WorktreeState != worktree.PrepPreparing {
+		t.Fatalf("the placed answer: %+v; want the goal and the slot", placed)
+	}
+	if len(wt.acquired) != 1 || wt.acquired[0] != "f1#1" {
+		t.Fatalf("slots reserved %v; want f1#1 once placement was proven", wt.acquired)
+	}
+	// A second proven process of the same lease hands nothing new out.
+	check := pilot + "-c1"
+	if _, err := f.client.RunnerPlaced(ctx, api.PlacedParams{Runner: "box", Run: "f1#1", Fence: res.Run.Fence, Process: check,
+		Token: berthtest.PlacementToken("acme", check, time.Now(), nil)}); err != nil {
+		t.Fatalf("a second process's placement: %v", err)
+	}
+	if len(wt.acquired) != 1 {
+		t.Fatalf("a second process reserved another slot: %v", wt.acquired)
+	}
 }
