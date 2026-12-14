@@ -265,7 +265,7 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 			return err
 		}
 		if p.Process != ProcessName(run) {
-			// a check process: the stream moved on, and nothing else is projected
+			// a probe or a check process: the stream moved on, and nothing else is projected
 			q, args = `UPDATE runner_runs SET version = ? WHERE run = ?`, []any{e.StreamVersion, run}
 			break
 		}

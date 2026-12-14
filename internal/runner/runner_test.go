@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -336,5 +337,68 @@ func TestTwoContainerRunnersOfOneOrgShareItsContainer(t *testing.T) {
 	step(t, runners[1])
 	if h := runners[1].Held(); len(h) != 1 || h[0].Run != "a#2" {
 		t.Fatalf("box2 holds %+v once a#1 ended; want a#2", h)
+	}
+}
+
+// deferring is a Protocol whose leases come as the daemon leases a run placed in a container: with
+// no goal, deferred until the run's placement is proven.
+type deferring struct{ Protocol }
+
+func (d deferring) Lease(ctx context.Context, runner string, placement Placement, org string, ttl time.Duration) (Lease, bool, error) {
+	l, ok, err := d.Protocol.Lease(ctx, runner, placement, org, ttl)
+	l.Deferred, l.Goal = true, ""
+	return l, ok, err
+}
+
+// placingExecutor is an Executor that proves a deferred lease's placement, or fails to, and records
+// the leases it was asked to start.
+type placingExecutor struct {
+	fakeExecutor
+	err     error
+	placed  []string
+	started []Lease
+}
+
+func (e *placingExecutor) Place(_ context.Context, l Lease) (Lease, error) {
+	e.placed = append(e.placed, l.Run)
+	if e.err != nil {
+		return l, e.err
+	}
+	l.Deferred, l.Goal = false, "the goal"
+	return l, nil
+}
+
+func (e *placingExecutor) Start(ctx context.Context, l Lease) (Execution, error) {
+	e.started = append(e.started, l)
+	return e.fakeExecutor.Start(ctx, l)
+}
+
+// A run leased with no goal is placed before anything starts: the executor proves its placement,
+// and the work starts only with the goal that then comes. A run whose placement cannot be proven
+// is finished as failed without starting, as is one the executor cannot place at all.
+func TestARunLeasedWithNoGoalIsPlacedBeforeItStarts(t *testing.T) {
+	f := open(t)
+	ex := &placingExecutor{fakeExecutor: fakeExecutor{execs: map[string]*scripted{}}}
+	r := newRunner(t, f, "r1", ex, deferring{f.b})
+	f.submit("a#1")
+	step(t, r)
+	if len(ex.placed) != 1 || len(ex.started) != 1 || ex.started[0].Goal != "the goal" || ex.started[0].Deferred {
+		t.Fatalf("placed %v, started %+v", ex.placed, ex.started)
+	}
+
+	ex.err = errors.New("the probe was refused")
+	f.submit("b#1")
+	r1b := newRunner(t, f, "r1b", ex, deferring{f.b})
+	step(t, r1b)
+	if ri := f.run("b#1"); ri.State != StateFailed || !strings.Contains(ri.Reason, "could not prove the run's placement: the probe was refused") || len(ex.started) != 1 {
+		t.Fatalf("a run whose placement was not proven: %+v, started %d", ri, len(ex.started))
+	}
+
+	plain := &fakeExecutor{execs: map[string]*scripted{}}
+	r2 := newRunner(t, f, "r2", plain, deferring{f.b})
+	f.submit("c#1")
+	step(t, r2)
+	if ri := f.run("c#1"); ri.State != StateFailed || len(plain.execs) != 0 {
+		t.Fatalf("a deferred run for an executor that places none: %+v, started %d", ri, len(plain.execs))
 	}
 }

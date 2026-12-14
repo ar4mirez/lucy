@@ -17,6 +17,12 @@ import (
 // the fake berth serves it, and a container lease of acme's run f1#1 by runner box.
 func placedFixture(t *testing.T) (*fixture, api.RunLease) {
 	t.Helper()
+	return placedFixtureWith(t, nil)
+}
+
+// placedFixtureWith is placedFixture with more of the daemon's options set.
+func placedFixtureWith(t *testing.T, more func(*Options)) (*fixture, api.RunLease) {
+	t.Helper()
 	b := berthtest.Start(t, "acme")
 	b.SetRunning("acme", true)
 	cl, err := berth.New(berth.Options{Socket: b.Socket})
@@ -31,6 +37,9 @@ func placedFixture(t *testing.T) (*fixture, api.RunLease) {
 				return nil, nil
 			}
 			return cl, nil
+		}
+		if more != nil {
+			more(o)
 		}
 	})
 	for _, run := range []string{"f1#1", "f2#1"} {

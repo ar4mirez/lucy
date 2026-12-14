@@ -337,6 +337,24 @@ func (r *Runner) take(ctx context.Context) error {
 	if err != nil || !ok {
 		return err
 	}
+	if l.Deferred {
+		// The daemon withheld the run's goal and worktree until its placement in its org's
+		// container is proven: prove it before anything else is started.
+		pl, can := r.cfg.Executor.(Placing)
+		if can {
+			l, err = pl.Place(ctx, l)
+		} else {
+			err = errors.New("the runner's executor places no run in a container")
+		}
+		if err != nil {
+			r.cfg.Log.Warn("runner could not prove a run's placement", "run", l.Run, "err", err)
+			ferr := r.cfg.Protocol.Finish(ctx, r.cfg.ID, l.Run, l.Fence, Result{Outcome: OutcomeFailed, Reason: "the runner could not prove the run's placement: " + err.Error()})
+			if errors.Is(ferr, ErrFenced) {
+				return nil
+			}
+			return ferr
+		}
+	}
 	if l.WorktreeState == WorktreePreparing {
 		now := r.cfg.Now()
 		r.runs[l.Run] = &held{lease: l, next: 1, beatAt: now.Add(r.cfg.TTL / 3), slotAt: now.Add(SlotPollMin)}

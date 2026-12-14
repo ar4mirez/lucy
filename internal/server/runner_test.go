@@ -34,6 +34,13 @@ func (oneShotExecutor) Start(context.Context, runner.Lease) (runner.Execution, e
 	return &oneShotExec{}, nil
 }
 
+// Place stands in for proving a deferred lease's placement, which the executor does in its org's
+// container: the run's goal then comes with the answer.
+func (oneShotExecutor) Place(_ context.Context, l runner.Lease) (runner.Lease, error) {
+	l.Deferred, l.Goal = false, "g"
+	return l, nil
+}
+
 func withBroker(o *Options) { o.Runs = runner.NewBroker(o.Store, nil) }
 
 // withProvenPlacement is withBroker: a container lease proves nothing, its processes do (D16).

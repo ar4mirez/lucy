@@ -347,7 +347,9 @@ func (b *Broker) oldestQueued(ctx context.Context, tx *eventstore.Tx, org string
 // run leased to the host sets it, recorded, and a host lease for any other org is refused
 // (ErrHostOrg). A runner that places its runs in their org's container (D16) stays on the host and
 // declares nothing it must prove at its lease: each run's process proves its placement when it
-// starts, through Placed. Such a runner is refused (ErrSandboxBusy) while org's container is held,
+// starts, through Placed, and the lease hands out nothing sensitive before then: the goal and the
+// run's worktree slot are the daemon's answer to a proven placement (Server's runner.placed), as
+// its capability is. Such a runner is refused (ErrSandboxBusy) while org's container is held,
 // and otherwise (ErrContainerBusy) while a run of org leased to any runner placed in a container is live:
 // an org's container holds one live run, whichever runner process leased it, and the check and the
 // lease are one transaction. Runs leased, expired or ended are in the log, so a restarted daemon
@@ -945,16 +947,21 @@ func (b *Broker) ClearProof(ctx context.Context, runner, run string, fence int64
 
 // Placed records that a process of runner's run under fence proved it runs in the run's org's
 // container (D16), as the daemon verified its placement token: process is the run's Pilot,
-// ProcessName(run), or one of its check processes, ProcessName(run) and "-c<n>". The run must be
-// placed in a container, and its Pilot is placed once per lease (ErrPlacementProof). first says
-// whether this placed the run's Pilot.
+// ProcessName(run), its probe, ProbeName(run), or one of its check processes, ProcessName(run) and
+// "-c<n>". The run must be placed in a container, and its Pilot is placed once per lease
+// (ErrPlacementProof). A probe may be placed again, so a runner that lost the answer can ask
+// again. first says whether this placed the run's Pilot.
+//
+// The probe is how a run leased with no goal and no worktree slot (Lease) proves its placement
+// before the Pilot starts: the daemon hands out the goal and the slot on the strength of that
+// record, and the log keeps it, so a restarted daemon answers the same.
 func (b *Broker) Placed(ctx context.Context, runner, run string, fence int64, process, container, startedAt string) (first bool, err error) {
 	err = b.held(ctx, runner, run, fence, func(tx *eventstore.Tx, ri RunInfo) error {
 		pilot := ProcessName(ri.Run)
 		switch {
 		case ri.Placement != PlacementContainer:
 			return fmt.Errorf("%w: run %s is not placed in a container", ErrInvalid, ri.Run)
-		case process != pilot && !isCheckProcess(pilot, process):
+		case process != pilot && process != ProbeName(ri.Run) && !isCheckProcess(pilot, process):
 			return fmt.Errorf("%w: %q is not a process of run %s", ErrPlacementProof, process, ri.Run)
 		case container == "" || startedAt == "":
 			return fmt.Errorf("%w: no container named", ErrPlacementProof)

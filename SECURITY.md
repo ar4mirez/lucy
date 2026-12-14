@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 38
+version: 39
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -215,7 +215,7 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
   berth's published keys, the token's issuer and lifetime, the org, the process's name and the
   container's start time now. It records `run.placed`. Until then the runner relays none of the
   process's I/O and serves it no git or gateway socket, and the run has no gateway capability. A
-  lease proves nothing.
+  lease proves nothing, so it carries no goal or worktree slot: a proven probe's placement does.
 - **The peer check.** The gateway and git sockets are then served only to peers in the mount
   namespace of the process that proved its placement, which only Linux reports
   (`internal/peerns`). macOS refuses container placement.

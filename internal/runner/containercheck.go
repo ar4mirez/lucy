@@ -164,6 +164,20 @@ func (c *ContainerPlacement) accept() time.Duration {
 // id and, for the run's Pilot, the run's capability for its org's gateway.
 type Placer interface {
 	Placed(ctx context.Context, runner, run string, fence int64, process, token string) (container, capability string, err error)
+	// Probed proves the run's probe process (ProbeName) and returns what the daemon withheld from
+	// the run's lease until then.
+	Probed(ctx context.Context, runner, run string, fence int64, token string) (Released, error)
+}
+
+// Released is what the daemon hands out once a run's placement is proven: the container, and the
+// goal and worktree its lease withheld (Lease.Deferred).
+type Released struct {
+	Container                    string
+	Goal                         string
+	Worktree, Branch             string
+	Fixture                      bool
+	WorktreeState, WorktreeError string
+	WorktreeDeadline             time.Time
 }
 
 // placedRun is the lease a process in the container belongs to.

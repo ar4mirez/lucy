@@ -947,8 +947,10 @@ func TestAContainerRunsCommitOffItsBaseIsHeld(t *testing.T) {
 type fakePlacer struct {
 	c      *ContainerPlacement
 	refuse bool
-	mu     sync.Mutex
-	asked  []string
+	// goal and worktree are what a proven probe is answered with.
+	goal, worktree string
+	mu             sync.Mutex
+	asked          []string
 }
 
 func (p *fakePlacer) Placed(ctx context.Context, runner, run string, fence int64, process, token string) (string, string, error) {
@@ -964,6 +966,31 @@ func (p *fakePlacer) Placed(ctx context.Context, runner, run string, fence int64
 		return "", "", err
 	}
 	return container, "lcap_test", nil
+}
+
+// Probed is the daemon's runner.placed for the run's probe: the same verification, and the goal and
+// the worktree a deferred lease withholds, which it releases only to a placement it verified.
+func (p *fakePlacer) Probed(ctx context.Context, runner, run string, fence int64, token string) (Released, error) {
+	p.mu.Lock()
+	p.asked = append(p.asked, fmt.Sprintf("%s %s %d %s", runner, run, fence, ProbeName(run)))
+	p.mu.Unlock()
+	if p.refuse {
+		return Released{}, ErrPlacementProof
+	}
+	local := &ContainerPlacement{Provider: p.c.Provider}
+	var container string
+	if err := local.verifier(ctx, placedRun{org: "acme"}, ProbeName(run), func(c, _ string) { container = c })(token); err != nil {
+		return Released{}, err
+	}
+	return p.released(container), nil
+}
+
+func (p *fakePlacer) released(container string) Released {
+	rel := Released{Container: container, Goal: p.goal}
+	if p.worktree != "" {
+		rel.Worktree, rel.Branch, rel.WorktreeState = p.worktree, "lucy/"+p.worktree, WorktreePreparing
+	}
+	return rel
 }
 
 // With a Placer, the runner proves each process's placement through the daemon (runner.placed,
@@ -1068,5 +1095,64 @@ func TestContainerPlacementNeedsLinux(t *testing.T) {
 	}
 	if left := scratchLeft(t, pf.root); len(left) != 0 {
 		t.Fatalf("scratch left: %v", left)
+	}
+}
+
+// A run leased with no goal and no worktree (Lease.Deferred) proves its placement before anything
+// that holds them is started: the runner starts a probe in the org's container, which proves its
+// placement through the daemon as the Pilot's shim does, and takes the goal and the worktree the
+// daemon answers it with. A placement the daemon refuses, or a token forged for another org,
+// gets none, and no Pilot starts.
+func TestADeferredContainerRunIsPlacedBeforeItsGoalIsKnown(t *testing.T) {
+	pf, fc := containerFixture(t, nil)
+	p := &fakePlacer{c: pf.ex.Container, goal: "harness - " + transcript(t, "done"), worktree: "slot-1"}
+	pf.ex.Container.Placer = p
+	l := procLease("")
+	l.Deferred = true
+	got, err := pf.ex.Place(context.Background(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Deferred || got.Goal != p.goal || got.Worktree != "slot-1" || got.Branch != "lucy/slot-1" || got.WorktreeState != WorktreePreparing {
+		t.Fatalf("the placed lease: %+v", got)
+	}
+	if want := "r1 f1#2 7 " + ProbeName("f1#2"); len(p.asked) != 1 || p.asked[0] != want {
+		t.Fatalf("asked %q, want %q", p.asked, want)
+	}
+	if len(fc.started) != 1 || len(fc.stopped) != 1 || fc.stopped[0] != ProbeName("f1#2") {
+		t.Fatalf("started %+v, stopped %v", fc.started, fc.stopped)
+	}
+	spec := fc.started[0]
+	if !spec.Placement || spec.Argv[1] != "pilot-io" || spec.Env["LUCY_RUN_GOAL"] != "" || slices.Contains(spec.Argv, p.goal) {
+		t.Fatalf("the probe's process: %+v", spec)
+	}
+	if left, _ := os.ReadDir(fc.runsDir); len(left) != 0 {
+		t.Errorf("the probe's socket is left: %v", left)
+	}
+
+	// A lease that is not deferred is returned as it is, and nothing is started for it.
+	if same, err := pf.ex.Place(context.Background(), procLease("g")); err != nil || same.Goal != "g" || len(fc.started) != 1 {
+		t.Fatalf("a lease that is not deferred: %+v, %v", same, err)
+	}
+
+	for name, tweak := range map[string]func(map[string]any){
+		"another org's container": func(c map[string]any) { c["org"] = "beta" },
+		"an expired token":        func(c map[string]any) { c["exp"] = time.Now().Add(-time.Minute).Unix() },
+	} {
+		pf2, fc2 := containerFixture(t, tweak)
+		pf2.ex.Container.Placer = &fakePlacer{c: pf2.ex.Container, goal: "secret goal", worktree: "slot-1"}
+		bad, err := pf2.ex.Place(context.Background(), l)
+		if err == nil || !strings.Contains(err.Error(), "did not prove its placement") || bad.Goal != "" || bad.Worktree != "" || !bad.Deferred {
+			t.Errorf("%s: %+v, %v", name, bad, err)
+		}
+		if len(fc2.started) != 1 {
+			t.Errorf("%s: started %d processes, want only the probe", name, len(fc2.started))
+		}
+	}
+
+	pf3, _ := containerFixture(t, nil)
+	pf3.ex.Container.Placer = &fakePlacer{c: pf3.ex.Container, refuse: true, goal: "secret goal"}
+	if refused, err := pf3.ex.Place(context.Background(), l); err == nil || refused.Goal != "" {
+		t.Fatalf("a refused placement: %+v, %v", refused, err)
 	}
 }

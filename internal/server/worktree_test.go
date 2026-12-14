@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/capability"
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/runner"
+	"github.com/ar4mirez/lucy/internal/sandbox/berth/berthtest"
 	"github.com/ar4mirez/lucy/internal/spec"
 	"github.com/ar4mirez/lucy/internal/worktree"
 )
@@ -186,32 +188,92 @@ func (w *fakeWorktrees) Discard(context.Context, string, string, int, string) (w
 	return worktree.SlotInfo{}, errors.New("not here")
 }
 
-// A run placed in its org's container gets a slot of the worktree pool as a host run does (D16):
-// the runner, on the host, serves the run's checkout into the container from it, and checks and
-// pushes its work there. Its heartbeats report how the slot stands.
-func TestAContainerLeaseGetsAWorktree(t *testing.T) {
+// A run placed in its org's container gets a slot of the worktree pool as a host run does (D16),
+// but not at its lease, which proves nothing: its goal and its slot come with the proof of its
+// placement (runner.placed), and the host run's come with its lease. The runner, on the host,
+// serves the run's checkout into the container from the slot, and checks and pushes its work
+// there. Its heartbeats report how the slot stands.
+func TestAContainerRunGetsItsWorktreeOnceItIsPlaced(t *testing.T) {
 	wt := &fakeWorktrees{}
-	f := start(t, os.Geteuid(), 0, func(o *Options) { withProvenPlacement(o); o.Worktrees = wt })
-	for _, run := range []string{"f1#1", "f2#1"} {
-		if err := f.srv.opts.Runs.Submit(ctx, runner.Task{Run: run, Org: "acme", Project: "web", Flight: strings.TrimSuffix(run, "#1"), Generation: 1, Goal: "g"}); err != nil {
-			t.Fatal(err)
-		}
+	f, l := placedFixtureWith(t, func(o *Options) { o.Worktrees = wt })
+	if l.Worktree != "" || l.Branch != "" || l.WorktreeState != "" || l.Goal != "" || !l.Deferred || len(wt.acquired) != 0 {
+		t.Fatalf("the container lease carried what a placement proves: %+v, slots %v", l, wt.acquired)
 	}
+	probe := runner.ProbeName(l.Run)
 	remote := runner.Remote{Client: f.client}
-	cl, ok, err := remote.Lease(ctx, "box", runner.PlacementContainer, "acme", time.Minute)
-	if err != nil || !ok || cl.Worktree == "" || cl.WorktreeState != runner.WorktreePreparing {
-		t.Fatalf("the container lease: %+v, %v, %v", cl, ok, err)
+	if _, err := remote.Probed(ctx, "box", l.Run, l.Fence, berthtest.PlacementToken("beta", probe, time.Now(), nil)); !errors.Is(err, runner.ErrPlacementProof) {
+		t.Fatalf("a probe in another org's container: %v, want ErrPlacementProof", err)
 	}
-	beat, err := remote.Heartbeat(ctx, "box", cl.Run, cl.Fence, time.Minute, nil, "")
+	if len(wt.acquired) != 0 {
+		t.Fatalf("a refused placement reserved slots %v", wt.acquired)
+	}
+	rel, err := remote.Probed(ctx, "box", l.Run, l.Fence, berthtest.PlacementToken("acme", probe, time.Now(), nil))
+	if err != nil || rel.Goal != "g" || rel.Worktree == "" || rel.WorktreeState != runner.WorktreePreparing || rel.Branch != "lucy/"+l.Run {
+		t.Fatalf("a proven placement's answer: %+v, %v", rel, err)
+	}
+	beat, err := remote.Heartbeat(ctx, "box", l.Run, l.Fence, time.Minute, nil, "")
 	if err != nil || beat.WorktreeState == "" {
 		t.Fatalf("the container run's heartbeat: %+v, %v", beat, err)
 	}
+	// A restarted daemon, or a runner that lost the answer, asks again and is given the same slot.
+	again, err := remote.Probed(ctx, "box", l.Run, l.Fence, berthtest.PlacementToken("acme", probe, time.Now(), nil))
+	if err != nil || again.Worktree != rel.Worktree || again.Goal != "g" {
+		t.Fatalf("the probe placed again: %+v, %v", again, err)
+	}
+	if err := f.srv.opts.Runs.Submit(ctx, runner.Task{Run: "h1#1", Org: "acme", Project: "web", Flight: "h1", Generation: 1, Goal: "g"}); err != nil {
+		t.Fatal(err)
+	}
 	hl, ok, err := remote.Lease(ctx, "acme-host-1", runner.PlacementHost, "acme", time.Minute)
-	if err != nil || !ok || hl.Worktree == "" || hl.WorktreeState != runner.WorktreePreparing {
+	if err != nil || !ok || hl.Worktree == "" || hl.Goal != "g" || hl.Deferred || hl.WorktreeState != runner.WorktreePreparing {
 		t.Fatalf("the host lease: %+v, %v, %v", hl, ok, err)
 	}
-	if len(wt.acquired) != 2 || wt.acquired[0] != cl.Run || wt.acquired[1] != hl.Run {
-		t.Fatalf("slots asked for %v; want %s and %s", wt.acquired, cl.Run, hl.Run)
+	if want := []string{l.Run, l.Run, hl.Run}; !slices.Equal(wt.acquired, want) {
+		t.Fatalf("slots asked for %v; want %v", wt.acquired, want)
+	}
+}
+
+// A runner that only claims container placement, for an org other than the host org the host-org
+// guard serves, is handed no goal and reserves no slot, however it asks: before its placement is
+// proven, the lease, the heartbeat, the slot poll and runner.placed with a proof that does not
+// hold give it neither, and the process of the run that is not its own gets nothing either.
+func TestAClaimedContainerPlacementIsHandedNothingBeforeItIsProven(t *testing.T) {
+	wt := &fakeWorktrees{}
+	f, l := placedFixtureWith(t, func(o *Options) { o.Worktrees = wt })
+	// The host serves beta; this runner, for acme, declares the container instead.
+	if err := f.srv.opts.Runs.SetHostOrg(ctx, "beta", "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if l.Goal != "" || l.Worktree != "" || len(wt.acquired) != 0 {
+		t.Fatalf("a container lease carried the goal or a slot: %+v, slots %v", l, wt.acquired)
+	}
+	pilot, probe := runner.ProcessName(l.Run), runner.ProbeName(l.Run)
+	for name, req := range map[string]api.PlacedParams{
+		"no token":                   {Runner: "box", Run: l.Run, Fence: l.Fence, Process: probe},
+		"an expired token":           {Runner: "box", Run: l.Run, Fence: l.Fence, Process: probe, Token: berthtest.PlacementToken("acme", probe, time.Now(), func(c map[string]any) { c["exp"] = time.Now().Add(-time.Minute).Unix() })},
+		"another org's container":    {Runner: "box", Run: l.Run, Fence: l.Fence, Process: probe, Token: berthtest.PlacementToken("acme", probe, time.Now(), func(c map[string]any) { c["org"] = "beta" })},
+		"a token for another run":    {Runner: "box", Run: l.Run, Fence: l.Fence, Process: probe, Token: berthtest.PlacementToken("acme", runner.ProbeName("f2#1"), time.Now(), nil)},
+		"a stolen fence":             {Runner: "other", Run: l.Run, Fence: l.Fence, Process: probe, Token: berthtest.PlacementToken("acme", probe, time.Now(), nil)},
+		"an unknown process of it":   {Runner: "box", Run: l.Run, Fence: l.Fence, Process: pilot + "-x", Token: berthtest.PlacementToken("acme", pilot+"-x", time.Now(), nil)},
+		"a pilot's token as a probe": {Runner: "box", Run: l.Run, Fence: l.Fence, Process: probe, Token: berthtest.PlacementToken("acme", pilot, time.Now(), nil)},
+	} {
+		res, err := f.client.RunnerPlaced(ctx, req)
+		if err == nil || res.Goal != "" || res.Worktree != "" || res.WorktreeState != "" {
+			t.Errorf("%s: %+v, %v", name, res, err)
+		}
+	}
+	// A check process's proof is a proof of placement, but it hands out neither: it is a process
+	// of a run whose Pilot is placed, which has had both.
+	if res, err := f.client.RunnerPlaced(ctx, api.PlacedParams{Runner: "box", Run: l.Run, Fence: l.Fence, Process: pilot + "-c1",
+		Token: berthtest.PlacementToken("acme", pilot+"-c1", time.Now(), nil)}); err != nil || res.Goal != "" || res.Worktree != "" {
+		t.Errorf("a check process's proof: %+v, %v", res, err)
+	}
+	if len(wt.acquired) != 0 {
+		t.Fatalf("a placement that was not proven reserved slots %v", wt.acquired)
+	}
+	res, err := f.client.RunnerPlaced(ctx, api.PlacedParams{Runner: "box", Run: l.Run, Fence: l.Fence, Process: probe,
+		Token: berthtest.PlacementToken("acme", probe, time.Now(), nil)})
+	if err != nil || res.Goal != "g" || res.Worktree == "" || res.Capability != "" || len(wt.acquired) != 1 {
+		t.Fatalf("a proven placement: %+v, %v, slots %v", res, err, wt.acquired)
 	}
 }
 

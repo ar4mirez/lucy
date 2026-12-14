@@ -2,7 +2,7 @@
 id: tech-sandbox
 title: The org sandbox and the runtime seam
 status: active
-version: 19
+version: 20
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002, LUCY-SBX-003, LUCY-SPEC-016]
 ---
@@ -178,8 +178,11 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   without one. Only one run lives in an org's container, so none of them is live. The container's lucy must support the checkout flags.
 
 - **Placement, proven by the daemon** (slice 18). A runner placed in a container stays on the host:
-  its lease proves nothing and carries no capability, and its run gets a worktree slot as a host
-  run does. When a process of the run (its Pilot, or a check process) sends its placement token
+  its lease proves nothing, so it carries no capability, goal or worktree slot
+  (`Lease.Deferred`). The runner starts a probe (`runner.ProbeName`, `lucy pilot-io -- lucy
+  version`) in the org's container first (`ProcessExecutor.Place`), and the daemon's answer to its
+  proven placement carries the goal and the run's slot, reserved then. When a process of the run
+  (its probe, its Pilot, or a check process) sends its placement token
   over its I/O socket, the runner, with `ContainerPlacement.Placer` set, asks the daemon with
   `runner.placed` (runner, run, fence, process, token). The daemon verifies the token with the
   org's own Sandbox binding (`berth.Open`, from the config it runs on): the provider's keys, the
