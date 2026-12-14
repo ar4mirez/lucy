@@ -44,5 +44,9 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Changed
 
+- `lucy runner --placement container` opens berth from the org's Sandbox binding, in the resources
+  the daemon loads, so `--berth-socket` is no longer needed. The new `--resources <dir>` names
+  another resources directory, and `--berth-socket` stays as an explicit override. A runner for an
+  org with no Sandbox binding, or with several, refuses to start and says so.
 - `sandbox.confirm` is now unavailable only for an org whose Sandbox binding does not open; before,
   the daemon had no Sandbox, so every confirmation was unavailable, and nothing could wait on you.

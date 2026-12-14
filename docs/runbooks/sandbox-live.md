@@ -2,7 +2,7 @@
 id: runbook-sandbox-live
 title: Exercise the container operations on a real berth
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-003]
 ---
@@ -49,7 +49,8 @@ It takes a few minutes, mostly the first image pull. Without the variable the te
 ## What passes
 
 1. `up` through the daemon starts the container: berth reports it running with a start time, and
-   Docker lists it. `restart` gives a later start time. `down` leaves neither.
+   Docker lists it. `restart` gives a later start time. `down` leaves neither. The provider
+   `lucy runner` opens from the same binding, with no socket named, reports the same start time.
 2. After an `up` and ten seconds with no work, the daemon's timer stops the container by itself.
 3. After an `up` and a restart made directly on berth's API, outside lucy, the container is still
    running well past the idle time: the start berth reports is later than lucy's own.

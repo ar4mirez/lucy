@@ -92,3 +92,32 @@ func CheckConfig(b Binding, allowed ...string) error {
 	}
 	return nil
 }
+
+// OpenOrg opens the provider of org's Sandbox binding among rs, the admitted resources of a config
+// directory, by the provider types in p. It returns the binding's ID with it. An org with no
+// Sandbox binding is ErrNoBinding; one with several is an error, because no one of them is the
+// org's.
+func (p Providers) OpenOrg(rs []spec.Resource, org string) (Provider, string, error) {
+	var found []spec.Resource
+	for _, r := range rs {
+		if r.Kind == "AdapterBinding" && r.Spec["interface"] == Interface && r.Metadata.Namespace == org {
+			found = append(found, r)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return nil, "", fmt.Errorf("%w: org %q has no Sandbox binding", ErrNoBinding, org)
+	case 1:
+	default:
+		return nil, "", fmt.Errorf("sandbox: org %q has %d Sandbox bindings; exactly one is needed", org, len(found))
+	}
+	b, err := BindingFrom(found[0])
+	if err != nil {
+		return nil, "", err
+	}
+	prov, err := p.Open(b)
+	if err != nil {
+		return nil, "", fmt.Errorf("sandbox: binding %s: %w", found[0].ID(), err)
+	}
+	return prov, found[0].ID(), nil
+}

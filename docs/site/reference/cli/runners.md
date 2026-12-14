@@ -2,7 +2,7 @@
 id: site-cli-runners
 title: Runners and worktrees
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: []
 generated: true
@@ -20,8 +20,9 @@ Usage:
   lucy runner --org <org> [--socket <path>] [--id <name>] [--root <dir>]
               [--placement host|container] [--ttl <seconds>] [--gateway-dir <dir>]
               [--recorder-dir <dir>] -- <command> [<args>...]
-  lucy runner --org <org> --placement container --harness claude-code --berth-socket <path>
-              --runs-dir <dir> [--mount-dir <dir>] [--container-work <dir>] [flags as above]
+  lucy runner --org <org> --placement container --harness claude-code --runs-dir <dir>
+              [--resources <dir>] [--berth-socket <path>] [--mount-dir <dir>]
+              [--container-work <dir>] [flags as above]
               [-- <harness program in the container> [<args>...]]
   lucy runner [flags as above] --harness claude-code [-- <harness program> [<args>...]]
   lucy runner host-org [--socket <path>] <org>
@@ -37,8 +38,11 @@ one host org because runs on the host share one user ID and can reach each other
 The first host lease sets the org. A runner for any other org is refused (host_org) and exits.
 Use lucy runner host-org <org> to change the host org when no host runs are live.
 With --placement container the runner stays on the host and runs each run's Pilot in its
-org's berth container: lucy pilot-io there as a supervised process, started through berth's API on
---berth-socket, with a placement token the daemon verifies (runner.placed) before anything else.
+org's berth container: lucy pilot-io there as a supervised process, started through berth's API
+with a placement token the daemon verifies (runner.placed) before anything else. The runner opens
+berth from the org's Sandbox binding, in the resources the daemon loads (--resources, the default
+resources directory when empty); --berth-socket names berth's socket instead, as an explicit
+override, and the daemon still verifies placement against the org's binding.
 The run's I/O, git and gateway sockets are made in --runs-dir, a host directory the owner mounted
 into the org's container at --mount-dir (/run/berth-mounts/lucy by default), and served only to
 peers in the Pilot's own mount namespace, the org's container. That keeps out other host

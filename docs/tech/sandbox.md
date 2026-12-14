@@ -2,7 +2,7 @@
 id: tech-sandbox
 title: The org sandbox and the runtime seam
 status: active
-version: 21
+version: 22
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002, LUCY-SBX-003, LUCY-SPEC-016]
 ---
@@ -121,10 +121,7 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
   A stopped container and a busy one are left alone too, and nothing is recorded for any of these.
   `StopIdleOrgs` checks only the orgs it is given, never another.
 
-## Not built yet
-
-- TODO(LUCY-SBX-002): `lucy runner` opens berth from `--berth-socket`, not from the org's Sandbox
-  binding.
+## Checked against a real berth
 
 The provider's `up`, `restart` and `down` and the idle stop are checked against a real berth 0.14.0
 by CI's `pilot-isolation` job, in a throwaway org ([sandbox-live](../runbooks/sandbox-live.md)).

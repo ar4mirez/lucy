@@ -2,7 +2,7 @@
 id: m1-notes-1
 title: "m1: notes for slices 1 to 5"
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-CRED-004, LUCY-CRED-005, LUCY-RUN-001, LUCY-RUN-006, LUCY-SBX-001]
 ---
@@ -64,8 +64,9 @@ What slices 1 to 5 of [m1](m1.md) built and what they still wait on, split out o
   restarted outside lucy since. A restarted daemon keeps all of it, from the log, and CI's
   `pilot-isolation` job drives the operations on a real berth in a throwaway org
   ([sandbox-live](../runbooks/sandbox-live.md)). Slice 18 built the container Pilot on berth's
-  supervised processes ([D16](../decisions/D16-pilots-in-berth-containers.md)). What remains:
-  `lucy runner` opening berth from the org's binding (TODO(LUCY-SBX-002)).
+  supervised processes ([D16](../decisions/D16-pilots-in-berth-containers.md)). `lucy runner
+  --placement container` opens berth from the org's binding, in the resources the daemon loads;
+  `--berth-socket` only overrides it.
 - **4a, credential gateway.** `internal/gateway` ([gateway](../tech/gateway.md)): one gateway per
   org, outside its container. A worker calls `/<route>/<path>`; the route's allowlist (methods on a
   segment-bounded path prefix) decides what is forwarded, to an `https://` upstream only. The name

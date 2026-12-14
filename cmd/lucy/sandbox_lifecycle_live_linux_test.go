@@ -154,6 +154,13 @@ spec: {interface: Sandbox, type: berth, version: 1.0.0, config: {socket: %q}}
 	c := client.New(opts.SocketPath, "sandbox-live-test", "test")
 	t.Cleanup(c.Close)
 
+	// The runner opens berth from the same binding, with no socket named: it sees the container
+	// the daemon starts (LUCY-SBX-002).
+	runnerSide, err := openContainerProvider(resources, org, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	request := func(op string) api.RequestResult {
 		t.Helper()
 		res, err := c.SandboxRequest(ctx, api.RequestParams{Org: org, Op: op})
@@ -186,6 +193,9 @@ spec: {interface: Sandbox, type: berth, version: 1.0.0, config: {socket: %q}}
 		t.Fatalf("berth's start time %q: %v", first.StartedAt, err)
 	}
 	time.Sleep(1100 * time.Millisecond) // the restart's start time is a later second
+	if st, err := runnerSide.Status(ctx, org); err != nil || !st.Running || st.StartedAt != first.StartedAt {
+		t.Fatalf("the runner's provider, opened from the binding, sees %+v, %v; berth reports %+v", st, err, first)
+	}
 	request("restart")
 	second, exists := state()
 	if restarted, err := time.Parse(time.RFC3339, second.StartedAt); !second.Running || !exists || err != nil || !restarted.After(started) {
