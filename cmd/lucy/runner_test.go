@@ -18,6 +18,8 @@ import (
 	"github.com/ar4mirez/lucy/internal/peerns"
 	"github.com/ar4mirez/lucy/internal/preflight"
 	"github.com/ar4mirez/lucy/internal/runner"
+	"github.com/ar4mirez/lucy/internal/sandbox"
+	"github.com/ar4mirez/lucy/internal/sandbox/berth/berthtest"
 	"github.com/ar4mirez/lucy/internal/testenv"
 )
 
@@ -70,10 +72,10 @@ func TestRunnerContainerPlacementNeedsItsSetup(t *testing.T) {
 		args []string
 		want string
 	}{
-		"no harness":       {[]string{"--berth-socket", "/run/berth.sock", "--runs-dir", runs, "--", "true"}, "needs --harness"},
-		"no berth socket":  {[]string{"--harness", "claude-code", "--runs-dir", runs}, "--berth-socket and --runs-dir"},
-		"no runs dir":      {[]string{"--harness", "claude-code", "--berth-socket", "/run/berth.sock"}, "--berth-socket and --runs-dir"},
-		"a relative mount": {[]string{"--harness", "claude-code", "--berth-socket", "/run/berth.sock", "--runs-dir", runs, "--mount-dir", "mounts"}, "absolute paths"},
+		"no harness":        {[]string{"--berth-socket", "/run/berth.sock", "--runs-dir", runs, "--", "true"}, "needs --harness"},
+		"no runs dir":       {[]string{"--harness", "claude-code", "--berth-socket", "/run/berth.sock"}, "needs --runs-dir"},
+		"a relative socket": {[]string{"--harness", "claude-code", "--berth-socket", "berth.sock", "--runs-dir", runs}, "absolute paths"},
+		"a relative mount":  {[]string{"--harness", "claude-code", "--berth-socket", "/run/berth.sock", "--runs-dir", runs, "--mount-dir", "mounts"}, "absolute paths"},
 	} {
 		want := c.want
 		if !peerns.Supported {
@@ -84,6 +86,99 @@ func TestRunnerContainerPlacementNeedsItsSetup(t *testing.T) {
 		if code != 2 || !strings.Contains(errOut, want) || strings.Contains(errOut, "not running") {
 			t.Errorf("%s: code %d stderr %q", name, code, errOut)
 		}
+	}
+}
+
+// A runner placed in a container opens berth from its org's Sandbox binding, before it dials the
+// daemon, and says what is missing when it cannot (LUCY-SBX-002).
+func TestRunnerContainerPlacementOpensBerthFromTheOrgsBinding(t *testing.T) {
+	testenv.Isolate(t)
+	sock := filepath.Join(t.TempDir(), "none.sock")
+	runs := t.TempDir()
+	resources := t.TempDir()
+	args := []string{"runner", "--org", "acme", "--placement", "container", "--socket", sock, "--harness", "claude-code",
+		"--runs-dir", runs, "--resources", resources}
+	code, _, errOut := lucy(args...)
+	if !peerns.Supported {
+		// Container placement is refused before the binding is read.
+		if code != 2 || !strings.Contains(errOut, "container placement needs Linux") {
+			t.Fatalf("off Linux: code %d stderr %q", code, errOut)
+		}
+		return
+	}
+	if code != 2 || !strings.Contains(errOut, "org \"acme\" has no Sandbox binding") || !strings.Contains(errOut, "--berth-socket") {
+		t.Fatalf("no binding: code %d stderr %q", code, errOut)
+	}
+}
+
+// openContainerProvider reads the org's binding from the resources and talks to the berth it
+// names; --berth-socket overrides it; a binding of another org, an org with two, one that does
+// not open and one the daemon would refuse are none the org's.
+func TestOpenContainerProvider(t *testing.T) {
+	fake := berthtest.Start(t, "acme", "beta")
+	other := berthtest.Start(t, "acme")
+	fake.SetRunning("acme", true)
+	bind := func(dir, file, org, name, socket string) {
+		t.Helper()
+		doc := "apiVersion: ai-sdlc.io/v1alpha1\nkind: AdapterBinding\nmetadata: { name: " + name + ", namespace: " + org + " }\n" +
+			"spec: { interface: Sandbox, type: berth, version: 1.0.0, config: { socket: " + socket + " } }\n"
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+
+	dir := t.TempDir()
+	bind(dir, "acme.yaml", "acme", "berth", fake.Socket)
+	bind(dir, "beta.yaml", "beta", "berth", other.Socket)
+	prov, err := openContainerProvider(dir, "acme", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, err := prov.Status(ctx, "acme"); err != nil || !st.Running {
+		t.Fatalf("acme's binding: running %v, %v", st.Running, err)
+	}
+	if st, err := prov.Status(ctx, "beta"); err != nil || st.Running {
+		t.Fatalf("beta's org on acme's berth: %+v, %v", st, err)
+	}
+
+	// An explicit socket wins over the binding, with no resources read at all.
+	prov, err = openContainerProvider(filepath.Join(dir, "missing"), "acme", other.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, err := prov.Status(ctx, "acme"); err != nil || st.Running {
+		t.Fatalf("override: %+v, %v", st, err)
+	}
+
+	for name, c := range map[string]struct {
+		files func(dir string)
+		org   string
+		want  string
+	}{
+		"no resources directory": {func(string) {}, "acme", "has no Sandbox binding"},
+		"another org's binding":  {func(d string) { bind(d, "a.yaml", "beta", "berth", fake.Socket) }, "acme", "has no Sandbox binding"},
+		"two bindings": {func(d string) {
+			bind(d, "a.yaml", "acme", "one", fake.Socket)
+			bind(d, "b.yaml", "acme", "two", other.Socket)
+		}, "acme", "2 Sandbox bindings"},
+		"a socket that is not absolute": {func(d string) { bind(d, "a.yaml", "acme", "berth", "berth.sock") }, "acme", "socket"},
+		"an unknown provider": {func(d string) {
+			doc := "apiVersion: ai-sdlc.io/v1alpha1\nkind: AdapterBinding\nmetadata: { name: x, namespace: acme }\nspec: { interface: Sandbox, type: nope, version: 1.0.0 }\n"
+			if err := os.WriteFile(filepath.Join(d, "a.yaml"), []byte(doc), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, "acme", "no provider of this type"},
+	} {
+		d := t.TempDir()
+		c.files(d)
+		if _, err := openContainerProvider(d, c.org, ""); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+	missing := filepath.Join(t.TempDir(), "none")
+	if _, err := openContainerProvider(missing, "acme", ""); !errors.Is(err, sandbox.ErrNoBinding) {
+		t.Errorf("a resources directory that does not exist: %v", err)
 	}
 }
 

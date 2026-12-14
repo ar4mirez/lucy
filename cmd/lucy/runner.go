@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/api/client"
+	"github.com/ar4mirez/lucy/internal/config"
 	"github.com/ar4mirez/lucy/internal/daemon"
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/harness"
@@ -26,15 +28,18 @@ import (
 	"github.com/ar4mirez/lucy/internal/peerns"
 	"github.com/ar4mirez/lucy/internal/preflight"
 	"github.com/ar4mirez/lucy/internal/runner"
+	"github.com/ar4mirez/lucy/internal/sandbox"
 	"github.com/ar4mirez/lucy/internal/sandbox/berth"
+	"github.com/ar4mirez/lucy/internal/spec"
 )
 
 const runnerUsage = `Usage:
   lucy runner --org <org> [--socket <path>] [--id <name>] [--root <dir>]
               [--placement host|container] [--ttl <seconds>] [--gateway-dir <dir>]
               [--recorder-dir <dir>] -- <command> [<args>...]
-  lucy runner --org <org> --placement container --harness claude-code --berth-socket <path>
-              --runs-dir <dir> [--mount-dir <dir>] [--container-work <dir>] [flags as above]
+  lucy runner --org <org> --placement container --harness claude-code --runs-dir <dir>
+              [--resources <dir>] [--berth-socket <path>] [--mount-dir <dir>]
+              [--container-work <dir>] [flags as above]
               [-- <harness program in the container> [<args>...]]
   lucy runner [flags as above] --harness claude-code [-- <harness program> [<args>...]]
   lucy runner host-org [--socket <path>] <org>
@@ -50,8 +55,11 @@ one host org because runs on the host share one user ID and can reach each other
 The first host lease sets the org. A runner for any other org is refused (host_org) and exits.
 Use lucy runner host-org <org> to change the host org when no host runs are live.
 With --placement container the runner stays on the host and runs each run's Pilot in its
-org's berth container: lucy pilot-io there as a supervised process, started through berth's API on
---berth-socket, with a placement token the daemon verifies (runner.placed) before anything else.
+org's berth container: lucy pilot-io there as a supervised process, started through berth's API
+with a placement token the daemon verifies (runner.placed) before anything else. The runner opens
+berth from the org's Sandbox binding, in the resources the daemon loads (--resources, the default
+resources directory when empty); --berth-socket names berth's socket instead, as an explicit
+override, and the daemon still verifies placement against the org's binding.
 The run's I/O, git and gateway sockets are made in --runs-dir, a host directory the owner mounted
 into the org's container at --mount-dir (/run/berth-mounts/lucy by default), and served only to
 peers in the Pilot's own mount namespace, the org's container. That keeps out other host
@@ -209,6 +217,7 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 	gatewayDir := fs.String("gateway-dir", "", "")
 	recorderDir := fs.String("recorder-dir", "", "")
 	berthSocket := fs.String("berth-socket", "", "")
+	resourcesDir := fs.String("resources", "", "")
 	runsDir := fs.String("runs-dir", "", "")
 	mountDir := fs.String("mount-dir", "/run/berth-mounts/lucy", "")
 	containerWork := fs.String("container-work", "/workspace", "")
@@ -249,8 +258,8 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 		case adapter == nil:
 			fmt.Fprint(stderr, "error: --placement container needs --harness: a container run's Pilot is a harness's\nhelp: run `lucy runner --help`\n")
 			return 2
-		case !filepath.IsAbs(*berthSocket) || !filepath.IsAbs(*runsDir) || !path.IsAbs(*mountDir) || !path.IsAbs(*containerWork):
-			fmt.Fprint(stderr, "error: --placement container needs --berth-socket and --runs-dir, and --mount-dir and --container-work, as absolute paths\nhelp: run `lucy runner --help`\n")
+		case (*berthSocket != "" && !filepath.IsAbs(*berthSocket)) || !filepath.IsAbs(*runsDir) || !path.IsAbs(*mountDir) || !path.IsAbs(*containerWork):
+			fmt.Fprint(stderr, "error: --placement container needs --runs-dir, and --mount-dir, --container-work and any --berth-socket, as absolute paths\nhelp: run `lucy runner --help`\n")
 			return 2
 		}
 	}
@@ -315,9 +324,9 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 	}
 	var placed *runner.ContainerPlacement
 	if contained {
-		bc, err := berth.New(berth.Options{Socket: filepath.Clean(*berthSocket)})
+		bc, err := openContainerProvider(*resourcesDir, *org, *berthSocket)
 		if err != nil {
-			fmt.Fprintf(stderr, "error: %v\nhelp: run `lucy runner --help`\n", err)
+			fmt.Fprintf(stderr, "error: %v\nhelp: run `lucy runner --help`; the org needs one Sandbox binding in the daemon's resources, or name berth's socket with --berth-socket\n", err)
 			return 2
 		}
 		if err := os.MkdirAll(*runsDir, 0o700); err != nil {
@@ -511,4 +520,35 @@ func harnessProgram(name string) string {
 		}
 	}
 	return name
+}
+
+// openContainerProvider opens berth for a runner placed in org's container: from socket when it
+// names one, as an explicit override, and otherwise from the org's Sandbox binding in the resources
+// the daemon loads (LUCY-SBX-002). Only an admitted resource counts, as for the daemon.
+func openContainerProvider(resources, org, socket string) (runner.ContainerProvider, error) {
+	if socket != "" {
+		return berth.New(berth.Options{Socket: filepath.Clean(socket)})
+	}
+	if resources == "" {
+		var err error
+		if resources, err = config.ResourcesDir(); err != nil {
+			return nil, err
+		}
+	}
+	set, err := spec.LoadDir(resources)
+	if errors.Is(err, fs.ErrNotExist) {
+		set, err = spec.Set{Dir: resources}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	prov, _, err := sandbox.Providers{berth.Type: berth.Open}.OpenOrg(set.Admitted(), org)
+	if err != nil {
+		return nil, err
+	}
+	cp, ok := prov.(runner.ContainerProvider)
+	if !ok {
+		return nil, fmt.Errorf("the Sandbox provider of org %q cannot run supervised processes", org)
+	}
+	return cp, nil
 }

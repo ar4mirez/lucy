@@ -2,7 +2,7 @@
 id: tech-sandbox-pilots
 title: Pilots in the org's container
 status: active
-version: 1
+version: 3
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002]
 ---
@@ -147,11 +147,15 @@ sockets, placement proven by the daemon, a contained run's checks and what the c
   container shares the namespace, and the Pilot is contained by what is mounted into it. Only Linux
   reports a peer's process, so container placement is refused elsewhere
   (`runner.ErrContainerUnsupported`), and `lucy runner --placement container` says so at start.
-- **`lucy runner --placement container`.** It needs `--harness`, `--berth-socket` (berth's API, for
-  the supervised processes), and `--runs-dir`, the host directory the owner mounted into the org's
-  container at `--mount-dir` (`/run/berth-mounts/lucy` by default). The Pilot's checkout goes
-  under `--container-work` (`/workspace` by default). The daemon proves each process's placement
-  (`runner.placed`). The harness program in the container is `claude` unless one follows `--`.
+- **`lucy runner --placement container`.** It needs `--harness` and `--runs-dir`, the host
+  directory the owner mounted into the org's container at `--mount-dir` (`/run/berth-mounts/lucy`
+  by default). It opens berth, for the supervised processes, from the org's Sandbox binding in the
+  resources the daemon loads (`--resources`, the default directory when empty; `sandbox.Providers.OpenOrg`),
+  and starts only if the org has exactly one that opens. `--berth-socket` names berth's socket
+  instead, as an explicit override. The binding is the runner's way in only: the daemon proves each
+  process's placement (`runner.placed`) against its own binding, so a runner pointed at another berth
+  gets no placement. The Pilot's checkout goes under `--container-work` (`/workspace` by default).
+  The harness program in the container is `claude` unless one follows `--`.
 
 - **A contained run's checks** (slice 18). A container run's checks, and a validation run's on a
   runner that places real work in containers (a bot's head), run in the org's container, never on

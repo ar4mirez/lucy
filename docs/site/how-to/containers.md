@@ -2,7 +2,7 @@
 id: site-how-to-containers
 title: Run Pilots in containers
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: []
 ---
@@ -30,14 +30,17 @@ spec:
 ```
 
 In berth, mount a dedicated host directory for the org's run sockets at `/run/berth-mounts/lucy`.
-Set `berth_socket` to the same API socket and `runs_dir` to the absolute host path of that
-mount. Start the daemon or apply the binding with `lucy config reload`, then start the runner
-on the host.
+Set `runs_dir` to the absolute host path of that mount. Start the daemon or apply the binding
+with `lucy config reload`, then start the runner on the host. It opens berth from the org's
+binding, so no socket is passed.
 
 ```sh
 lucy runner --org example-org --placement container --harness claude-code \
-  --berth-socket "$berth_socket" --runs-dir "$runs_dir"
+  --runs-dir "$runs_dir"
 ```
+
+The runner reads the binding from the default resources directory. If the daemon runs on another,
+pass it with `--resources`.
 
 Expect `lucy runner started`. When the runner starts a [Pilot](../concepts.md#the-terms), the
 daemon verifies its placement before the harness starts. With the run ID from the runner log
