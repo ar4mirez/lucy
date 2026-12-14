@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 40
+version: 41
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -11,14 +11,13 @@ requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL
 
 ## Reporting a vulnerability
 
-Please report vulnerabilities privately through GitHub's private vulnerability reporting: open the
-repository's **Security** tab and choose **Report a vulnerability**
+Please report vulnerabilities privately: open the repository's **Security** tab and choose **Report a vulnerability**
 (https://github.com/ar4mirez/lucy/security/advisories/new). Do not open a public issue, PR or
 discussion for a suspected vulnerability.
 
 Include what you found, how to reproduce it, the version or commit, and the impact you expect. You
 will get an acknowledgement, a fix or mitigation plan, and credit in the advisory if you want it.
-lucy is pre-release (0.x): only the `main` branch is supported, and fixes land there.
+lucy is pre-release (0.x): only `main` is supported.
 
 ## Model
 
@@ -81,8 +80,7 @@ nothing of another's and a sealed file moved or changed does not open (LUCY-CRED
   and one org's gateway reaching another's credentials through the vault. It does not protect
   against someone who can run code as the owner's user while a gateway is running and read the
   derived key from its memory, or read a passphrase file: that is the host's account security
-  (`lucy preflight --check`, m1 slice 15). An OS keystore or a hardware-backed key stays a later
-  option.
+  (`lucy preflight --check`). An OS keystore or hardware-backed key may come later.
 - **Rotation and erasure.** Replacing a credential is `lucy vault set`; deleting an org's key
   erases all its credentials at once, which offboarding will use (m2). A crash while a key is being
   published can leave `keys/<org>.wkey.tmp-<hex>`, a second copy of the wrapped key, so erasing an
@@ -262,8 +260,10 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
 - **The runtime is the boundary.** With rootless containers the container's user maps to the
   daemon's uid on the host, so a container escape is a full compromise. That is why only the run's
   sockets cross.
-- **The container is the org's setup.** lucy does not check what else is mounted into it or what
-  its network reaches.
+- **The container is the org's setup.** `lucy preflight --check` fails on what berth shows of
+  credentials and engine sockets ([limits](docs/tech/preflight.md#containers)), not on network
+  reach. A working Pilot still holds a model credential and berth's credential mounts, failing it
+  until model traffic goes through the gateway and those are gone.
 - **Inside the container nothing separates processes of a run.** Every one shares the mount
   namespace, so the peer check does not guard against the Pilot. Checks run in the same container,
   as its user, while the Pilot's session can still be live. Their fresh directories close the
@@ -280,9 +280,8 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
 
 ### Proof
 
-CI's `pilot-isolation` job starts probes through the runner's production path in throwaway berth
-0.14.0 containers, with fixture data and credentials only, and drives the daemon's container
-operations on a real berth: [what it proves](docs/security/pilot-isolation-proof.md).
+CI's `pilot-isolation` job probes throwaway containers on a real berth, with fixture data and
+credentials only: [what it proves](docs/security/pilot-isolation-proof.md).
 
 ## Deletes
 
@@ -325,6 +324,6 @@ decision, and the run and capability id, never a credential, a capability token,
 a body. A vault change (`vault.changed`) is recorded before and after it is made, by org, name and
 operation only; none is made unrecorded.
 
-The owner's security checklist (38 items in five areas) is mapped to milestones and requirements in the
+The owner's security checklist is mapped to milestones and requirements in the
 [checklist map](docs/security/checklist.md). The threat model is re-checked at every milestone exit and each
 check is recorded in D12 (LUCY-SEC-003).

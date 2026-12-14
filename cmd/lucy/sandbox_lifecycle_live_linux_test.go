@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/api/client"
 	"github.com/ar4mirez/lucy/internal/daemon"
+	"github.com/ar4mirez/lucy/internal/preflight"
 	"github.com/ar4mirez/lucy/internal/sandbox"
 	"github.com/ar4mirez/lucy/internal/sandbox/berth"
 )
@@ -191,6 +194,30 @@ spec: {interface: Sandbox, type: berth, version: 1.0.0, config: {socket: %q}}
 	started, err := time.Parse(time.RFC3339, first.StartedAt)
 	if err != nil {
 		t.Fatalf("berth's start time %q: %v", first.StartedAt, err)
+	}
+	// What the container holds, as `lucy preflight --check` reads it: a real berth's answer is one
+	// the client takes, and every berth org's credential mounts are findings.
+	held, err := provider.Inspect(ctx, org)
+	if err != nil || !held.Inspected || len(held.Environment) == 0 || len(held.Mounts) == 0 {
+		t.Fatalf("inspect of the running container: %+v, %v", held, err)
+	}
+	var out, errb bytes.Buffer
+	if code := runPreflight([]string{"--check", "--json", "--resources", resources}, &out, &errb); code != 1 {
+		t.Fatalf("preflight --check exited %d: %s %s", code, out.String(), errb.String())
+	}
+	var checks []preflight.Result
+	if err := json.Unmarshal(out.Bytes(), &checks); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, r := range checks {
+		if r.Area == "containers" && r.ID == org {
+			t.Logf("containers/%s %s: %s", r.ID, r.Status, r.Detail)
+			found = r.Status == preflight.Fail && strings.Contains(r.Detail, "mount /home/node/.claude (credentials)")
+		}
+	}
+	if !found {
+		t.Fatalf("preflight did not fail on the org's credential mounts: %s", out.String())
 	}
 	time.Sleep(1100 * time.Millisecond) // the restart's start time is a later second
 	if st, err := runnerSide.Status(ctx, org); err != nil || !st.Running || st.StartedAt != first.StartedAt {

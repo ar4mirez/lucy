@@ -173,3 +173,43 @@ func CheckPlacement(c PlacementClaims, org, process string, st Status) error {
 	}
 	return nil
 }
+
+// Inspection is what an org's container holds, as its provider reports it: each environment
+// variable by name with the kind of its value, and every mount. It never holds a value.
+type Inspection struct {
+	Org   string
+	State string // running, stopped or unknown
+	// Inspected is true only for a running container whose configuration was read. When false,
+	// nothing here says the container is clean, and Reason says why.
+	Inspected   bool
+	Reason      string
+	Sources     []InspectedSource
+	Environment []InspectedVar
+	Mounts      []InspectedMount
+}
+
+// InspectedSource is one source of variables (image, compose, org or processes) and whether the
+// provider saw all of it: Status is inspected or unknown.
+type InspectedSource struct{ Name, Status, Reason string }
+
+// InspectedVar is a variable by name, where it comes from, the supervised process that has it if
+// any, and the kind of its value ("none" when it is not recognised as a secret).
+type InspectedVar struct{ Name, Source, Process, Kind string }
+
+// InspectedMount is a mount by its target in the container, never its host path, with the flags the
+// provider raised for it.
+type InspectedMount struct {
+	Kind, Target string
+	Flags        []string
+}
+
+// Inspector is a provider that can say what an org's container holds without changing it (berth,
+// from 0.15.0): what `lucy preflight --check` reads to show no token is in a container
+// (LUCY-CRED-005). Both methods only read.
+type Inspector interface {
+	// Inspect reads what org's container holds. A stopped container is not inspected.
+	Inspect(ctx context.Context, org string) (Inspection, error)
+	// Mounts lists org's socket mounts with their host paths, and whether a change waits for the
+	// container's restart.
+	Mounts(ctx context.Context, org string) ([]Mount, bool, error)
+}

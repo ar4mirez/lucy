@@ -9,7 +9,7 @@
     "title": "berth",
     "version": "v1"
   },
-  "x-lucy-excerpt": "The operations of berth API v1 that lucy uses, copied unchanged from berth docs/api/openapi.json at tag v0.14.0 (02121a8a5540268f3f8c8c6cf385e4fa204f3224).",
+  "x-lucy-excerpt": "The operations of berth API v1 that lucy uses, copied unchanged from berth docs/api/openapi.json at tag v0.15.0 (d8bae95535db013d1ea79b9f82ca1e2863cb2940).",
   "paths": {
     "/v1": {
       "get": {
@@ -357,6 +357,197 @@
         "x-berth-about": "An org's connection sheet: its state, address and ports, the claude.ai/code link, and its git public key. Never the browser terminal's password.",
         "x-berth-access": "read",
         "x-berth-operation": "info"
+      }
+    },
+    "/v1/orgs/{org}/inspect": {
+      "get": {
+        "description": "What a running org's container holds: each environment variable by name with the kind of its value (a GitHub token, an Anthropic key, a private key, …), and every mount with its flags. Values are never returned. The credentials flag marks a mount target where credentials are conventionally kept, not proof that one is there: every org has /config, /home/node/.claude, /home/node/.config, /opt/claude-secrets/ssh and /etc/ssh/keys. A stopped org is not inspected, and a source that couldn't be seen is marked unknown.",
+        "operationId": "org_inspect",
+        "parameters": [
+          {
+            "description": "the org, as in acme, or acme@box1 for one on a registered host",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "environment": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "process": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "source",
+                          "process",
+                          "kind"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "inspected": {
+                      "type": "boolean"
+                    },
+                    "mounts": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "flags": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "read_only": {
+                            "type": "boolean"
+                          },
+                          "target": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "target",
+                          "read_only",
+                          "flags"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "org": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "schema": {
+                      "type": "string"
+                    },
+                    "sources": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "status",
+                          "reason"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "state": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "schema",
+                    "org",
+                    "state",
+                    "inspected",
+                    "reason",
+                    "sources",
+                    "environment",
+                    "mounts"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The result."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The arguments don't fit."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No token, or a wrong one (TCP only)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No such org, host or endpoint."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The org isn't in a state for this (not running, say). Kind `starting`: its container is still starting; a Retry-After header says when to try again."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation failed."
+          }
+        },
+        "summary": "What a running org's container holds: each environment variable by name with the kind of its value (a GitHub token, an Anthropic key, a private key, …), and every mount with its flags",
+        "x-berth-about": "What a running org's container holds: each environment variable by name with the kind of its value (a GitHub token, an Anthropic key, a private key, …), and every mount with its flags. Values are never returned. The credentials flag marks a mount target where credentials are conventionally kept, not proof that one is there: every org has /config, /home/node/.claude, /home/node/.config, /opt/claude-secrets/ssh and /etc/ssh/keys. A stopped org is not inspected, and a source that couldn't be seen is marked unknown.",
+        "x-berth-access": "read",
+        "x-berth-operation": ""
       }
     },
     "/v1/orgs/{org}/up": {

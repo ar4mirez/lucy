@@ -2,9 +2,9 @@
 id: tech-preflight
 title: "lucy: preflight"
 status: active
-version: 7
+version: 8
 owner: ar4mirez
-requirements: [LUCY-OPS-001, LUCY-OPS-002, LUCY-SEC-007]
+requirements: [LUCY-OPS-001, LUCY-OPS-002, LUCY-SEC-007, LUCY-CRED-005]
 ---
 
 # lucy: preflight
@@ -22,7 +22,7 @@ request. mise itself, git and a container runtime are OS prerequisites: `--check
 
 | Tool | Pin | Installed |
 |---|---|---|
-| berth | 0.14.0 ([D16](../decisions/D16-pilots-in-berth-containers.md)) | always |
+| berth | 0.15.0 ([D16](../decisions/D16-pilots-in-berth-containers.md)) | always |
 | Claude Code | the adapter's pin, 2.1.332 (`claude`) | always |
 | Node | 26.13.1 | with `--with node`, or with an axi tool |
 | gh-axi, chrome-devtools-axi, lavish-axi | 0.1.52, 0.1.46, 0.1.98 (`npm:`) | with `--with <tool>` |
@@ -47,7 +47,8 @@ in lucy's state directory; the first failure stops the run, with mise's reason.
 ## What --check reads
 
 It only reads. It never runs sudo, never installs or changes anything, and never starts, stops or
-inspects berth or any container: a container runtime is found by its binary on `PATH`, and berth's
+changes a container; it reads org containers only through berth's API ([below](#containers)). A
+container runtime is found by its binary on `PATH`, and berth's
 pin is read from what mise lists in lucy's space, with a 10-second timeout (pinned there, with `bin/berth`
 lucy's link to that version's program, the same rule the plan uses, passes; pinned but not so
 linked, or a berth only on `PATH`, is a warning); neither is run.
@@ -61,6 +62,7 @@ results as JSON.
 | inventory | git (2.38 or newer), mise (2024.12 or newer), a container runtime (docker, podman or Apple's container), berth, Claude Code at exactly the version lucy runs, and the optional tools (herdr, tmux, tailscale, node), as TECH.md section 7 lists them |
 | invariants | lucy's data, state, runtime, vault and backups directories, its mise space and its bin directory (0700 or tighter) and its database and socket (0600 or tighter), each owned by you and not a symlink; the config directory, which holds settings only, is a warning (`chmod 700 <dir>`) when open to group or others; `remotes/` inside it is 0700 and each `remotes/*.json` 0600 and yours, or a fail, because they hold credentials; config.toml's `[remote] listen` (loopback or tailnet only); the audit chain, through the daemon |
 | incidents | the daemon answering on its socket; the daemon's lock; no flight with two live runs; no lease a minute past its expiry; a backup under 26 hours old |
+| containers | no token or credential in any org container lucy holds a Sandbox binding for ([below](#containers), LUCY-CRED-005) |
 | host | disk encryption (a LUKS device under `/` and `/home`; FileVault on macOS), a firewall (ufw, firewalld or nftables active; the application firewall on macOS), snapshots of `/home` (btrfs or ZFS with snapper or timeshift; a Time Machine destination on macOS), and automatic OS updates (unattended-upgrades or dnf-automatic, a warning when apt's are off; macOS's scheduled checks) |
 
 **The socket and the lock.** A socket on which the dial is refused (nothing listens) is a stale
@@ -82,6 +84,36 @@ The host baseline (LUCY-SEC-007, checklist 4.7) is advice: a baseline not met is
 fail, because lucy still runs; it is the machine that is weaker. Probes run with no shell, a
 scrubbed environment (`PATH`, `HOME`, `LANG=C`, `LC_ALL=C`) and a 10-second timeout; their standard
 output is read, with standard error added only when a probe fails (mise shims warn on stderr).
+
+## Containers
+
+`--check` reads the Sandbox bindings the daemon would open from lucy's resources directory
+(`--resources <dir>` names another, as for the daemon) and asks each org's berth what its running
+container holds: `GET /v1/orgs/{org}/inspect` (berth 0.15.0 or newer) and the org's socket mounts.
+Both only read, nothing runs in the container, and no value leaves berth. There is one result per
+org, `containers/<org>`. A finding names the variable or mount and its kind, never a value.
+
+It **fails** on any of these, with no allowlist, berth's own mounts included:
+
+- a variable whose value berth recognises as a secret (any kind but `none`);
+- a variable named like a credential (`TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `AUTH`, `COOKIE`, `PAT`,
+  `DSN` and the like, as a part of the name or its ending), or like a vault entry the org's gateway
+  binding names;
+- a mount berth flags `credentials` (every berth org has some: the Claude login and the secrets
+  folders among them), `daemon-socket` (a container engine's) or `host-root`;
+- a socket mount whose directory holds lucy's daemon socket, database, data, state or config
+  directory, or is in its vault, remote credentials or backups.
+
+With no finding it is **unknown**, never a pass, when anything was not seen: the container is
+stopped or could not be inspected, a source of variables or a value or a mount is unknown to berth,
+a socket mount is not one berth lists, the gateway binding was refused, or berth is older or does not
+answer. No Sandbox binding, or a refused resource, is unknown too. Unknown does not make `--check`
+exit 1, so only a `containers/<org>` **pass** shows a container clean.
+
+A pass covers what berth inspects and no more. berth reads no file contents, so a token written in a
+repository, a login file outside the flagged mounts or a shell profile is not seen, nor a variable a
+program set after it started. A value berth does not recognise, in a variable with an ordinary name,
+is not seen either. `--repair` does not check containers.
 
 ## What --repair repairs
 

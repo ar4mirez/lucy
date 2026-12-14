@@ -2,7 +2,7 @@
 id: tech-gateway
 title: The credential gateway
 status: active
-version: 19
+version: 20
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-004, LUCY-CRED-005, LUCY-SPEC-016, LUCY-VAL-007, LUCY-VAL-009]
 ---
@@ -159,7 +159,8 @@ response headers and bodies. The App JWT is used only for the two authentication
 The runner gives a Pilot only `PATH`, `HOME`, `TMPDIR` and the run's `LUCY_RUN_*` variables, and
 the harness adapter adds only its fixed switches, whatever the runner's own environment holds. A
 test sets a range of credential variables in the runner's environment and checks that none of
-their names or values reaches the Pilot (LUCY-CRED-005).
+their names or values reaches the Pilot (LUCY-CRED-005). What an org's container itself holds is
+checked by [`lucy preflight --check`](preflight.md#containers).
 
 ## The gateway process and its config
 
@@ -203,5 +204,3 @@ their names or values reaches the Pilot (LUCY-CRED-005).
 - TODO(LUCY-CRED-001): the worker's tools (git, the forge CLI, the harness) in the org's container
   pointed at the run's gateway socket, which a container run now gets, peer-checked
   ([sandbox](sandbox.md)).
-- TODO(LUCY-CRED-005): `lucy preflight --check` scans containers' environments and mounts for
-  tokens (slice 15).

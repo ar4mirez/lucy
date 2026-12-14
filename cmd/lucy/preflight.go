@@ -8,10 +8,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -22,13 +25,17 @@ import (
 	"github.com/ar4mirez/lucy/internal/config"
 	"github.com/ar4mirez/lucy/internal/daemon"
 	"github.com/ar4mirez/lucy/internal/eventstore"
+	"github.com/ar4mirez/lucy/internal/gateway"
 	"github.com/ar4mirez/lucy/internal/preflight"
+	"github.com/ar4mirez/lucy/internal/sandbox"
+	"github.com/ar4mirez/lucy/internal/sandbox/berth"
+	"github.com/ar4mirez/lucy/internal/spec"
 	"runtime"
 )
 
 const preflightUsage = `Usage:
   lucy preflight [--with <tool,...>] [--yes]
-  lucy preflight --check [--json] [--socket <path>]
+  lucy preflight --check [--json] [--socket <path>] [--resources <dir>]
   lucy preflight --repair [--yes] [--socket <path>]
 
 lucy preflight installs the tools lucy runs (LUCY-OPS-001) from its embedded, pinned manifest,
@@ -47,8 +54,8 @@ is recorded in preflight.log in lucy's state directory.
   --yes               install without asking
 
 lucy preflight --check checks what lucy needs and how this machine is set up (LUCY-OPS-002, LUCY-SEC-007), reading only:
-it never runs sudo, installs or changes anything, and never starts, stops or inspects berth or any
-container (tools are checked by their binaries).
+it never runs sudo, installs or changes anything, and never starts, stops or changes a container
+(tools are checked by their binaries; containers are inspected through berth's read-only API).
 
   inventory    git, mise, a container runtime, berth, Claude Code at the version lucy runs, and the
                optional tools (herdr, tmux, tailscale, node)
@@ -56,11 +63,16 @@ container (tools are checked by their binaries).
                remote transport's addresses, and the audit chain
   incidents    the daemon answering (or a stale socket), the daemon's lock, no flight with two
                live runs, no lease past its expiry, and a recent backup
+  containers   no token or credential in any org container lucy holds a Sandbox binding for
+               (LUCY-CRED-005): variables by name and value kind, and mounts. No value is read.
+               A container that is stopped, or anything berth could not see, is unknown.
   host         disk encryption, a firewall, snapshots of /home, automatic OS updates
 
 Each check is pass, warn, fail or unknown, with what to do. unknown means it could not be checked
 without root or a running daemon; the fix names the command to run by hand. lucy preflight --check
-exits 1 when any check fails.
+exits 1 when any check fails. unknown is not a pass: a container is shown clean only by pass.
+
+  --resources <dir>   the resources the daemon loads, when not lucy's default directory
 
 lucy preflight --repair repairs only what lucy owns: the modes of lucy's own directories and files
 (taking away group and other bits, on paths that are yours and not symlinks), a stale socket (removed
@@ -77,21 +89,22 @@ func runPreflight(args []string, stdout, stderr io.Writer) int {
 	asJSON := fs.Bool("json", false, "")
 	sock := fs.String("socket", "", "")
 	with := fs.String("with", "", "")
+	resources := fs.String("resources", "", "")
 	yes := fs.Bool("yes", false, "")
 	repair := fs.Bool("repair", false, "")
 	if code, ok := parseFlags(fs, args, preflightUsage, "lucy preflight --help", stdout, stderr); !ok {
 		return code
 	}
 	if *repair {
-		if *check || *with != "" || *asJSON {
+		if *check || *with != "" || *asJSON || *resources != "" {
 			fmt.Fprint(stderr, "error: --repair takes only --yes and --socket\nhelp: run `lucy preflight --help`\n")
 			return 2
 		}
 		return runPreflightRepair(*sock, *yes, stdout, stderr)
 	}
 	if !*check {
-		if *asJSON || *sock != "" {
-			fmt.Fprint(stderr, "error: --json and --socket go with --check\nhelp: run `lucy preflight --help`\n")
+		if *asJSON || *sock != "" || *resources != "" {
+			fmt.Fprint(stderr, "error: --json, --socket and --resources go with --check\nhelp: run `lucy preflight --help`\n")
 			return 2
 		}
 		return runPreflightInstall(*with, *yes, stdout, stderr)
@@ -102,6 +115,7 @@ func runPreflight(args []string, stdout, stderr io.Writer) int {
 	}
 	env, closeEnv := realPreflightEnv(*sock)
 	defer closeEnv()
+	env.Containers = preflightContainers(*resources)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	results := preflight.Check(ctx, env)
@@ -355,6 +369,12 @@ func realPreflightEnv(sock string) (preflight.Env, func()) {
 			return int(st.Uid), true
 		},
 		Now: time.Now,
+		Resolve: func(p string) string {
+			if r, err := filepath.EvalSymlinks(p); err == nil {
+				return r
+			}
+			return p
+		},
 	}
 	data, _ := eventstore.DataDir() // an unset home leaves these empty, and their checks pass as unused
 	var space preflight.Space
@@ -465,6 +485,71 @@ func lookPathIn(path, name string) (string, error) {
 		}
 	}
 	return "", exec.ErrNotFound
+}
+
+// preflightContainers reads the org containers lucy holds a Sandbox binding for from the resources
+// directory, the default one when empty, as the daemon does: only admitted resources, and one
+// binding per org.
+func preflightContainers(resources string) func() (preflight.Containers, error) {
+	return func() (preflight.Containers, error) {
+		dir := resources
+		if dir == "" {
+			var err error
+			if dir, err = config.ResourcesDir(); err != nil {
+				return preflight.Containers{}, err
+			}
+		}
+		set, err := spec.LoadDir(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			set, err = spec.Set{Dir: dir}, nil
+		}
+		if err != nil {
+			return preflight.Containers{}, err
+		}
+		out := preflight.Containers{Dir: dir, Refused: set.Invalid()}
+		admitted := set.Admitted()
+		gateways, _ := gateway.Bindings(admitted)
+		bound, gatewayBound := map[string][]spec.Resource{}, map[string]bool{}
+		for _, r := range admitted {
+			if r.Kind != "AdapterBinding" {
+				continue
+			}
+			switch r.Spec["interface"] {
+			case sandbox.Interface:
+				bound[r.Metadata.Namespace] = append(bound[r.Metadata.Namespace], r)
+			case gateway.Interface:
+				if r.Spec["type"] == gateway.BindingType {
+					gatewayBound[r.Metadata.Namespace] = true
+				}
+			}
+		}
+		for _, org := range slices.Sorted(maps.Keys(bound)) {
+			c := preflight.Container{Org: org}
+			if b, ok := gateways[org]; ok {
+				for _, rt := range b.Routes {
+					c.Secrets = append(c.Secrets, rt.Credential)
+					if rt.GitHubApp != nil {
+						c.Secrets = append(c.Secrets, rt.GitHubApp.AppIDEntry, rt.GitHubApp.PrivateKeyEntry)
+					}
+				}
+			} else {
+				c.SecretsUnread = gatewayBound[org]
+			}
+			prov, _, err := sandbox.Providers{berth.Type: berth.Open}.OpenOrg(admitted, org)
+			switch {
+			case err != nil:
+				c.Problem = err.Error()
+			default:
+				if in, ok := prov.(sandbox.Inspector); ok {
+					c.Inspector = in
+				} else {
+					c.Problem = "its Sandbox provider cannot inspect a container"
+				}
+			}
+			out.Orgs = append(out.Orgs, c)
+		}
+		return out, nil
+	}
 }
 
 // daemonView reads the daemon for preflight, with queries only.

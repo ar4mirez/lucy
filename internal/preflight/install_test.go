@@ -146,12 +146,12 @@ func TestPlanAndApply(t *testing.T) {
 			installs = append(installs, strings.TrimPrefix(c, "install "))
 		}
 	}
-	want := []string{"github:ar4mirez/berth@0.14.0", "claude@" + claudecode.Pinned, "node@26.13.1", "npm:gh-axi@0.1.52"}
+	want := []string{"github:ar4mirez/berth@0.15.0", "claude@" + claudecode.Pinned, "node@26.13.1", "npm:gh-axi@0.1.52"}
 	if !slices.Equal(installs, want) {
 		t.Fatalf("installs %v, want %v", installs, want)
 	}
 	cfg, err := os.ReadFile(m.Space.ConfigFile())
-	if err != nil || !strings.Contains(string(cfg), `"github:ar4mirez/berth" = "0.14.0"`) || !strings.Contains(string(cfg), `"npm:gh-axi" = "0.1.52"`) {
+	if err != nil || !strings.Contains(string(cfg), `"github:ar4mirez/berth" = "0.15.0"`) || !strings.Contains(string(cfg), `"npm:gh-axi" = "0.1.52"`) {
 		t.Fatalf("lucy's mise config: %s %v", cfg, err)
 	}
 	for p, want := range map[string]os.FileMode{m.Space.Home: 0o700, m.Space.Bin: 0o700, m.Space.ConfigFile(): 0o600, log: 0o600} {
@@ -271,7 +271,7 @@ func TestBerthCheck(t *testing.T) {
 		tools func(context.Context) (map[string][]string, error)
 		want  preflight.Status
 	}{
-		{"pinned in the space and linked", nil, space(map[string][]string{"github:ar4mirez/berth": {"0.13.0", "0.14.0"}}, nil), preflight.Pass},
+		{"pinned in the space and linked", nil, space(map[string][]string{"github:ar4mirez/berth": {"0.13.0", "0.15.0"}}, nil), preflight.Pass},
 		{"another version in the space, none on PATH", nil, space(map[string][]string{"github:ar4mirez/berth": {"0.13.0"}}, nil), preflight.Fail},
 		{"on PATH only", map[string]string{"berth": ""}, space(map[string][]string{}, nil), preflight.Warn},
 		{"no mise to ask, on PATH", map[string]string{"berth": ""}, nil, preflight.Warn},
@@ -287,7 +287,7 @@ func TestBerthCheck(t *testing.T) {
 		}
 	}
 	// Pinned in the space but bin/berth is not lucy's link to it: a warning, fixed by lucy preflight,
-	// whose plan relinks it. The space holds 0.12.5 and 0.14.0, and bin/berth points at 0.12.5, or
+	// whose plan relinks it. The space holds 0.12.5 and 0.15.0, and bin/berth points at 0.12.5, or
 	// at a removed install, or is missing.
 	data := t.TempDir()
 	f := &fakeMise{t: t, installed: map[string][]string{}}

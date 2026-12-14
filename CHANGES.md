@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 172
+version: 173
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -13,6 +13,11 @@ Changes since the last release. When a version is cut, its section moves to
 `docs/changes/<version>.md` and a fresh `## Unreleased` starts here ([rotation](docs/changes/README.md)).
 
 ## Unreleased
+
+### Changed
+
+- lucy pins berth 0.15.0, for the container inspect endpoint. Run `lucy preflight`, and upgrade the
+  `berth serve` lucy's bindings reach: with an older one a container is `unknown`.
 
 ### Fixed
 
@@ -26,6 +31,11 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- `lucy preflight --check` inspects each org container lucy holds a Sandbox binding for and fails on
+  a credential in its variables or mounts, or a daemon or engine socket, naming the variable or mount
+  and its kind, never a value. A stopped container and anything not seen are `unknown`, never a pass.
+  A berth org's own credential mounts are findings. `--resources <dir>` names the daemon's resources.
+  (LUCY-CRED-005)
 - `lucy sandbox up|restart|down <org>` starts, restarts or stops an org's container through the
   daemon (`sandbox.request`, OpenRPC revision 57, admin scope). The daemon decides each one with
   the policy engine, records the decision before berth is asked, and holds it for you while a
