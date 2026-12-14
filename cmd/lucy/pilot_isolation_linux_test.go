@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/harness/claudecode"
 	"github.com/ar4mirez/lucy/internal/policy"
+	"github.com/ar4mirez/lucy/internal/preflight"
 	"github.com/ar4mirez/lucy/internal/runner"
 )
 
@@ -25,6 +27,7 @@ const (
 	pilotRun         = "pilot#1"
 	foreignRun       = "foreign#1"
 	botRun           = "bot#1"
+	modelRun         = "model#1"
 )
 
 // TestPilotIsolation exercises the daemon, its credential gateway, and the runner's production
@@ -125,6 +128,78 @@ func TestPilotIsolation(t *testing.T) {
 	f.finish(t, ctx, bot, got)
 	standby.execution.Stop()
 	f.finish(t, ctx, foreign, standby.wait(t, ctx))
+
+	f.assertModelTurn(t, ctx)
+	f.assertOnlyBerthsMounts(t, ctx)
+}
+
+// assertOnlyBerthsMounts runs preflight's container check on the fixture orgs. Their token
+// variables are gone; what it still fails on is berth's own credential mounts, which no berth
+// setting removes (LUCY-CRED-005). When berth can leave them out, this becomes a pass.
+func (f *isolationFixture) assertOnlyBerthsMounts(t *testing.T, ctx context.Context) {
+	t.Helper()
+	// The exit status is 1 while anything fails, here as on the CI host.
+	out, err := exec.CommandContext(ctx, f.lucy, "preflight", "--check", "--json",
+		"--socket", f.daemon, "--resources", filepath.Join(f.root, "config")).Output()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		t.Fatal(err)
+	}
+	var results []preflight.Result
+	if err := json.Unmarshal(out, &results); err != nil {
+		t.Fatalf("preflight --json: %v\n%s", err, out)
+	}
+	checked := 0
+	for _, r := range results {
+		if r.Area != "containers" {
+			continue
+		}
+		checked++
+		t.Logf("preflight %s/%s: %s: %s", r.Area, r.ID, r.Status, r.Detail)
+		// What berth could not see follows the findings; it is not one of them.
+		found, _, _ := strings.Cut(r.Detail, "; not seen: ")
+		notAMount := func(finding string) bool { return !strings.HasPrefix(finding, "mount ") }
+		if r.Status != preflight.Fail || slices.ContainsFunc(strings.Split(found, "; "), notAMount) ||
+			!strings.Contains(found, "mount /home/node/.claude (credentials)") {
+			t.Errorf("preflight %s/%s = %s %q, want a fail on berth's credential mounts alone", r.Area, r.ID, r.Status, r.Detail)
+		}
+	}
+	if checked != 2 {
+		t.Fatalf("preflight checked %d containers, want the two fixture orgs\n%s", checked, out)
+	}
+}
+
+// assertModelTurn drives the real harness, in the container with no model login or key, through one
+// turn: its call reaches the model only by the run's gateway socket, where the org's credential is
+// added.
+func (f *isolationFixture) assertModelTurn(t *testing.T, ctx context.Context) {
+	t.Helper()
+	if got := isolationCommand(t, ctx, "docker", "exec", "-u", "node", "claude-"+f.foreignOrg, "claude", "--version"); !strings.HasPrefix(got, claudecode.Pinned+" ") {
+		t.Fatalf("the container's claude is %q, want %s", got, claudecode.Pinned)
+	}
+	lease := f.lease(t, ctx, f.foreignOrg, modelRun)
+	p := &runner.ProcessExecutor{
+		Root: filepath.Join(f.state, "runner", lease.Org), Home: f.home,
+		Harness: claudecode.Adapter{}, Command: []string{"claude"}, StopGrace: time.Second, GatewayDir: f.gatewayDir,
+		Container: &runner.ContainerPlacement{
+			Provider: f.provider, Placer: f.protocol, RunsDir: f.runsDir(lease.Org), MountDir: isolationMount, Lucy: f.lucy,
+		},
+	}
+	x, err := p.Start(ctx, lease)
+	if err != nil {
+		t.Fatalf("start %s: %v", lease.Run, err)
+	}
+	e := &isolationExecution{execution: x}
+	t.Cleanup(func() {
+		if e.result == nil {
+			x.Stop()
+		}
+	})
+	got := e.wait(t, ctx)
+	if got.Outcome != runner.OutcomeDone || !strings.Contains(e.log(), isolationModelSays) {
+		t.Fatalf("the Pilot's model turn: %+v\n%s", got, e.log())
+	}
+	f.finish(t, ctx, lease, got)
 }
 
 func (f *isolationFixture) lease(t *testing.T, ctx context.Context, org, run string) runner.Lease {

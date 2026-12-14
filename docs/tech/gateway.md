@@ -2,7 +2,7 @@
 id: tech-gateway
 title: The credential gateway
 status: active
-version: 20
+version: 21
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-004, LUCY-CRED-005, LUCY-SPEC-016, LUCY-VAL-007, LUCY-VAL-009]
 ---
@@ -34,8 +34,8 @@ How a worker reaches a service without ever holding its credential (TECH.md sect
   ([capabilities](capability.md)); one without is refused before any credential is read, the
   daemon checks the token in `gateway.verify` before the credential is read or the upstream looked
   up, and again in `gateway.use` before the credential's use is decided. A research run's token
-  is read-only: any method but GET or HEAD is refused and recorded, whatever the route allows. It
-  is never forwarded. A supervisor capability (`supervisor/<org>`, LUCY-RUN-010) binds to the
+  is read-only: any method but GET or HEAD is refused and recorded, whatever the route allows,
+  except a call of [the model](#the-model-route). It is never forwarded. A supervisor capability (`supervisor/<org>`, LUCY-RUN-010) binds to the
   org's model route alone and lives for at most ten minutes. The
   gateway verifies it the same way, with no lease to check. A proof capability (`proof/<org>`) is
   the daemon's own for the gateway's proof signing ([proof](proof.md)), bound to the reserved route
@@ -64,8 +64,8 @@ How a worker reaches a service without ever holding its credential (TECH.md sect
   goes back to the worker as it came, so the credential is never sent to a host the route does not
   name.
 - **Echoes are scrubbed** (LUCY-CRED-005). Every copy of the credential in the upstream's headers
-  and body is replaced by `<redacted>` as the answer streams, including one split across reads,
-  so an upstream that reflects the request never hands the credential to the worker. An answer in
+  and body is replaced by `<redacted>` as the answer streams (a server-sent event stream is
+  flushed as it comes), including one split across reads, so an upstream that reflects the request never hands the credential to the worker. An answer in
   any content coding but identity is refused with a 502 and recorded as `gateway.completed` with
   an error; none of it reaches the worker.
 - **Fails closed.** An unknown route, a refused path or address, a credential that cannot be read,
@@ -73,6 +73,39 @@ How a worker reaches a service without ever holding its credential (TECH.md sect
 - Ordinary routes refuse `git-receive-pack`, including smart HTTP discovery. A container Pilot
   can send its commit to the runner's quarantine through its run's git socket. The daemon decides
   whether the host runner can deliver it. See [the push gate](check.md#push).
+
+## The model route
+
+A Pilot in its org's container holds no model key and no login. Its harness reaches the model
+through the run's gateway socket ([sandbox](sandbox-pilots.md)) and the org's route named
+`models` (`gateway.ModelRoute`), where the gateway adds the org's model credential from the vault
+like any other route's, after a recorded decision. The org's model supervisor and reviewer use
+the route their own configs name, which can be the same one.
+
+```yaml
+- name: models
+  upstream: https://api.anthropic.com
+  credential: anthropic        # the vault entry
+  header: x-api-key            # an API key
+  allow:
+    - { methods: [POST], path: /v1/messages }
+```
+
+- **A subscription's token** (`claude setup-token`) goes in `Authorization` instead: leave out
+  `header` and set `prefix: "Bearer "`. Anthropic's API takes such a token (`sk-ant-oat...`) only
+  with its OAuth beta named, and the Pilot, holding no token, does not name it, so the gateway
+  adds `oauth-2025-04-20` to `Anthropic-Beta` when the credential it puts in `Authorization` is
+  one.
+- **Claude Code's side.** The runner sets `ANTHROPIC_UNIX_SOCKET` to the run's socket and
+  `ANTHROPIC_BASE_URL` to `http://gateway/models`. Claude Code starts only with a login or a key,
+  so lucy's session settings give it an `apiKeyHelper` that prints the fixed word `lucy-gateway`.
+  It is no credential: the gateway drops the worker's `Authorization` and `X-Api-Key`.
+- **Research runs** may `POST` this route's `/v1/messages` and `/v1/messages/count_tokens`, since
+  a Pilot cannot work without its model. Every other write stays refused.
+- An org with no `models` route has its Pilot's first model call refused (`no such route`), and
+  the run fails.
+- One upstream call, headers and body, is bounded at five minutes, a model's streamed answer
+  included.
 
 ## Cleared Git pushes
 
@@ -157,7 +190,8 @@ response headers and bodies. The App JWT is used only for the two authentication
 ## The Pilot's environment
 
 The runner gives a Pilot only `PATH`, `HOME`, `TMPDIR` and the run's `LUCY_RUN_*` variables, and
-the harness adapter adds only its fixed switches, whatever the runner's own environment holds. A
+the harness adapter adds only its fixed switches (and, in a container, the two
+[model route](#the-model-route) variables), whatever the runner's own environment holds. A
 test sets a range of credential variables in the runner's environment and checks that none of
 their names or values reaches the Pilot (LUCY-CRED-005). What an org's container itself holds is
 checked by [`lucy preflight --check`](preflight.md#containers).
@@ -199,8 +233,6 @@ checked by [`lucy preflight --check`](preflight.md#containers).
 
 ## Not built yet
 
-- TODO(LUCY-CRED-003): the worker's tools pointed at the run's gateway socket, which adds the run's
-  capability token ([capabilities](capability.md)).
-- TODO(LUCY-CRED-001): the worker's tools (git, the forge CLI, the harness) in the org's container
-  pointed at the run's gateway socket, which a container run now gets, peer-checked
-  ([sandbox](sandbox.md)).
+- TODO(LUCY-CRED-001, LUCY-CRED-003): a Pilot's forge reads (the forge CLI) pointed at the run's
+  gateway socket, which adds the run's capability token ([capabilities](capability.md)). Its model
+  calls go there already, and its git goes to the run's git socket.

@@ -87,6 +87,17 @@ type Session struct {
 	// skill for the role (LUCY-SPEC-015, LUCY-RUN-009): they come with lucy's system prompt,
 	// before any repository text.
 	Role string
+	// ModelSocket, when set, is the Unix socket the session reaches its model through, where the
+	// harness runs: the run's gateway socket, which holds the credential (LUCY-CRED-001). The
+	// harness then needs no login and no key of its own. Only a ModelRouter is given one.
+	ModelSocket string
+}
+
+// ModelRouter is an Adapter whose harness can reach its model through Session.ModelSocket.
+type ModelRouter interface {
+	// ModelEnv is the environment, on top of Env, that points s's harness at s.ModelSocket. It
+	// holds no credential.
+	ModelEnv(s Session) []string
 }
 
 // Access is what a prompted tool asks to do with files.

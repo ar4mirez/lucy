@@ -175,6 +175,12 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 		return nil, err
 	}
 	session := harness.Session{Goal: l.Goal}
+	// The harness reaches its model only through the run's gateway socket, at its path in the
+	// container: the container holds no model key or login (LUCY-CRED-001).
+	router, routed := p.Harness.(harness.ModelRouter)
+	if routed && p.GatewayDir != "" {
+		session.ModelSocket = path.Join(c.MountDir, name+".gw")
+	}
 	if p.Permitter != nil {
 		protected := p.Harness.Protected()
 		if l.Fixture {
@@ -201,7 +207,11 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 	}
 	penv := map[string]string{"LUCY_RUN": l.Run, "LUCY_RUN_ORG": l.Org, "LUCY_RUN_PROJECT": l.Project, "LUCY_RUN_FLIGHT": l.Flight,
 		"LUCY_RUN_GENERATION": fmt.Sprint(l.Generation), "LUCY_RUN_GOAL": l.Goal, "LUCY_RUN_BASE": l.Base}
-	for _, kv := range p.Harness.Env() {
+	henv := p.Harness.Env()
+	if session.ModelSocket != "" {
+		henv = append(henv, router.ModelEnv(session)...)
+	}
+	for _, kv := range henv {
 		if k, v, ok := strings.Cut(kv, "="); ok {
 			penv[k] = v
 		}

@@ -204,7 +204,7 @@ func (s *Server) runnerSlot(ctx context.Context, p *api.SlotParams) (api.SlotRes
 }
 
 // issueRunCapability issues a run's token for its org's gateway, for the org's routes, bound to its
-// lease; a research run's only reads (GET, HEAD) through them.
+// lease; a research run's only reads (GET, HEAD) through them, and calls the org's model.
 func (s *Server) issueRunCapability(ctx context.Context, org, run string, fence int64, research bool) (string, error) {
 	var routes []string
 	if s.opts.Gateways != nil {

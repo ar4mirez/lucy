@@ -2,7 +2,7 @@
 id: tech-sandbox-pilots
 title: Pilots in the org's container
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002]
 ---
@@ -134,7 +134,9 @@ sockets, placement proven by the daemon, a contained run's checks and what the c
 - **The run's gateway socket, and the peer check** (slice 18). A container run's gateway socket
   is `<runs>/<process>.gw`, named to the Pilot by its path in the container, `LUCY_RUN_GATEWAY`. It
   forwards to the org's gateway socket with the capability the Pilot's placement gave the run,
-  renewed by heartbeats, and drops any the Pilot sent, as a host run's does. When the shim's
+  renewed by heartbeats, and drops any the Pilot sent, as a host run's does. The harness's model
+  calls go over it too ([the model route](gateway.md#the-model-route)), so the container needs no
+  model key or login. When the shim's
   placement is proven, the runner reads the shim's mount namespace (`internal/peerns`: the peer's
   pid from `SO_PEERCRED`, then `/proc/<pid>/ns/mnt`; on Linux 6.5 and later the peer's pidfd from
   `SO_PEERPIDFD` must name that pid and still be alive after the read). Only then does it serve the

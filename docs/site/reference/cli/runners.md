@@ -2,7 +2,7 @@
 id: site-cli-runners
 title: Runners and worktrees
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: []
 generated: true
@@ -48,7 +48,9 @@ into the org's container at --mount-dir (/run/berth-mounts/lucy by default), and
 peers in the Pilot's own mount namespace, the org's container. That keeps out other host
 processes that connect by accident or naively; a deliberate process of the daemon's own uid is not
 stopped by it, and is inside the trust boundary already. The Pilot works in a checkout under --container-work (/workspace by default) in the
-container. lucy is pinned in the container as an org tool, and the harness program there is claude
+container. The harness there reaches its model only over the run's gateway socket, through the org's
+gateway route named models, so the container needs no model key or login.
+lucy is pinned in the container as an org tool, and the harness program there is claude
 unless one follows --. It needs --harness and Linux, where a socket peer's mount namespace can be
 read; elsewhere it refuses to start. --id defaults to a name built from the org, host name and
 process ID. On the host, each run gets a fresh scratch directory under --root

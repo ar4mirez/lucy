@@ -2,7 +2,7 @@
 id: site-how-to-containers
 title: Run Pilots in containers
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: []
 ---
@@ -12,7 +12,33 @@ requirements: []
 Use a Linux host and a running [berth](https://github.com/ar4mirez/berth) container for the
 [Airspace](../concepts.md#the-terms). The host runner needs access to berth's API socket. In the
 container, pin the same lucy release as the host runner and the Claude Code version shown by
-`lucy runner --help` (2.1.332 for lucy {{ lucy_release }}). Set up Claude Code's login inside the org's container.
+`lucy runner --help` (2.1.332 for lucy {{ lucy_release }}).
+
+The container needs no Claude Code login and no model key. The harness reaches its model only
+through the org's [gateway](gateway.md), so give the gateway binding a route named `models` that
+holds the model credential, and keep `lucy gateway --org example-org` running.
+
+```yaml
+- name: models
+  upstream: https://api.anthropic.com
+  credential: anthropic
+  header: x-api-key
+  allow: [{methods: [POST], path: /v1/messages}]
+```
+
+For a subscription token from `claude setup-token`, leave out `header` and set
+`prefix: "Bearer "`.
+
+berth gives each new org `GH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` variables, which a lucy org does
+not use. Leave their values empty, then drop them from the container:
+
+```sh
+berth env migrate example-org
+berth restart example-org
+```
+
+`lucy preflight --check` still fails on berth's own credential mounts; berth has no setting that
+removes them.
 
 Save one Sandbox `AdapterBinding` in the [resources directory](declare-org.md). In the
 example, replace the namespace with your Airspace and point `config.socket` at your berth
