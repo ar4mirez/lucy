@@ -20,6 +20,8 @@ Changes since the last release. When a version is cut, its section moves to
   no model key or login there. The org's gateway binding needs a `models` route holding the model
   credential, or its container runs fail at their first model call. A research run may call the
   model through it; its other writes stay refused. ([model route](docs/tech/gateway.md#the-model-route))
+- `lucy preflight --check` says how to drop berth's own token variables from an org's container
+  (`berth env migrate`, then `berth restart`). berth's credential mounts still fail the check.
 - lucy pins berth 0.15.0, for the container inspect endpoint. Run `lucy preflight`, and upgrade the
   `berth serve` lucy's bindings reach: with an older one a container is `unknown`.
 

@@ -121,6 +121,10 @@ func TestContainerFindings(t *testing.T) {
 			if len(rs) != 1 || rs[0].Status != preflight.Fail || rs[0].Fix == "" {
 				t.Fatalf("want one fail with a fix: %+v", rs)
 			}
+			// berth's own token variables have their own way out; nothing else is told it.
+			if got, want := strings.Contains(rs[0].Fix, "berth env migrate "), c.name == "model key" || c.name == "name alone"; got != want {
+				t.Errorf("fix %q: names berth env migrate = %v, want %v", rs[0].Fix, got, want)
+			}
 			for _, w := range c.want {
 				if !strings.Contains(rs[0].Detail, w) {
 					t.Errorf("detail %q does not say %q", rs[0].Detail, w)

@@ -33,7 +33,7 @@ func modelCall(route string, u Use) bool {
 // A subscription's OAuth token, as `claude setup-token` makes one, is accepted by Anthropic's API
 // only in Authorization with this beta named. The harness holds no token, so it does not name it.
 const (
-	oauthTokenPrefix = "sk-ant-oat"
+	oauthTokenPrefix = "sk-ant-oat" // #nosec G101 -- the public prefix such tokens share, not a token
 	oauthBeta        = "oauth-2025-04-20"
 	betaHeader       = "Anthropic-Beta"
 )

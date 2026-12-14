@@ -2,7 +2,7 @@
 id: tech-preflight
 title: "lucy: preflight"
 status: active
-version: 8
+version: 9
 owner: ar4mirez
 requirements: [LUCY-OPS-001, LUCY-OPS-002, LUCY-SEC-007, LUCY-CRED-005]
 ---
@@ -114,6 +114,13 @@ A pass covers what berth inspects and no more. berth reads no file contents, so 
 repository, a login file outside the flagged mounts or a shell profile is not seen, nor a variable a
 program set after it started. A value berth does not recognise, in a variable with an ordinary name,
 is not seen either. `--repair` does not check containers.
+
+A new berth org fails on two kinds of thing. Its token variables (`GH_TOKEN`,
+`CLAUDE_CODE_OAUTH_TOKEN`, empty or not) go away: empty their values, then `berth env migrate <org>`
+drops the empty lines and `berth restart <org>` applies it. A lucy workspace needs neither, since
+its model and forge calls go through the org's [gateway](gateway.md). Its credential mounts (the
+Claude login, `~/.config`, the SSH and `sshd` folders, `/config`) stay: berth 0.15.0 has no setting
+that leaves them out, so no berth org passes this check yet.
 
 ## What --repair repairs
 

@@ -262,8 +262,8 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
   sockets cross.
 - **The container is the org's setup.** `lucy preflight --check` fails on what berth shows of
   credentials and engine sockets ([limits](docs/tech/preflight.md#containers)), not on network
-  reach. A Pilot's model calls go through the gateway, but berth's mounts and token variables
-  still fail it until lucy's workspaces drop them.
+  reach. A Pilot needs no login or token there, and the owner can drop berth's token variables,
+  but berth's credential mounts still fail it: no berth setting removes them.
 - **Inside the container nothing separates processes of a run.** Every one shares the mount
   namespace, so the peer check does not guard against the Pilot. Checks run in the same container,
   as its user, while the Pilot's session can still be live. Their fresh directories close the

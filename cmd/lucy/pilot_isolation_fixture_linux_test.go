@@ -130,6 +130,9 @@ func (f *isolationFixture) berthCommand(t *testing.T, ctx context.Context, args 
 
 func (f *isolationFixture) startBerth(t *testing.T, ctx context.Context) {
 	t.Helper()
+	// berth's released image holds its own claude and ignores CLAUDE_CODE_VERSION, so have berth
+	// build the image, with the version lucy pins.
+	t.Setenv("BERTH_PUBLISHED_IMAGE", "none")
 	for _, org := range []string{f.org, f.foreignOrg} {
 		container := "claude-" + org
 		if existing := isolationCommand(t, ctx, "docker", "ps", "-aq", "--filter", "name=^/"+container+"$"); existing != "" {
@@ -148,6 +151,9 @@ func (f *isolationFixture) startBerth(t *testing.T, ctx context.Context) {
 		// The image's claude is the version lucy pins, so the harness in the container is the real
 		// one the model run below drives.
 		isolationWrite(t, envPath, settings.Replace(string(env))+"\nCLAUDE_CODE_VERSION="+claudecode.Pinned+"\n")
+		// A new berth org carries empty GH_TOKEN and CLAUDE_CODE_OAUTH_TOKEN lines, variables named
+		// like credentials. Moving its variables into files drops the empty ones (LUCY-CRED-005).
+		f.berthCommand(t, ctx, "env", "migrate", org, "--no-backup")
 		isolationMkdir(t, f.runsDir(org))
 		anchor := isolationListen(t, "unix", filepath.Join(f.runsDir(org), "anchor.sock"))
 		f.berthCommand(t, ctx, "mount", "add", org, "lucy", anchor.Addr().String(), isolationMount+"/anchor.sock")

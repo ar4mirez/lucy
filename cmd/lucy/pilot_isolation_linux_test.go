@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/harness/claudecode"
 	"github.com/ar4mirez/lucy/internal/policy"
+	"github.com/ar4mirez/lucy/internal/preflight"
 	"github.com/ar4mirez/lucy/internal/runner"
 )
 
@@ -128,6 +130,40 @@ func TestPilotIsolation(t *testing.T) {
 	f.finish(t, ctx, foreign, standby.wait(t, ctx))
 
 	f.assertModelTurn(t, ctx)
+	f.assertOnlyBerthsMounts(t, ctx)
+}
+
+// assertOnlyBerthsMounts runs preflight's container check on the fixture orgs. Their token
+// variables are gone; what it still fails on is berth's own credential mounts, which no berth
+// setting removes (LUCY-CRED-005). When berth can leave them out, this becomes a pass.
+func (f *isolationFixture) assertOnlyBerthsMounts(t *testing.T, ctx context.Context) {
+	t.Helper()
+	// The exit status is 1 while anything fails, here as on the CI host.
+	out, err := exec.CommandContext(ctx, f.lucy, "preflight", "--check", "--json",
+		"--socket", f.daemon, "--resources", filepath.Join(f.root, "config")).Output()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		t.Fatal(err)
+	}
+	var results []preflight.Result
+	if err := json.Unmarshal(out, &results); err != nil {
+		t.Fatalf("preflight --json: %v\n%s", err, out)
+	}
+	checked := 0
+	for _, r := range results {
+		if r.Area != "containers" {
+			continue
+		}
+		checked++
+		t.Logf("preflight %s/%s: %s: %s", r.Area, r.ID, r.Status, r.Detail)
+		if r.Status != preflight.Fail || strings.Contains(r.Detail, "variable ") ||
+			!strings.Contains(r.Detail, "mount /home/node/.claude (credentials)") {
+			t.Errorf("preflight %s/%s = %s %q, want a fail on berth's credential mounts alone", r.Area, r.ID, r.Status, r.Detail)
+		}
+	}
+	if checked != 2 {
+		t.Fatalf("preflight checked %d containers, want the two fixture orgs\n%s", checked, out)
+	}
 }
 
 // assertModelTurn drives the real harness, in the container with no model login or key, through one

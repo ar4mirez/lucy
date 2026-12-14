@@ -33,6 +33,10 @@ type Container struct {
 	SecretsUnread bool
 }
 
+// berthTokenVariables are the token variables berth gives an org itself, empty ones included;
+// berth env unset refuses them.
+var berthTokenVariables = []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "GH_TOKEN"}
+
 // inspectTimeout bounds one org's inspection.
 const inspectTimeout = 30 * time.Second
 
@@ -91,6 +95,7 @@ func container(ctx context.Context, env Env, c Container) Result {
 		return r
 	}
 	var found, unseen []string
+	berthTokens := false
 	for _, s := range in.Sources {
 		if s.Status != "inspected" {
 			unseen = append(unseen, "the "+s.Name+" variables ("+policy.Redact(s.Reason)+")")
@@ -114,6 +119,7 @@ func container(ctx context.Context, env Env, c Container) Result {
 		default: // any other kind, one added later included, is a token or a secret
 			kinds = append(kinds, v.Kind)
 		}
+		berthTokens = berthTokens || slices.Contains(berthTokenVariables, v.Name)
 		if credentialName(v.Name) {
 			kinds = append(kinds, "credential-like name")
 		}
@@ -170,6 +176,10 @@ func container(ctx context.Context, env Env, c Container) Result {
 			r.Detail += "; " + notSeen
 		}
 		r.Fix = "take each credential and socket out of the org's container, restart it and check again; services are reached through the org's gateway"
+		if berthTokens {
+			r.Fix += ". For berth's token variables: empty their values in the org's org.env (or delete their files in its config/secrets/env), then run berth env migrate " +
+				c.Org + " to drop the empty lines, and berth restart " + c.Org
+		}
 	case notSeen != "":
 		r.Status, r.Detail, r.Fix = Unknown, notSeen, "restart the org's container, or see berth's inspect of it, and check again"
 	default:

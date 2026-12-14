@@ -29,6 +29,17 @@ holds the model credential, and keep `lucy gateway --org example-org` running.
 For a subscription token from `claude setup-token`, leave out `header` and set
 `prefix: "Bearer "`.
 
+berth gives each new org `GH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` variables, which a lucy org does
+not use. Leave their values empty, then drop them from the container:
+
+```sh
+berth env migrate example-org
+berth restart example-org
+```
+
+`lucy preflight --check` still fails on berth's own credential mounts; berth has no setting that
+removes them.
+
 Save one Sandbox `AdapterBinding` in the [resources directory](declare-org.md). In the
 example, replace the namespace with your Airspace and point `config.socket` at your berth
 API socket.
