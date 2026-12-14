@@ -111,7 +111,7 @@ func Options(k, org, subject string) []Option {
 		return []Option{{ID: "retake", Description: "take the class over again once its evidence holds, which checks it again: lucy takeover " + org + " " + subject + " --repo <runway>... --reason <text>"},
 			{ID: "handback", Description: "hand the class back, which ends lucy's hold on it"}}
 	default:
-		return []Option{{ID: "confirm", Description: "confirm stopping the sessions it names: lucy sandbox confirm " + org + " " + subject + " <decision>"}}
+		return []Option{{ID: "confirm", Description: "confirm stopping the sessions it names: lucy sandbox confirm " + org + " " + subject + " <decision>, then ask again: lucy sandbox " + subject + " " + org}}
 	}
 }
 

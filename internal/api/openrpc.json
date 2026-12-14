@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.56.0"
+    "version": "1.57.0"
   },
   "servers": [
     {
@@ -4033,6 +4033,99 @@
       "x-lucy-scope": "read",
       "x-lucy-mutating": false,
       "x-lucy-group": "query"
+    },
+    {
+      "name": "sandbox.request",
+      "summary": "Ask, as the owner, to start (up), restart (restart) or stop (down) an org's container through its Sandbox binding. The daemon asks the policy engine with the sessions live in the container as facts and records the decision before the provider is called. With no live session the operation is cleared and run; with live sessions it is holding: nothing runs, the answer names the sessions and needs_owner, and sandbox.confirm confirms stopping exactly those sessions, after which asking again runs it once. A cleared restart or down holds the container, so no session is placed in it while the provider works, and the hold ends when the provider is done. A failure of the provider after the clearance is in error, with acted false. Refused with unavailable when the org has no Sandbox binding that opens, or when the container's live sessions changed while deciding (ask again). Needs admin, which no paired device holds.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "The org whose container it is; it needs a Sandbox binding the daemon opened.",
+          "required": true,
+          "schema": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "op",
+          "description": "up (start the org), restart (recreate the running container) or down (stop the org and remove its container).",
+          "required": true,
+          "schema": {
+            "maxLength": 16,
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "acted": {
+              "description": "The provider ran the operation and it succeeded.",
+              "type": "boolean"
+            },
+            "decision": {
+              "description": "The recorded policy decision; sandbox.confirm names it when needs_owner.",
+              "type": "integer"
+            },
+            "error": {
+              "description": "Why the provider failed after the operation was cleared, capped; empty otherwise.",
+              "type": "string"
+            },
+            "live_sessions": {
+              "description": "The runs live in the container when it was decided, which the operation would stop.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "needs_owner": {
+              "description": "The owner may confirm stopping live_sessions with sandbox.confirm; asking again then runs it.",
+              "type": "boolean"
+            },
+            "op": {
+              "description": "The operation asked for.",
+              "type": "string"
+            },
+            "org": {
+              "description": "The org asked about.",
+              "type": "string"
+            },
+            "outcome": {
+              "description": "The policy decision: cleared, holding or denied.",
+              "type": "string"
+            },
+            "reason": {
+              "description": "Why, in words.",
+              "type": "string"
+            },
+            "rule": {
+              "description": "The policy rule that decided.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "org",
+            "op",
+            "outcome",
+            "rule",
+            "reason",
+            "decision",
+            "live_sessions",
+            "needs_owner",
+            "acted"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "admin",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
     },
     {
       "name": "sandbox.confirm",

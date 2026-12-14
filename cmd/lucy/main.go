@@ -49,7 +49,7 @@ Usage:
   lucy flights [--json]
   lucy approve <flight>
   lucy merge <flight>
-  lucy sandbox held | confirm <org> <op> <decision>
+  lucy sandbox up|restart|down <org> | held | confirm <org> <op> <decision>
   lucy gateway --org <org> [--listen <path>]
   lucy vault set|ls|rm --org <org> [<name>]
   lucy capability ls | revoke <id>
@@ -84,7 +84,7 @@ Selected commands:
                  report prints a research Flight's report; adopt holds a bot's pull request
   approve        approve, as the owner, the merge a flight holds for
   merge          ask for a flight's merge to be decided now, through lucy's one merge function
-  sandbox        list and confirm org container operations that wait on you
+  sandbox        start, restart or stop an org's container; list and confirm those that wait on you
   gateway        run an org's credential gateway
   vault          set, list and remove an org's credentials
   capability     list and revoke the runs' gateway capability tokens

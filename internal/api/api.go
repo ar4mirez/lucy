@@ -106,7 +106,8 @@ const Version = 1
 // Revision 55 made the takeover gate read the takeover record, and added the takeover decision: a
 // class suspended at a dispatch.
 // Revision 56 added takeover.handback and its hand-off table.
-const SchemaRevision = 56
+// Revision 57 added sandbox.request: the owner's guarded up, restart or down of an org's container.
+const SchemaRevision = 57
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

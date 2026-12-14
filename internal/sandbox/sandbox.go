@@ -53,6 +53,9 @@ type Status struct {
 
 // Provider errors. A provider wraps one of these so the core can tell them apart.
 var (
+	// ErrNoBinding is the daemon's answer for an org it holds no Sandbox binding for: it has no
+	// provider to ask, so nothing is decided or recorded.
+	ErrNoBinding   = errors.New("sandbox: the org has no Sandbox binding open")
 	ErrNotFound    = errors.New("sandbox: no such org")
 	ErrRefused     = errors.New("sandbox: the provider refused the operation")
 	ErrState       = errors.New("sandbox: the org is not in a state for this")
@@ -304,12 +307,15 @@ var (
 // history is what an org's container stream says: its version, the latest holding request per
 // operation, the owner's confirmations no cleared request has retired, and when lucy last started
 // the container: its latest successful `up`, zero when there is none or a successful `down`
-// followed it. A failed operation, or a successful restart, leaves it as it was.
+// followed it. A failed operation, or a successful restart, leaves it as it was. lastStart is when
+// lucy's latest successful `up` or `restart` was recorded as done, which is after the container it
+// made started; zero when there is none or a successful `down` followed it.
 type history struct {
 	version   int64
 	holding   map[Op]Requested
 	confirmed []Confirmed
 	started   time.Time
+	lastStart time.Time
 }
 
 func (h history) unspent() []policy.Approval {
@@ -363,9 +369,11 @@ func (s *Sandbox) history(ctx context.Context, org string) (history, error) {
 				switch {
 				case a.Error != "":
 				case a.Op == OpUp:
-					h.started = e.Time
+					h.started, h.lastStart = e.Time, e.Time
+				case a.Op == OpRestart:
+					h.lastStart = e.Time
 				case a.Op == OpDown:
-					h.started = time.Time{}
+					h.started, h.lastStart = time.Time{}, time.Time{}
 				}
 			}
 		}

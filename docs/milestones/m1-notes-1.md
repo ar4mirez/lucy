@@ -2,7 +2,7 @@
 id: m1-notes-1
 title: "m1: notes for slices 1 to 5"
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-CRED-004, LUCY-CRED-005, LUCY-RUN-001, LUCY-RUN-006, LUCY-SBX-001]
 ---
@@ -49,23 +49,23 @@ What slices 1 to 5 of [m1](m1.md) built and what they still wait on, split out o
   `Provider` runs org containers, opened from an ai-sdlc `AdapterBinding` with `interface: Sandbox`
   (`sandbox.Providers`), and `internal/sandbox/berth` is the first one, a client of berth's
   documented API v1 on its socket, checked against an excerpt of berth's OpenAPI document and a fake
-  berth (`berthtest`); tests and CI never reach a real berth. Every `up`, `restart` or `down` goes
-  through `sandbox.Sandbox`, which asks the policy engine with the org container's live sessions as
-  facts (the `container` kind, rule set version 6), records the decision before acting, and holds
-  while sessions are live until the owner confirms stopping exactly those sessions; a confirmation
-  lapses when they change and is spent once used. A cleared `restart` or `down` holds the container
-  in the runner broker until berth is done, so no session is placed in it meanwhile; the hold is
-  rebuilt from the log and expires on its own. The owner lists what waits with `lucy sandbox held`
-  (`sandbox.held`) and confirms one decision with `lucy sandbox confirm` (`sandbox.confirm`); a
-  decision a newer request replaced is refused. An org's running container with no work for 30
-  minutes is stopped by the same guarded `down` (`Sandbox.StopIdle`), and only for the orgs lucy
-  holds a binding for, and only when lucy's latest successful `up` or `down` of it was an `up` (a
-  failed stop is retried on the next check): a container someone else started is left alone (seeing
-  an outside restart of one lucy started needs berth to report the container's start time, a berth
-  follow-up). Slice 18 built the container Pilot on berth's supervised processes
-  ([D16](../decisions/D16-pilots-in-berth-containers.md)). What remains: the daemon's guarded
-  operations and idle stop on an org's binding, and those checked against a real berth
-  (TODO(LUCY-SBX-001)); CI's `pilot-isolation` job runs a real berth for processes and placement.
+  berth (`berthtest`). Every `up`, `restart` or `down` goes through `sandbox.Sandbox`, which asks
+  the policy engine with the org container's live sessions as facts (the `container` kind), records
+  the decision before acting, and holds while sessions are live until the owner confirms stopping
+  exactly those sessions; a confirmation lapses when they change and is spent once used. A cleared
+  `restart` or `down` holds the container in the runner broker until berth is done, so no session
+  is placed in it meanwhile; the hold is rebuilt from the log and expires on its own. The daemon
+  opens each org's Sandbox binding and serves these over the API: the owner asks with `lucy sandbox
+  up|restart|down` (`sandbox.request`), lists what waits with `lucy sandbox held` and confirms one
+  decision with `lucy sandbox confirm`; a decision a newer request replaced is refused. On a timer
+  it stops an org's container with no work for 30 minutes by the same guarded `down`
+  (`Sandbox.StopIdle`), only for the orgs it holds a binding for, only a container lucy started
+  (its latest successful `up` or `down` was an `up`) that berth's `started_at` shows was not
+  restarted outside lucy since. A restarted daemon keeps all of it, from the log, and CI's
+  `pilot-isolation` job drives the operations on a real berth in a throwaway org
+  ([sandbox-live](../runbooks/sandbox-live.md)). Slice 18 built the container Pilot on berth's
+  supervised processes ([D16](../decisions/D16-pilots-in-berth-containers.md)). What remains:
+  `lucy runner` opening berth from the org's binding (TODO(LUCY-SBX-002)).
 - **4a, credential gateway.** `internal/gateway` ([gateway](../tech/gateway.md)): one gateway per
   org, outside its container. A worker calls `/<route>/<path>`; the route's allowlist (methods on a
   segment-bounded path prefix) decides what is forwarded, to an `https://` upstream only. The name

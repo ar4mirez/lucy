@@ -344,6 +344,13 @@ func (c *Client) SandboxHeld(ctx context.Context) (api.HeldList, error) {
 	return r, err
 }
 
+// SandboxRequest calls sandbox.request.
+func (c *Client) SandboxRequest(ctx context.Context, p api.RequestParams) (api.RequestResult, error) {
+	var r api.RequestResult
+	err := c.Call(ctx, api.MethodRequest, p, &r)
+	return r, err
+}
+
 // SandboxConfirm calls sandbox.confirm.
 func (c *Client) SandboxConfirm(ctx context.Context, p api.ConfirmParams) (api.ConfirmResult, error) {
 	var r api.ConfirmResult

@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 171
+version: 172
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -24,4 +24,25 @@ Changes since the last release. When a version is cut, its section moves to
   change cannot start a container run on an upgraded daemon, so upgrade both together.
   ([#206](https://github.com/ar4mirez/lucy/issues/206))
 
+### Added
+
+- `lucy sandbox up|restart|down <org>` starts, restarts or stops an org's container through the
+  daemon (`sandbox.request`, OpenRPC revision 57, admin scope). The daemon decides each one with
+  the policy engine, records the decision before berth is asked, and holds it for you while a
+  session is live in the container: `lucy sandbox held` lists it and `lucy sandbox confirm`
+  confirms stopping exactly those sessions, after which asking again runs it once. An org whose
+  Sandbox binding does not open is never acted on. Held operations, confirmations and which
+  containers lucy started survive a daemon restart. See the
+  [containers runbook](docs/runbooks/containers.md).
+- The daemon stops an org's idle container on a timer: a container lucy started that has had no
+  work for 30 minutes, by the same guarded `down`. A container lucy did not start, one restarted
+  outside lucy since (berth's `started_at` is later than lucy's last `up` or `restart`), and one
+  whose start berth does not report are left alone.
+- `TestSandboxLifecycleLive`, an opt-in test of the container operations on a real berth in a
+  throwaway org, run by CI's `pilot-isolation` job
+  ([runbook](docs/runbooks/sandbox-live.md)).
+
 ### Changed
+
+- `sandbox.confirm` is now unavailable only for an org whose Sandbox binding does not open; before,
+  the daemon had no Sandbox, so every confirmation was unavailable, and nothing could wait on you.

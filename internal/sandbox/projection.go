@@ -96,8 +96,12 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 }
 
 // Held returns every operation that waits on the owner, oldest first.
-func (s *Sandbox) Held(ctx context.Context) ([]Held, error) {
-	rows, err := s.store.QueryContext(ctx, `SELECT org, op, decision_seq, outcome, live_sessions, since_ns
+func (s *Sandbox) Held(ctx context.Context) ([]Held, error) { return HeldOps(ctx, s.store) }
+
+// HeldOps returns every operation that waits on the owner, oldest first, from store's
+// sandbox_held projection. It needs no provider, so it answers for an org whose binding is gone.
+func HeldOps(ctx context.Context, store *eventstore.Store) ([]Held, error) {
+	rows, err := store.QueryContext(ctx, `SELECT org, op, decision_seq, outcome, live_sessions, since_ns
 		FROM sandbox_held ORDER BY since_ns, org, op`)
 	if err != nil {
 		return nil, err

@@ -2,7 +2,7 @@
 id: runbook-daemon
 title: The daemon and its API
 status: active
-version: 48
+version: 49
 owner: ar4mirez
 requirements: [LUCY-RUN-001, LUCY-RUN-005, LUCY-OPS-005, LUCY-API-001, LUCY-API-003, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-002, LUCY-POL-003, LUCY-SPEC-003, LUCY-SPEC-007, LUCY-SPEC-009]
 ---
@@ -267,18 +267,10 @@ ends archives its open decisions.
 
 ## Container operations
 
-Starting, restarting or stopping an org's container stops every session in it, so while a session
-is live lucy holds the operation for you:
-
-```sh
-lucy sandbox held                       # what waits on you: org, op, decision, the sessions it stops
-lucy sandbox confirm acme restart 41    # confirm stopping exactly those sessions, once
-```
-
-A confirmation lapses if a session starts or ends before lucy asks again, and a newer decision
-replaces the one shown; run `lucy sandbox held` again. The daemon does not open an org's Sandbox
-binding yet (m1 slice 3): until it does, nothing is held and a confirmation is refused as
-`unavailable`.
+Starting, restarting or stopping an org's container stops every session in it, so lucy decides
+each first and holds it for you while a session is live: `lucy sandbox up|restart|down <org>`,
+`lucy sandbox held` and `lucy sandbox confirm <org> <op> <decision>`. See
+[containers](containers.md).
 
 ## An org's credential gateway
 
