@@ -2,7 +2,7 @@
 id: security-pilot-isolation-proof
 title: What CI's pilot-isolation job proves
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-SBX-001]
 ---
@@ -12,7 +12,7 @@ requirements: [LUCY-SBX-001]
 The proof behind [Pilot isolation](../../SECURITY.md#pilot-isolation).
 
 CI's `pilot-isolation` job (`TestPilotIsolation`, Linux) starts probes through the runner's
-production path in throwaway berth 0.14.0 containers, with fixture data and credentials only. A
+production path in throwaway berth 0.15.0 containers, with fixture data and credentials only. A
 control run as the daemon's user gets `runner.lease` answered. From the container, `runner.lease`,
 `decisions.list`, `flights.approve` and `config.reload` fail over the daemon's socket path, an
 unauthenticated remote call and the run's gateway. The probe cannot read the database, the state
@@ -26,6 +26,7 @@ the host home fails, for a Pilot's commit and for a bot's head. The job does not
 escape, a deliberate process of the daemon's uid, or an expired capability.
 
 `TestSandboxLifecycleLive` runs in the same job on its own throwaway berth, socket and org
-([runbook](../runbooks/sandbox-live.md)). Through the daemon's API it starts, restarts and stops
+([runbook](../runbooks/sandbox-live.md)). It inspects the running container as `lucy preflight --check` does, which
+fails on berth's credential mounts. Through the daemon's API it starts, restarts and stops
 the org's container on a real berth, sees the daemon's idle stop stop a container lucy started,
 and sees it leave alone one restarted outside lucy.

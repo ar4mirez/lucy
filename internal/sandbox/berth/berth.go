@@ -44,6 +44,7 @@ const (
 	SchemaMounts  = "berth.mounts/v1"         // an org's socket mounts
 	SchemaTools   = "berth.tools/v1"          // an org's pinned tools
 	SchemaKeys    = "berth.placement-keys/v1" // the keys that verify placement tokens
+	SchemaInspect = "berth.inspect/v1"        // what a container holds, by name and kind (0.15.0)
 )
 
 // maxBody bounds what lucy reads of any berth response.
@@ -198,6 +199,68 @@ func (c *Client) Do(ctx context.Context, org string, op sandbox.Op) error {
 		return fmt.Errorf("%w: %s of org %q answered for %q", ErrContract, op, org, doc.Org)
 	}
 	return nil
+}
+
+var _ sandbox.Inspector = (*Client)(nil)
+
+// Inspect implements sandbox.Inspector: GET /v1/orgs/{org}/inspect. berth classifies each value
+// where it reads it and never sends one; lucy decodes only names, kinds, targets and flags.
+func (c *Client) Inspect(ctx context.Context, org string) (sandbox.Inspection, error) {
+	var doc struct {
+		Schema    string `json:"schema"`
+		Org       string `json:"org"`
+		State     string `json:"state"`
+		Inspected bool   `json:"inspected"`
+		Reason    string `json:"reason"`
+		Sources   []struct {
+			Name   string `json:"name"`
+			Status string `json:"status"`
+			Reason string `json:"reason"`
+		} `json:"sources"`
+		Environment []struct {
+			Name    string `json:"name"`
+			Source  string `json:"source"`
+			Process string `json:"process"`
+			Kind    string `json:"kind"`
+		} `json:"environment"`
+		Mounts []struct {
+			Kind   string   `json:"kind"`
+			Target string   `json:"target"`
+			Flags  []string `json:"flags"`
+		} `json:"mounts"`
+	}
+	if err := c.call(ctx, http.MethodGet, orgPath(org, "inspect"), nil, &doc); err != nil {
+		return sandbox.Inspection{}, err
+	}
+	if doc.Schema != SchemaInspect || doc.Org != org {
+		return sandbox.Inspection{}, fmt.Errorf("%w: asked to inspect org %s, answered %s for %q", ErrContract, org, doc.Schema, doc.Org)
+	}
+	switch doc.State {
+	case "running", "stopped", "unknown":
+	default:
+		return sandbox.Inspection{}, fmt.Errorf("%w: org %s is in unknown state %q", ErrContract, org, doc.State)
+	}
+	// An inspected container has lists, if empty ones: a missing one is not "nothing there".
+	if doc.Inspected && (doc.Sources == nil || doc.Environment == nil || doc.Mounts == nil) {
+		return sandbox.Inspection{}, fmt.Errorf("%w: org %s is inspected without its sources, environment and mounts", ErrContract, org)
+	}
+	out := sandbox.Inspection{Org: org, State: doc.State, Inspected: doc.Inspected, Reason: doc.Reason}
+	for _, s := range doc.Sources {
+		out.Sources = append(out.Sources, sandbox.InspectedSource{Name: s.Name, Status: s.Status, Reason: s.Reason})
+	}
+	for _, v := range doc.Environment {
+		if v.Name == "" || v.Kind == "" {
+			return sandbox.Inspection{}, fmt.Errorf("%w: org %s has a variable without a name or a kind", ErrContract, org)
+		}
+		out.Environment = append(out.Environment, sandbox.InspectedVar{Name: v.Name, Source: v.Source, Process: v.Process, Kind: v.Kind})
+	}
+	for _, m := range doc.Mounts {
+		if m.Target == "" || m.Flags == nil {
+			return sandbox.Inspection{}, fmt.Errorf("%w: org %s has a mount without a target or its flags", ErrContract, org)
+		}
+		out.Mounts = append(out.Mounts, sandbox.InspectedMount{Kind: m.Kind, Target: m.Target, Flags: m.Flags})
+	}
+	return out, nil
 }
 
 var _ sandbox.Processes = (*Client)(nil)

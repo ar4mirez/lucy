@@ -1,7 +1,7 @@
 // Package preflight is `lucy preflight --check` (LUCY-OPS-002, LUCY-SEC-007): read-only checks of
 // what lucy needs and how the machine is set up. It never runs sudo, never installs or changes
-// anything, and never starts, stops or inspects berth or any container: a tool is checked by its
-// binary only. A probe that would need root reports unknown, with the command for the owner to run.
+// anything, and never starts, stops or changes a container: a tool is checked by its binary only,
+// and an org's container is inspected through its Sandbox provider's read-only calls. A probe that would need root reports unknown, with the command for the owner to run.
 package preflight
 
 import (
@@ -26,7 +26,7 @@ const (
 
 // Result is one check.
 type Result struct {
-	Area   string `json:"area"` // inventory, invariants, incidents or host
+	Area   string `json:"area"` // inventory, invariants, incidents, containers or host
 	ID     string `json:"id"`
 	Status Status `json:"status"`
 	Detail string `json:"detail"`
@@ -64,6 +64,11 @@ type Env struct {
 	// Linked reports whether lucy's bin directory links a tool's programs in its pinned version
 	// (Mise.Linked); nil when mise is not there to ask.
 	Linked func(ctx context.Context, t Tool) bool
+	// Containers lists the org containers lucy holds a Sandbox binding for; nil leaves the
+	// containers area out (lucy preflight --repair, which repairs none).
+	Containers func() (Containers, error)
+	// Resolve returns a path with its symlinks followed, or as given; nil compares paths as given.
+	Resolve func(path string) string
 }
 
 // Dirs are lucy's own directories and files.
@@ -77,12 +82,13 @@ type Dirs struct {
 	Named bool
 }
 
-// Check runs every check, in order: inventory, invariants, incidents, host.
+// Check runs every check, in order: inventory, invariants, incidents, containers, host.
 func Check(ctx context.Context, env Env) []Result {
 	var out []Result
 	out = append(out, inventory(ctx, env)...)
 	out = append(out, invariants(ctx, env)...)
 	out = append(out, incidents(ctx, env)...)
+	out = append(out, containers(ctx, env)...)
 	out = append(out, host(ctx, env)...)
 	return out
 }

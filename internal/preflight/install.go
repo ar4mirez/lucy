@@ -29,7 +29,7 @@ type Tool struct {
 // Manifest is lucy's pinned toolchain, in install order. OS prerequisites (git, a container
 // runtime) and mise itself are checked by lucy preflight --check, never installed.
 var Manifest = []Tool{
-	{Name: "berth", Mise: "github:ar4mirez/berth", Version: "0.14.0", Bins: []string{"berth"}},
+	{Name: "berth", Mise: "github:ar4mirez/berth", Version: "0.15.0", Bins: []string{"berth"}},
 	{Name: "claude-code", Mise: "claude", Version: claudecode.Pinned, Bins: []string{"claude"}},
 	{Name: "node", Mise: "node", Version: "26.13.1", Bins: []string{"node", "npm", "npx"}, Optional: true},
 	{Name: "gh-axi", Mise: "npm:gh-axi", Version: "0.1.52", Bins: []string{"gh-axi"}, Optional: true, Needs: "node"},

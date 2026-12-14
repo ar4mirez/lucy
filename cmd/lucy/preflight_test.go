@@ -6,10 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 
 	"github.com/ar4mirez/lucy/internal/preflight"
+	"github.com/ar4mirez/lucy/internal/sandbox/berth/berthtest"
+	"github.com/ar4mirez/lucy/internal/testenv"
 )
 
 // --socket names the daemon preflight checks: its lock and runtime directory are the ones beside
@@ -60,5 +63,51 @@ func TestPreflightSocketFlagChecksItsOwnLock(t *testing.T) {
 	}
 	if r := m["invariants/runtime-dir"]; r.Status != preflight.Fail {
 		t.Errorf("the --socket directory (0755) was not the one checked: %+v", r)
+	}
+}
+
+// lucy preflight --check inspects each org container through the binding in the daemon's resources
+// (LUCY-CRED-005): a token fails it, naming the variable and its kind, and it changes nothing.
+func TestPreflightChecksBoundContainers(t *testing.T) {
+	testenv.Isolate(t)
+	fake := berthtest.Start(t, "acme")
+	fake.SetRunning("acme", true)
+	fake.SetInspection("acme", berthtest.Inspection{
+		Environment: []berthtest.Var{{Name: "DEPLOY", Source: "org", Kind: "none"}, {Name: "GH_TOKEN", Source: "org", Kind: "github-token"}},
+	})
+	resources := t.TempDir()
+	for name, doc := range map[string]string{
+		"sandbox.yaml": "apiVersion: ai-sdlc.io/v1alpha1\nkind: AdapterBinding\nmetadata: { name: berth, namespace: acme }\n" +
+			"spec: { interface: Sandbox, type: berth, version: 1.0.0, config: { socket: " + fake.Socket + " } }\n",
+		"gateway.yaml": "apiVersion: ai-sdlc.io/v1alpha1\nkind: AdapterBinding\nmetadata: { name: gateway, namespace: acme }\n" +
+			"spec:\n  interface: SecretStore\n  type: lucy-gateway\n  version: 1.0.0\n  config:\n    routes:\n" +
+			"      - { name: deploy, upstream: \"https://forge.invalid\", credential: deploy, allow: [ { methods: [GET], path: /x } ] }\n",
+	} {
+		if err := os.WriteFile(filepath.Join(resources, name), []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out, errb bytes.Buffer
+	code := runPreflight([]string{"--check", "--json", "--resources", resources}, &out, &errb)
+	var rs []preflight.Result
+	if err := json.Unmarshal(out.Bytes(), &rs); err != nil {
+		t.Fatalf("%v: %s %s", err, out.String(), errb.String())
+	}
+	var got []preflight.Result
+	for _, r := range rs {
+		if r.Area == "containers" {
+			got = append(got, r)
+		}
+	}
+	if code != 1 || len(got) != 1 || got[0].ID != "acme" || got[0].Status != preflight.Fail {
+		t.Fatalf("code %d: %+v", code, got)
+	}
+	for _, want := range []string{"GH_TOKEN (github-token, credential-like name; org)", "DEPLOY (named in the gateway binding; org)"} {
+		if !strings.Contains(got[0].Detail, want) {
+			t.Errorf("detail %q does not say %q", got[0].Detail, want)
+		}
+	}
+	if changes := fake.Changes(); len(changes) != 0 {
+		t.Errorf("preflight changed berth: %+v", changes)
 	}
 }

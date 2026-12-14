@@ -98,6 +98,10 @@ func get(t *testing.T, sock, method, path, body string) (int, []byte) {
 // TestFakeAnswersFitBerthSchemas checks the fake against berth's documented response schemas.
 func TestFakeAnswersFitBerthSchemas(t *testing.T) {
 	f := berthtest.Start(t, "acme")
+	f.SetInspection("acme", berthtest.Inspection{
+		Environment: []berthtest.Var{{Name: "X", Source: "org", Kind: "none"}},
+		Mounts:      []berthtest.Mounted{{Kind: "bind", Target: "/w"}},
+	})
 	errSchema := schema(t, "/components/schemas/Error")
 	cases := []struct {
 		method, path, body, docPath string
@@ -115,6 +119,10 @@ func TestFakeAnswersFitBerthSchemas(t *testing.T) {
 		{"GET", "/v1/orgs/nope", "", "", 404},
 		{"GET", "/v1/orgs/acme?lines=5", "", "", 400},
 		{"DELETE", "/v1/orgs/acme", "", "", 404},
+		{"GET", "/v1/orgs/acme/inspect", "", "/v1/orgs/{org}/inspect", 200}, // stopped
+		{"POST", "/v1/orgs/acme/up", `{"confirm":"acme"}`, "/v1/orgs/{org}/up", 200},
+		{"GET", "/v1/orgs/acme/inspect", "", "/v1/orgs/{org}/inspect", 200},
+		{"GET", "/v1/orgs/nope/inspect", "", "", 404},
 	}
 	for _, c := range cases {
 		status, raw := get(t, f.Socket, c.method, c.path, c.body)
@@ -393,6 +401,25 @@ spec:
 		mod(&bb)
 		if _, err := berth.Open(bb); err == nil {
 			t.Errorf("%s: opened", name)
+		}
+	}
+}
+
+// An inspect answer for another org, of another schema, or inspected without its lists is a
+// contract break, never read as an empty, clean container.
+func TestInspectRefusesUndocumentedAnswers(t *testing.T) {
+	const head = `{"schema":"berth.inspect/v1","org":"acme","state":"running","inspected":true,"reason":""`
+	for name, body := range map[string]string{
+		"another schema": `{"schema":"berth.inspect/v2","org":"acme","state":"running"}`,
+		"another org":    `{"schema":"berth.inspect/v1","org":"beta","state":"running"}`,
+		"unknown state":  `{"schema":"berth.inspect/v1","org":"acme","state":"paused"}`,
+		"no lists":       head + `}`,
+		"no kind":        head + `,"sources":[],"environment":[{"name":"X"}],"mounts":[]}`,
+		"no flags":       head + `,"sources":[],"environment":[],"mounts":[{"target":"/x"}]}`,
+	} {
+		c := serveRaw(t, func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(body)) })
+		if _, err := c.Inspect(context.Background(), "acme"); !errors.Is(err, berth.ErrContract) {
+			t.Errorf("%s: %v, want ErrContract", name, err)
 		}
 	}
 }

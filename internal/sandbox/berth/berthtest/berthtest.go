@@ -10,7 +10,8 @@
 //
 // It also serves berth#216's supervised processes (POST, GET and DELETE
 // /v1/orgs/{org}/processes/{name}), an org's socket mounts and pinned tools (GET), and the placement
-// keys (GET /v1/placement/keys), signing placement tokens with a fixed test key (PlacementToken),
+// keys (GET /v1/placement/keys), and what a container holds (GET /v1/orgs/{org}/inspect, as a test
+// sets it), signing placement tokens with a fixed test key (PlacementToken),
 // never a real one.
 package berthtest
 
@@ -58,6 +59,7 @@ type Server struct {
 	procs   map[string]map[string]*proc // org -> name -> its supervised process
 	mounts  map[string][]map[string]any // org -> its socket mounts, as berth.mounts/v1 lists them
 	tools   map[string][]map[string]any // org -> its pinned tools, as berth.tools/v1 lists them
+	inspect map[string]Inspection       // org -> what its running container holds (SetInspection)
 	nextPID int
 }
 
@@ -109,6 +111,37 @@ func (s *Server) PinTool(org, name, source, version string, installed bool) {
 	s.tools[org] = append(s.tools[org], map[string]any{"name": name, "source": source, "version": version, "installed": installed})
 }
 
+// Var is a variable in a container, as berth.inspect/v1 lists it.
+type Var struct {
+	Name    string `json:"name"`
+	Source  string `json:"source"`
+	Process string `json:"process"`
+	Kind    string `json:"kind"`
+}
+
+// Mounted is a mount in a container, as berth.inspect/v1 lists it.
+type Mounted struct {
+	Kind     string   `json:"kind"`
+	Target   string   `json:"target"`
+	ReadOnly bool     `json:"read_only"`
+	Flags    []string `json:"flags"`
+}
+
+// Inspection is what a running org's container holds. Unknown names the sources berth couldn't
+// see, with why.
+type Inspection struct {
+	Environment []Var
+	Mounts      []Mounted
+	Unknown     map[string]string
+}
+
+// SetInspection sets what org's container holds while it runs: nothing until set.
+func (s *Server) SetInspection(org string, i Inspection) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.inspect[org] = i
+}
+
 // Exit ends org's process name with code, as its program exiting would.
 func (s *Server) Exit(org, name string, code int) {
 	s.mu.Lock()
@@ -147,7 +180,8 @@ func Start(t testing.TB, orgs ...string) *Server {
 		t.Fatal(err)
 	}
 	s := &Server{Socket: sock, orgs: map[string]bool{}, started: map[string]string{}, fail: map[string]error{}, version: "0.0.0-test",
-		procs: map[string]map[string]*proc{}, mounts: map[string][]map[string]any{}, tools: map[string][]map[string]any{}, nextPID: 4000}
+		procs: map[string]map[string]*proc{}, mounts: map[string][]map[string]any{}, tools: map[string][]map[string]any{},
+		inspect: map[string]Inspection{}, nextPID: 4000}
 	for _, o := range orgs {
 		s.orgs[o] = false
 	}
@@ -266,6 +300,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSON(w, doc)
 			return
+		case op == "inspect" && r.Method == http.MethodGet:
+			if !known {
+				fail(w, http.StatusNotFound, "not-found", "unknown org '"+org+"'", "run: berth org create "+org)
+				return
+			}
+			s.inspectDoc(w, org, running)
+			return
 		case op == "" && r.Method == http.MethodGet:
 			if !known {
 				fail(w, http.StatusNotFound, "not-found", "unknown org '"+org+"'", "run: berth org create "+org)
@@ -280,6 +321,35 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	fail(w, http.StatusNotFound, "not-found", "no such endpoint", "")
+}
+
+// inspectDoc is berth.inspect/v1: a stopped org is not inspected, and every source is unknown.
+func (s *Server) inspectDoc(w http.ResponseWriter, org string, running bool) {
+	i, state, reason := s.inspect[org], "running", ""
+	if !running {
+		i, state, reason = Inspection{}, "stopped", "the container isn't running"
+	}
+	sources := []map[string]string{}
+	for _, n := range []string{"image", "compose", "org", "processes"} {
+		why := i.Unknown[n]
+		if !running {
+			why = reason
+		}
+		status := "inspected"
+		if why != "" {
+			status = "unknown"
+		}
+		sources = append(sources, map[string]string{"name": n, "status": status, "reason": why})
+	}
+	env, mounts := append([]Var{}, i.Environment...), []Mounted{}
+	for _, m := range i.Mounts {
+		if m.Flags == nil {
+			m.Flags = []string{}
+		}
+		mounts = append(mounts, m)
+	}
+	writeJSON(w, map[string]any{"schema": "berth.inspect/v1", "org": org, "state": state, "inspected": running, "reason": reason,
+		"sources": sources, "environment": env, "mounts": mounts})
 }
 
 func (s *Server) info(w http.ResponseWriter, org string, running bool, startedAt string, set bool) {
