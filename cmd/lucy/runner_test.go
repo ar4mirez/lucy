@@ -98,12 +98,15 @@ func TestRunnerContainerPlacementOpensBerthFromTheOrgsBinding(t *testing.T) {
 	resources := t.TempDir()
 	args := []string{"runner", "--org", "acme", "--placement", "container", "--socket", sock, "--harness", "claude-code",
 		"--runs-dir", runs, "--resources", resources}
-	want := "org \"acme\" has no Sandbox binding"
-	if !peerns.Supported {
-		want = "container placement needs Linux"
-	}
 	code, _, errOut := lucy(args...)
-	if code != 2 || !strings.Contains(errOut, want) || !strings.Contains(errOut, "--berth-socket") {
+	if !peerns.Supported {
+		// Container placement is refused before the binding is read.
+		if code != 2 || !strings.Contains(errOut, "container placement needs Linux") {
+			t.Fatalf("off Linux: code %d stderr %q", code, errOut)
+		}
+		return
+	}
+	if code != 2 || !strings.Contains(errOut, "org \"acme\" has no Sandbox binding") || !strings.Contains(errOut, "--berth-socket") {
 		t.Fatalf("no binding: code %d stderr %q", code, errOut)
 	}
 }
