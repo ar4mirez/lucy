@@ -49,6 +49,7 @@ const (
 	MethodRuns        = "runs.list"
 	MethodHeld        = "sandbox.held"
 	MethodConfirm     = "sandbox.confirm"
+	MethodRequest     = "sandbox.request"
 	MethodGwRoutes    = "gateway.routes"
 	MethodGwUse       = "gateway.use"
 	MethodGwVerify    = "gateway.verify"
@@ -142,6 +143,7 @@ var methods = []Method{
 	{MethodAttach, "A run's live session, for lucy attach (LUCY-VIEW-001): the run's state, its open question, and its streamed events after a sequence number, waiting up to wait_ms for one when none is new yet. Reading never touches the session.", "query", ScopeAttachView, false, typeOf[AttachParams](), typeOf[AttachPage]()},
 	{MethodRuns, "Runs and their leases, in the order they were queued.", "query", ScopeRead, false, typeOf[RunsParams](), typeOf[RunsPage]()},
 	{MethodHeld, "Operations on an org's container that wait on the owner: each would stop the sessions live in it, oldest first.", "query", ScopeRead, false, typeOf[NoParams](), typeOf[HeldList]()},
+	{MethodRequest, "Ask, as the owner, to start (up), restart (restart) or stop (down) an org's container through its Sandbox binding. The daemon asks the policy engine with the sessions live in the container as facts and records the decision before the provider is called. With no live session the operation is cleared and run; with live sessions it is holding: nothing runs, the answer names the sessions and needs_owner, and sandbox.confirm confirms stopping exactly those sessions, after which asking again runs it once. A cleared restart or down holds the container, so no session is placed in it while the provider works, and the hold ends when the provider is done. A failure of the provider after the clearance is in error, with acted false. Refused with unavailable when the org has no Sandbox binding that opens, or when the container's live sessions changed while deciding (ask again). Needs admin, which no paired device holds.", "command", ScopeAdmin, true, typeOf[RequestParams](), typeOf[RequestResult]()},
 	{MethodConfirm, "Confirm stopping the live sessions a waiting container operation names; the daemon's next request for it is then cleared, while those sessions are unchanged.", "command", ScopeDecide, true, typeOf[ConfirmParams](), typeOf[ConfirmResult]()},
 	{MethodGwRoutes, "An org's credential gateway routes, as the daemon loaded them from the org's SecretStore binding. No credential is in them.", "query", ScopeGateway, false, typeOf[GatewayRoutesParams](), typeOf[GatewayRoutes]()},
 	{MethodGwUse, "Decide an org gateway's use of a route's credential through the policy engine, and record the decision and the request, before the gateway forwards it.", "command", ScopeGateway, true, typeOf[GatewayUseParams](), typeOf[GatewayDecision]()},
@@ -644,6 +646,26 @@ type HeldOp struct {
 	Outcome      string    `json:"outcome" doc:"holding, or denied when an earlier confirmation lapsed because the live sessions changed."`
 	LiveSessions []string  `json:"live_sessions" doc:"The runs live in the container, which the operation would stop."`
 	Since        time.Time `json:"since" doc:"When it was decided, UTC."`
+}
+
+// RequestParams asks for one container operation.
+type RequestParams struct {
+	Org string `json:"org" lucy:"required,maxlen=128" doc:"The org whose container it is; it needs a Sandbox binding the daemon opened."`
+	Op  string `json:"op" lucy:"required,maxlen=16" doc:"up (start the org), restart (recreate the running container) or down (stop the org and remove its container)."`
+}
+
+// RequestResult answers sandbox.request.
+type RequestResult struct {
+	Org          string   `json:"org" doc:"The org asked about."`
+	Op           string   `json:"op" doc:"The operation asked for."`
+	Outcome      string   `json:"outcome" doc:"The policy decision: cleared, holding or denied."`
+	Rule         string   `json:"rule" doc:"The policy rule that decided."`
+	Reason       string   `json:"reason" doc:"Why, in words."`
+	Decision     int64    `json:"decision" doc:"The recorded policy decision; sandbox.confirm names it when needs_owner."`
+	LiveSessions []string `json:"live_sessions" doc:"The runs live in the container when it was decided, which the operation would stop."`
+	NeedsOwner   bool     `json:"needs_owner" doc:"The owner may confirm stopping live_sessions with sandbox.confirm; asking again then runs it."`
+	Acted        bool     `json:"acted" doc:"The provider ran the operation and it succeeded."`
+	Error        string   `json:"error,omitempty" doc:"Why the provider failed after the operation was cleared, capped; empty otherwise."`
 }
 
 // ConfirmParams confirms one waiting container operation.

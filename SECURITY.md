@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 39
+version: 40
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -238,6 +238,14 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
   existing one, and removes it by the guarded removal after the program exits; a refusal leaves
   the outcome unchanged. A killed shim's checkout stays, readable to the org's later runs without
   a checkout, until its next run with one sweeps it.
+- **Container operations are guarded.** The daemon starts, restarts or stops an org's container
+  only through that org's Sandbox binding, and only on a recorded policy clearance (the
+  `container` action kind): `lucy sandbox up|restart|down` (`sandbox.request`, admin scope, which
+  no paired device holds) or its own idle stop of a container it started. With sessions live in the
+  container the operation holds until the owner confirms exactly those sessions; a confirmation
+  lapses when they change and clears one request. An agent's request is denied, an org with no
+  binding that opens is never acted on, and while a restart or down runs no new session is placed
+  in the container. The log holds the rules, so a restart keeps them ([sandbox](docs/tech/sandbox.md)).
 - **One org on the host.** The first run leased to a runner on the host sets the host org,
   recorded as `runner.host_org_set`; a host lease for any other org is refused (`host_org`). Only
   the owner changes it (`lucy runner host-org <org>`, recorded), and not while any host run is
@@ -267,23 +275,14 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
   or only after the Pilot's processes have ended, before an autonomous posture or a second class
   ([D17](docs/decisions/D17-takeover-by-task-class.md)).
 - **Host placement is no boundary.** Socket modes keep out other users only. The fixture rule and
-  the one host org are what limit it.
+  the one host org are what limit it. A host Pilot holds every scope, `sandbox.request` and
+  `sandbox.confirm` too, so it could stop a container and confirm it; a container Pilot has no daemon socket.
 
 ### Proof
 
-CI's `pilot-isolation` job (`TestPilotIsolation`, Linux) starts probes through the runner's
-production path in throwaway berth 0.14.0 containers, with fixture data and credentials only. A
-control run as the daemon's user gets `runner.lease` answered. From the container, `runner.lease`,
-`decisions.list`, `flights.approve` and `config.reload` fail over the daemon's socket path, an
-unauthenticated remote call and the run's gateway. The probe cannot read the database, the state
-directory, the host home or the planted git and SSH credentials, or reach the daemon's, berth's,
-another run's or unrelated Unix sockets. Another org's route, an unlisted route and a revoked
-capability are refused, as are gateway requests from the host's namespace. Its environment and
-files hold no capability or host path. The git socket refuses another ref, a commit by id and a
-push to the default branch; the push lands in quarantine, the push gate holds it for failing
-checks and the remote's refs do not move. A check stage that dials the daemon's socket or reads
-the host home fails, for a Pilot's commit and for a bot's head. The job does not try a container
-escape, a deliberate process of the daemon's uid, or an expired capability.
+CI's `pilot-isolation` job starts probes through the runner's production path in throwaway berth
+0.14.0 containers, with fixture data and credentials only, and drives the daemon's container
+operations on a real berth: [what it proves](docs/security/pilot-isolation-proof.md).
 
 ## Deletes
 

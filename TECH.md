@@ -2,7 +2,7 @@
 id: tech
 title: "lucy: technical specification"
 status: active
-version: 53
+version: 54
 owner: ar4mirez
 requirements: [LUCY-EVT-001, LUCY-EVT-002, LUCY-EVT-003, LUCY-EVT-004, LUCY-EVT-005, LUCY-EVT-006, LUCY-API-001, LUCY-API-002, LUCY-API-003, LUCY-API-004, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-001, LUCY-POL-002, LUCY-POL-003, LUCY-POL-004, LUCY-POL-005, LUCY-POL-006, LUCY-POL-007, LUCY-SPEC-004, LUCY-SPEC-009, LUCY-SIM-001, LUCY-SIM-002, LUCY-RUN-001, LUCY-RUN-002, LUCY-RUN-003, LUCY-RUN-013, LUCY-CRED-001, LUCY-OPS-001, LUCY-REPO-007, LUCY-SEC-002]
 ---
@@ -160,7 +160,7 @@ before returning it. The request model, facts, rule order, decision record and p
   environment, in its own process group, which is killed whenever the run ends or is stopped so no
   descendant outlives it, and deletes the directory through the path guard. With
   `--placement container` it runs each Pilot in its org's berth container instead
-  ([sandbox](docs/tech/sandbox.md)); a cloud runner later speaks the same protocol.
+  ([sandbox-pilots](docs/tech/sandbox-pilots.md)); a cloud runner later speaks the same protocol.
 - **Org sandbox** (LUCY-SBX-001 to LUCY-SBX-003), in `internal/sandbox`: the runtime seam, with
   berth as its first provider; nothing stops a container's work without a recorded clearance:
   [docs/tech/sandbox.md](docs/tech/sandbox.md).

@@ -187,12 +187,23 @@ func TestDaemonAndClients(t *testing.T) {
 	if code != 0 || !strings.HasPrefix(out, "audit: verified\nentries: 2\nhead: ") {
 		t.Errorf("audit verify: code %d stdout %q", code, out)
 	}
-	// No Sandbox binding is open: nothing waits on the owner, and a confirmation goes nowhere.
+	// No Sandbox binding is open: nothing waits on the owner, and neither a request nor a
+	// confirmation goes anywhere.
 	if code, out, errOut := lucy("sandbox", "held", "--socket", sock); code != 0 || out != "held[0]: no container operation waits on you\n" {
 		t.Errorf("sandbox held: code %d stdout %q stderr %q", code, out, errOut)
 	}
+	if code, out, errOut := lucy("sandbox", "up", "--socket", sock, "acme"); code != 1 || out != "" ||
+		!strings.Contains(errOut, "(unavailable)") || !strings.Contains(errOut, "no Sandbox binding that opens") {
+		t.Errorf("sandbox up: code %d stdout %q stderr %q", code, out, errOut)
+	}
+	if code, out, errOut := lucy("sandbox", "destroy", "acme"); code != 2 || out != "" || !strings.Contains(errOut, `unknown sandbox command "destroy"`) {
+		t.Errorf("sandbox destroy: code %d stdout %q stderr %q", code, out, errOut)
+	}
+	if code, out, errOut := lucy("sandbox", "down", "--socket", sock); code != 2 || out != "" || !strings.Contains(errOut, "needs one org") {
+		t.Errorf("sandbox down without an org: code %d stdout %q stderr %q", code, out, errOut)
+	}
 	if code, out, errOut := lucy("sandbox", "confirm", "--socket", sock, "acme", "restart", "7"); code != 1 || out != "" ||
-		!strings.Contains(errOut, "(unavailable)") || !strings.Contains(errOut, "no Sandbox binding open") {
+		!strings.Contains(errOut, "(unavailable)") || !strings.Contains(errOut, "no Sandbox binding that opens") {
 		t.Errorf("sandbox confirm: code %d stdout %q stderr %q", code, out, errOut)
 	}
 	// No run has had a slot yet; a discard names the slot first and repeats it after --confirm.
@@ -334,6 +345,32 @@ func TestQuestionsEscapeUntrustedText(t *testing.T) {
 	}
 	if untrusted("a,\x00b") != `"a,\u0000b"` || untrusted("\U000E0041") != `\U000E0041` {
 		t.Error("untrusted escaping")
+	}
+}
+
+func TestRequestResultsAreShownAsTheyCameWithUntrustedTextEscaped(t *testing.T) {
+	for name, c := range map[string]struct {
+		res  api.RequestResult
+		want string
+	}{
+		"acted": {api.RequestResult{Org: "acme", Op: "up", Outcome: "cleared", Decision: 12, Acted: true},
+			"acted: up acme\ndecision: 12\n"},
+		"holding": {api.RequestResult{Org: "acme", Op: "restart", Outcome: "holding", Rule: "container.live-sessions", Decision: 41, NeedsOwner: true,
+			Reason: "2 sessions live in the org's container would stop", LiveSessions: []string{"f1#1", "f2\x1b[2K#1"}},
+			"holding: restart acme\ndecision: 41\nreason: 2 sessions live in the org's container would stop\n" +
+				`live_sessions[2]: f1#1 f2\u001B[2K#1` + "\n" +
+				"help: run `lucy sandbox confirm acme restart 41` to confirm stopping those sessions, then run `lucy sandbox restart acme` again\n"},
+		"denied": {api.RequestResult{Org: "acme", Op: "down", Outcome: "denied", Decision: 43, Reason: "a confirmation lapsed", LiveSessions: []string{}},
+			"denied: down acme\ndecision: 43\nreason: a confirmation lapsed\nlive_sessions[0]: \n"},
+		"the provider failed": {api.RequestResult{Org: "acme", Op: "up", Outcome: "cleared", Decision: 9, Error: "berth: unavailable\x1b[2J"},
+			"failed: up acme\ndecision: 9\nerror: " + `berth: unavailable\u001B[2J` + "\n" +
+				"help: the decision stands; run `lucy sandbox up acme` again once the provider is reachable\n"},
+	} {
+		var out bytes.Buffer
+		writeRequest(&out, c.res)
+		if got := out.String(); got != c.want {
+			t.Errorf("%s: got\n%q\nwant\n%q", name, got, c.want)
+		}
 	}
 }
 

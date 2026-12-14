@@ -48,8 +48,9 @@ type Server struct {
 	srv *httptest.Server
 
 	mu       sync.Mutex
-	orgs     map[string]bool  // org -> running
-	fail     map[string]error // org -> the next operation fails with this
+	orgs     map[string]bool   // org -> running
+	started  map[string]string // org -> the start time its sheet reports, when set (SetStartedAt)
+	fail     map[string]error  // org -> the next operation fails with this
 	readOnly bool
 	version  string
 	calls    []Call
@@ -145,7 +146,7 @@ func Start(t testing.TB, orgs ...string) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Socket: sock, orgs: map[string]bool{}, fail: map[string]error{}, version: "0.0.0-test",
+	s := &Server{Socket: sock, orgs: map[string]bool{}, started: map[string]string{}, fail: map[string]error{}, version: "0.0.0-test",
 		procs: map[string]map[string]*proc{}, mounts: map[string][]map[string]any{}, tools: map[string][]map[string]any{}, nextPID: 4000}
 	for _, o := range orgs {
 		s.orgs[o] = false
@@ -169,6 +170,14 @@ func (s *Server) Running(org string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.orgs[org]
+}
+
+// SetStartedAt sets the start time org's sheet reports while it runs, instead of StartedAt: an
+// empty at makes the sheet report none. It is how a test restarts a container outside lucy.
+func (s *Server) SetStartedAt(org, at string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.started[org] = at
 }
 
 // SetReadOnly makes the server refuse every change, as `berth --read-only serve` does.
@@ -262,7 +271,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 				fail(w, http.StatusNotFound, "not-found", "unknown org '"+org+"'", "run: berth org create "+org)
 				return
 			}
-			s.info(w, org, running)
+			at, set := s.started[org] // serve holds s.mu
+			s.info(w, org, running, at, set)
 			return
 		case (op == "up" || op == "restart" || op == "down") && r.Method == http.MethodPost:
 			s.operate(w, org, op, known, running, body)
@@ -272,10 +282,16 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	fail(w, http.StatusNotFound, "not-found", "no such endpoint", "")
 }
 
-func (s *Server) info(w http.ResponseWriter, org string, running bool) {
+func (s *Server) info(w http.ResponseWriter, org string, running bool, startedAt string, set bool) {
 	state, remote, started := "stopped", "", any(nil)
 	if running {
 		state, remote, started = "running", "https://claude.ai/code?environment=env_test", StartedAt
+		switch {
+		case set && startedAt == "":
+			started = nil
+		case set:
+			started = startedAt
+		}
 	}
 	writeJSON(w, map[string]any{
 		"schema": "berth.info/v1", "org": org, "container": "claude-" + org, "state": state, "remote_url": remote, "started_at": started,

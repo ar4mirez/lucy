@@ -106,10 +106,10 @@ type Options struct {
 	// LastReload is the last config reload's outcome when it was not applied, which resources.list
 	// carries. Nil, or a zero outcome, means none.
 	LastReload func() api.ReloadOutcome
-	// Containers is the guarded view of the org containers, which sandbox.held and
-	// sandbox.confirm serve. Nil means this daemon has no Sandbox binding open: nothing is held
-	// and a confirmation is unavailable. TODO(LUCY-SBX-001): set it once the daemon opens the
-	// org's Sandbox binding (m1 slice 3).
+	// Containers is the guarded view of the org containers, which sandbox.request, sandbox.held and
+	// sandbox.confirm serve: the daemon's, in front of each org's Sandbox binding. Nil means this
+	// daemon has no Sandbox binding open: nothing is held, and a request or a confirmation is
+	// unavailable.
 	Containers Containers
 	// Placements gives the Sandbox provider of an org's container that proves a container run's
 	// processes are placed there (D16), which runner.placed verifies with: its placement keys and

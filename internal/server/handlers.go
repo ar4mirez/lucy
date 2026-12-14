@@ -60,6 +60,7 @@ func (s *Server) bindAll() map[string]handler {
 		api.MethodAuditExport: bind(s.auditExport),
 		api.MethodHeld:        bind(s.sandboxHeld),
 		api.MethodConfirm:     bind(s.sandboxConfirm),
+		api.MethodRequest:     bind(s.sandboxRequest),
 		api.MethodGwRoutes:    bind(s.gatewayRoutes),
 		api.MethodGwUse:       bind(s.gatewayUse),
 		api.MethodGwVerify:    bind(s.gatewayVerify),

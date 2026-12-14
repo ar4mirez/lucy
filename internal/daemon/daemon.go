@@ -158,6 +158,11 @@ type Options struct {
 	// BackupDelay is how long after start the daemon first checks whether a backup is due;
 	// DefaultBackupDelay when zero, and at once when negative. Later checks are hourly.
 	BackupDelay time.Duration
+	// IdleEvery is how often the daemon looks for an org's container with no work to stop
+	// (LUCY-SBX-001); DefaultIdleEvery when zero. IdleAfter is how long a container may sit with
+	// no work first; DefaultIdleAfter when zero. Only orgs whose Sandbox binding the daemon holds
+	// are looked at, and only a container lucy started is stopped.
+	IdleEvery, IdleAfter time.Duration
 	// CallTimeout bounds one API call; server.DefaultCallTimeout when zero.
 	CallTimeout time.Duration
 	// Dispatch lets the hosted Tower dispatch the Ready Flights it loads; off by default, so the
@@ -478,6 +483,7 @@ func Run(ctx context.Context, opts Options) error {
 			_ = rl.Close() // closed by the shutdown already, or never served
 		}
 	}()
+	containers := newContainerSet(store, broker, placements, log)
 	srv, err := server.New(server.Options{
 		Remote:       func() *api.RemoteInfo { return remoteInfo },
 		Backups:      backupRuns,
@@ -492,6 +498,7 @@ func Run(ctx context.Context, opts Options) error {
 		Capabilities: caps,
 		Checks:       checks.get,
 		Placements:   placements.get,
+		Containers:   containers,
 		Reviews:      revs,
 		Proofs:       prfs,
 		PushFacts: (&pushGate{public: public.get, prText: func(ri runner.RunInfo, commit string) (string, string) {
@@ -575,6 +582,11 @@ func Run(ctx context.Context, opts Options) error {
 		defer close(expiring)
 		expireLeases(ctx, store, broker, caps, log)
 	}()
+	idling := make(chan struct{})
+	go func() {
+		defer close(idling)
+		containers.runIdle(ctx, opts.IdleEvery, opts.IdleAfter)
+	}()
 	towering := make(chan struct{})
 	go func() {
 		defer close(towering)
@@ -625,6 +637,7 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	stop(nil)
 	<-expiring
+	<-idling
 	<-backingUp
 	<-tracing
 	<-towering

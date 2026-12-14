@@ -120,6 +120,27 @@ func TestContainersLucyDidNotStartAreKept(t *testing.T) {
 		f.berth.SetRunning("acme", true)
 		keep(t, f)
 	})
+	t.Run("restarted outside lucy after lucy started it", func(t *testing.T) {
+		f := open(t)
+		f.up("acme")
+		f.ended("acme", "f1")
+		f.berth.SetStartedAt("acme", time.Now().Add(time.Minute).UTC().Format(time.RFC3339))
+		keep(t, f)
+	})
+	t.Run("the provider does not say when it started", func(t *testing.T) {
+		f := open(t)
+		f.up("acme")
+		f.ended("acme", "f1")
+		f.berth.SetStartedAt("acme", "")
+		keep(t, f)
+	})
+	t.Run("the provider's start time does not read", func(t *testing.T) {
+		f := open(t)
+		f.up("acme")
+		f.ended("acme", "f1")
+		f.berth.SetStartedAt("acme", "yesterday")
+		keep(t, f)
+	})
 	t.Run("lucy restarted a container it did not start", func(t *testing.T) {
 		f := open(t)
 		if r := f.request("acme", sandbox.OpRestart); !r.Acted {
@@ -139,6 +160,25 @@ func TestALucyStartedContainerStaysLucysAfterARestart(t *testing.T) {
 	r := f.stopIdle("acme", time.Now().Add(after+time.Minute))
 	if r.NotStartedByLucy || !r.Idle || r.Stop == nil || !r.Stop.Acted || f.berth.Running("acme") {
 		t.Fatalf("%+v", r)
+	}
+}
+
+// A container lucy restarted is the one the provider now reports: its start time is after lucy's
+// `up`, but not after lucy's `restart` was recorded, so it stays lucy's. The idle time counts from
+// that restart.
+func TestAContainerLucyRestartedIsIdleFromTheRestart(t *testing.T) {
+	f := open(t)
+	f.up("acme")
+	if r := f.request("acme", sandbox.OpRestart); !r.Acted {
+		t.Fatalf("restart: %+v", r)
+	}
+	f.berth.SetStartedAt("acme", time.Now().UTC().Format(time.RFC3339))
+	if r := f.stopIdle("acme", time.Now().Add(after/3)); r.NotStartedByLucy || r.Idle {
+		t.Fatalf("soon after the restart: %+v", r)
+	}
+	r := f.stopIdle("acme", time.Now().Add(after+time.Minute))
+	if r.NotStartedByLucy || !r.Idle || r.Stop == nil || !r.Stop.Acted {
+		t.Fatalf("after the idle time: %+v", r)
 	}
 }
 

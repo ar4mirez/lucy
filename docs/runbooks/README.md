@@ -2,7 +2,7 @@
 id: runbooks
 title: Runbooks
 status: active
-version: 12
+version: 13
 owner: ar4mirez
 requirements: []
 ---
@@ -20,6 +20,8 @@ the result.
 | [repository-settings.md](repository-settings.md) | Setting up or auditing the GitHub repository's settings |
 | [security-scans.md](security-scans.md) | A red security check, a new suppression, or a scanner bump |
 | [daemon.md](daemon.md) | Running, checking or stopping the daemon; adding an API method |
+| [containers.md](containers.md) | Starting, restarting or stopping an org's container; why lucy stopped one |
+| [sandbox-live.md](sandbox-live.md) | Exercising those operations on a real berth with a throwaway org |
 | [takeover.md](takeover.md) | Taking over or handing back a ship task class |
 | [shadow.md](shadow.md) | Importing the existing supervisor's tasks for shadow mode |
 | [supervisor.md](supervisor.md) | Turning on suggestions for Pilots' questions: rules, models, budgets |
