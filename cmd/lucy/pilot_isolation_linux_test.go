@@ -156,8 +156,11 @@ func (f *isolationFixture) assertOnlyBerthsMounts(t *testing.T, ctx context.Cont
 		}
 		checked++
 		t.Logf("preflight %s/%s: %s: %s", r.Area, r.ID, r.Status, r.Detail)
-		if r.Status != preflight.Fail || strings.Contains(r.Detail, "variable ") ||
-			!strings.Contains(r.Detail, "mount /home/node/.claude (credentials)") {
+		// What berth could not see follows the findings; it is not one of them.
+		found, _, _ := strings.Cut(r.Detail, "; not seen: ")
+		notAMount := func(finding string) bool { return !strings.HasPrefix(finding, "mount ") }
+		if r.Status != preflight.Fail || slices.ContainsFunc(strings.Split(found, "; "), notAMount) ||
+			!strings.Contains(found, "mount /home/node/.claude (credentials)") {
 			t.Errorf("preflight %s/%s = %s %q, want a fail on berth's credential mounts alone", r.Area, r.ID, r.Status, r.Detail)
 		}
 	}
