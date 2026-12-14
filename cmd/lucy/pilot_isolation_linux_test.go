@@ -25,6 +25,7 @@ const (
 	pilotRun         = "pilot#1"
 	foreignRun       = "foreign#1"
 	botRun           = "bot#1"
+	modelRun         = "model#1"
 )
 
 // TestPilotIsolation exercises the daemon, its credential gateway, and the runner's production
@@ -125,6 +126,41 @@ func TestPilotIsolation(t *testing.T) {
 	f.finish(t, ctx, bot, got)
 	standby.execution.Stop()
 	f.finish(t, ctx, foreign, standby.wait(t, ctx))
+
+	f.assertModelTurn(t, ctx)
+}
+
+// assertModelTurn drives the real harness, in the container with no model login or key, through one
+// turn: its call reaches the model only by the run's gateway socket, where the org's credential is
+// added.
+func (f *isolationFixture) assertModelTurn(t *testing.T, ctx context.Context) {
+	t.Helper()
+	if got := isolationCommand(t, ctx, "docker", "exec", "-u", "node", "claude-"+f.foreignOrg, "claude", "--version"); !strings.HasPrefix(got, claudecode.Pinned+" ") {
+		t.Fatalf("the container's claude is %q, want %s", got, claudecode.Pinned)
+	}
+	lease := f.lease(t, ctx, f.foreignOrg, modelRun)
+	p := &runner.ProcessExecutor{
+		Root: filepath.Join(f.state, "runner", lease.Org), Home: f.home,
+		Harness: claudecode.Adapter{}, Command: []string{"claude"}, StopGrace: time.Second, GatewayDir: f.gatewayDir,
+		Container: &runner.ContainerPlacement{
+			Provider: f.provider, Placer: f.protocol, RunsDir: f.runsDir(lease.Org), MountDir: isolationMount, Lucy: f.lucy,
+		},
+	}
+	x, err := p.Start(ctx, lease)
+	if err != nil {
+		t.Fatalf("start %s: %v", lease.Run, err)
+	}
+	e := &isolationExecution{execution: x}
+	t.Cleanup(func() {
+		if e.result == nil {
+			x.Stop()
+		}
+	})
+	got := e.wait(t, ctx)
+	if got.Outcome != runner.OutcomeDone || !strings.Contains(e.log(), isolationModelSays) {
+		t.Fatalf("the Pilot's model turn: %+v\n%s", got, e.log())
+	}
+	f.finish(t, ctx, lease, got)
 }
 
 func (f *isolationFixture) lease(t *testing.T, ctx context.Context, org, run string) runner.Lease {

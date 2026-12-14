@@ -7,8 +7,9 @@
 //
 //   - it was issued and not revoked, and it is the org's that the gateway serves;
 //   - the route asked for is one of the routes it was issued for (its actions), and, for a
-//     read-only token (a research run's), the request only reads: GET or HEAD, which the gateway
-//     checks on every request;
+//     read-only token (a research run's), the request only reads: GET or HEAD, or a call of the
+//     org's model (a POST that asks it and changes nothing), which the gateway checks on every
+//     request;
 //   - its own expiry has not passed (DefaultTTL after issue, and never past MaxTTL after its
 //     lease's first token was issued);
 //   - the run it was issued for is still leased under the same fence, and that lease has not
@@ -57,7 +58,7 @@ var (
 	ErrExpired  = errors.New("capability: expired")
 	ErrScope    = errors.New("capability: not for this org or route")
 	ErrRunEnded = errors.New("capability: its run is no longer leased under it")
-	ErrReadOnly = errors.New("capability: read-only, for GET and HEAD only")
+	ErrReadOnly = errors.New("capability: read-only, for GET, HEAD and model calls only")
 )
 
 // Capability is an issued token, as the daemon records it: never the token itself.
@@ -67,7 +68,7 @@ type Capability struct {
 	Run           string       `json:"run"`
 	Fence         int64        `json:"fence"`
 	Routes        []string     `json:"routes"`
-	ReadOnly      bool         `json:"read_only,omitempty"` // a research run's: its routes for GET and HEAD only
+	ReadOnly      bool         `json:"read_only,omitempty"` // a research run's: its routes for GET, HEAD and model calls only
 	Issued        time.Time    `json:"issued"`
 	Start         time.Time    `json:"start"` // when its lease's first token was issued
 	Expires       time.Time    `json:"expires"`
@@ -187,7 +188,8 @@ func ID(token string) string {
 }
 
 // Issue makes a token for org's run, leased under fence, for routes, expiring after ttl
-// (DefaultTTL when zero, at most MaxTTL); a readOnly token may use them only to read (GET, HEAD).
+// (DefaultTTL when zero, at most MaxTTL); a readOnly token may use them only to read (GET, HEAD)
+// and to call the org's model.
 // It returns the token, which only the caller ever sees.
 func (i *Issuer) Issue(ctx context.Context, org, run string, fence int64, routes []string, readOnly bool, ttl time.Duration) (string, Capability, error) {
 	if org == "" || run == "" || fence <= 0 || strings.HasPrefix(run, SupervisorPrefix) || strings.HasPrefix(run, ProofPrefix) || strings.HasPrefix(run, ForgePrefix) || strings.HasPrefix(run, PushPrefix) {

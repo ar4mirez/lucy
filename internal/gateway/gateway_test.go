@@ -192,6 +192,7 @@ type fixture struct {
 	res      *resolver
 	tok      string
 	gw       *gateway.Gateway
+	gwRoutes []gateway.Route // as the gateway was opened with them
 	front    *httptest.Server
 }
 
@@ -246,6 +247,7 @@ func open(t *testing.T, tweak func(*gateway.Config)) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(f.gw.Close)
+	f.gwRoutes = cfg.Routes
 	f.front = httptest.NewServer(f.gw)
 	t.Cleanup(f.front.Close)
 	return f

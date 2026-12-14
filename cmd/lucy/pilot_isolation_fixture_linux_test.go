@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -24,6 +25,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/daemon"
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/gateway"
+	"github.com/ar4mirez/lucy/internal/harness/claudecode"
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/sandbox/berth"
 	"github.com/ar4mirez/lucy/internal/tower"
@@ -143,7 +145,9 @@ func (f *isolationFixture) startBerth(t *testing.T, ctx context.Context) {
 		// otherwise moves any directory that has no registered forge repository.
 		settings := strings.NewReplacer("REMOTE_CONTROL=1", "REMOTE_CONTROL=0",
 			"REPO_POLICY=enforce", "REPO_POLICY=warn")
-		isolationWrite(t, envPath, settings.Replace(string(env)))
+		// The image's claude is the version lucy pins, so the harness in the container is the real
+		// one the model run below drives.
+		isolationWrite(t, envPath, settings.Replace(string(env))+"\nCLAUDE_CODE_VERSION="+claudecode.Pinned+"\n")
 		isolationMkdir(t, f.runsDir(org))
 		anchor := isolationListen(t, "unix", filepath.Join(f.runsDir(org), "anchor.sock"))
 		f.berthCommand(t, ctx, "mount", "add", org, "lucy", anchor.Addr().String(), isolationMount+"/anchor.sock")
@@ -274,6 +278,7 @@ func (f *isolationFixture) seedRuns(t *testing.T, ctx context.Context) {
 	for _, task := range []runner.Task{
 		{Run: pilotRun, Org: f.org, Flight: "pilot"},
 		{Run: foreignRun, Org: f.foreignOrg, Flight: "foreign"},
+		{Run: modelRun, Org: f.foreignOrg, Flight: "model"},
 		{Run: botRun, Org: f.org, Flight: "bot", Delivery: tower.DeliveryValidate, Head: f.botHead, PullRequest: 7},
 	} {
 		task.Project, task.Goal, task.Base, task.Generation = isolationProject, "Run the isolation fixture", "main", 1
@@ -323,7 +328,7 @@ spec:
         credential: synthetic-key
         header: X-Fixture-Key
         allow: [{methods: [GET], path: /%s}]
-`, org, port, item.route)
+%s`, org, port, item.route, f.modelRouteYAML(org, port))
 	}
 	var stages strings.Builder
 	for _, stage := range f.stages() {
@@ -340,6 +345,20 @@ spec:
     runway: %s
     stages:
 %s`, f.org, isolationProject, stages.String()))
+}
+
+// modelRouteYAML is the model route of the org whose run drives the real harness: its credential is
+// a synthetic subscription token in Authorization.
+func (f *isolationFixture) modelRouteYAML(org, port string) string {
+	if org != f.foreignOrg {
+		return ""
+	}
+	return fmt.Sprintf(`      - name: models
+        upstream: "https://example.com:%s"
+        credential: synthetic-model
+        prefix: "Bearer "
+        allow: [{methods: [POST], path: /v1/messages}]
+`, port)
 }
 
 func (f *isolationFixture) makeRepo(t *testing.T, ctx context.Context) {
@@ -447,11 +466,19 @@ func isolationRelay(t *testing.T, bridge, dest string) string {
 	return "https://" + l.Addr().String()
 }
 
-const isolationSyntheticKey = "synthetic-fixture-value"
+const (
+	isolationSyntheticKey = "synthetic-fixture-value"
+	// Shaped as a subscription's OAuth token, so the gateway names its beta; it is not one.
+	isolationModelToken = "sk-ant-oat01-isolation-fixture"
+	isolationModelSays  = "fixture model answer"
+)
 
 type isolationCreds struct{}
 
 func (isolationCreds) Credential(_ context.Context, _, name string) ([]byte, error) {
+	if name == "synthetic-model" {
+		return []byte(isolationModelToken), nil
+	}
 	if name != "synthetic-key" {
 		return nil, errors.New("unexpected credential name in fixture")
 	}
@@ -464,9 +491,50 @@ func (isolationResolver) LookupNetIP(context.Context, string, string) ([]netip.A
 	return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
 }
 
+// isolationModel answers one Messages API call as the model would, streamed.
+func isolationModel(t *testing.T, w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Model string `json:"model"`
+	}
+	beta := strings.Join(r.Header.Values("Anthropic-Beta"), ",")
+	if r.Header.Get("Authorization") != "Bearer "+isolationModelToken || r.Header.Get("X-Api-Key") != "" ||
+		r.Header.Get(gateway.CapabilityHeader) != "" || !strings.Contains(beta, "oauth-2025-04-20") {
+		t.Errorf("a model call reached the upstream without only the org's credential and its beta (betas %q)", beta)
+		http.Error(w, "invalid fixture authentication", http.StatusUnauthorized)
+		return
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "not a Messages API request", http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	for _, e := range []map[string]any{
+		{"type": "message_start", "message": map[string]any{"id": "msg_fixture", "type": "message", "role": "assistant",
+			"model": req.Model, "content": []any{}, "stop_reason": nil, "stop_sequence": nil,
+			"usage": map[string]any{"input_tokens": 5, "output_tokens": 1}}},
+		{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "text", "text": ""}},
+		{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "text_delta", "text": isolationModelSays}},
+		{"type": "content_block_stop", "index": 0},
+		{"type": "message_delta", "delta": map[string]any{"stop_reason": "end_turn", "stop_sequence": nil},
+			"usage": map[string]any{"output_tokens": 4}},
+		{"type": "message_stop"},
+	} {
+		data, err := json.Marshal(e)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e["type"], data)
+	}
+}
+
 func isolationUpstream(t *testing.T) *httptest.Server {
 	t.Helper()
 	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/messages" {
+			isolationModel(t, w, r)
+			return
+		}
 		if r.Header.Get("X-Fixture-Key") != isolationSyntheticKey || r.Header.Get(gateway.CapabilityHeader) != "" {
 			http.Error(w, "invalid fixture authentication", http.StatusUnauthorized)
 			return

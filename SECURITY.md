@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 41
+version: 42
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -262,8 +262,8 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
   sockets cross.
 - **The container is the org's setup.** `lucy preflight --check` fails on what berth shows of
   credentials and engine sockets ([limits](docs/tech/preflight.md#containers)), not on network
-  reach. A working Pilot still holds a model credential and berth's credential mounts, failing it
-  until model traffic goes through the gateway and those are gone.
+  reach. A Pilot's model calls go through the gateway, but berth's mounts and token variables
+  still fail it until lucy's workspaces drop them.
 - **Inside the container nothing separates processes of a run.** Every one shares the mount
   namespace, so the peer check does not guard against the Pilot. Checks run in the same container,
   as its user, while the Pilot's session can still be live. Their fresh directories close the

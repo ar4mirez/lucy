@@ -16,7 +16,7 @@ type Issued struct {
 	Run       string    `json:"run"`
 	Fence     int64     `json:"fence"`
 	Routes    []string  `json:"routes"`
-	ReadOnly  bool      `json:"read_only,omitempty"` // its routes for GET and HEAD only; absent before it existed, so false
+	ReadOnly  bool      `json:"read_only,omitempty"` // its routes for GET, HEAD and model calls only; absent before it existed, so false
 	StartedAt time.Time `json:"started_at,omitzero"` // when the lease's first token was issued
 	ExpiresAt time.Time `json:"expires_at"`
 }

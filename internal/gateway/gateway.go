@@ -467,7 +467,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Del("Content-Length") // scrubbing may change the body's length
 	w.WriteHeader(resp.StatusCode)
 	body := newScrubber(resp.Body, secrets)
-	_, copyErr := io.Copy(w, body)
+	var to io.Writer = w
+	if streamed(resp.Header) {
+		to = flusher{w: w, c: http.NewResponseController(w)}
+	}
+	_, copyErr := io.Copy(to, body)
 	c := Completed{DecisionSeq: seq, Status: resp.StatusCode, Scrubbed: scrubbed + body.found}
 	if copyErr != nil {
 		c.Error = "the answer was cut off"
@@ -509,6 +513,7 @@ func (g *Gateway) outgoing(ctx context.Context, r *http.Request, rt route, rest 
 		out.SetBasicAuth("x-access-token", string(secret))
 	} else {
 		out.Header.Set(rt.header, rt.Prefix+string(secret))
+		nameOAuthBeta(out, rt.header, secret)
 	}
 	return out
 }

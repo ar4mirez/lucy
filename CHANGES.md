@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 173
+version: 174
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,10 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Changed
 
+- A Pilot in its org's container now reaches its model through the run's gateway socket and needs
+  no model key or login there. The org's gateway binding needs a `models` route holding the model
+  credential, or its container runs fail at their first model call. A research run may call the
+  model through it; its other writes stay refused. ([model route](docs/tech/gateway.md#the-model-route))
 - lucy pins berth 0.15.0, for the container inspect endpoint. Run `lucy preflight`, and upgrade the
   `berth serve` lucy's bindings reach: with an older one a container is `unknown`.
 

@@ -161,8 +161,8 @@ func (s *StoreRecorder) known(org string, u Use) (route, error) {
 }
 
 // capability verifies the token a Use carries: without a valid one for this org, route and a live
-// run, or with a read-only one for a method other than GET or HEAD, nothing is decided and the
-// refusal is recorded (LUCY-CRED-003). refused says why it was
+// run, or with a read-only one for a method other than GET or HEAD that is not a model call,
+// nothing is decided and the refusal is recorded (LUCY-CRED-003). refused says why it was
 // refused, empty when it was not.
 func (s *StoreRecorder) capability(ctx context.Context, org string, rt route, u Use) (c capability.Capability, refused string, err error) {
 	var cerr error
@@ -184,7 +184,7 @@ func (s *StoreRecorder) capability(ctx context.Context, org string, rt route, u 
 			cerr = capability.ErrScope
 		}
 	}
-	if cerr == nil && c.ReadOnly && !readMethod(u.Method) {
+	if cerr == nil && c.ReadOnly && !readMethod(u.Method) && !modelCall(rt.Name, u) {
 		cerr = capability.ErrReadOnly
 	}
 	if cerr == nil {

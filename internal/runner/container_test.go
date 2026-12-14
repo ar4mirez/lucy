@@ -184,7 +184,7 @@ func TestAContainerRunDrivesItsHarnessOverTheSocket(t *testing.T) {
 			t.Errorf("a host path (%s) reaches the container: %s", host, everything)
 		}
 	}
-	for _, k := range []string{"HOME", "TMPDIR", "PATH", "LUCY_RUN_GATEWAY"} {
+	for _, k := range []string{"HOME", "TMPDIR", "PATH", "LUCY_RUN_GATEWAY", "ANTHROPIC_UNIX_SOCKET", "ANTHROPIC_BASE_URL"} {
 		if _, ok := spec.Env[k]; ok {
 			t.Errorf("the container's process is given %s", k)
 		}
@@ -1066,6 +1066,23 @@ func TestAContainerRunsGatewayCarriesItsPlacementsCapability(t *testing.T) {
 	name := ProcessName("f1#2")
 	if got := fc.started[0].Env["LUCY_RUN_GATEWAY"]; got != "/run/berth-mounts/lucy/"+name+".gw" {
 		t.Fatalf("the Pilot's gateway is named %q", got)
+	}
+	// Its harness reaches the model over that socket, and is given no key or login.
+	spec := fc.started[0]
+	for k, want := range map[string]string{
+		"ANTHROPIC_UNIX_SOCKET": "/run/berth-mounts/lucy/" + name + ".gw", "ANTHROPIC_BASE_URL": "http://gateway/models",
+	} {
+		if got := spec.Env[k]; got != want {
+			t.Errorf("%s is %q, want %q", k, got, want)
+		}
+	}
+	for k := range spec.Env {
+		if strings.Contains(k, "TOKEN") || strings.Contains(k, "KEY") || strings.Contains(k, "AUTH") {
+			t.Errorf("the container's process is given %s", k)
+		}
+	}
+	if !slices.Contains(spec.Argv, claudecode.GatewaySettings) {
+		t.Errorf("the harness is not started with its gateway settings: %q", spec.Argv)
 	}
 	b, err := os.ReadFile(out)
 	if err != nil || string(b) != "200 from the org's gateway" {

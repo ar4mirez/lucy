@@ -2,7 +2,7 @@
 id: tech-capability
 title: Capability tokens
 status: active
-version: 13
+version: 14
 owner: ar4mirez
 requirements: [LUCY-CRED-003, LUCY-RUN-010]
 ---
@@ -19,7 +19,8 @@ is `internal/capability`; the gateway checks tokens through the daemon
   org's gateway routes that are available to runs, and an expiry five minutes after issue. Routes
   marked `for: daemon` or `for: push` are excluded. A research run's token (its
   delivery is `report`) is read-only: recorded so on `capability.issued` (`read_only`), it may use
-  the org's routes only with GET or HEAD, so a fetch's POST to `git-upload-pack` or a read sent
+  the org's routes only with GET or HEAD (and may [call its model](gateway.md#the-model-route)),
+  so a fetch's POST to `git-upload-pack` or a read sent
   as POST (`POST /graphql`) is refused; it reads the code from its worktree slot and needs no
   fetch. A token issued before that field existed is not
   read-only. The daemon keeps
@@ -39,7 +40,8 @@ is `internal/capability`; the gateway checks tokens through the daemon
   daemon checks the token in `gateway.verify` before the gateway reads the credential or looks the
   upstream up, and again in `gateway.use`, before the policy decision: it must be one it issued
   (compared on the digest in constant time), not revoked, for this org and for this route, before
-  its expiry, for a read-only token a GET or HEAD whatever the route allows, and its run must still be leased under the same fence, before the lease expiry the
+  its expiry, for a read-only token a GET, HEAD or
+  [model call](gateway.md#the-model-route) whatever the route allows, and its run must still be leased under the same fence, before the lease expiry the
   runner itself last earned: a restarted daemon moves the lease to keep the run for its runner,
   but that lends the token nothing until the runner renews the lease. So a token dies with its run, and a token from a replaced or expired lease is refused, even
   before the daemon records the expiry. A refused token is recorded as `gateway.denied` with its
@@ -100,7 +102,7 @@ is `internal/capability`; the gateway checks tokens through the daemon
 
 ## Not built yet
 
-- TODO(LUCY-CRED-003): pointing the worker's tools (git, the forge CLI, the harness) at the run's
-  gateway socket, which a Pilot is given in `LUCY_RUN_GATEWAY`.
+- TODO(LUCY-CRED-003): pointing the forge CLI at the run's gateway socket, which a Pilot is given
+  in `LUCY_RUN_GATEWAY`. A container Pilot's [model calls](gateway.md#the-model-route) go there.
 - TODO(LUCY-CRED-003): actions narrower than the org's routes, per task, once tasks declare what
   they need (slice 7a).

@@ -89,6 +89,18 @@ type Flag struct {
 // Slash commands and skills are disabled too, since a skill's allowed tools would skip the prompt.
 const SessionSettings = `{"permissions":{"allow":[]}}`
 
+// GatewaySettings are SessionSettings for a session that reaches its model through the run's
+// gateway socket (Session.ModelSocket). Claude Code starts only with a login or a key, so its
+// apiKeyHelper, a setting of lucy's own, prints a fixed word that is neither: the gateway drops
+// every credential header a worker sends and adds the org's own (LUCY-CRED-001).
+const GatewaySettings = `{"permissions":{"allow":[]},"apiKeyHelper":"echo ` + gatewayPlaceholder + `"}`
+
+// gatewayPlaceholder is what GatewaySettings' apiKeyHelper prints.
+const gatewayPlaceholder = "lucy-gateway"
+
+// ModelRoute is the gateway route a session's model calls go through (gateway.ModelRoute).
+const ModelRoute = "models"
+
 // Adapter is the Claude Code adapter. Its zero value is ready to use.
 type Adapter struct{}
 
@@ -97,6 +109,7 @@ var (
 	_ harness.Converger    = Adapter{}
 	_ harness.Prerequisite = Adapter{}
 	_ harness.SkillHost    = Adapter{}
+	_ harness.ModelRouter  = Adapter{}
 )
 
 // Name implements harness.Adapter.
@@ -151,6 +164,9 @@ func (Adapter) Args(s harness.Session) []string {
 	for _, f := range Flags {
 		args = append(args, f.Name)
 		v := f.Value
+		if f.Name == "--settings" && s.ModelSocket != "" {
+			v = GatewaySettings
+		}
 		if f.Name == "--append-system-prompt" && s.Role != "" {
 			v += fmt.Sprintf(roleInstructions, s.Role)
 		}
@@ -168,6 +184,15 @@ func (Adapter) Args(s harness.Session) []string {
 // sends nothing it does not need to.
 func (Adapter) Env() []string {
 	return []string{"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"}
+}
+
+// ModelEnv implements harness.ModelRouter. Claude Code sends its model calls over the Unix socket
+// ANTHROPIC_UNIX_SOCKET names, as HTTP to ANTHROPIC_BASE_URL: the gateway's models route.
+func (Adapter) ModelEnv(s harness.Session) []string {
+	if s.ModelSocket == "" {
+		return nil
+	}
+	return []string{"ANTHROPIC_UNIX_SOCKET=" + s.ModelSocket, "ANTHROPIC_BASE_URL=http://gateway/" + ModelRoute}
 }
 
 // Protected implements harness.Adapter: the harness loads the run directory's .claude settings,
