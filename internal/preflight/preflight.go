@@ -1,7 +1,8 @@
 // Package preflight is `lucy preflight --check` (LUCY-OPS-002, LUCY-SEC-007): read-only checks of
 // what lucy needs and how the machine is set up. It never runs sudo, never installs or changes
 // anything, and never starts, stops or changes a container: a tool is checked by its binary only,
-// and an org's container is inspected through its Sandbox provider's read-only calls. A probe that would need root reports unknown, with the command for the owner to run.
+// and an org's container is inspected through its Sandbox provider's read-only calls. A probe that
+// would need root reports unknown, with the command for the owner to run.
 package preflight
 
 import (
