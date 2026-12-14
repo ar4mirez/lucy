@@ -20,7 +20,6 @@ import (
 	"github.com/ar4mirez/lucy/internal/proof"
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/tower"
-	"github.com/ar4mirez/lucy/internal/worktree"
 )
 
 // apiRunChecks gives the runner's executor the Runway's checks and keeps their results through the
@@ -95,9 +94,10 @@ func TestARealValidationRunIsRefusedAHostLeaseAndACheckout(t *testing.T) {
 	}
 	if peerns.Supported {
 		l, err = c.RunnerLease(ctx, api.LeaseParams{Runner: "acme-container-1", Org: "acme", Placement: string(runner.PlacementContainer)})
-		if err != nil || !l.Leased || l.Run.Run != "hold#1" || l.Run.Capability != "" ||
-			l.Run.WorktreeState != worktree.PrepFailed || !strings.Contains(l.Run.WorktreeError, "takeover gate") {
-			t.Fatalf("container lease: %+v, %v; want the takeover gate as its worktree error and no gateway capability", l, err)
+		// The slot, and so the takeover gate, wait for the run's proven placement.
+		if err != nil || !l.Leased || l.Run.Run != "hold#1" || l.Run.Capability != "" || !l.Run.Deferred || l.Run.Goal != "" ||
+			l.Run.WorktreeState != "" || l.Run.WorktreeError != "" {
+			t.Fatalf("container lease: %+v, %v; want a deferred lease with no goal, slot or gateway capability", l, err)
 		}
 		if slots, err := c.Worktrees(ctx, "acme"); err != nil || len(slots.Slots) != 0 {
 			t.Fatalf("slots after the container lease: %+v, %v", slots, err)

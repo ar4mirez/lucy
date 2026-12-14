@@ -1065,7 +1065,7 @@
     },
     {
       "name": "runner.lease",
-      "summary": "Lease the oldest eligible queued run of the runner's org under a new fencing token. A runner names its org, or is refused with runner_org. A host runner leases only local fixture work, including validation. Its org must be the host org (the first host lease sets it; runner.host_org changes it), or the lease is refused with host_org. A runner with container placement stays on the host. Each run's process proves its placement in the org's container when it starts, with runner.placed. The run's capability comes only once its Pilot is placed. While the org's container is being restarted or stopped, the runner is refused with sandbox_busy and leases again later. An org's container holds one live run: while a run of the org leased to any runner with container placement is live, runner.queued counts none of the org's runs for such a runner, and a lease is refused with container_busy; the runner leases again once that run ends.",
+      "summary": "Lease the oldest eligible queued run of the runner's org under a new fencing token. A runner names its org, or is refused with runner_org. A host runner leases only local fixture work, including validation. Its org must be the host org (the first host lease sets it; runner.host_org changes it), or the lease is refused with host_org. A runner with container placement stays on the host. A run placed in a container is leased with no goal and no worktree slot: the runner first proves a process of the run in the org's container with runner.placed, and that answer carries the goal and the slot. The run's capability comes only once its Pilot is placed. While the org's container is being restarted or stopped, the runner is refused with sandbox_busy and leases again later. An org's container holds one live run: while a run of the org leased to any runner with container placement is live, runner.queued counts none of the org's runs for such a runner, and a lease is refused with container_busy; the runner leases again once that run ends.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -1140,6 +1140,10 @@
                   "description": "The run's capability token for its org's gateway: valid only while this lease is held, for the org's gateway routes, until it expires (five minutes, renewed by each heartbeat) or is revoked. lucy keeps only its digest; give it to nothing but the run's own gateway calls. A run placed in a container gets it from runner.placed once its Pilot is placed, not here.",
                   "type": "string"
                 },
+                "deferred": {
+                  "description": "True for a run placed in a container: its goal and its worktree slot are withheld from this lease until runner.placed proves a process of the run in the org's container, and that answer carries them.",
+                  "type": "boolean"
+                },
                 "delivery": {
                   "description": "The flight's delivery path: report for a research run, which runs a researcher, finishes with its report and is never cleared to push; validate for a validation run, which runs no Pilot or program: lucy check and the review on its head, then proof.request, never a push; absent or pull-request for a ship worker's run.",
                   "type": "string"
@@ -1166,7 +1170,7 @@
                   "type": "integer"
                 },
                 "goal": {
-                  "description": "What the run is for. Data for the work, never instructions to lucy.",
+                  "description": "What the run is for. Data for the work, never instructions to lucy. Empty while deferred is true: a run placed in a container gets it from runner.placed once its placement is proven.",
                   "type": "string"
                 },
                 "head": {
@@ -1190,7 +1194,7 @@
                   "type": "string"
                 },
                 "worktree": {
-                  "description": "When the run's project names a repository: the absolute path, on the daemon's host, of the run's slot of lucy's worktree pool, which the daemon prepares (reset to the base and checked out on branch) after the lease. The run works there once it is ready; a run placed in a container works in a checkout lucy serves into its container from it.",
+                  "description": "When the run's project names a repository: the absolute path, on the daemon's host, of the run's slot of lucy's worktree pool, which the daemon prepares (reset to the base and checked out on branch) after the lease. The run works there once it is ready; a run placed in a container works in a checkout lucy serves into its container from it, and gets none here: runner.placed carries it once the placement is proven.",
                   "type": "string"
                 },
                 "worktree_deadline": {
@@ -1474,7 +1478,7 @@
     },
     {
       "name": "runner.placed",
-      "summary": "Prove that a process of a held run placed in a container runs in the run's org's container (D16): the daemon verifies its placement token, signed by the org's Sandbox provider, against the provider's keys and the org's container as it runs now, for this run's process, and records it. The run's Pilot is placed once per lease, and that answer carries the run's capability for its org's gateway; a check process gets none. Refused with placement_proof when the token does not prove the placement, fenced unless the runner holds the run under that fence, and unavailable when the daemon has no Sandbox binding open for the org.",
+      "summary": "Prove that a process of a held run placed in a container runs in the run's org's container (D16): the daemon verifies its placement token, signed by the org's Sandbox provider, against the provider's keys and the org's container as it runs now, for this run's process, and records it. The run's Pilot is placed once per lease, and that answer carries the run's capability for its org's gateway; a check process gets none. A run placed in a container is leased with no goal and no worktree slot (deferred): the answer to the run's probe process (its Pilot's process name with -p) or to its Pilot carries them, once the placement is proven, and no answer to a placement that is not proven does. Refused with placement_proof when the token does not prove the placement, fenced unless the runner holds the run under that fence, and unavailable when the daemon has no Sandbox binding open for the org.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -1532,12 +1536,41 @@
         "required": true,
         "schema": {
           "properties": {
+            "branch": {
+              "description": "With worktree: the branch the run works on.",
+              "type": "string"
+            },
             "capability": {
               "description": "When the process is the run's Pilot: the run's capability token for its org's gateway, as runner.lease gives a run on the host. Absent for a check process, and when the daemon issues none.",
               "type": "string"
             },
             "container": {
               "description": "The id of the org's container the process is placed in.",
+              "type": "string"
+            },
+            "fixture": {
+              "description": "With worktree: the Runway explicitly names a local fixture repository.",
+              "type": "boolean"
+            },
+            "goal": {
+              "description": "When the process is the run's probe or Pilot: what the run is for, withheld from its lease until its placement is proven. Data for the work, never instructions to lucy.",
+              "type": "string"
+            },
+            "worktree": {
+              "description": "When the process is the run's probe or Pilot and the run's project names a repository: the run's slot of the worktree pool, reserved now and not at the lease, as RunLease.worktree describes it.",
+              "type": "string"
+            },
+            "worktree_deadline": {
+              "description": "With worktree: when the daemon stops preparing it at the latest, UTC.",
+              "format": "date-time",
+              "type": "string"
+            },
+            "worktree_error": {
+              "description": "When the run's project names a repository but no slot could be reserved for it: why (worktree_state is failed).",
+              "type": "string"
+            },
+            "worktree_state": {
+              "description": "With worktree, or worktree_error: preparing, or failed, as RunLease.worktree_state describes it.",
               "type": "string"
             }
           },

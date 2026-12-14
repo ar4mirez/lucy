@@ -384,8 +384,9 @@ func TestTheTakeoverGateHoldsAtLease(t *testing.T) {
 	}
 	if peerns.Supported {
 		l, err = c.RunnerLease(ctx, api.LeaseParams{Runner: "acme-container-1", Org: "acme", Placement: string(runner.PlacementContainer)})
-		if err != nil || !l.Leased || !strings.Contains(l.Run.WorktreeError, "takeover gate") || l.Run.Worktree != "" {
-			t.Fatalf("container lease: %+v, %v; want the takeover gate as its worktree error", l, err)
+		// The slot, and so the takeover gate, wait for the run's proven placement.
+		if err != nil || !l.Leased || !l.Run.Deferred || l.Run.Goal != "" || l.Run.WorktreeError != "" || l.Run.Worktree != "" {
+			t.Fatalf("container lease: %+v, %v; want a deferred lease with no goal and no slot", l, err)
 		}
 	}
 	slots, err := c.Worktrees(ctx, "")

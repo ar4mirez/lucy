@@ -111,6 +111,11 @@ func ProcessName(run string) string {
 	return "lucy-" + hex.EncodeToString(sum[:6])
 }
 
+// ProbeName is the name of the process a run placed in a container starts there before its Pilot,
+// to prove the run's placement while its goal and worktree slot are still withheld: ProcessName(run)
+// and "-p". The daemon answers its placement with the goal and the slot.
+func ProbeName(run string) string { return ProcessName(run) + "-p" }
+
 // PilotCheckoutName is the generation-specific directory reserved for a Pilot.
 func PilotCheckoutName(run string, generation int) string {
 	return fmt.Sprintf("%s-%d", ProcessName(run), generation)

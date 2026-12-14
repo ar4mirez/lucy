@@ -112,9 +112,10 @@ type ProofCleared struct {
 
 // Placed records that a process of the run, under Fence, proved it runs in the run's org's
 // container (D16): the daemon verified its Sandbox provider's placement token against the
-// provider's keys and the org's container as it runs now. Process is the run's Pilot (ProcessName)
-// or one of its check processes; Container and ContainerStartedAt are the container the token
-// names. A run placed in a container gets its gateway capability only once its Pilot is placed.
+// provider's keys and the org's container as it runs now. Process is the run's Pilot (ProcessName),
+// its probe (ProbeName) or one of its check processes; Container and ContainerStartedAt are the container the token
+// names. A run placed in a container gets its goal and its worktree slot once a process of it is
+// placed, and its gateway capability only once its Pilot is placed.
 type Placed struct {
 	Fence              int64  `json:"fence"`
 	Process            string `json:"process"`

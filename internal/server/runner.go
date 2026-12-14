@@ -61,6 +61,12 @@ func (s *Server) runnerQueued(ctx context.Context, p *api.QueuedParams) (api.Que
 	return api.QueuedResult{Queued: n}, nil
 }
 
+// runnerLease leases the oldest eligible queued run. A run placed in a container is leased with
+// nothing sensitive: no goal, no worktree slot and no capability token. A runner's claim of
+// container placement is not checked when it leases (the host-org guard runs for host placement
+// only), so the daemon hands out the goal and the slot of the run's repository only once a
+// process of the run has proven, through runner.placed, that it runs in the run's org's container
+// (D16, runnerPlaced).
 func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.LeaseResult, error) {
 	b, err := s.broker()
 	if err != nil {
@@ -81,10 +87,14 @@ func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.Lease
 		Run: l.Run, Org: l.Org, Project: l.Project, Flight: l.Flight, Generation: l.Generation, Goal: l.Goal,
 		Base: l.Base, Delivery: l.Delivery, Head: l.Head, PullRequest: l.PullRequest, Fence: l.Fence, ExpiresAt: l.Expires,
 	}}
+	if placement == runner.PlacementContainer {
+		// Unproven: the goal and the slot wait for runner.placed, as the capability does.
+		res.Run.Goal, res.Run.Deferred = "", true
+		return res, nil
+	}
 	// A validation run gets no gateway capability at all: it reads nothing remote beyond the
-	// daemon's own fetch of the pull request's head (D15). A run placed in a container gets its
-	// capability only once its Pilot is placed there (runner.placed, D16).
-	if s.opts.Capabilities != nil && !l.Validation() && placement == runner.PlacementHost {
+	// daemon's own fetch of the pull request's head (D15).
+	if s.opts.Capabilities != nil && !l.Validation() {
 		// The run's token for its org's gateway. If it cannot be issued the lease is not handed
 		// out; it expires unrenewed, with no slot reserved.
 		tok, err := s.issueRunCapability(ctx, l.Org, l.Run, l.Fence, l.Research())
@@ -93,24 +103,33 @@ func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.Lease
 		}
 		res.Run.Capability = tok
 	}
-	// A run placed in its org's container gets a slot too: the runner, on the host, serves the
-	// run's checkout into the container from it, and checks and pushes its work there (D16).
-	if s.opts.Worktrees != nil {
-		// The run's checkout: a slot of its project's repository, reserved here without running
-		// git and prepared in the background; the runner starts the work once a heartbeat reports
-		// it ready. A slot that cannot be reserved is reported, and the runner fails the run.
-		wt, ok, err := s.opts.Worktrees.Acquire(ctx, l.Org, l.Project, l.Run, l.Base, l.Head, l.PullRequest)
-		switch {
-		case err != nil:
-			res.Run.WorktreeState, res.Run.WorktreeError = worktree.PrepFailed, capWorktreeError(err.Error())
-			res.Run.Capability = ""
-		case ok:
-			res.Run.Worktree, res.Run.Branch, res.Run.WorktreeState = wt.Path, wt.Branch, worktree.PrepPreparing
-			res.Run.Fixture = wt.Fixture
-			res.Run.WorktreeDeadline = wt.Deadline.UTC()
-		}
+	wt, err := s.reserveSlot(ctx, l.Task)
+	switch {
+	case err != nil:
+		res.Run.WorktreeState, res.Run.WorktreeError = worktree.PrepFailed, capWorktreeError(err.Error())
+		res.Run.Capability = ""
+	case wt != nil:
+		res.Run.Worktree, res.Run.Branch, res.Run.WorktreeState = wt.Path, wt.Branch, worktree.PrepPreparing
+		res.Run.Fixture = wt.Fixture
+		res.Run.WorktreeDeadline = wt.Deadline.UTC()
 	}
 	return res, nil
+}
+
+// reserveSlot reserves t's run its checkout: a slot of its project's repository, reserved without
+// running git and prepared in the background; the runner starts the work once a heartbeat or a
+// slot poll reports it ready. It returns nil when the daemon keeps no worktree pool or the
+// project names no repository, and an error when no slot could be reserved, which the runner
+// reports by failing the run. Reserving a run's slot again returns the slot it holds.
+func (s *Server) reserveSlot(ctx context.Context, t runner.Task) (*worktree.Lease, error) {
+	if s.opts.Worktrees == nil {
+		return nil, nil
+	}
+	wt, ok, err := s.opts.Worktrees.Acquire(ctx, t.Org, t.Project, t.Run, t.Base, t.Head, t.PullRequest)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return &wt, nil
 }
 
 func (s *Server) runnerHeartbeat(ctx context.Context, p *api.HeartbeatParams) (api.HeartbeatResult, error) {
@@ -208,7 +227,10 @@ type PlacementSource interface {
 }
 
 // runnerPlaced verifies a held container run's process's placement token against its org's
-// Sandbox provider and records it (D16). The run's Pilot placed, the run gets its capability.
+// Sandbox provider and records it (D16). Nothing sensitive is handed out before that: once a
+// process of the run, its probe or its Pilot, is proven placed, the answer carries the run's goal
+// and its worktree slot, which runner.lease withheld, and once its Pilot is placed, its
+// capability. A placement that is refused, or not proven, gets none of them.
 func (s *Server) runnerPlaced(ctx context.Context, p *api.PlacedParams) (api.PlacedResult, error) {
 	b, err := s.broker()
 	if err != nil {
@@ -250,6 +272,20 @@ func (s *Server) runnerPlaced(ctx context.Context, p *api.PlacedParams) (api.Pla
 		return api.PlacedResult{}, runnerError(err)
 	}
 	res := api.PlacedResult{Container: claims.Container}
+	if first || p.Process == runner.ProbeName(ri.Run) {
+		// The goal comes from the run's recorded task, and the slot is the run's own: reserving it
+		// again, as a retry or a restarted daemon does, returns the slot it holds.
+		res.Goal = ri.Goal
+		wt, err := s.reserveSlot(ctx, ri.Task)
+		switch {
+		case err != nil:
+			res.WorktreeState, res.WorktreeError = worktree.PrepFailed, capWorktreeError(err.Error())
+		case wt != nil:
+			res.Worktree, res.Branch, res.WorktreeState = wt.Path, wt.Branch, worktree.PrepPreparing
+			res.Fixture = wt.Fixture
+			res.WorktreeDeadline = wt.Deadline.UTC()
+		}
+	}
 	if first && s.opts.Capabilities != nil && !ri.Validation() {
 		if res.Capability, err = s.issueRunCapability(ctx, ri.Org, ri.Run, ri.Fence, ri.Research()); err != nil {
 			return api.PlacedResult{}, err

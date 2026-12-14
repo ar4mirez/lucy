@@ -213,6 +213,11 @@ type Lease struct {
 	Runner  string    `json:"runner"`
 	Fence   int64     `json:"fence"`
 	Expires time.Time `json:"expires"`
+	// Deferred is a run placed in a container leased with no goal and no worktree: the daemon
+	// withholds both until a process of the run proves its placement in its org's container
+	// (runner.placed), so a runner that only claimed the placement gets neither. An Executor that
+	// is a Placing runs the proof and returns the lease complete.
+	Deferred bool `json:"deferred,omitempty"`
 	// Capability is the run's capability token for its org's gateway (LUCY-CRED-003), when the
 	// daemon issued one. It is never serialized, logged or given to the work's environment.
 	Capability string `json:"-"`
@@ -229,6 +234,15 @@ type Lease struct {
 	// WorktreeDeadline is when the daemon stops preparing the worktree at the latest. A runner
 	// still waiting WorktreeGrace after it fails the run.
 	WorktreeDeadline time.Time `json:"worktree_deadline,omitzero"`
+}
+
+// Placing is an Executor that places its runs in their org's container and, for a Deferred lease,
+// proves the run's placement before anything is started: it starts the run's probe process in the
+// container, has the daemon verify its placement, and returns the lease with the goal and
+// worktree the daemon then handed out (Placer.Probed). A lease that is Deferred and has no
+// Placing executor cannot start; its run is finished as failed.
+type Placing interface {
+	Place(ctx context.Context, l Lease) (Lease, error)
 }
 
 // SlotReader is a Protocol that reads how a held run's worktree stands without renewing its lease

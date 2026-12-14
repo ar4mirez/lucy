@@ -2,7 +2,7 @@
 id: D16
 title: "D16: Pilots for real work run only inside their org's berth container"
 status: accepted
-version: 4
+version: 5
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002]
 decided: 2026-12-02
@@ -65,7 +65,9 @@ Sandbox API operations introduced in berth#216. The throwaway acceptance job (CI
   7.0-23.3B (about 8.1-27.4B with supervision). Slices 12b and 13 follow it.
 - **Placement is proven per process, by the daemon.** A runner placed in a container stays on the
   host and proves nothing at its lease: the lease-time placement proof, built when a runner was
-  expected inside the container, is gone. Each of a run's processes in the org's container (the
+  expected inside the container, is gone. Because a lease proves nothing, it hands out nothing
+  sensitive: the run's goal and worktree slot come with the proof, as its capability does, and
+  the runner starts a probe process in the container to get them before it starts the Pilot. Each of a run's processes in the org's container (the
   Pilot, and each check process) proves its placement with `runner.placed`. The daemon verifies
   the token with the org's own Sandbox binding and records `run.placed`. A container run's
   gateway capability is issued only once its Pilot is placed, so the org's gateway has no token of

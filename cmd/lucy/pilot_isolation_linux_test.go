@@ -130,8 +130,16 @@ func TestPilotIsolation(t *testing.T) {
 func (f *isolationFixture) lease(t *testing.T, ctx context.Context, org, run string) runner.Lease {
 	t.Helper()
 	lease, ok, err := f.protocol.Lease(ctx, "isolation-runner", runner.PlacementContainer, org, runner.MaxTTL)
-	if err != nil || !ok || lease.Run != run || lease.Worktree == "" || lease.Capability != "" {
-		t.Fatalf("wanted a container lease for %s with a worktree and no capability yet: %v", run, err)
+	if err != nil || !ok || lease.Run != run || !lease.Deferred || lease.Goal != "" || lease.Worktree != "" || lease.Capability != "" {
+		t.Fatalf("wanted a deferred container lease for %s with no goal, worktree or capability before its placement: %+v, %v", run, lease, err)
+	}
+	// The probe proves the run's placement in its org's container, and the daemon's answer carries
+	// the goal and the worktree the lease withheld.
+	placing := &runner.ProcessExecutor{Container: &runner.ContainerPlacement{
+		Provider: f.provider, Placer: f.protocol, RunsDir: f.runsDir(org), MountDir: isolationMount, Lucy: f.lucy,
+	}}
+	if lease, err = placing.Place(ctx, lease); err != nil || lease.Deferred || lease.Goal == "" || lease.Worktree == "" {
+		t.Fatalf("wanted the placed lease for %s with its goal and a worktree: %+v, %v", run, lease, err)
 	}
 	isolationWait(t, ctx, "worktree preparation", func() bool {
 		state, reason, err := f.protocol.Slot(ctx, lease.Runner, lease.Run, lease.Fence)

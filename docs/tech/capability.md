@@ -2,7 +2,7 @@
 id: tech-capability
 title: Capability tokens
 status: active
-version: 12
+version: 13
 owner: ar4mirez
 requirements: [LUCY-CRED-003, LUCY-RUN-010]
 ---
@@ -90,7 +90,8 @@ is `internal/capability`; the gateway checks tokens through the daemon
   root spans orgs.
 - **In a container** ([D16](../decisions/D16-pilots-in-berth-containers.md)). A run placed in its
   org's container gets its token only from `runner.placed`, once its Pilot proved its placement
-  there and the daemon recorded it: no token of an unplaced container run exists. The token stays
+  there and the daemon recorded it: no token of an unplaced container run exists, and its lease
+  carries neither its goal nor a worktree slot, which come with a proven placement too. The token stays
   with the runner on the host. The run's gateway socket is `<process>.gw` in the runs directory
   mounted into the container, served only to peers in the Pilot's mount namespace, and it adds the
   token as a host run's does. A host Pilot, which lucy runs on fixtures only, shares the daemon's
