@@ -2,7 +2,7 @@
 id: tech-preflight
 title: "lucy: preflight"
 status: active
-version: 9
+version: 10
 owner: ar4mirez
 requirements: [LUCY-OPS-001, LUCY-OPS-002, LUCY-SEC-007, LUCY-CRED-005]
 ---
@@ -93,7 +93,11 @@ container holds: `GET /v1/orgs/{org}/inspect` (berth 0.15.0 or newer) and the or
 Both only read, nothing runs in the container, and no value leaves berth. There is one result per
 org, `containers/<org>`. A finding names the variable or mount and its kind, never a value.
 
-It **fails** on any of these, with no allowlist, berth's own mounts included:
+It **fails** on any of these, with no allowlist, berth's own mounts included. The one exemption is the
+variable `BERTH_CREDENTIALS`, berth's own credential-mode setting (0.16.0; its value is `mediated` or
+`stored`): its exact name is not a credential-like name. berth's inspect gives names and value kinds,
+never values, so the value is not checked; the variable still fails on a secret value kind or a
+gateway-binding name, and no other name, nor another spelling of this one, is exempt:
 
 - a variable whose value berth recognises as a secret (any kind but `none`);
 - a variable named like a credential (`TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `AUTH`, `COOKIE`, `PAT`,

@@ -134,6 +134,46 @@ func TestContainerFindings(t *testing.T) {
 	}
 }
 
+// berth's BERTH_CREDENTIALS is its mode word, not a credential: alone it passes; it exempts nothing
+// else, and only its exact name.
+func TestContainerBerthModeVariable(t *testing.T) {
+	add := func(vs ...berthtest.Var) berthtest.Inspection {
+		i := clean()
+		i.Environment = append(i.Environment, vs...)
+		return i
+	}
+	mode := berthtest.Var{Name: "BERTH_CREDENTIALS", Source: "compose", Kind: "none"}
+	t.Run("alone passes", func(t *testing.T) {
+		rs := containerCheck(t, running(t, add(mode)), nil)
+		if len(rs) != 1 || rs[0].Status != preflight.Pass {
+			t.Fatalf("BERTH_CREDENTIALS alone: %+v", rs)
+		}
+	})
+	for _, c := range []struct {
+		name string
+		in   berthtest.Inspection
+		want string
+	}{
+		{"with a real credential name", add(mode, berthtest.Var{Name: "GH_TOKEN", Source: "org", Kind: "none"}), "GH_TOKEN (credential-like name"},
+		{"with a secret kind", add(berthtest.Var{Name: "BERTH_CREDENTIALS", Source: "compose", Kind: "github-token"}), "BERTH_CREDENTIALS (github-token; compose)"},
+		{"another name", add(berthtest.Var{Name: "OTHER_CREDENTIALS", Source: "compose", Kind: "none"}), "OTHER_CREDENTIALS (credential-like name"},
+		{"another case", add(berthtest.Var{Name: "berth_credentials", Source: "compose", Kind: "none"}), "berth_credentials (credential-like name"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rs := containerCheck(t, running(t, c.in), nil)
+			if len(rs) != 1 || rs[0].Status != preflight.Fail || !strings.Contains(rs[0].Detail, c.want) {
+				t.Fatalf("want a fail saying %q: %+v", c.want, rs)
+			}
+		})
+	}
+	t.Run("not named as the mode", func(t *testing.T) {
+		rs := containerCheck(t, running(t, add(mode)), nil)
+		if strings.Contains(rs[0].Detail, "BERTH_CREDENTIALS") {
+			t.Errorf("detail names it: %q", rs[0].Detail)
+		}
+	})
+}
+
 // A socket mount of lucy's own crosses with its whole directory.
 func TestContainerLucySockets(t *testing.T) {
 	for _, c := range []struct{ source, want string }{
