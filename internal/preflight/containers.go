@@ -37,6 +37,13 @@ type Container struct {
 // berth env unset refuses them.
 var berthTokenVariables = []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "GH_TOKEN"}
 
+// berthModeVariable is berth's own credential-mode setting (0.16.0): its value is the word mediated
+// or stored, not a credential, but its name reads as one. berth's inspect answers names and value
+// kinds, never values, so the exemption is this exact name only: it lifts the credential-like-name
+// finding and nothing else. A value kind other than none, a gateway-binding name or any other
+// variable still fails.
+const berthModeVariable = "BERTH_CREDENTIALS"
+
 // inspectTimeout bounds one org's inspection.
 const inspectTimeout = 30 * time.Second
 
@@ -120,7 +127,7 @@ func container(ctx context.Context, env Env, c Container) Result {
 			kinds = append(kinds, v.Kind)
 		}
 		berthTokens = berthTokens || slices.Contains(berthTokenVariables, v.Name)
-		if credentialName(v.Name) {
+		if credentialName(v.Name) && v.Name != berthModeVariable {
 			kinds = append(kinds, "credential-like name")
 		}
 		if namesSecret(v.Name, c.Secrets) {
