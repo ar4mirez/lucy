@@ -2,7 +2,7 @@
 id: runbook-daemon
 title: The daemon and its API
 status: active
-version: 49
+version: 50
 owner: ar4mirez
 requirements: [LUCY-RUN-001, LUCY-RUN-005, LUCY-OPS-005, LUCY-API-001, LUCY-API-003, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-002, LUCY-POL-003, LUCY-SPEC-003, LUCY-SPEC-007, LUCY-SPEC-009]
 ---
@@ -287,6 +287,9 @@ lucy events                             # each request: gateway.forwarded / gate
 lucy capability ls                      # the runs' capability tokens, by id; never a token
 lucy capability revoke 3f2a9c0d1e4b5a67 lost   # the gateway refuses it from then on
 ```
+
+A vault unlocked from a passphrase file on a test or demo machine is a test vault: put only demo
+credentials in it, never a client's credentials.
 
 A gateway up late is probed again on use ([gateway](../tech/gateway.md)).
 
