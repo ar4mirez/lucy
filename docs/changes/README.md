@@ -2,7 +2,7 @@
 id: changes-archive
 title: Change history by version
 status: active
-version: 29
+version: 30
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -25,6 +25,7 @@ The release runbook ([docs/runbooks/release.md](../runbooks/release.md)) runs th
 
 ## Versions
 
+- [0.24.3](0.24.3.md) (2026-12-15)
 - [0.24.2](0.24.2.md) (2026-12-15)
 - [0.24.1](0.24.1.md) (2026-12-15)
 - [0.24.0](0.24.0.md) (2026-12-15)
