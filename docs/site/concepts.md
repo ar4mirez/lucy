@@ -2,7 +2,7 @@
 id: site-concepts
 title: Concepts
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: []
 ---
@@ -15,7 +15,7 @@ policy and the event log. Ids never change with display text, so recorded decisi
 
 The definitions come from lucy's
 [glossary](https://github.com/ar4mirez/lucy/blob/main/GLOSSARY.md). Some name parts that are not
-complete yet; the [status](index.md#status) says what works today.
+complete yet; [what works today](index.md) and [Limitations](limitations.md) say which.
 
 ## The terms
 
@@ -27,7 +27,7 @@ complete yet; the [status](index.md#status) says what works today.
 | **Airspace** | An org with its own credentials, postures and Runways. Linux supports container placement | `org` |
 | **Runway** | A repository or a repository-free research workspace in an Airspace | `project` |
 | **Pilot** | A worker agent flying one flight: a ship worker, a researcher or a reviewer | roles `worker`, `researcher`, `reviewer` |
-| **Flight** | A task: a goal, a delivery path, an autonomy level and an acceptance test. A *ship* Flight produces a change and ends at a pushed branch on a local fixture in this release. A *research* Flight delivers a report | `task` |
+| **Flight** | A task: a goal, a delivery path, an autonomy level and an acceptance test. A *ship* Flight produces a change and ends at a pushed branch or a pull request. A *research* Flight delivers a report | `task` |
 | **Clearance** | A policy engine decision: cleared, denied or holding, with its rule, reason and rule set version | `policy.decision` event; outcome `cleared`, `denied`, `holding` |
 | **Holding** | Waiting on the owner: the action is cleared only once the owner approves that exact action under the same facts | outcome `holding` |
 | **Grounded** | A flight that is blocked or cancelled | task state |
@@ -66,7 +66,7 @@ and real trade-offs.
 
 `lucy decisions` lists what waits on you. A Pilot's question is settled with `lucy answer`, a merge
 that holds with `lucy approve`. A merge on a real repository also requires a held class on
-the Flight's Runway and remote. [Takeover and handback](how-to/takeover.md)
+the Flight's Runway and remote. [Work on a real repository](how-to/takeover.md)
 
 ### Pre-flight check, Flight log and Takeoff
 

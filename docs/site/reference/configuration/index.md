@@ -2,7 +2,7 @@
 id: site-config-reference
 title: Configuration reference
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-SPEC-001, LUCY-SPEC-015, LUCY-SPEC-016]
 ---
@@ -10,7 +10,8 @@ requirements: [LUCY-SPEC-001, LUCY-SPEC-015, LUCY-SPEC-016]
 # Configuration reference
 
 lucy {{ lucy_release }} reads its settings from `config.toml` and resource definitions from `resources/` inside
-its [configuration directory](../../faq.md#where-does-lucy-keep-its-data). Resources use YAML or JSON.
+its [configuration directory](../../faq.md#where-does-lucy-keep-its-data). Resources use YAML or JSON,
+in any file under `resources/`.
 See [Declare an org](../../how-to/declare-org.md) for an example and validation steps.
 
 ## Resource kinds
@@ -19,7 +20,7 @@ See [Declare an org](../../how-to/declare-org.md) for an example and validation 
 |---|---|---|
 | [Airspace](airspace.md) | `lucy/v1alpha1` | Defines an org and its policies. |
 | [Runway](runway.md) | `lucy/v1alpha1` | Defines a project or research workspace. |
-| [Flight](flight.md) | `lucy/v1alpha1` | Defines a task. See the [research example](../../get-started/first-start.md#configure-one-org). |
+| [Flight](flight.md) | `lucy/v1alpha1` | Defines a task. See your [first Flight](../../get-started/first-flight.md). |
 | [AgentRole](agent-role.md) | `ai-sdlc.io/v1alpha1` | Declares a role and any additional blocked paths. |
 | [AdapterBinding](adapter-binding.md) | `ai-sdlc.io/v1alpha1` | Configures a gateway, sandbox, checks or review adapter. |
 

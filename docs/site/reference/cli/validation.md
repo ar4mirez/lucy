@@ -2,7 +2,7 @@
 id: site-cli-validation
 title: Checks, bench and shadow
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: []
 generated: true
@@ -48,11 +48,14 @@ past pull requests. You provide the import file. lucy reads the commits from its
 the Runway's repository and refuses cases with missing commits. Replay runs locally without
 fetching commits, pushing, opening pull requests or changing working copies.
 
-  import   checks the file and records each case once: the same case again changes nothing, and
-           a case id imported before with other contents is refused.
+  import   checks the file and records each case: the same case again changes nothing, a case
+           imported again can update task text, blocking labels and scoring evidence. Changes to
+           task text or blocking labels make it eligible for replay again. Other changes to an
+           existing case id are refused.
   ls       lists the imported cases, with their findings and how many blocked, and each case's
            replay: pending, replayed (with how many findings lucy's review made; the public-text
-           lint's are separate) or failed (transient or deterministic, and why).
+           lint's are separate, and review_seq identifies the review event) or failed (transient
+           or deterministic, and why).
   run      replays, in the daemon's background, each case not yet replayed by this lucy in its
            current contents, or whose replay failed transiently (at most --limit, 50 at most): the
            Runway's lucy-review binding reviews it (the docs check among it) through the org's
@@ -62,13 +65,11 @@ fetching commits, pushing, opening pull requests or changing working copies.
            transient failure (a spent budget, an unavailable gateway or model, a clone not ready
            yet) is replayed by the next run; a deterministic one only with --retry-failed. lucy
            bench ls shows the progress.
-  report   matches each replayed case's blocking catches with lucy's blockers (same file, within
-           10 lines, or anywhere in it when either names no line) and reports per org and task class:
-           caught, each miss, each of lucy's extra blockers, failed and pending cases, and whether
-           the class matches: every case replayed, some blocking catch to measure, and every one
-           caught.
+  report   gives each blocking catch credit for one adjudicated same-issue blocker near a scoring
+           site. The class report includes misses, judgment catches and misses, same-issue
+           findings below blocker, extra blockers, and replay status.
            The gate_open field reports whether a class meets the benchmark criteria. Every case
-           must replay and every baseline blocking finding must be measurable. The replay must
+           must replay and every correctness blocker must be measurable. The replay must
            catch the required share of those findings (70% by default) and reach the minimum
            count (3 by default). The org's Airspace sets these thresholds
            (spec.bench.caughtPercent and spec.bench.minCaught). An open gate alone flies nothing:

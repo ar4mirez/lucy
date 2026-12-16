@@ -12,11 +12,12 @@ TOKEN = "{{ lucy_release }}"
 VERSION = r"\d+\.\d+\.\d+"
 VERSION_END = r"(?![A-Za-z\d]|\.\d)"
 
-# Catch bare pre-1.0 versions as well as lucy-specific pins and tags. Exclude IP addresses.
+# Catch bare pre-1.0 versions as well as lucy-specific pins and tags. Exclude IP addresses, and
+# berth's version, which lucy's own help names.
 LITERAL_RELEASE = re.compile(
     rf"(?:\blucy(?:[ _-]|[ \t]+version[ \t]+)|github:ar4mirez/lucy@|"
     rf"\bself-update --to |(?<![\w.])v){VERSION}{VERSION_END}"
-    rf"|(?<![A-Za-z\d.])v?0\.\d+\.\d+{VERSION_END}"
+    rf"|(?<![A-Za-z\d.])(?<!berth )v?0\.\d+\.\d+{VERSION_END}"
 )
 
 

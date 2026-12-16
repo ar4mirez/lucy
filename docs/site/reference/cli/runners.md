@@ -2,7 +2,7 @@
 id: site-cli-runners
 title: Runners and worktrees
 status: active
-version: 5
+version: 6
 owner: ar4mirez
 requirements: []
 generated: true
@@ -50,6 +50,9 @@ processes that connect by accident or naively; a deliberate process of the daemo
 stopped by it, and is inside the trust boundary already. The Pilot works in a checkout under --container-work (/workspace by default) in the
 container. The harness there reaches its model only over the run's gateway socket, through the org's
 gateway route named models, so the container needs no model key or login.
+The Pilot there gets the run's LUCY_RUN_* variables (below) over the run's I/O socket, not from
+berth, so a mediated org's berth never reads a flight's name or goal as a credential. The runner
+itself refuses a run whose goal or names have the shape of a token or private key.
 lucy is pinned in the container as an org tool, and the harness program there is claude
 unless one follows --. It needs --harness and Linux, where a socket peer's mount namespace can be
 read; elsewhere it refuses to start. --id defaults to a name built from the org, host name and
@@ -116,12 +119,20 @@ Shows the same help as [`lucy runner`](#lucy-runner).
 
 ```text
 Usage:
+  lucy sandbox up|restart|down [--socket <path>] <org>
   lucy sandbox held [--socket <path>]
   lucy sandbox confirm [--socket <path>] <org> <op> <decision>
 
-The daemon opens the org's Sandbox binding to verify placement. In this release it does not
-start, restart or stop org containers, so there are no container operations to confirm.
+The daemon acts on the containers of the orgs whose Sandbox binding it opened, and only through
+its policy engine: it asks with the sessions live in the container as facts and records the
+decision before the provider is called. Starting, restarting or stopping a container stops
+the work in it.
 
+  up        starts the org's container; restart recreates the running one; down stops the org and
+            removes its container. With no session live in it the operation runs. With live
+            sessions it holds: nothing runs, and the answer names the sessions and the decision to
+            confirm. The daemon also stops, on its own, a container it started once it has had no
+            work for 30 minutes, by the same guarded down.
   held      lists each container operation that waits on you: the org, the operation, the
             decision that waits, the sessions it would stop and when it was decided, oldest first.
   confirm   confirms stopping exactly the sessions that decision named. lucy's next request for

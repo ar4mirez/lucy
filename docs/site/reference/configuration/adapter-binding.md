@@ -2,7 +2,7 @@
 id: site-config-adapter-binding
 title: AdapterBinding
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-003, LUCY-SPEC-016]
 ---
@@ -31,9 +31,51 @@ in {{ lucy_release }}. An adapter can reject an otherwise schema-valid binding.
 | Interface | Type | Configuration |
 |---|---|---|
 | `SecretStore` | `lucy-gateway` | [Gateway configuration](#gateway-configuration) below. |
-| `Sandbox` | `berth` | Binds the org's container provider for placement verification. See [sandbox configuration](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/tech/sandbox.md) and [Run Pilots in containers](../../how-to/containers.md). |
-| `CodeAnalysis` | `lucy-check` | Names a Runway and its check stages. See [check configuration](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/tech/check.md#config). |
-| `CodeAnalysis` | `lucy-review` | Names a Runway, gateway route, review model, model family and daily token budget. See [review configuration](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/tech/check.md#review). |
+| `Sandbox` | `berth` | [Sandbox configuration](#sandbox-configuration). |
+| `CodeAnalysis` | `lucy-check` | [Check configuration](#check-configuration). |
+| `CodeAnalysis` | `lucy-review` | [Review configuration](#review-configuration). |
+
+## Sandbox configuration
+
+One per Airspace.
+
+| Field under `config` | Required | Value |
+|---|---|---|
+| `socket` | Yes | Absolute path of the socket `berth serve` listens on. |
+
+See [Run Pilots in containers](../../how-to/containers.md).
+
+## Check configuration
+
+The commands lucy runs on a Runway's work before a push. One `lucy-check` binding per Runway.
+Keys other than these refuse the binding.
+
+| Field under `config` | Required | Value |
+|---|---|---|
+| `runway` | Yes | Runway name in the same Airspace. |
+| `stages` | Yes | List of up to 16 stages. |
+| `stages[].name` | Yes | Unique, 1–32 lower-case letters, digits or hyphens. |
+| `stages[].run` | Yes | Program and arguments as a list of 1–64 strings. Not a shell line. |
+| `stages[].timeout` | Optional | Whole seconds, such as `90s` or `20m`, up to `1h`. Default `10m`. |
+| `stages[].enforcement` | Optional | `hard` fails the check (default). `soft` is reported only. |
+| `stages[].kind` | Optional | `sast` or `dependencies`, always hard. A push needs one of each. |
+
+## Review configuration
+
+The model review before a push. One `lucy-review` binding per Runway. A Runway without one
+cannot push. Keys other than these refuse the binding.
+
+| Field under `config` | Required | Value |
+|---|---|---|
+| `runway` | Yes | Runway name in the same Airspace. |
+| `route` | Yes | Gateway route for model calls. |
+| `model` | Yes | Model name sent on that route. |
+| `family` | Yes | The model's family, such as `anthropic`. A review by the Pilot's own family is recorded as such. |
+| `dailyTokens` | Yes | 1–100,000,000. The org's model token budget per UTC day, shared with the supervisor's. |
+| `securityPaths` | Optional | Up to 64 path globs. A change touching one gets a security review too. |
+| `maxContextBytes` | Optional | 1,000–1,000,000. Default 200,000. |
+| `docs.model` | With `docs` | Model that checks whether documents are still true. |
+| `docs.surfaces[]` | With `docs` | `name`, `paths` (code globs), `docs` (document globs) and optional `enforcement`, `hard` or `soft`. |
 
 ## Gateway configuration
 

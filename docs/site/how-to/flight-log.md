@@ -1,29 +1,62 @@
 ---
 id: site-how-to-flight-log
-title: Read the flight log and usage
+title: Flight log, backups and proofs
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: []
 ---
 
-# Read the flight log and usage
+# Flight log, backups and proofs
+
+lucy records everything in one database: every run, decision and privileged action.
+
+## Usage and events
 
 ```sh
 lucy flights
-lucy events --run 'example-org/example-flight#1'
-lucy proof show 'example-org/example-flight#1'
+lucy events --run 'acme/greeting#1'
 ```
 
-- **Flight totals.** `lucy flights` shows the number of runs and adds up the `tokens` and `cost`
-  across them. Tokens include input, output, cache reads and cache writes. Cost is in US dollars,
-  as reported by the harness. Corrected Claude Code output counts apply to runs recorded with
-  lucy {{ lucy_release }}.
-- **Run events.** Get the run ID from the Runs view in `lucy tui`. Replace the example
-  `<org>/<run>` with that ID. `lucy events --run` lists run events oldest first. Look for
-  `usage` rows for token details. Use `--after` with the last sequence number to see the next
-  page. A recorded push proof includes the check results for the commit.
-- **Signed flight log.** For a run with a recorded push proof, `lucy proof show` prints the
-  signed [Flight log](../concepts.md#pre-flight-check-flight-log-and-takeoff), including the
-  commit and `verified: true` when its signature verifies. Try it on the
-  [coding fixture](../get-started/finish.md#the-signed-proof-of-the-push).
+- `lucy flights` adds up `tokens` and `cost` across a Flight's runs. Cost is in US dollars, as
+  reported by Claude Code. Your provider's billing is the record of actual charges.
+- `lucy events --run` lists a run's events, oldest first. `usage` rows hold token details. Use
+  `--after` with the last sequence number for the next page.
+
+## Proofs and the audit log
+
+```sh
+lucy proof show 'acme/greeting#1'
+lucy audit verify
+(umask 077; mkdir -p "$HOME/lucy-audit")
+lucy audit export --org acme --to "$HOME/lucy-audit"
+```
+
+- A run that pushed has a signed **proof**: the commit, its checks, the review and the push
+  decision. `verified: true` means the signature holds. A run that pushed nothing has none.
+- The audit log is hash-chained. `lucy audit export` writes it with a signature that can be
+  checked without your database. The export command prints how.
+
+## Backups
+
+The daemon backs its database up each day, and on demand:
+
+```sh
+lucy backup
+lucy backup ls
+```
+
+The [backup runbook](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/runbooks/backup.md)
+covers restoring. A backup does not include your config or vault: copy those separately.
+
+## Worktrees
+
+A coding run works in its own checkout. lucy frees it after a push, and **quarantines** it, with
+the work kept, when nothing was delivered.
+
+```sh
+lucy worktree ls
+```
+
+Remove a quarantined one with `lucy worktree discard <slot> --confirm <slot>`, using the slot's
+name from that list twice.

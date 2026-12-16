@@ -2,14 +2,14 @@
 id: site-how-to-declare-org
 title: Declare an org
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: []
 ---
 
 # Declare an org
 
-Save the following as `example-org.yaml` in lucy's resources directory. Set
+Save the following as `acme.yaml` in lucy's resources directory. Set
 `metadata.namespace` to the same [Airspace](../concepts.md#the-terms) on all three resources.
 
 - If `XDG_CONFIG_HOME` is set, use `$XDG_CONFIG_HOME/lucy/resources/`.
@@ -22,17 +22,17 @@ subdirectories. If you start the daemon with `--resources <dir>`, use that direc
 ```yaml
 apiVersion: lucy/v1alpha1
 kind: Airspace
-metadata: {name: example-org, namespace: example-org}
-spec: {displayName: Example Org}
+metadata: {name: acme, namespace: acme}
+spec: {displayName: Acme}
 ---
 apiVersion: lucy/v1alpha1
 kind: Runway
-metadata: {name: desk, namespace: example-org}
+metadata: {name: desk, namespace: acme}
 spec: {}
 ---
 apiVersion: ai-sdlc.io/v1alpha1
 kind: AgentRole
-metadata: {name: worker, namespace: example-org}
+metadata: {name: worker, namespace: acme}
 spec:
   role: Ship worker
   goal: Implement the Flight's requested change
@@ -44,7 +44,10 @@ spec:
 This [Runway](../concepts.md#the-terms) is for research without a repository. The AgentRole
 schema requires `tools`. In this release, the role's active policy setting is
 `constraints.blockedPaths`. For a coding
-exercise, use a [local fixture](../get-started/fixture-flight.md).
+exercise, use a [practice repository](../get-started/coding-flight.md).
+
+One daemon serves runners on your machine for **one org** at a time. To move to another, stop
+its runner and run `lucy runner host-org <org>`.
 
 ```sh
 lucy config validate

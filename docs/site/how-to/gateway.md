@@ -2,14 +2,17 @@
 id: site-how-to-gateway
 title: Run an org gateway
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: []
 ---
 
 # Run an org gateway
 
-Save an `AdapterBinding` in the [resources directory](declare-org.md) in your org's namespace.
+The gateway holds an org's credentials and adds them to requests, so agents never see them. It
+is configured by one `SecretStore` `AdapterBinding` per org, in the
+[resources directory](declare-org.md). If you did the
+[coding Flight](../get-started/coding-flight.md), you have one: add routes to it.
 For a regular route, name an HTTPS upstream, the vault entry to use, and the methods and paths
 to allow. This example permits GET requests under `/v1`. Replace the example upstream with your
 service and [store its credential](vault.md) under `service-token`.
@@ -17,7 +20,7 @@ service and [store its credential](vault.md) under `service-token`.
 ```yaml
 apiVersion: ai-sdlc.io/v1alpha1
 kind: AdapterBinding
-metadata: {name: gateway, namespace: example-org}
+metadata: {name: gateway, namespace: acme}
 spec:
   interface: SecretStore
   type: lucy-gateway
@@ -41,7 +44,7 @@ Once the daemon is serving, start the gateway in a separate terminal with the sa
 file used for the vault.
 
 ```sh
-lucy gateway --org example-org --passphrase-file "$pass_file"
+lucy gateway --org acme --passphrase-file "$pass_file"
 ```
 
 Expect `lucy gateway started` with `routes=1` for this binding. The gateway serves a private Unix
@@ -58,8 +61,8 @@ linked below. Import its two credentials into the vault from private input files
 variables to those files' paths before running these commands.
 
 ```sh
-lucy vault set --org example-org --passphrase-file "$pass_file" github-app-id < "$app_id_file"
-lucy vault set --org example-org --passphrase-file "$pass_file" github-app-key < "$app_key_file"
+lucy vault set --org acme --passphrase-file "$pass_file" github-app-id < "$app_id_file"
+lucy vault set --org acme --passphrase-file "$pass_file" github-app-key < "$app_key_file"
 ```
 
 Each command prints `set:` followed by the org and entry name. Use the following as the
