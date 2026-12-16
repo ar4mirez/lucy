@@ -50,6 +50,7 @@ validation:
 
 nav:
   - Home: index.md
+  - Start here: get-started/start-here.md
   - Get started:
       - Overview: get-started/index.md
       - Install and preflight: get-started/install.md

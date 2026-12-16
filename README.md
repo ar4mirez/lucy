@@ -2,7 +2,7 @@
 id: readme
 title: lucy
 status: active
-version: 33
+version: 34
 owner: ar4mirez
 requirements: [LUCY-REPO-001, LUCY-REPO-006]
 ---
@@ -14,6 +14,9 @@ keeps its state in SQLite with an append-only event log, and dispatches, supervi
 lands agent work across several organisations, each hard-isolated in its own sandbox. You talk to it
 through its CLI, a TUI, a web dashboard, Claude chat (MCP) or a paired phone; models propose, and
 deterministic policy decides what actually happens.
+
+**New here? [Start here](docs/site/get-started/start-here.md):** install, model access, a first run,
+the TUI and remote use, on one page.
 
 ## Status
 
