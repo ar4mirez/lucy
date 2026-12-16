@@ -2,7 +2,7 @@
 id: site-faq
 title: FAQ
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: []
 ---
@@ -11,59 +11,53 @@ requirements: []
 
 ## What is lucy?
 
-lucy is a self-hosted supervisor for coding agents. Its daemon dispatches work, records what
-agents do, applies policy and asks for decisions. Bring your own agent login or model account.
-The {{ lucy_release }} release is for trying research and local fixture work. See [Concepts](concepts.md)
-and [Limitations](limitations.md).
+A self-hosted supervisor for coding agents. Its daemon dispatches tasks, records what agents do,
+applies policy and asks you to decide. See [Concepts](concepts.md) and
+[Limitations](limitations.md).
 
 ## Which agents does it run?
 
-lucy runs Claude Code 2.1.332 as its integrated Pilot harness in {{ lucy_release }}. The harness handles
-research and coding Pilots. Supervision and code review use separate model configuration.
-See [Install and preflight](get-started/install.md#check-the-machine) and the
-[review adapter](reference/configuration/adapter-binding.md).
+Claude Code, at the version lucy pins and installs with `lucy preflight`. The review before a
+push is a separate model call you configure
+([review configuration](reference/configuration/adapter-binding.md#review-configuration)).
 
 ## What does it cost, and where can I see usage?
 
-lucy itself is free to use and runs on your machine. Your Claude Code account and any model APIs you
-configure have their own billing. `lucy flights` sums the tokens and reported US dollar cost
-for each Flight. Review individual `usage` events with `lucy events --run`. These are reported
-figures. Use your provider's billing records for actual charges. See
-[Read the flight log and usage](how-to/flight-log.md).
+lucy is free and runs on your machine. Claude usage is billed to your subscription or API
+account. `lucy flights` sums tokens and reported cost for each Flight.
+[Usage and events](how-to/flight-log.md#usage-and-events)
+
+## Can I use my Claude subscription?
+
+Yes. See [Give the Pilot model access](get-started/model-access.md).
+
+## Can it work on my GitHub repository?
+
+Not as a first step. Try it on a [copy of your code](get-started/coding-flight.md#try-it-on-your-own-code).
+Working on the real repository takes a [takeover](how-to/takeover.md).
+
+## Does it need berth or Docker?
+
+Not to start. Only [container Pilots](how-to/containers.md) do.
 
 ## Where does lucy keep its data?
 
-Set an absolute XDG directory to override the corresponding default. The table lists paths
-for a default installation.
+An absolute XDG directory overrides the matching default.
 
 | What | XDG override | Linux default | macOS default |
 |---|---|---|---|
 | Settings and resources | `$XDG_CONFIG_HOME/lucy/` | `~/.config/lucy/` | `~/Library/Application Support/lucy/` |
-| SQLite database, vault, worktrees and tools | `$XDG_DATA_HOME/lucy/` | `~/.local/share/lucy/` | `~/Library/Application Support/lucy/` |
-| Logs, recorders and backups | `$XDG_STATE_HOME/lucy/` | `~/.local/state/lucy/` | `~/Library/Application Support/lucy/state/` |
-| Daemon and gateway sockets, runner registrations | `$XDG_RUNTIME_DIR/lucy/` | `lucy-<uid>/` in the system temporary directory | `lucy-<uid>/` in the system temporary directory |
-
-Per-run sockets live under the runner's root or the mounted run directory. If you chose paths
-with command-line flags, check those too. See the
-[configuration reference](reference/configuration/index.md) and the
-[backup guide](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/runbooks/backup.md).
+| Database, vault, worktrees and tools | `$XDG_DATA_HOME/lucy/` | `~/.local/share/lucy/` | `~/Library/Application Support/lucy/` |
+| Logs, recordings and backups | `$XDG_STATE_HOME/lucy/` | `~/.local/state/lucy/` | `~/Library/Application Support/lucy/state/` |
+| Sockets and runner registrations | `$XDG_RUNTIME_DIR/lucy/` | `lucy-<uid>/` in the temporary directory | `lucy-<uid>/` in the temporary directory |
 
 ## How do I uninstall it?
 
-Drain runners with `lucy runner drain`, stop gateways, then run `lucy daemon stop`. For a
-global mise installation, remove the tool request with `mise unuse -g github:ar4mirez/lucy`.
-For a project installation, run `mise unuse github:ar4mirez/lucy` from the project instead.
-If you installed without adding a tool request, use `mise uninstall github:ar4mirez/lucy`. A
-remaining tool request can keep the binary installed.
-Once you have backed up what you want to keep, you can remove lucy's config, data and state
-directories [listed above](#where-does-lucy-keep-its-data). Those directories are separate from
-the installed binary. If you only used the throwaway walkthrough, follow
-[its cleanup steps](get-started/finish.md#clean-up).
+See [Upgrade and uninstall](how-to/upgrade.md#uninstall).
 
 ## How do I report a bug or a vulnerability?
 
-For a bug, [open a GitHub issue](https://github.com/ar4mirez/lucy/issues/new). Include
-`lucy --version`, your OS, what you ran, what you expected and what happened. Remove credentials
-and private content from logs. For a suspected vulnerability,
-[report it privately through GitHub](https://github.com/ar4mirez/lucy/security/advisories/new).
-See the [security policy](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/SECURITY.md#reporting-a-vulnerability).
+[Open an issue](https://github.com/ar4mirez/lucy/issues/new) with `lucy --version`, your OS, the
+command, what you expected and what happened, without credentials or private content. Report a
+suspected vulnerability
+[privately](https://github.com/ar4mirez/lucy/security/advisories/new).

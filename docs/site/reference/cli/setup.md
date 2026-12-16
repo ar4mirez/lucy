@@ -2,7 +2,7 @@
 id: site-cli-setup
 title: Installation and daemon
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: []
 generated: true
@@ -38,7 +38,7 @@ mise verifies the release's GitHub attestation before it installs it; lucy needs
 ```text
 Usage:
   lucy preflight [--with <tool,...>] [--yes]
-  lucy preflight --check [--json] [--socket <path>]
+  lucy preflight --check [--json] [--socket <path>] [--resources <dir>]
   lucy preflight --repair [--yes] [--socket <path>]
 
 lucy preflight installs the tools lucy runs (LUCY-OPS-001) from its embedded, pinned manifest,
@@ -57,8 +57,8 @@ is recorded in preflight.log in lucy's state directory.
   --yes               install without asking
 
 lucy preflight --check checks what lucy needs and how this machine is set up (LUCY-OPS-002, LUCY-SEC-007), reading only:
-it never runs sudo, installs or changes anything, and never starts, stops or inspects berth or any
-container (tools are checked by their binaries).
+it never runs sudo, installs or changes anything, and never starts, stops or changes a container
+(tools are checked by their binaries; containers are inspected through berth's read-only API).
 
   inventory    git, mise, a container runtime, berth, Claude Code at the version lucy runs, and the
                optional tools (herdr, tmux, tailscale, node)
@@ -66,11 +66,19 @@ container (tools are checked by their binaries).
                remote transport's addresses, and the audit chain
   incidents    the daemon answering (or a stale socket), the daemon's lock, no flight with two
                live runs, no lease past its expiry, and a recent backup
+  containers   no token or credential in any org container lucy holds a Sandbox binding for
+               (LUCY-CRED-005): variables by name and value kind, and mounts. No value is read.
+               A container that is stopped, or anything berth could not see, is unknown.
+  checkouts    one check per Runway with a repository in an org bound to a container: berth 0.17.0
+               or newer serves it, the repository is registered for the org, and the managed
+               checkout lucy runner registers for the Runway is there and valid
   host         disk encryption, a firewall, snapshots of /home, automatic OS updates
 
 Each check is pass, warn, fail or unknown, with what to do. unknown means it could not be checked
 without root or a running daemon; the fix names the command to run by hand. lucy preflight --check
-exits 1 when any check fails.
+exits 1 when any check fails. unknown is not a pass: a container is shown clean only by pass.
+
+  --resources <dir>   the resources the daemon loads, when not lucy's default directory
 
 lucy preflight --repair repairs only what lucy owns: the modes of lucy's own directories and files
 (taking away group and other bits, on paths that are yours and not symlinks), a stale socket (removed

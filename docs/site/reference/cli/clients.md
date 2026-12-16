@@ -2,7 +2,7 @@
 id: site-cli-clients
 title: Sessions and remote devices
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: []
 generated: true
@@ -17,7 +17,7 @@ using these commands.
 
 ```text
 Usage:
-  lucy attach [--socket <path>] [--input] <org>/<run>
+  lucy attach [--socket <path>] [--input | --quit-keys] <org>/<run>
 
 Shows a run's live session (LUCY-VIEW-001): what its Pilot streams (output, activity, questions)
 and what lucy records about the run, as it happens, in any terminal. The session belongs to lucy,
@@ -29,7 +29,8 @@ It only watches and reads no input, unless --input is given. With --input, when 
 question, a line typed and ended with Enter answers it, as `lucy answer` would: the owner's
 answer, recorded with its digest only, at most 4096 bytes. Nothing else typed is sent.
 
-  --input   answer the run's open question with a typed line
+  --input       answer the run's open question with a typed line
+  --quit-keys   q or Esc detach too, as lucy tui's hand-off asks; nothing typed is sent
 ```
 
 ## lucy mcp
@@ -55,11 +56,13 @@ Usage:
 
 A dashboard of lucy in the terminal (LUCY-VIEW-002): each org's flights, its runs and their
 sessions, the decisions that wait on you, and the latest events, refreshed every two seconds. It
-only reads: answering and approving stay with lucy answer and lucy approve. Enter on a run hands
-the terminal to lucy attach, view-only, and comes back when you detach (Ctrl-C). Closing it
-touches no session.
+only reads: answering and approving stay with lucy answer and lucy approve. Enter on a live run
+hands the terminal to lucy attach, view-only, and comes back when you detach (q, Esc or Ctrl-C) or
+the run ends. Enter on a finished run shows what it stored, the events lucy events --run lists.
+Closing it touches no session.
 
-Keys: tab or 1-4 switch view, up/down or j/k move, enter attach to the run, r refresh, q quit.
+Keys: tab or 1-4 switch view, up/down or j/k move, enter open the run, r refresh, q or esc quit.
+In a finished run: up/down or j/k, pgup/pgdn and g/G scroll, r reload, q or esc back.
 ```
 
 ## lucy devices

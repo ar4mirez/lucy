@@ -2,7 +2,7 @@
 id: tools-docs
 title: Documentation site tools
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: [LUCY-REPO-004]
 ---
@@ -12,7 +12,7 @@ requirements: [LUCY-REPO-004]
 Run `mise run docs-build` for a strict site build. MkDocs replaces `{{ lucy_release }}` in the
 committed Markdown with the release in `lucy-release.txt`. Use the placeholder for prose,
 command examples, download URLs and release links. The build rejects literal lucy versions
-in site pages and needs neither Git tags nor a network request to resolve the release.
+in site pages (a version right after `berth ` is berth's, and passes) and needs neither Git tags nor a network request to resolve the release.
 
 ## Publishing
 

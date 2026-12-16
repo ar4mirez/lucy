@@ -2,7 +2,7 @@
 id: site-security
 title: Security
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-002, LUCY-CRED-003, LUCY-CRED-004, LUCY-CRED-005, LUCY-POL-001, LUCY-POL-003, LUCY-POL-004, LUCY-POL-005, LUCY-RUN-012, LUCY-SBX-001, LUCY-SEC-004, LUCY-SPEC-009, LUCY-VAL-005, LUCY-VAL-009]
 ---
@@ -23,7 +23,7 @@ grant permission, even if it claims you approved an action.
     Runway and remote. When evidence regresses, suspension blocks new dispatch and merges.
     Handback closes the class's gate before grounding its Flights. An authorized transfer that
     already reached GitHub can still finish.
-    [Take over and hand back a task class](how-to/takeover.md)
+    [Work on a real repository](how-to/takeover.md)
 
 ## Where credentials live
 
@@ -52,8 +52,7 @@ replace it and invalidate the previous token, up to four hours from when the lea
 token was issued. Access ends when the run stops, finishes or loses its lease. You can list and
 revoke capabilities by ID with `lucy capability ls` and `lucy capability revoke`. Any process in
 the run that can use its socket can exercise the permissions the run still holds. In {{ lucy_release }},
-lucy scopes run tokens to configured routes. It has no narrower per-task action list and does
-not automatically configure the Pilot's tools to use the socket.
+lucy scopes run tokens to configured routes. It has no narrower per-task action list.
 [Capability scope and lifetime](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/tech/capability.md)
 
 The gateway checks the capability before reading a credential or resolving the upstream and
@@ -100,8 +99,12 @@ per org container, including validation runs.
 
 The runtime and your own mounts and network configuration set the boundary. lucy does not
 verify what else you mount or where the container can connect. A rootless container escape can
-reach the daemon's user account. Host Pilots run local fixture or repository-free research Flights. They share that account,
-which can use the entire daemon API and read host credentials. Within a container, the Pilot can
+reach the daemon's user account. Host Pilots run local fixture or repository-free research Flights.
+They share that account, which can use the entire daemon API and read host credentials.
+
+Only a ship Pilot proven to be in its org's container may run shell commands. Its shell can reach
+whatever the run and the container can: the run's gateway routes and the container's network.
+lucy has no per-run network control. Within a container, the Pilot can
 still interfere with a check running as the same user, even with fresh homes, temporary
 directories and caches for checks. A check may read a tool or file the Pilot changed. The plan
 for the first takeover requires owner approval and green GitHub checks. Checks need a stronger
@@ -145,8 +148,8 @@ redacted, truncated description and a digest in place of the original input. Run
   repositories where the App is installed. A copied installation token retains its GitHub
   permissions until expiry or revocation. Replacing the key in the vault leaves GitHub in control
   of tokens already issued. [Vault key handling](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/tech/vault.md)
-- Use throwaway repositories and test credentials for experiments. Use a local fixture to run a
-  Flight and a throwaway GitHub repository for the opt-in live forge test.
+- Use throwaway repositories and test credentials for experiments. Use a practice repository for a
+  first Flight and a throwaway GitHub repository to try the forge route.
   [Run an org gateway](how-to/gateway.md#configure-the-github-forge-route)
 
 ## Report a vulnerability

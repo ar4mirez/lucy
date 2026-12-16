@@ -33,6 +33,7 @@ markdown_extensions:
   - tables
   - toc:
       permalink: true
+  - pymdownx.details
   - pymdownx.superfences
   - pymdownx.highlight
   - pymdownx.inlinehilite
@@ -50,30 +51,35 @@ validation:
 
 nav:
   - Home: index.md
-  - Start here: get-started/start-here.md
-  - Get started:
-      - Overview: get-started/index.md
-      - Install and preflight: get-started/install.md
-      - First start and first decision: get-started/first-start.md
-      - Answer the Pilot: get-started/answer.md
-      - A coding Flight on a fixture: get-started/fixture-flight.md
-      - Check the record and clean up: get-started/finish.md
+  - Start here:
+      - Overview: get-started/start-here.md
+      - Install lucy: get-started/install.md
+      - Give the Pilot model access: get-started/model-access.md
+      - Run your first Flight: get-started/first-flight.md
+      - Run a coding Flight: get-started/coding-flight.md
   - Concepts: concepts.md
-  - How-to:
-      - Overview: how-to.md
+  - Use lucy:
+      - Everyday commands: using/cli.md
+      - The dashboard: using/tui.md
+      - Phone and remote machines: using/remote.md
       - Declare an org: how-to/declare-org.md
+      - Questions and approvals: how-to/decisions.md
+      - Flight log, backups and proofs: how-to/flight-log.md
       - Store secrets in the vault: how-to/vault.md
       - Run an org gateway: how-to/gateway.md
       - Run Pilots in containers: how-to/containers.md
-      - Take over and hand back a task class: how-to/takeover.md
-      - Answer questions and handle approvals: how-to/decisions.md
-      - Read the flight log and usage: how-to/flight-log.md
-      - Upgrade lucy: how-to/upgrade.md
-  - Security: security.md
+      - Work on a real repository: how-to/takeover.md
+      - Upgrade and uninstall: how-to/upgrade.md
   - Reference:
-      - Overview: reference.md
-      - CLI:
-          - CLI reference: reference/cli/index.md
+      - Configuration:
+          - Overview: reference/configuration/index.md
+          - Airspace: reference/configuration/airspace.md
+          - Runway: reference/configuration/runway.md
+          - Flight: reference/configuration/flight.md
+          - AgentRole: reference/configuration/agent-role.md
+          - AdapterBinding: reference/configuration/adapter-binding.md
+      - Commands:
+          - Command reference: reference/cli/index.md
           - Installation and daemon: reference/cli/setup.md
           - Flights and decisions: reference/cli/flights.md
           - Runners and worktrees: reference/cli/runners.md
@@ -81,12 +87,9 @@ nav:
           - Sessions and remote devices: reference/cli/clients.md
           - Checks, bench and shadow: reference/cli/validation.md
           - Container runtime helpers: reference/cli/runtime.md
-      - Configuration:
-          - Configuration reference: reference/configuration/index.md
-          - Airspace: reference/configuration/airspace.md
-          - Runway: reference/configuration/runway.md
-          - Flight: reference/configuration/flight.md
-          - AgentRole: reference/configuration/agent-role.md
-          - AdapterBinding: reference/configuration/adapter-binding.md
-  - Limitations: limitations.md
-  - FAQ: faq.md
+  - Troubleshooting: troubleshooting.md
+  - Developer guide: developer.md
+  - About:
+      - Security: security.md
+      - Limitations: limitations.md
+      - FAQ: faq.md

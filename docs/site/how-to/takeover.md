@@ -1,18 +1,24 @@
 ---
 id: site-how-to-takeover
-title: Take over and hand back a task class
+title: Work on a real repository
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-RUN-012, LUCY-VAL-008]
 ---
 
-# Take over and hand back a task class
+# Work on a real repository
 
-No class is taken over by default. Use `lucy takeover` to give lucy new ship tasks of a class
+This is the one way lucy works on a repository on GitHub today, and it is a **migration path**, not
+a quick start. You need tasks you already run under another supervisor, and evidence that lucy
+decides them as well. Without that, use a [practice repository](../get-started/coding-flight.md).
+
+## Take over and hand back a task class
+
+A **class** is a label for a kind of task, such as `ship-web`. No class is taken over by default. Use `lucy takeover` to give lucy new ship tasks of a class
 on specific projects. Use `lucy handback` to return the class to your existing supervisor.
 
-The examples use the Airspace `example-org`, task class `ship-web` and Runway `web` with
+The examples use the Airspace `acme`, task class `ship-web` and Runway `web` with
 repository `example-org/web`. Use the same class name in your evidence, your existing supervisor
 and the [Flight's `spec.class`](../reference/configuration/flight.md#task-class).
 
@@ -24,11 +30,11 @@ and the [Flight's `spec.class`](../reference/configuration/flight.md#task-class)
 2. [Start the org's container runner on Linux](containers.md). The daemon must be able to open the
    org's Sandbox binding. Wait for any live host runs to finish.
 3. Use `lucy shadow import` to import your existing supervisor's tasks of the class. In
-   `lucy shadow report --org example-org`, check that the class has tasks and is clear for
+   `lucy shadow report --org acme`, check that the class has tasks and is clear for
    takeover. A looser decision, missing replay or failed replay blocks it.
 4. Configure a Runway with a [`lucy-review` binding](../reference/configuration/adapter-binding.md).
    Use `lucy bench import` to load past validation cases of the class and `lucy bench run` to
-   replay them. In `lucy bench report --org example-org`, check that the class has cases and its
+   replay them. In `lucy bench report --org acme`, check that the class has cases and its
    gate is open. Replay needs the case commits in lucy's bare clone of the case's Runway.
 5. Have your existing supervisor check ownership before it queues new tasks. It reads
    `lucy takeover ls --json`, skips classes marked `held` or `suspended`, and keeps its last
@@ -43,8 +49,8 @@ merging. Check isolation must improve before an autonomous posture or a second c
 Run both commands from the machine running the daemon.
 
 ```sh
-lucy takeover example-org ship-web --repo web --posture owner --reason "Shadow and benchmark evidence meet the gate"
-lucy takeover ls --org example-org
+lucy takeover acme ship-web --repo web --posture owner --reason "Shadow and benchmark evidence meet the gate"
+lucy takeover ls --org acme
 ```
 
 Pass the **Runway name** to `--repo`. Repeat that option for multiple Runways. Takeover requires
@@ -63,8 +69,8 @@ Your existing supervisor keeps skipping the class while it is suspended.
 ## Hand back and pick up the work
 
 ```sh
-lucy handback example-org ship-web
-lucy takeover ls --org example-org
+lucy handback acme ship-web
+lucy takeover ls --org acme
 ```
 
 Handback can also run from a paired device with `decide` permission. lucy records

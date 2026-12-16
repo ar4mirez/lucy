@@ -2,7 +2,7 @@
 id: site-how-to-decisions
 title: Answer questions and handle approvals
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: []
 ---
@@ -26,7 +26,7 @@ answers and use the [vault](vault.md) for credentials.
 
 Use this command when a Flight has a merge waiting for approval. Merging on a real repository
 also requires a held class on the Flight's Runway and remote.
-[Take over and hand back a task class](takeover.md)
+[Work on a real repository](takeover.md)
 
 ```sh
 lucy decisions
