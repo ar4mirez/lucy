@@ -447,8 +447,9 @@ type conn struct {
 }
 
 // actionTools are the prompted tools the policy engine decides as a shell command or a network
-// fetch, with the input field that holds what they would run or fetch. Under the default rules
-// they are refused, but every one is decided and recorded.
+// fetch, with the input field that holds what they would run or fetch. Under the default rules a
+// shell command is allowed only to a ship Pilot in its own org's container, and a fetch never;
+// every one is decided and recorded.
 var actionTools = map[string]struct {
 	access harness.Access
 	field  string

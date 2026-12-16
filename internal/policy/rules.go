@@ -124,6 +124,9 @@ func (c *evalCtx) kindIs(kinds ...Kind) bool {
 
 var gitDestructive = []Kind{KindForcePush, KindBranchDelete, KindHistoryRewrite}
 
+// shellSpace reads a shell command's newlines and tabs as spaces, of the same length.
+var shellSpace = strings.NewReplacer("\n", " ", "\t", " ")
+
 // rules is the rule set, in evaluation order.
 var rules = []Rule{
 	{"request.valid", "A request must be well formed: known actor role, kind and input sources, bounded labels, and the target fields its kind needs.", func(c *evalCtx) (verdict, bool) {
@@ -497,6 +500,13 @@ var rules = []Rule{
 		}
 		return allow("every gate about the commit passed on it")
 	}},
+	{"exec.own-container", "A ship Pilot runs shell commands only in its own org's container: a worker, on a ship run whose Pilot the daemon proved placed there under the current lease. Every other exec falls to the default deny.", func(c *evalCtx) (verdict, bool) {
+		if !c.kindIs(KindExec) || c.req.Actor.Role != RoleWorker || !c.facts.Ship || c.facts.Research || c.facts.Validation ||
+			c.facts.PlacedOrg == "" || c.facts.PlacedOrg != c.req.Target.Org {
+			return pass()
+		}
+		return allow("a ship Pilot's shell command in its own org's container")
+	}},
 	{"default.deny", "Anything no rule allows is denied.", func(*evalCtx) (verdict, bool) {
 		return deny("no rule allows this action")
 	}},
@@ -516,7 +526,13 @@ func validRequest(r Request) string {
 			return name + " " + e
 		}
 	}
-	if e := label(r.Target.Resource, MaxResourceBytes); e != "" {
+	resource := r.Target.Resource
+	if r.Kind == KindExec {
+		// A shell command is often several lines, indented: a newline or a tab in it hides nothing.
+		// Every other control or invisible character still refuses it.
+		resource = shellSpace.Replace(resource)
+	}
+	if e := label(resource, MaxResourceBytes); e != "" {
 		return "resource " + e
 	}
 	switch {
@@ -646,7 +662,7 @@ func validFacts(f Facts) string {
 		}
 	}
 	for name, v := range map[string]string{"default branch": f.DefaultBranch, "head sha": f.HeadSHA, "base ref": f.BaseRef,
-		"base sha": f.BaseSHA, "credential scope": f.CredentialScope} {
+		"base sha": f.BaseSHA, "credential scope": f.CredentialScope, "placed org": f.PlacedOrg} {
 		if e := label(v, MaxLabelBytes); e != "" {
 			return name + " " + e
 		}

@@ -426,8 +426,9 @@ func TestReasonsNameTheOwnerByPlaceholder(t *testing.T) {
 	}
 }
 
-// TestExecAndFetchDenied: a shell command or a network fetch is decided, and no rule allows either
-// yet, for any role: the default deny refuses them, and outside text alone is refused first.
+// TestExecAndFetchDenied: a shell command or a network fetch is decided, and with no proof of a
+// ship Pilot's placement no rule allows either, for any role: the default deny refuses them, and
+// outside text alone is refused first. A network fetch is refused with that proof too.
 func TestExecAndFetchDenied(t *testing.T) {
 	agentOnly := Input{Source: SourceAgent, Ref: "tool/Bash"}
 	runCases(t, []ruleCase{
@@ -435,6 +436,54 @@ func TestExecAndFetchDenied(t *testing.T) {
 		{"worker fetch", request(worker, KindFetch, "app", "https://example.com"), Facts{}, Denied, "default.deny"},
 		{"owner exec", request(Actor{ID: "o", Role: RoleOwner}, KindExec, "app", "ls"), Facts{}, Denied, "default.deny"},
 		{"exec on agent text alone", request(worker, KindExec, "app", "ls", agentOnly), Facts{}, Denied, "taint.trusted-basis"},
+		{"placed ship worker fetch", request(worker, KindFetch, "app", "https://example.com"), placedShip, Denied, "default.deny"},
+	})
+}
+
+// placedShip is the facts of a ship run whose Pilot the daemon proved placed in acme's container.
+var placedShip = Facts{Ship: true, PlacedOrg: "acme"}
+
+// TestExecOwnContainer: a shell command is cleared only for the worker of a ship run whose Pilot
+// the daemon proved placed in its own org's container; anything missing or different is denied.
+func TestExecOwnContainer(t *testing.T) {
+	build := request(worker, KindExec, "app", "go test ./...")
+	with := func(change func(*Facts)) Facts {
+		f := placedShip
+		change(&f)
+		return f
+	}
+	elsewhere := build
+	elsewhere.Target.Org = "beta"
+	runCases(t, []ruleCase{
+		{"ship Pilot in its org's container", build, placedShip, Cleared, "exec.own-container"},
+		{"host placement or unplaced container run", build, with(func(f *Facts) { f.PlacedOrg = "" }), Denied, "default.deny"},
+		{"placed in another org's container", build, with(func(f *Facts) { f.PlacedOrg = "beta" }), Denied, "default.deny"},
+		{"another org's project", elsewhere, placedShip, Denied, "org.isolation"},
+		{"not known to be a ship run", build, with(func(f *Facts) { f.Ship = false }), Denied, "default.deny"},
+		{"research run", build, with(func(f *Facts) { f.Research = true }), Denied, "default.deny"},
+		{"researcher", request(researcher, KindExec, "app", "ls"), placedShip, Denied, "default.deny"},
+		{"holder validation run", build, with(func(f *Facts) { f.Validation = true }), Denied, "default.deny"},
+		{"owner", request(Actor{ID: "o", Role: RoleOwner}, KindExec, "app", "ls"), placedShip, Denied, "default.deny"},
+		{"daemon", request(daemon, KindExec, "app", "ls"), placedShip, Denied, "default.deny"},
+		{"agent text alone", request(worker, KindExec, "app", "ls", Input{Source: SourceAgent, Ref: "tool/Bash"}), placedShip, Denied, "taint.trusted-basis"},
+	})
+}
+
+// TestExecControlCharacters: a shell command of several indented lines is a command like any
+// other; any other control or invisible character in it, and a newline in anything but a shell
+// command, still makes the request invalid.
+func TestExecControlCharacters(t *testing.T) {
+	exec := func(cmd string) Request { return request(worker, KindExec, "app", cmd) }
+	runCases(t, []ruleCase{
+		{"multi-line commit message", exec("git commit -m 'fix: a\n\nbody' && git push"), placedShip, Cleared, "exec.own-container"},
+		{"tab-indented heredoc", exec("cat <<'EOF' > a.go\n\tx := 1\nEOF"), placedShip, Cleared, "exec.own-container"},
+		{"non-ASCII path", exec("cat docs/caf\u00e9/\u65e5\u672c.md"), placedShip, Cleared, "exec.own-container"},
+		{"carriage return", exec("echo safe\recho hidden"), placedShip, Denied, "request.valid"},
+		{"escape", exec("echo \x1b[2K"), placedShip, Denied, "request.valid"},
+		{"NUL", exec("echo \x00"), placedShip, Denied, "request.valid"},
+		{"bidirectional override", exec("echo \u202e"), placedShip, Denied, "request.valid"},
+		{"newline in a path", request(worker, KindWrite, "app", "a\nb"), Facts{}, Denied, "request.valid"},
+		{"newline in a URL", request(worker, KindFetch, "app", "https://example.com/\n"), placedShip, Denied, "request.valid"},
 	})
 }
 

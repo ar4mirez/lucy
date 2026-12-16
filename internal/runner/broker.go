@@ -881,6 +881,9 @@ func (b *Broker) Permit(ctx context.Context, runner, run string, fence int64, p 
 		if b.permitFacts != nil {
 			facts = b.permitFacts(ctx, ri)
 		}
+		// What the run is and where its Pilot was proven come from the run's own record, whatever
+		// else gathered the facts (exec.own-container).
+		facts.Ship, facts.Research, facts.Validation, facts.PlacedOrg = ri.Ship(), ri.Research(), ri.Validation(), ri.PlacedOrg()
 		d := policy.Evaluate(req, facts)
 		if _, err := tx.Append(ctx, policy.Stream, eventstore.AnyVersion, runnerActor(runner), policy.NewRecord(req, facts, d)); err != nil {
 			return err // unrecorded, so it allows nothing

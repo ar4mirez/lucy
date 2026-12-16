@@ -50,6 +50,8 @@ type FactsRecord struct {
 	Roots              []pathguard.Root `json:"roots,omitempty"`
 	ResolvedPath       string           `json:"resolved_path,omitempty"`
 	FixtureGit         bool             `json:"fixture_git,omitempty"`
+	PlacedOrg          string           `json:"placed_org,omitempty"`
+	Ship               bool             `json:"ship,omitempty"`
 	Approvals          []string         `json:"approvals,omitempty"` // decision ids of the approvals offered
 	// Takeover is a merge's takeover fact (D17): the takeover gate's answer, with why it refused.
 	Takeover *Gate `json:"takeover,omitempty"`
@@ -77,7 +79,7 @@ func NewRecord(req Request, facts Facts, d Decision) DecisionRecord {
 			HeadSHA: facts.HeadSHA, BaseRef: facts.BaseRef, BaseSHA: facts.BaseSHA,
 			CredentialScope: facts.CredentialScope, DefaultBranch: facts.DefaultBranch,
 			Home: facts.Home, Roots: facts.Roots, ResolvedPath: facts.ResolvedPath, FixtureGit: facts.FixtureGit,
-			Takeover: facts.Takeover,
+			PlacedOrg: facts.PlacedOrg, Ship: facts.Ship, Takeover: facts.Takeover,
 		},
 	}
 	for _, in := range req.Inputs {
