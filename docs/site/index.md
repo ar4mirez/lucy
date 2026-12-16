@@ -2,12 +2,15 @@
 id: site-home
 title: Home
 status: active
-version: 5
+version: 6
 owner: ar4mirez
 requirements: []
 ---
 
 # lucy
+
+**New here? [Start here](get-started/start-here.md):** install, model access, a first run, the TUI
+and remote use, on one page.
 
 lucy is a headless supervisor for autonomous coding agents. It is one Go binary that runs a daemon
 for you, on your own machine, and keeps its state in SQLite with an append-only event log. It
@@ -64,6 +67,7 @@ More in [Limitations](limitations.md).
 
 ## Where next
 
+- [Start here](get-started/start-here.md): the short path to a first Flight.
 - [Get started](get-started/index.md): install lucy and fly your first Flights.
 - [Concepts](concepts.md): the vocabulary lucy uses everywhere.
 - [How-to](how-to.md) covers common tasks with lucy {{ lucy_release }}.
