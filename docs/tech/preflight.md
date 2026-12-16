@@ -2,7 +2,7 @@
 id: tech-preflight
 title: "lucy: preflight"
 status: active
-version: 11
+version: 12
 owner: ar4mirez
 requirements: [LUCY-OPS-001, LUCY-OPS-002, LUCY-SEC-007, LUCY-CRED-005]
 ---
@@ -22,7 +22,7 @@ request. mise itself, git and a container runtime are OS prerequisites: `--check
 
 | Tool | Pin | Installed |
 |---|---|---|
-| berth | 0.16.0 ([D16](../decisions/D16-pilots-in-berth-containers.md)) | always |
+| berth | 0.17.0 ([D16](../decisions/D16-pilots-in-berth-containers.md)) | always |
 | Claude Code | the adapter's pin, 2.1.332 (`claude`) | always |
 | Node | 26.13.1 | with `--with node`, or with an axi tool |
 | gh-axi, chrome-devtools-axi, lavish-axi | 0.1.52, 0.1.46, 0.1.98 (`npm:`) | with `--with <tool>` |
@@ -126,6 +126,22 @@ its model and forge calls go through the org's [gateway](gateway.md). Its creden
 Claude login, `~/.config`, the SSH and `sshd` folders, `/config`) stay while its credentials are
 stored. berth 0.16.0 leaves them out, with every credential variable, for an org with mediated
 credentials: `berth org credentials <org> mediated`, then `berth restart <org>`.
+
+## Managed checkouts
+
+For each Runway with a `spec.repository` in an org bound to a container, one result,
+`checkouts/<org>/<runway>`, says whether the container will leave that Runway's checkouts be under
+berth's repo policy ([sandbox-pilots](sandbox-pilots.md)). It only reads: `GET /v1`, and the org's
+repositories, managed checkouts and mounts.
+
+- **fail:** berth is older than 0.17.0; the repository is not registered for the org (the fix is
+  the exact `berth repo add <org> github.com/<owner>/<name> --no-clone`); or the entry is of another
+  repository, inactive, or names a socket directory in none of the org's socket mounts.
+- **warn:** there is no entry yet. `lucy runner` registers it before the Runway's next run with a
+  checkout.
+- **unknown:** berth did not answer, or reports no release version.
+- **pass:** the entry is there and valid. It shows the relay, which is not checked inside the
+  container.
 
 ## What --repair repairs
 

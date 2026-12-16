@@ -82,6 +82,7 @@ func TestPreflightChecksBoundContainers(t *testing.T) {
 		"gateway.yaml": "apiVersion: ai-sdlc.io/v1alpha1\nkind: AdapterBinding\nmetadata: { name: gateway, namespace: acme }\n" +
 			"spec:\n  interface: SecretStore\n  type: lucy-gateway\n  version: 1.0.0\n  config:\n    routes:\n" +
 			"      - { name: deploy, upstream: \"https://forge.invalid\", credential: deploy, allow: [ { methods: [GET], path: /x } ] }\n",
+		"runway.yaml": "apiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: { name: web, namespace: acme }\nspec: { repository: acme/web }\n",
 	} {
 		if err := os.WriteFile(filepath.Join(resources, name), []byte(doc), 0o600); err != nil {
 			t.Fatal(err)
@@ -93,11 +94,19 @@ func TestPreflightChecksBoundContainers(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &rs); err != nil {
 		t.Fatalf("%v: %s %s", err, out.String(), errb.String())
 	}
-	var got []preflight.Result
+	var got, checkouts []preflight.Result
 	for _, r := range rs {
-		if r.Area == "containers" {
+		switch r.Area {
+		case "containers":
 			got = append(got, r)
+		case "checkouts":
+			checkouts = append(checkouts, r)
 		}
+	}
+	// The org's Runway has its own check: its repository is not registered with berth yet.
+	if len(checkouts) != 1 || checkouts[0].ID != "acme/web" || checkouts[0].Status != preflight.Fail ||
+		checkouts[0].Fix != "berth repo add acme github.com/acme/web --no-clone" {
+		t.Errorf("checkouts: %+v", checkouts)
 	}
 	if code != 1 || len(got) != 1 || got[0].ID != "acme" || got[0].Status != preflight.Fail {
 		t.Fatalf("code %d: %+v", code, got)

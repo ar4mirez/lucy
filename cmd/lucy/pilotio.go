@@ -97,6 +97,7 @@ func runPilotIO(args []string, stdout, stderr io.Writer) int {
 
 const pilotCheckoutUsage = `Usage:
   lucy pilot-checkout --git <socket> --dir <dir> [--prepared] -- <program> [args...]
+  lucy pilot-checkout --relay
 
 Runs inside an org's berth container, as the program lucy pilot-io starts once the runner verified
 the Pilot process's placement: the runner names it, never by hand. It clones the run's base
@@ -104,6 +105,9 @@ from the run's git socket, mounted into the container, into dir, which must not 
 shim may instead reserve an empty dir and pass --prepared. The checkout's remote is the socket,
 through lucy git-relay, so the Pilot fetches the base and pushes
 its branch there and nowhere else. Then it becomes the program, working in the checkout.
+
+--relay only prints the path of this lucy, the relay such a checkout's remote names. The runner
+asks it of a run's placement probe and registers it with berth.
 `
 
 func runPilotCheckout(args []string, stdout, stderr io.Writer) int {
@@ -112,11 +116,21 @@ func runPilotCheckout(args []string, stdout, stderr io.Writer) int {
 	sock := fs.String("git", "", "")
 	dir := fs.String("dir", "", "")
 	prepared := fs.Bool(strings.TrimPrefix(gitsock.PreparedFlag, "--"), false, "")
+	relay := fs.Bool(strings.TrimPrefix(gitsock.RelayFlag, "--"), false, "")
 	if code, ok := parseFlagsAllowingArgs(fs, args, pilotCheckoutUsage, "lucy pilot-checkout --help", stdout, stderr); !ok {
 		return code
 	}
 	argv := fs.Args()
-	if *sock == "" || *dir == "" || len(argv) == 0 || argv[0] == "" {
+	if *relay && *sock == "" && *dir == "" && len(argv) == 0 {
+		self, err := os.Executable()
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, self)
+		return 0
+	}
+	if *relay || *sock == "" || *dir == "" || len(argv) == 0 || argv[0] == "" {
 		fmt.Fprint(stderr, "error: lucy pilot-checkout needs --git, --dir and, after --, the program to run\nhelp: run `lucy pilot-checkout --help`\n")
 		return 2
 	}

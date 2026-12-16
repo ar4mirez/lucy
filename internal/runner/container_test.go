@@ -467,6 +467,14 @@ func containerHelper() bool {
 		}
 		os.Exit(0)
 	case gitsock.CheckoutCommand:
+		if len(os.Args) == 3 && os.Args[2] == gitsock.RelayFlag {
+			exe, err := os.Executable()
+			if err != nil {
+				os.Exit(1)
+			}
+			fmt.Println(exe)
+			os.Exit(0)
+		}
 		i := slices.Index(os.Args, "--")
 		prepared := i == 7 && os.Args[6] == gitsock.PreparedFlag
 		if (i != 6 && !prepared) || os.Args[2] != "--git" || os.Args[4] != "--dir" {
@@ -700,7 +708,8 @@ func TestAContainerRunsCheckoutComesThroughItsGitSocket(t *testing.T) {
 		}
 	}
 	spec := r.fc.started[0]
-	checkout := filepath.Join(r.workdir, name+"-2")
+	// The Pilot's directory starts with its Runway's prefix, which the container leaves be.
+	checkout := filepath.Join(r.workdir, runDirName()+"-2")
 	if i := slices.Index(spec.Argv, gitsock.CheckoutCommand); i < 0 || spec.Argv[i+1] != "--git" || spec.Argv[i+2] != "/run/berth-mounts/lucy/"+name+".git" ||
 		spec.Argv[i+3] != "--dir" || spec.Argv[i+4] != checkout {
 		t.Fatalf("the process: %+v", spec.Argv)
@@ -711,6 +720,12 @@ func TestAContainerRunsCheckoutComesThroughItsGitSocket(t *testing.T) {
 	if left, _ := os.ReadDir(r.fc.runsDir); len(left) != 0 {
 		t.Fatalf("the runs directory holds %v after the run", left)
 	}
+}
+
+// runDirName is what the directories of the fixture's run start with in the container.
+func runDirName() string {
+	l := procLease("")
+	return checkoutName(l.Org, l.Project, "f1#2")
 }
 
 // whereScript writes, on a line of its own each time, where the stage runs, the commit there, and
@@ -772,7 +787,7 @@ func TestAContainerRunsChecksRunInItsContainer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := ProcessName("f1#2")
+	name := runDirName()
 	want := []string{filepath.Join(workdir, name+"-c1"), filepath.Join(workdir, name+"-c2")}
 	runs := ranIn(t, checks)
 	if len(runs) != len(want) {
@@ -786,7 +801,8 @@ func TestAContainerRunsChecksRunInItsContainer(t *testing.T) {
 			t.Fatalf("the check's checkout %s is at %s, want the Pilot's commit %s", run.dir, run.commit, r.res.Commit)
 		}
 		// Only this check's export is on the host while it runs: an earlier one's is gone.
-		if exp := filepath.Base(want[i]); !slices.Equal(run.exports, []string{exp}) {
+		// The export on the host is named as the check's process, not its container directory.
+		if exp := fmt.Sprintf("%s-c%d", ProcessName("f1#2"), i+1); !slices.Equal(run.exports, []string{exp}) {
 			t.Fatalf("the check exports on the host while %s ran: %q, want %q", exp, run.exports, exp)
 		}
 	}
@@ -835,7 +851,7 @@ func TestAContainerRunsChecksGetFreshDirectories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := ProcessName("f1#2")
+	name := runDirName()
 	want := []string{filepath.Join(workdir, name+"-c1"), filepath.Join(workdir, name+"-c2")}
 	b, err := os.ReadFile(checks.counter)
 	if err != nil {
@@ -902,7 +918,7 @@ func TestAContainerValidationRunsChecksInItsContainer(t *testing.T) {
 	if res != (Result{Outcome: OutcomeDone, Commit: head}) || len(prover.asked) != 1 {
 		t.Fatalf("result %+v, proofs asked %v; events %q", res, prover.asked, lines)
 	}
-	want := filepath.Join(workdir, ProcessName("f1#2")+"-c1")
+	want := filepath.Join(workdir, runDirName()+"-c1")
 	if runs := ranIn(t, checks); len(runs) != 1 || runs[0].dir != filepath.Join(want, check.CheckoutDir) || runs[0].commit != head {
 		t.Fatalf("the check stage ran %+v, want once in %q at %s", runs, filepath.Join(want, check.CheckoutDir), head)
 	}

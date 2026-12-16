@@ -27,7 +27,7 @@ const (
 
 // Result is one check.
 type Result struct {
-	Area   string `json:"area"` // inventory, invariants, incidents, containers or host
+	Area   string `json:"area"` // inventory, invariants, incidents, containers, checkouts or host
 	ID     string `json:"id"`
 	Status Status `json:"status"`
 	Detail string `json:"detail"`
@@ -83,13 +83,14 @@ type Dirs struct {
 	Named bool
 }
 
-// Check runs every check, in order: inventory, invariants, incidents, containers, host.
+// Check runs every check, in order: inventory, invariants, incidents, containers, checkouts, host.
 func Check(ctx context.Context, env Env) []Result {
 	var out []Result
 	out = append(out, inventory(ctx, env)...)
 	out = append(out, invariants(ctx, env)...)
 	out = append(out, incidents(ctx, env)...)
 	out = append(out, containers(ctx, env)...)
+	out = append(out, checkouts(ctx, env)...)
 	out = append(out, host(ctx, env)...)
 	return out
 }

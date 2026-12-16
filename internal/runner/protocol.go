@@ -221,6 +221,9 @@ type Lease struct {
 	// Capability is the run's capability token for its org's gateway (LUCY-CRED-003), when the
 	// daemon issued one. It is never serialized, logged or given to the work's environment.
 	Capability string `json:"-"`
+	// Relay is where lucy is in the org's container, as the run's placement probe said (Place): the
+	// runner registers it with berth as the relay of the run's checkouts. It stays in the runner.
+	Relay string `json:"-"`
 	// Worktree is the run's slot of the worktree pool, when it runs on the host and its project
 	// names a repository: the checkout the work runs in, on Branch (LUCY-RUN-007). WorktreeState
 	// is how it stands: WorktreePreparing until a heartbeat reports it ready, and the work starts

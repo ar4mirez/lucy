@@ -7,9 +7,11 @@ import (
 	"io"
 	"path"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/ar4mirez/lucy/internal/gitsock"
 	"github.com/ar4mirez/lucy/internal/pilotio"
 	"github.com/ar4mirez/lucy/internal/sandbox"
 )
@@ -39,27 +41,30 @@ func (p *ProcessExecutor) Place(ctx context.Context, l Lease) (Lease, error) {
 	case c.Placer == nil:
 		return l, errors.New("runner: a run leased with no goal is placed through the daemon, and this runner has no way to prove its placement")
 	}
-	rel, err := c.probe(ctx, l)
+	rel, relay, err := c.probe(ctx, l)
 	if err != nil {
 		return l, err
 	}
-	l.Deferred = false
+	l.Deferred, l.Relay = false, relay
 	l.Goal = rel.Goal
 	l.Worktree, l.Branch, l.Fixture = rel.Worktree, rel.Branch, rel.Fixture
 	l.WorktreeState, l.WorktreeError, l.WorktreeDeadline = rel.WorktreeState, rel.WorktreeError, rel.WorktreeDeadline
 	return l, nil
 }
 
+// maxRelayPath bounds the path the probe says lucy is at.
+const maxRelayPath = 4096
+
 // probe starts the run's probe process in its org's container, which dials its own I/O socket and
 // proves its placement as the Pilot's shim does, and returns what the daemon answers the proven
-// placement with.
-func (c *ContainerPlacement) probe(ctx context.Context, l Lease) (Released, error) {
+// placement with, and the path the probe says the container's lucy is at, "" when it does not say.
+func (c *ContainerPlacement) probe(ctx context.Context, l Lease) (Released, string, error) {
 	name := ProbeName(l.Run)
 	ctx, cancel := context.WithTimeout(ctx, c.accept()+probeWait)
 	defer cancel()
 	ln, err := pilotio.Listen(filepath.Join(c.RunsDir, name+".io"))
 	if err != nil {
-		return Released{}, err
+		return Released{}, "", err
 	}
 	defer ln.Close()
 	cwd := c.Work
@@ -69,10 +74,11 @@ func (c *ContainerPlacement) probe(ctx context.Context, l Lease) (Released, erro
 	shim := orDefault(c.Shim, "lucy")
 	argv := append(append([]string{}, shim...), "pilot-io", "--socket", path.Join(c.MountDir, name+".io"),
 		pilotio.RunEnvFlag, "--") // fails here, before the goal is released, on an older lucy
-	argv = append(append(argv, shim...), "version")
+	// The program says where lucy is: the relay a checkout's origin names.
+	argv = append(append(argv, shim...), gitsock.CheckoutCommand, gitsock.RelayFlag)
 	spec := sandbox.ProcessSpec{Argv: argv, Cwd: cwd, Placement: true}
 	if _, err := c.Provider.StartProcess(ctx, l.Org, name, spec); err != nil {
-		return Released{}, fmt.Errorf("runner: the run's placement probe could not be started in org %s's container: %w", l.Org, err)
+		return Released{}, "", fmt.Errorf("runner: the run's placement probe could not be started in org %s's container: %w", l.Org, err)
 	}
 	defer func() {
 		sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -96,18 +102,23 @@ func (c *ContainerPlacement) probe(ctx context.Context, l Lease) (Released, erro
 	})
 	acancel()
 	if err != nil {
-		return Released{}, fmt.Errorf("runner: the run's placement probe did not prove its placement in org %s's container: %w", l.Org, err)
+		return Released{}, "", fmt.Errorf("runner: the run's placement probe did not prove its placement in org %s's container: %w", l.Org, err)
 	}
 	defer sess.Close()
 	defer context.AfterFunc(ctx, sess.Stop)()
-	// The probe's program only prints lucy's version: drain it, and let it end.
+	// The probe's program only prints lucy's path: read it, and let it end.
+	out := &cappedBuffer{max: maxRelayPath}
 	var copies sync.WaitGroup
-	copies.Go(func() { _, _ = io.Copy(io.Discard, sess.Stdout()) })
+	copies.Go(func() { _, _ = io.Copy(out, sess.Stdout()) })
 	copies.Go(func() { _, _ = io.Copy(io.Discard, sess.Stderr()) })
 	_ = sess.Stdin().Close()
 	copies.Wait()
 	_, _ = sess.Wait() // its exit does not matter: the placement was proven
+	relay := strings.TrimSpace(string(out.Bytes()))
+	if out.over || !path.IsAbs(relay) || strings.ContainsAny(relay, " \t\r\n") {
+		relay = "" // an older lucy, which does not say
+	}
 	mu.Lock()
 	defer mu.Unlock()
-	return released, nil
+	return released, relay, nil
 }

@@ -25,31 +25,32 @@ const maxStageResults = 4 << 20
 // containerChecks runs a run's check stages in its org's container (D16), never on the host, where
 // they would run the Pilot's or a bot's code as the daemon's user. Each time, the runner starts a
 // supervised process there, placed and verified as the Pilot's is:
-// `lucy pilot-io -- lucy pilot-checkout --git <its socket> --dir <work>/<name>/src -- lucy
+// `lucy pilot-io -- lucy pilot-checkout --git <its socket> --dir <work>/<dir>/src -- lucy
 // check-stages --root <work> --fresh`, which an older lucy, without fresh directories, refuses. The
-// check's own directory <work>/<name> holds its checkout and the fresh home, temporary and cache
+// check's own directory <work>/<dir> (CheckDirName) holds its checkout and the fresh home, temporary and cache
 // directories check-stages makes for its stages, and check-stages removes it once their results
 // are written. Its checkout is of the work tree's HEAD on the host, served by a git socket of its own that serves fetch only, and only once
 // its placement is proven. lucy on the host hashes the work tree, keys and keeps the results
 // (check.Runner); the container gives back each stage's outcome only.
 type containerChecks struct {
-	c        *ContainerPlacement
-	lease    placedRun
-	org, run string
-	work     string   // the run's work tree on the host, at the commit to check
-	env      []string // the runner's environment for git on the host
-	dir      string   // the run's scratch directory on the host
-	grace    time.Duration
-	onRefuse func(service, why string)
-	mu       sync.Mutex
-	n        int
+	c                 *ContainerPlacement
+	lease             placedRun
+	org, project, run string
+	work              string   // the run's work tree on the host, at the commit to check
+	env               []string // the runner's environment for git on the host
+	dir               string   // the run's scratch directory on the host
+	grace             time.Duration
+	onRefuse          func(service, why string)
+	mu                sync.Mutex
+	n                 int
 }
 
 func (cc *containerChecks) RunStages(ctx context.Context, stages []check.Stage) ([]check.Result, error) {
 	c := cc.c
 	cc.mu.Lock()
 	cc.n++
-	name := fmt.Sprintf("%s-c%d", ProcessName(cc.run), cc.n)
+	name := fmt.Sprintf("%s-c%d", ProcessName(cc.run), cc.n)  // the process and its sockets
+	dirName := CheckDirName(cc.org, cc.project, cc.run, cc.n) // its directory in the container
 	cc.mu.Unlock()
 	var bound time.Duration
 	for _, s := range stages {
@@ -91,7 +92,7 @@ func (cc *containerChecks) RunStages(ctx context.Context, stages []check.Stage) 
 	shim := orDefault(c.Shim, "lucy")
 	argv := append(append([]string{}, shim...), "pilot-io", "--socket", path.Join(c.MountDir, name+".io"), "--")
 	argv = append(append(argv, shim...), gitsock.CheckoutCommand, "--git", path.Join(c.MountDir, name+".git"),
-		"--dir", path.Join(cwd, name, check.CheckoutDir), "--")
+		"--dir", path.Join(cwd, dirName, check.CheckoutDir), "--")
 	argv = append(append(argv, shim...), check.StagesCommand, "--root", cwd, check.FreshFlag)
 	spec := sandbox.ProcessSpec{Argv: argv, Cwd: cwd, Placement: true, StopGrace: cc.grace}
 	if _, err := c.Provider.StartProcess(ctx, cc.org, name, spec); err != nil {

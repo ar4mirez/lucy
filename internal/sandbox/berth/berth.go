@@ -45,6 +45,10 @@ const (
 	SchemaTools   = "berth.tools/v1"          // an org's pinned tools
 	SchemaKeys    = "berth.placement-keys/v1" // the keys that verify placement tokens
 	SchemaInspect = "berth.inspect/v1"        // what a container holds, by name and kind (0.15.0)
+	// Managed checkouts (0.17.0) and the registered repos they must be of.
+	SchemaCheckouts = "berth.checkouts/v1"
+	SchemaCheckout  = "berth.checkout/v1"
+	SchemaRepos     = "berth.repos/v1"
 )
 
 // maxBody bounds what lucy reads of any berth response.
@@ -199,6 +203,103 @@ func (c *Client) Do(ctx context.Context, org string, op sandbox.Op) error {
 		return fmt.Errorf("%w: %s of org %q answered for %q", ErrContract, op, org, doc.Org)
 	}
 	return nil
+}
+
+var _ sandbox.Checkouts = (*Client)(nil)
+
+// Version implements sandbox.Checkouts with GET /v1.
+func (c *Client) Version(ctx context.Context) (string, error) {
+	s, err := c.Server(ctx)
+	return s.Version, err
+}
+
+// Checkouts implements sandbox.Checkouts: GET /v1/orgs/{org}/checkouts.
+func (c *Client) Checkouts(ctx context.Context, org string) ([]sandbox.Checkout, error) {
+	var doc struct {
+		Schema    string `json:"schema"`
+		Org       string `json:"org"`
+		Checkouts []struct {
+			Prefix    string `json:"prefix"`
+			Repo      string `json:"repo"`
+			Relay     string `json:"relay"`
+			SocketDir string `json:"socket_dir"`
+			Active    bool   `json:"active"`
+		} `json:"checkouts"`
+	}
+	if err := c.call(ctx, http.MethodGet, orgPath(org, "checkouts"), nil, &doc); err != nil {
+		return nil, err
+	}
+	if doc.Schema != SchemaCheckouts || doc.Org != org {
+		return nil, fmt.Errorf("%w: asked for org %s's checkouts, answered %s for %q", ErrContract, org, doc.Schema, doc.Org)
+	}
+	out := make([]sandbox.Checkout, 0, len(doc.Checkouts))
+	for _, x := range doc.Checkouts {
+		out = append(out, sandbox.Checkout{Prefix: x.Prefix, Repo: x.Repo, Relay: x.Relay, SocketDir: x.SocketDir, Active: x.Active})
+	}
+	return out, nil
+}
+
+// SetCheckout implements sandbox.Checkouts: PUT /v1/orgs/{org}/checkouts/{prefix}, what
+// `berth repo checkouts <org> add` does. It restarts nothing, and needs a berth that allows writes.
+func (c *Client) SetCheckout(ctx context.Context, org string, co sandbox.Checkout) error {
+	if !validPrefix(co.Prefix) {
+		return fmt.Errorf("berth: %q is not a checkout prefix: letters, digits, dot, underscore and dash, ending in -", co.Prefix)
+	}
+	body := struct {
+		Repo      string `json:"repo"`
+		Relay     string `json:"relay"`
+		SocketDir string `json:"socket_dir"`
+	}{co.Repo, co.Relay, co.SocketDir}
+	var doc struct {
+		Schema string `json:"schema"`
+		Org    string `json:"org"`
+		Prefix string `json:"prefix"`
+	}
+	if err := c.call(ctx, http.MethodPut, orgPath(org, "checkouts/"+co.Prefix), body, &doc); err != nil {
+		return err
+	}
+	if doc.Schema != SchemaCheckout || doc.Org != org || doc.Prefix != co.Prefix {
+		return fmt.Errorf("%w: registered %s for org %s, answered %s for %q of %q", ErrContract, co.Prefix, org, doc.Schema, doc.Prefix, doc.Org)
+	}
+	return nil
+}
+
+// Repos implements sandbox.Checkouts: GET /v1/orgs/{org}/repos. A local repo, which has no host,
+// is left out.
+func (c *Client) Repos(ctx context.Context, org string) ([]string, error) {
+	var doc struct {
+		Schema string `json:"schema"`
+		Org    string `json:"org"`
+		Repos  []struct {
+			Repo string `json:"repo"`
+		} `json:"repos"`
+	}
+	if err := c.call(ctx, http.MethodGet, orgPath(org, "repos"), nil, &doc); err != nil {
+		return nil, err
+	}
+	if doc.Schema != SchemaRepos || doc.Org != org {
+		return nil, fmt.Errorf("%w: asked for org %s's repos, answered %s for %q", ErrContract, org, doc.Schema, doc.Org)
+	}
+	out := make([]string, 0, len(doc.Repos))
+	for _, r := range doc.Repos {
+		if r.Repo != "" {
+			out = append(out, r.Repo)
+		}
+	}
+	return out, nil
+}
+
+// validPrefix is berth's rule for a checkout's prefix, checked before it goes into a path.
+func validPrefix(s string) bool {
+	if len(s) < 2 || s[len(s)-1] != '-' || s[0] == '.' || s[0] == '_' || s[0] == '-' {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 var _ sandbox.Inspector = (*Client)(nil)

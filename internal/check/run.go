@@ -242,8 +242,9 @@ func ServeStages(ctx context.Context, dir string, env []string, in io.Reader, ou
 }
 
 // checkoutName is the name the runner gives a check's own directory in the container, which holds
-// its checkout: its process's.
-var checkoutName = regexp.MustCompile(`^lucy-[0-9a-f]{12}-c[0-9]+$`)
+// its checkout: its Runway's prefix, its run's part and the check's number. The form with one part
+// before the number is what an earlier lucy's runner names one.
+var checkoutName = regexp.MustCompile(`^lucy-([0-9a-f]{12}-){1,2}c[0-9]+$`)
 
 // RemoveCheckout removes dir, the check's own directory that holds the checkout `lucy check-stages`
 // ran a check's stages in and the check's fresh directories (CheckDir), once their results are

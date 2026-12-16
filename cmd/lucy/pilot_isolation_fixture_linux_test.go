@@ -144,16 +144,21 @@ func (f *isolationFixture) startBerth(t *testing.T, ctx context.Context) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Keep the fixture checkouts in place while probing. Berth's worktree sweeper
-		// otherwise moves any directory that has no registered forge repository.
-		settings := strings.NewReplacer("REMOTE_CONTROL=1", "REMOTE_CONTROL=0",
-			"REPO_POLICY=enforce", "REPO_POLICY=warn")
+		// The container keeps berth's default REPO_POLICY=enforce: its sweep moves whatever in the
+		// workspace is neither a registered repo nor a managed checkout, and the runner registers
+		// the Runway's checkouts.
+		if !strings.Contains(string(env), "REPO_POLICY=enforce") {
+			t.Fatal("a new berth org does not enforce its repo policy")
+		}
+		settings := strings.NewReplacer("REMOTE_CONTROL=1", "REMOTE_CONTROL=0")
 		// The image's claude is the version lucy pins, so the harness in the container is the real
 		// one the model run below drives.
 		isolationWrite(t, envPath, settings.Replace(string(env))+"\nCLAUDE_CODE_VERSION="+claudecode.Pinned+"\n")
 		// A new berth org carries empty GH_TOKEN and CLAUDE_CODE_OAUTH_TOKEN lines, variables named
 		// like credentials. Moving its variables into files drops the empty ones (LUCY-CRED-005).
 		f.berthCommand(t, ctx, "env", "migrate", org, "--no-backup")
+		// The Runway's repository, registered as the owner does: lucy registers none.
+		f.berthCommand(t, ctx, "repo", "add", org, "github.com/"+org+"/fixture", "--no-clone")
 		if org == f.org {
 			// The Pilot's org holds no credential: berth then refuses a process started with one.
 			f.berthCommand(t, ctx, "org", "credentials", org, "mediated")
@@ -347,6 +352,7 @@ spec:
 	for _, stage := range f.stages() {
 		fmt.Fprintf(&stages, "      - {name: %s, run: [sh, probe-check.sh, %s, %q]}\n", stage.name, stage.operation, stage.target)
 	}
+	fmt.Fprintf(&stages, "      - {name: %s, run: [sh, -c, %q]}\n", sweepStage, sweepScript)
 	isolationWrite(t, filepath.Join(dir, "checks.yaml"), fmt.Sprintf(`apiVersion: ai-sdlc.io/v1alpha1
 kind: AdapterBinding
 metadata: {name: checks, namespace: %s}

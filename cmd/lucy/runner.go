@@ -343,7 +343,7 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 			inContainer = fs.Args() // the harness program in the container
 		}
 		placed = &runner.ContainerPlacement{Provider: bc, RunsDir: filepath.Clean(*runsDir), MountDir: path.Clean(*mountDir),
-			Work: path.Clean(*containerWork), Command: inContainer}
+			Work: path.Clean(*containerWork), Command: inContainer, Repository: runwayRepository(*resourcesDir)}
 	}
 	c, code := dial(*sock, stderr)
 	if c == nil {
@@ -527,6 +527,40 @@ func harnessProgram(name string) string {
 	return name
 }
 
+// loadResources reads the resources directory the daemon loads, the default one when dir is empty;
+// one that does not exist is empty.
+func loadResources(dir string) (spec.Set, error) {
+	if dir == "" {
+		var err error
+		if dir, err = config.ResourcesDir(); err != nil {
+			return spec.Set{}, err
+		}
+	}
+	set, err := spec.LoadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return spec.Set{Dir: dir}, nil
+	}
+	return set, err
+}
+
+// runwayRepository gives the repository of an org's Runway from the resources the daemon loads,
+// read again for each run, so a Runway added or changed since the runner started is seen.
+func runwayRepository(resources string) func(org, project string) (string, error) {
+	return func(org, project string) (string, error) {
+		set, err := loadResources(resources)
+		if err != nil {
+			return "", err
+		}
+		for _, r := range set.Admitted() {
+			if r.APIVersion == spec.LucyAPIVersion && r.Kind == "Runway" && r.Metadata.Namespace == org && r.Metadata.Name == project {
+				repo, _ := r.Spec["repository"].(string)
+				return repo, nil
+			}
+		}
+		return "", fmt.Errorf("%s holds no admitted Runway %s/%s; name the daemon's resources with --resources", set.Dir, org, project)
+	}
+}
+
 // openContainerProvider opens berth for a runner placed in org's container: from socket when it
 // names one, as an explicit override, and otherwise from the org's Sandbox binding in the resources
 // the daemon loads (LUCY-SBX-002). Only an admitted resource counts, as for the daemon.
@@ -534,16 +568,7 @@ func openContainerProvider(resources, org, socket string) (runner.ContainerProvi
 	if socket != "" {
 		return berth.New(berth.Options{Socket: filepath.Clean(socket)})
 	}
-	if resources == "" {
-		var err error
-		if resources, err = config.ResourcesDir(); err != nil {
-			return nil, err
-		}
-	}
-	set, err := spec.LoadDir(resources)
-	if errors.Is(err, fs.ErrNotExist) {
-		set, err = spec.Set{Dir: resources}, nil
-	}
+	set, err := loadResources(resources)
 	if err != nil {
 		return nil, err
 	}

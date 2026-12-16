@@ -11,7 +11,9 @@ import (
 	"github.com/ar4mirez/lucy/internal/pathguard"
 )
 
-var checkoutName = regexp.MustCompile(`^lucy-[0-9a-f]{12}-[1-9][0-9]*$`)
+// checkoutName is a Pilot checkout's name: its Runway's prefix, its run's part and its lease's
+// generation. The one-part form is what an earlier lucy named them, still swept.
+var checkoutName = regexp.MustCompile(`^lucy-([0-9a-f]{12}-){1,2}[1-9][0-9]*$`)
 
 // Checkout is the run directory that the shim reserves after placement and removes when its
 // program exits. The runner's exact name for the run and generation is checked before opening
