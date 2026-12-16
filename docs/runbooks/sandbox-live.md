@@ -2,7 +2,7 @@
 id: runbook-sandbox-live
 title: Exercise the container operations on a real berth
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-003]
 ---
@@ -27,13 +27,13 @@ org. Do not point it at one: its configuration has no such option, and you shoul
 
 - Linux, an unprivileged user, and Docker that user can use, with network access to pull berth's
   org image. Run it on a machine where a short-lived extra container is fine.
-- The `berth` binary under test in a directory by itself. CI uses v0.16.0:
+- The `berth` binary under test in a directory by itself. CI uses v0.17.0:
 
 ```sh
 mkdir -p bin/.sandbox-live
 curl --fail --location --output bin/.sandbox-live/berth.tar.gz \
-  https://github.com/ar4mirez/berth/releases/download/v0.16.0/berth_0.16.0_linux_amd64.tar.gz
-echo "04e353744efd1afcd92f9c26177246d67eceb5fb2fbce08c8990c7674b017fee  bin/.sandbox-live/berth.tar.gz" | sha256sum --check --strict
+  https://github.com/ar4mirez/berth/releases/download/v0.17.0/berth_0.17.0_linux_amd64.tar.gz
+echo "a2a1d2e7d8e8c39e67306b4b851fa15731c3895b1dad2673c5f8a3a53b68b41f  bin/.sandbox-live/berth.tar.gz" | sha256sum --check --strict
 tar -xzf bin/.sandbox-live/berth.tar.gz -C bin/.sandbox-live berth
 ```
 
@@ -62,6 +62,6 @@ It takes a few minutes, mostly the first image pull. Without the variable the te
 Read the test's output: it prints the throwaway berth's log on failure. A leftover container is
 named `claude-live-...`; if the test was killed, remove it with `docker rm -f` by that name and
 delete the scratch directory under the temporary directory (`ls-...`). Never remove a container you
-did not see this test create. A failure of step 3 on a berth other than v0.16.0 may mean its
+did not see this test create. A failure of step 3 on a berth other than v0.17.0 may mean its
 `started_at` changed (the sheet must report it to the second at least): check berth's release notes
 before changing lucy's rule.

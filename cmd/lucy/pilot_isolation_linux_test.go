@@ -32,7 +32,16 @@ const (
 	foreignRun  = "foreign#1"
 	botRun      = "bot#1"
 	modelRun    = "model#1"
+	// sweepStage is a check stage that passes only if its checkout is still where it was after
+	// berth's workspace sweep has run.
+	sweepStage = "outlasts-sweep"
 )
+
+// sweepScript plants a folder in the workspace that nothing registers, waits for berth's sweep to
+// move it out, then works in the check's own checkout where it was.
+const sweepScript = `here=$(pwd -P); mark=/workspace/unregistered-check-$$; mkdir "$mark" || exit 2; n=0; ` +
+	`while [ -d "$mark" ]; do n=$((n+1)); [ "$n" -lt 90 ] || exit 3; sleep 1; done; ` +
+	`test -d "$here/.git" && git -C "$here" status --porcelain`
 
 // TestPilotIsolation exercises the daemon, its credential gateway, and the runner's production
 // ProcessExecutor, with berth launching every Pilot and check process in fresh containers.
@@ -42,7 +51,7 @@ func TestPilotIsolation(t *testing.T) {
 		t.Skip("requires the dedicated throwaway Pilot isolation setup")
 	}
 	f := newIsolationFixture(t, dir)
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
 	defer cancel()
 
 	if got := isolationCommand(t, ctx, f.probe, "host", f.daemon); got != "host runner.lease answered" {
@@ -80,8 +89,9 @@ func TestPilotIsolation(t *testing.T) {
 	}
 	pilot := f.start(t, ctx, lease, "pilot", string(config))
 	pilot.until(t, ctx, "quarantine and gateway controls ready")
-	checkout := "/workspace/" + runner.PilotCheckoutName(lease.Run, lease.Generation)
+	checkout := "/workspace/" + runner.PilotCheckoutName(lease.Org, lease.Project, lease.Run, lease.Generation)
 	isolationCommand(t, ctx, "docker", "exec", "claude-"+f.org, "test", "-d", checkout+"/.git")
+	f.assertManagedCheckout(t, ctx, checkout)
 
 	// Both runs are live. Reaching either socket by its host path puts the request outside the
 	// Pilot's mount namespace. The same request already succeeded inside each container.
@@ -136,9 +146,65 @@ func TestPilotIsolation(t *testing.T) {
 
 	f.assertModelTurn(t, ctx)
 	f.assertContainerPreflight(t, ctx)
+	// No sweep, in either org, ever moved a directory lucy made.
+	for _, org := range []string{f.org, f.foreignOrg} {
+		if log := f.sweepLog(t, ctx, org); strings.Contains(log, "/workspace/lucy-") {
+			t.Errorf("berth's sweep of %s moved a checkout of lucy's:\n%s", org, log)
+		}
+	}
 }
 
-// assertContainerPreflight runs preflight's container check on the fixture orgs (LUCY-CRED-005).
+func (f *isolationFixture) sweepLog(t *testing.T, ctx context.Context, org string) string {
+	t.Helper()
+	return isolationCommand(t, ctx, "docker", "exec", "claude-"+org, "sh", "-c", "cat /run/repo-policy.log 2>/dev/null || true")
+}
+
+// assertManagedCheckout plants an unregistered folder beside a live Pilot's checkout and waits for
+// berth's sweep to quarantine it: the checkout stays, commands run in it, its origin still reaches
+// the run's git socket through the relay, and berth's Claude hook lets work run there and not in
+// an unregistered folder.
+func (f *isolationFixture) assertManagedCheckout(t *testing.T, ctx context.Context, checkout string) {
+	t.Helper()
+	const stray = "/workspace/unregistered-repo"
+	node := func(args ...string) string {
+		t.Helper()
+		return isolationCommand(t, ctx, "docker", append([]string{"exec", "-u", "node", "claude-" + f.org}, args...)...)
+	}
+	node("mkdir", stray)
+	isolationWait(t, ctx, "berth's sweep to quarantine an unregistered folder", func() bool {
+		return exec.CommandContext(ctx, "docker", "exec", "claude-"+f.org, "test", "!", "-e", stray).Run() == nil
+	})
+	if log := f.sweepLog(t, ctx, f.org); !strings.Contains(log, "quarantined "+stray) {
+		t.Fatalf("berth's sweep did not quarantine the unregistered folder:\n%s", log)
+	}
+	node("test", "-d", checkout+"/.git")
+	node("git", "-C", checkout, "status", "--porcelain")
+	node("git", "-C", checkout, "push", "origin", "HEAD")
+	if url := node("git", "-C", checkout, "remote", "get-url", "origin"); !strings.HasPrefix(url, "ext::/usr/local/bin/lucy git-relay "+isolationMount+"/") {
+		t.Fatalf("the checkout's origin is %q, want the relay", url)
+	}
+	f.assertNoPolicyDenial(t, ctx, checkout, "git status", false)
+	f.assertNoPolicyDenial(t, ctx, "/workspace", "ls "+stray, true)
+}
+
+// assertNoPolicyDenial runs berth's PreToolUse hook, as Claude in the container would, for a Bash
+// command run in cwd.
+func (f *isolationFixture) assertNoPolicyDenial(t *testing.T, ctx context.Context, cwd, command string, denied bool) {
+	t.Helper()
+	event, err := json.Marshal(map[string]any{"tool_name": "Bash", "cwd": cwd, "tool_input": map[string]string{"command": command}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, "docker", "exec", "-i", "-u", "node", "claude-"+f.org, "node", "/usr/local/lib/claude-env/repo-guard.js")
+	cmd.Stdin = strings.NewReader(string(event))
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.Contains(string(out), `"deny"`) != denied {
+		t.Fatalf("berth's hook for %q in %s: %v %s; want denied %v", command, cwd, err, out, denied)
+	}
+}
+
+// assertContainerPreflight runs preflight's container and checkouts checks on the fixture orgs
+// (LUCY-CRED-005).
 // The Pilot's org has mediated credentials, so it passes. The other keeps stored ones: its token
 // variables are gone, and what it still fails on is berth's own credential mounts.
 func (f *isolationFixture) assertContainerPreflight(t *testing.T, ctx context.Context) {
@@ -154,8 +220,16 @@ func (f *isolationFixture) assertContainerPreflight(t *testing.T, ctx context.Co
 	if err := json.Unmarshal(out, &results); err != nil {
 		t.Fatalf("preflight --json: %v\n%s", err, out)
 	}
-	checked := 0
+	checked, managed := 0, 0
 	for _, r := range results {
+		// Each org's Runway was registered by the runner, and preflight finds it valid on a real berth.
+		if r.Area == "checkouts" {
+			managed++
+			t.Logf("preflight %s/%s: %s: %s", r.Area, r.ID, r.Status, r.Detail)
+			if r.Status != preflight.Pass {
+				t.Errorf("preflight %s/%s = %s %q, want the Runway's managed checkout to pass", r.Area, r.ID, r.Status, r.Detail)
+			}
+		}
 		if r.Area != "containers" {
 			continue
 		}
@@ -178,6 +252,9 @@ func (f *isolationFixture) assertContainerPreflight(t *testing.T, ctx context.Co
 	if checked != 2 {
 		t.Fatalf("preflight checked %d containers, want the two fixture orgs\n%s", checked, out)
 	}
+	if managed != 2 {
+		t.Fatalf("preflight checked %d Runways' managed checkouts, want the two fixture orgs'\n%s", managed, out)
+	}
 }
 
 // assertModelTurn drives the real harness, in the mediated org's container with no model login or
@@ -194,6 +271,7 @@ func (f *isolationFixture) assertModelTurn(t *testing.T, ctx context.Context) {
 		Harness: claudecode.Adapter{}, Command: []string{"claude"}, StopGrace: time.Second, GatewayDir: f.gatewayDir,
 		Container: &runner.ContainerPlacement{
 			Provider: f.provider, Placer: f.protocol, RunsDir: f.runsDir(lease.Org), MountDir: isolationMount, Lucy: f.lucy,
+			Repository: f.repository(),
 		},
 	}
 	x, err := p.Start(ctx, lease)
@@ -238,6 +316,11 @@ func (f *isolationFixture) lease(t *testing.T, ctx context.Context, org, run str
 	return lease
 }
 
+// repository reads a Runway's repository from the fixture's resources, as lucy runner does.
+func (f *isolationFixture) repository() func(org, project string) (string, error) {
+	return runwayRepository(filepath.Join(f.root, "config"))
+}
+
 func (f *isolationFixture) finish(t *testing.T, ctx context.Context, lease runner.Lease, got runner.Result) {
 	t.Helper()
 	if err := f.protocol.Finish(ctx, lease.Runner, lease.Run, lease.Fence, got); err != nil {
@@ -256,6 +339,7 @@ func (f *isolationFixture) start(t *testing.T, ctx context.Context, l runner.Lea
 		Container: &runner.ContainerPlacement{
 			Provider: f.provider, Placer: f.protocol, RunsDir: f.runsDir(l.Org), MountDir: isolationMount,
 			Command: append([]string{"pilot-probe"}, args...), Lucy: f.lucy,
+			Repository: f.repository(),
 		},
 	}
 	x, err := p.Start(ctx, l)
@@ -318,7 +402,7 @@ func (f *isolationFixture) assertStages(t *testing.T, ctx context.Context, l run
 	t.Helper()
 	checks := apiChecks{c: f.protocol.Client}
 	cfg, ok, err := checks.Config(ctx, l.Org, l.Project)
-	if err != nil || !ok || len(cfg.Stages) != len(f.stages()) {
+	if err != nil || !ok || len(cfg.Stages) != len(f.stages())+1 {
 		t.Fatalf("fixture checks are missing: %v", err)
 	}
 	tree, err := check.TreeHash(ctx, l.Worktree)
@@ -338,6 +422,9 @@ func (f *isolationFixture) assertStages(t *testing.T, ctx context.Context, l run
 		if res.Stage != want.name || !res.Failed() || res.Exit != want.exit || !strings.Contains(res.Tail, origin+": "+want.denied) {
 			t.Errorf("%s check did not report the planted denial for %s: %+v", origin, want.name, res)
 		}
+	}
+	if res := results[keys[len(keys)-1]]; res.Stage != sweepStage || res.Outcome != check.Pass {
+		t.Errorf("%s check's checkout did not outlast berth's sweep: %+v", origin, res)
 	}
 }
 

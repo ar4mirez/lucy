@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 43
+version: 44
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -263,14 +263,15 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
   sockets cross.
 - **The container is the org's setup.** `lucy preflight --check` fails on what berth shows of
   credentials and engine sockets ([limits](docs/tech/preflight.md#containers)), not on network
-  reach. A Pilot needs no login or token there, and the owner can drop berth's token variables,
-  but berth's credential mounts still fail it: no berth setting removes them.
+  reach. A Pilot needs no login or token there: mediated credentials
+  leave them out, berth's mounts included.
 - **Inside the container nothing separates processes of a run.** Every one shares the mount
   namespace, so the peer check does not guard against the Pilot. Checks run in the same container,
   as its user, while the Pilot's session can still be live. Their fresh directories close the
   home, temporary and cache paths only: a Pilot can still tamper with the container elsewhere, such
-  as a tool on `PATH`, a file a stage reads outside its checkout, or a check's own directory while
-  it runs. So their results are not proof against a Pilot that tampers with its container. This is
+  as a tool on `PATH`, a file a stage reads outside its checkout, a check's own directory while
+  it runs, or a folder named to pass berth's repo policy as lucy's checkout. So their results are
+  not proof against a Pilot that tampers with its container. This is
   accepted only for the first task class lucy takes over, under the `owner` posture, with the
   forge's required checks green as well. It must be fixed, by running checks in a fresh container
   or only after the Pilot's processes have ended, before an autonomous posture or a second class

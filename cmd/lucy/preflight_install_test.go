@@ -62,7 +62,7 @@ func TestPreflightInstall(t *testing.T) {
 
 	// Not on a terminal and no --yes: the plan, and nothing changed.
 	code, out := run("", false)
-	if code != 0 || !strings.Contains(out, "berth,0.16.0,install") || !strings.Contains(out, "claude-code,"+claudecode.Pinned+",install") ||
+	if code != 0 || !strings.Contains(out, "berth,0.17.0,install") || !strings.Contains(out, "claude-code,"+claudecode.Pinned+",install") ||
 		!strings.Contains(out, "nothing installed") || !strings.Contains(out, "lucy preflight --yes") {
 		t.Fatalf("plan only: %d %s", code, out)
 	}
@@ -90,7 +90,7 @@ func TestPreflightInstall(t *testing.T) {
 		t.Fatalf("yes: %d %s", code, out)
 	}
 	// --yes adds an optional tool and what it needs; the rest is present.
-	if code, out = run("", false, "--with", "lavish-axi", "--yes"); code != 0 || !strings.Contains(out, "berth,0.16.0,present") ||
+	if code, out = run("", false, "--with", "lavish-axi", "--yes"); code != 0 || !strings.Contains(out, "berth,0.17.0,present") ||
 		!strings.Contains(out, "node,26.13.1,install") || !strings.Contains(out, "installed 2 tools") {
 		t.Fatalf("--with: %d %s", code, out)
 	}
@@ -110,7 +110,7 @@ func TestPreflightInstall(t *testing.T) {
 	if code, out = run("", false); code != 0 || !strings.Contains(out, "claude-code,"+claudecode.Pinned+",link") || !strings.Contains(out, "nothing installed") {
 		t.Fatalf("link without --yes: %d %s", code, out)
 	}
-	if code, out = run("y\n", true); code != 0 || !strings.Contains(out, "berth,0.16.0,present") || !strings.Contains(out, "installed 0 tools, relinked 1") {
+	if code, out = run("y\n", true); code != 0 || !strings.Contains(out, "berth,0.17.0,present") || !strings.Contains(out, "installed 0 tools, relinked 1") {
 		t.Fatalf("relink: %d %s", code, out)
 	}
 	if _, err := os.Readlink(claudeLink); err != nil {

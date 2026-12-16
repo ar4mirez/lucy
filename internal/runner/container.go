@@ -58,6 +58,11 @@ type ContainerPlacement struct {
 	// Placer proves each process's placement through the daemon, which verifies and records it
 	// (D16); nil verifies here, against Provider (local fixtures and tests).
 	Placer Placer
+	// Repository gives the repository (owner/name) of org's Runway project, "" when it names none.
+	// With it, a run's Runway is registered with the provider as a managed checkout before the run
+	// makes a directory in the container (sandbox.Checkouts); nil registers nothing (local fixtures
+	// and tests).
+	Repository func(org, project string) (string, error)
 
 	maxBlob, maxTree int64 // a pushed commit's bounds: gitsock's MaxBlob and MaxTree when zero; tests set others
 
@@ -117,17 +122,33 @@ func ProcessName(run string) string {
 // and "-p". The daemon answers its placement with the goal and the slot.
 func ProbeName(run string) string { return ProcessName(run) + "-p" }
 
-// PilotCheckoutName is the generation-specific directory reserved for a Pilot.
-func PilotCheckoutName(run string, generation int) string {
-	return fmt.Sprintf("%s-%d", ProcessName(run), generation)
+// checkoutName is what a run's directories in the container are named from: the Runway's prefix,
+// which the runner registers with the provider (register), and the run's own part.
+func checkoutName(org, project, run string) string {
+	return sandbox.CheckoutPrefix(org, project) + strings.TrimPrefix(ProcessName(run), "lucy-")
 }
 
-// PilotCheckoutNameFrom is PilotCheckoutName of the run env holds: LUCY_RUN and
-// LUCY_RUN_GENERATION, as the Pilot's shim holds them once its placement is proven.
+// PilotCheckoutName is the generation-specific directory reserved for a Pilot.
+func PilotCheckoutName(org, project, run string, generation int) string {
+	return fmt.Sprintf("%s-%d", checkoutName(org, project, run), generation)
+}
+
+// CheckDirName is the directory of the run's n-th check process, which holds its checkout.
+func CheckDirName(org, project, run string, n int) string {
+	return fmt.Sprintf("%s-c%d", checkoutName(org, project, run), n)
+}
+
+// PilotCheckoutNameFrom is PilotCheckoutName of the run env holds: LUCY_RUN_ORG,
+// LUCY_RUN_PROJECT, LUCY_RUN and LUCY_RUN_GENERATION, as the Pilot's shim holds them once its
+// placement is proven.
 func PilotCheckoutNameFrom(env []string) (string, error) {
-	var run, generation string
+	var org, project, run, generation string
 	for _, kv := range env {
 		switch name, value, _ := strings.Cut(kv, "="); name {
+		case "LUCY_RUN_ORG":
+			org = value
+		case "LUCY_RUN_PROJECT":
+			project = value
 		case "LUCY_RUN":
 			run = value
 		case "LUCY_RUN_GENERATION":
@@ -135,10 +156,10 @@ func PilotCheckoutNameFrom(env []string) (string, error) {
 		}
 	}
 	n, err := strconv.Atoi(generation)
-	if run == "" || err != nil || n < 1 {
+	if org == "" || project == "" || run == "" || err != nil || n < 1 {
 		return "", errors.New("a Pilot checkout needs the run's lease")
 	}
-	return PilotCheckoutName(run, n), nil
+	return PilotCheckoutName(org, project, run, n), nil
 }
 
 // runIdentity is the run's variables as its Pilot sees them, its names and goal among them. They
@@ -194,7 +215,13 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 	pilotWork := cwd // where the Pilot works in the container
 	var g *containerGit
 	if l.Worktree != "" {
-		pilotWork = path.Join(cwd, PilotCheckoutName(l.Run, l.Generation))
+		pilotWork = path.Join(cwd, PilotCheckoutName(l.Org, l.Project, l.Run, l.Generation))
+		// Before anything makes a directory there: a container that sweeps would move it out.
+		if err := c.register(context.Background(), l); err != nil {
+			c.release(l.Org, l.Run)
+			pe.cleanup()
+			return nil, err
+		}
 		var err error
 		if g, err = c.prepareGit(pe, l, work, env, name); err != nil {
 			c.release(l.Org, l.Run)
@@ -299,7 +326,7 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 		pe.leased, pe.contained = true, true
 		pe.sync = func() string { return g.take(pe) }
 		// Its checks run in the org's container, in a checkout of the commit taken.
-		pe.stages = &containerChecks{c: c, lease: leaseOf(l), org: l.Org, run: l.Run, work: work, env: slices.Clone(env), dir: pe.dir, grace: p.StopGrace,
+		pe.stages = &containerChecks{c: c, lease: leaseOf(l), org: l.Org, project: l.Project, run: l.Run, work: work, env: slices.Clone(env), dir: pe.dir, grace: p.StopGrace,
 			onRefuse: func(service, why string) {
 				pe.note(fmt.Sprintf("lucy: a check's git socket refused %s: %s", cmp.Or(service, "a connection"), why))
 			}}

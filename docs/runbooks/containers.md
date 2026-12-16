@@ -2,7 +2,7 @@
 id: runbook-containers
 title: Start, restart and stop an org's container
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-003]
 ---
@@ -35,6 +35,23 @@ policy engine ([sandbox](../tech/sandbox.md)): nothing reaches berth without a r
    prints `denied:` or holds again. Run `lucy sandbox held` and confirm the decision it shows.
 5. `failed:` means berth failed after the clearance. The decision stands and nothing changed
    that lucy can tell; fix what the reason says and ask again.
+
+## Let container runs' checkouts stand
+
+berth's default `REPO_POLICY=enforce` quarantines any workspace folder it does not know. lucy
+registers its runs' folders itself ([sandbox-pilots](../tech/sandbox-pilots.md)); leave the policy
+as it is. Once for each org:
+
+1. Serve berth 0.17.0 or newer: run `lucy preflight`, restart `berth serve` with that berth, then
+   recreate the container (`lucy sandbox restart <org>`).
+2. Register each Runway's repository: `berth repo add <org> github.com/<owner>/<name> --no-clone`.
+   lucy never registers a repository for you.
+3. Upgrade the `lucy` in the container to the runner's version.
+4. Run `lucy preflight --check`. A `checkouts/<org>/<runway>` result warns until the Runway's first
+   run with a checkout, which registers it, and passes after. `berth repo checkouts <org>` lists
+   the entries.
+
+A run that fails with `would quarantine the checkouts` names what is missing.
 
 ## What lucy does by itself
 

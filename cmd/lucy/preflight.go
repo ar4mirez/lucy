@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -66,6 +65,9 @@ it never runs sudo, installs or changes anything, and never starts, stops or cha
   containers   no token or credential in any org container lucy holds a Sandbox binding for
                (LUCY-CRED-005): variables by name and value kind, and mounts. No value is read.
                A container that is stopped, or anything berth could not see, is unknown.
+  checkouts    one check per Runway with a repository in an org bound to a container: berth 0.17.0
+               or newer serves it, the repository is registered for the org, and the managed
+               checkout lucy runner registers for the Runway is there and valid
   host         disk encryption, a firewall, snapshots of /home, automatic OS updates
 
 Each check is pass, warn, fail or unknown, with what to do. unknown means it could not be checked
@@ -492,20 +494,11 @@ func lookPathIn(path, name string) (string, error) {
 // binding per org.
 func preflightContainers(resources string) func() (preflight.Containers, error) {
 	return func() (preflight.Containers, error) {
-		dir := resources
-		if dir == "" {
-			var err error
-			if dir, err = config.ResourcesDir(); err != nil {
-				return preflight.Containers{}, err
-			}
-		}
-		set, err := spec.LoadDir(dir)
-		if errors.Is(err, fs.ErrNotExist) {
-			set, err = spec.Set{Dir: dir}, nil
-		}
+		set, err := loadResources(resources)
 		if err != nil {
 			return preflight.Containers{}, err
 		}
+		dir := set.Dir
 		out := preflight.Containers{Dir: dir, Refused: set.Invalid()}
 		admitted := set.Admitted()
 		gateways, _ := gateway.Bindings(admitted)
@@ -523,8 +516,15 @@ func preflightContainers(resources string) func() (preflight.Containers, error) 
 				}
 			}
 		}
+		runways := map[string][]preflight.ContainerRunway{}
+		for _, r := range admitted {
+			if repo, _ := r.Spec["repository"].(string); r.APIVersion == spec.LucyAPIVersion && r.Kind == "Runway" && repo != "" {
+				runways[r.Metadata.Namespace] = append(runways[r.Metadata.Namespace], preflight.ContainerRunway{Name: r.Metadata.Name, Repository: repo})
+			}
+		}
 		for _, org := range slices.Sorted(maps.Keys(bound)) {
-			c := preflight.Container{Org: org}
+			c := preflight.Container{Org: org, Runways: runways[org]}
+			slices.SortFunc(c.Runways, func(a, b preflight.ContainerRunway) int { return strings.Compare(a.Name, b.Name) })
 			if b, ok := gateways[org]; ok {
 				for _, rt := range b.Routes {
 					c.Secrets = append(c.Secrets, rt.Credential)
@@ -540,6 +540,7 @@ func preflightContainers(resources string) func() (preflight.Containers, error) 
 			case err != nil:
 				c.Problem = err.Error()
 			default:
+				c.Checkouts, _ = prov.(sandbox.Checkouts)
 				if in, ok := prov.(sandbox.Inspector); ok {
 					c.Inspector = in
 				} else {

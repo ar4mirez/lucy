@@ -16,6 +16,10 @@ import (
 // checkout from the run's git socket and becomes the program, working in it.
 const CheckoutCommand = "pilot-checkout"
 
+// RelayFlag, alone, has pilot-checkout print the path of its own executable, which a checkout it
+// makes names as its relay: the runner asks it of the placement probe.
+const RelayFlag = "--relay"
+
 // PreparedFlag tells pilot-checkout to clone into the empty directory the shim reserved.
 const PreparedFlag = "--prepared"
 

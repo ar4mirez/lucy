@@ -11,7 +11,8 @@
 // It also serves berth#216's supervised processes (POST, GET and DELETE
 // /v1/orgs/{org}/processes/{name}), an org's socket mounts and pinned tools (GET), and the placement
 // keys (GET /v1/placement/keys), and what a container holds (GET /v1/orgs/{org}/inspect, as a test
-// sets it), signing placement tokens with a fixed test key (PlacementToken),
+// sets it), and berth 0.17.0's managed checkouts (GET /v1/orgs/{org}/checkouts and PUT of one) with
+// the registered repos they must be of (GET /v1/orgs/{org}/repos, RegisterRepo), signing placement tokens with a fixed test key (PlacementToken),
 // never a real one.
 package berthtest
 
@@ -61,6 +62,48 @@ type Server struct {
 	tools   map[string][]map[string]any // org -> its pinned tools, as berth.tools/v1 lists them
 	inspect map[string]Inspection       // org -> what its running container holds (SetInspection)
 	nextPID int
+
+	repos     map[string][]string   // org -> its registered repos, as host/owner/name (RegisterRepo)
+	checkouts map[string][]Checkout // org -> its managed checkouts
+}
+
+// Checkout is a managed checkout's registration, as berth.checkouts/v1 lists it.
+type Checkout struct {
+	Prefix    string `json:"prefix"`
+	Repo      string `json:"repo"`
+	Relay     string `json:"relay"`
+	SocketDir string `json:"socket_dir"`
+	Active    bool   `json:"active"`
+}
+
+// RegisterRepo registers repo (host/owner/name) for org, as `berth repo add --no-clone` does.
+func (s *Server) RegisterRepo(org, repo string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.repos[org] = append(s.repos[org], strings.ToLower(repo))
+}
+
+// Checkouts returns org's managed checkouts as they are registered.
+func (s *Server) Checkouts(org string) []Checkout {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.listCheckouts(org)
+}
+
+// listCheckouts is org's checkouts, each active while its repo is registered. The caller holds s.mu.
+func (s *Server) listCheckouts(org string) []Checkout {
+	out := append([]Checkout{}, s.checkouts[org]...)
+	for i := range out {
+		out[i].Active = slices.Contains(s.repos[org], out[i].Repo)
+	}
+	return out
+}
+
+// SetVersion sets the version GET /v1 reports.
+func (s *Server) SetVersion(v string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.version = v
 }
 
 type proc struct {
@@ -102,6 +145,13 @@ func (s *Server) AddMount(org, name, source, target string, applied bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.mounts[org] = append(s.mounts[org], map[string]any{"name": name, "source": source, "target": target, "mode": "rw", "applied": applied})
+}
+
+// ClearMounts removes org's mounts.
+func (s *Server) ClearMounts(org string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.mounts, org)
 }
 
 // PinTool pins a tool in org, installed when installed.
@@ -179,9 +229,9 @@ func Start(t testing.TB, orgs ...string) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Socket: sock, orgs: map[string]bool{}, started: map[string]string{}, fail: map[string]error{}, version: "0.0.0-test",
+	s := &Server{Socket: sock, orgs: map[string]bool{}, started: map[string]string{}, fail: map[string]error{}, version: "0.17.0",
 		procs: map[string]map[string]*proc{}, mounts: map[string][]map[string]any{}, tools: map[string][]map[string]any{},
-		inspect: map[string]Inspection{}, nextPID: 4000}
+		inspect: map[string]Inspection{}, repos: map[string][]string{}, checkouts: map[string][]Checkout{}, nextPID: 4000}
 	for _, o := range orgs {
 		s.orgs[o] = false
 	}
@@ -277,7 +327,29 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			s.process(w, r.Method, org, name, known, running, body)
 			return
 		}
+		if prefix, ok := strings.CutPrefix(op, "checkouts/"); ok && r.Method == http.MethodPut {
+			s.setCheckout(w, org, prefix, known, body)
+			return
+		}
 		switch {
+		case (op == "checkouts" || op == "repos") && r.Method == http.MethodGet:
+			if !known {
+				fail(w, http.StatusNotFound, "not-found", "unknown org '"+org+"'", "run: berth org create "+org)
+				return
+			}
+			if op == "checkouts" {
+				writeJSON(w, map[string]any{"schema": "berth.checkouts/v1", "org": org, "checkouts": s.listCheckouts(org)})
+				return
+			}
+			repos := []map[string]any{}
+			for _, repo := range s.repos[org] {
+				dir := repo[strings.LastIndex(repo, "/")+1:]
+				repos = append(repos, map[string]any{"dir": dir, "repo": repo, "url": "git@github.com:" + strings.TrimPrefix(repo, "github.com/") + ".git",
+					"local": false, "branch": "", "state": "missing", "changed": nil})
+			}
+			writeJSON(w, map[string]any{"schema": "berth.repos/v1", "org": org, "repos": repos, "policy": "enforce",
+				"unregistered": []string{}, "quarantine_dir": "/tmp/quarantine", "quarantined": []string{}})
+			return
 		case (op == "mounts" || op == "tools") && r.Method == http.MethodGet:
 			if !known {
 				fail(w, http.StatusNotFound, "not-found", "unknown org '"+org+"'", "run: berth org create "+org)
@@ -420,6 +492,55 @@ func (s *Server) operate(w http.ResponseWriter, org, op string, known, running b
 		doc["image"] = "berth/claude-env:test"
 	}
 	writeJSON(w, doc)
+}
+
+// setCheckout is `repo checkouts <org> add` over the API: refused on a read-only server, for a
+// repo not registered, and for a socket dir outside the org's socket mounts.
+func (s *Server) setCheckout(w http.ResponseWriter, org, prefix string, known bool, body []byte) {
+	var args struct {
+		Repo      string `json:"repo"`
+		Relay     string `json:"relay"`
+		SocketDir string `json:"socket_dir"`
+	}
+	dec := json.NewDecoder(strings.NewReader(string(body)))
+	dec.DisallowUnknownFields()
+	switch {
+	case dec.Decode(&args) != nil || args.Repo == "" || args.Relay == "" || args.SocketDir == "" || !strings.HasSuffix(prefix, "-"):
+		fail(w, http.StatusBadRequest, "usage", "repo, relay and socket_dir are needed, and a prefix ending in -", "")
+		return
+	case !known:
+		fail(w, http.StatusNotFound, "not-found", "unknown org '"+org+"'", "run: berth org create "+org)
+		return
+	case s.readOnly:
+		fail(w, http.StatusForbidden, "refused", "the server is read-only", "")
+		return
+	}
+	repo := strings.ToLower(args.Repo)
+	if strings.Count(repo, "/") == 1 {
+		repo = "github.com/" + repo
+	}
+	if !slices.Contains(s.repos[org], repo) {
+		fail(w, http.StatusConflict, "state", repo+" isn't a registered repo of "+org+": a checkout is of one the org may already use",
+			"run: berth repo add "+org+" "+repo+" --no-clone")
+		return
+	}
+	mounted := false
+	for _, m := range s.mounts[org] {
+		target, _ := m["target"].(string)
+		dir := filepath.Dir(target)
+		mounted = mounted || args.SocketDir == dir || strings.HasPrefix(args.SocketDir, dir+"/")
+	}
+	if !mounted {
+		fail(w, http.StatusConflict, "state", "socket dir "+args.SocketDir+" isn't in one of "+org+"'s socket mounts", "")
+		return
+	}
+	c := Checkout{Prefix: prefix, Repo: repo, Relay: args.Relay, SocketDir: args.SocketDir}
+	if i := slices.IndexFunc(s.checkouts[org], func(x Checkout) bool { return x.Prefix == prefix }); i >= 0 {
+		s.checkouts[org][i] = c
+	} else {
+		s.checkouts[org] = append(s.checkouts[org], c)
+	}
+	writeJSON(w, map[string]any{"schema": "berth.checkout/v1", "org": org, "prefix": prefix, "repo": repo, "relay": args.Relay, "socket_dir": args.SocketDir})
 }
 
 // process serves berth#216's supervised processes, with berth's documented rules: a name of

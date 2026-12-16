@@ -31,6 +31,10 @@ type Container struct {
 	// finding. SecretsUnread says its gateway binding could not be read, so they are not known.
 	Secrets       []string
 	SecretsUnread bool
+	// Runways are the org's Runways that name a repository, and Checkouts the org's provider as
+	// their managed checkouts are read from it: nil when it has none.
+	Runways   []ContainerRunway
+	Checkouts sandbox.Checkouts
 }
 
 // berthTokenVariables are the token variables berth gives an org itself, empty ones included;

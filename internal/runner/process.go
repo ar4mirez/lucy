@@ -928,8 +928,13 @@ func (p *ProcessExecutor) startValidation(pe *processExecution, l Lease, work st
 			pe.cleanup()
 			return nil, err
 		}
+		if err := c.register(context.Background(), l); err != nil {
+			c.release(l.Org, l.Run)
+			pe.cleanup()
+			return nil, err
+		}
 		pe.contained = true
-		pe.stages = &containerChecks{c: c, lease: leaseOf(l), org: l.Org, run: l.Run, work: work, env: slices.Clone(env), dir: pe.dir, grace: p.StopGrace,
+		pe.stages = &containerChecks{c: c, lease: leaseOf(l), org: l.Org, project: l.Project, run: l.Run, work: work, env: slices.Clone(env), dir: pe.dir, grace: p.StopGrace,
 			onRefuse: func(service, why string) {
 				pe.note(fmt.Sprintf("lucy: a check's git socket refused %s: %s", cmp.Or(service, "a connection"), why))
 			}}

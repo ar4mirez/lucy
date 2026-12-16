@@ -2,7 +2,7 @@
 id: security-pilot-isolation-proof
 title: What CI's pilot-isolation job proves
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-SBX-001]
 ---
@@ -12,7 +12,12 @@ requirements: [LUCY-SBX-001]
 The proof behind [Pilot isolation](../../SECURITY.md#pilot-isolation).
 
 CI's `pilot-isolation` job (`TestPilotIsolation`, Linux) starts probes through the runner's
-production path in throwaway berth 0.16.0 containers, with fixture data and credentials only. The
+production path in throwaway berth 0.17.0 containers, with fixture data and credentials only, under
+berth's default `REPO_POLICY=enforce`. A folder nothing registers is quarantined by berth's sweep
+while a Pilot's checkout and the running check's directory, registered by the runner, stay: the
+checks pass their work there after the sweep, the Pilot's checkout still pushes through the relay,
+and berth's Claude hook allows a command there and refuses one naming the unregistered folder.
+`lucy preflight --check` passes each org's managed checkout. The
 Pilot's org has mediated credentials; its flight has a long name and its goal names `$VAR/path`,
 which reach it over the run's socket, and `lucy preflight --check` passes its container. A
 control run as the daemon's user gets `runner.lease` answered. From the container, `runner.lease`,

@@ -2,7 +2,7 @@
 id: tech-sandbox-pilots
 title: Pilots in the org's container
 status: active
-version: 5
+version: 6
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002]
 ---
@@ -12,7 +12,8 @@ requirements: [LUCY-SBX-001, LUCY-SBX-002]
 How a Pilot runs inside its org's berth container ([D16](../decisions/D16-pilots-in-berth-containers.md),
 slice 18), built on the provider seam, the guard and berth's supervised processes of
 [sandbox](sandbox.md): the I/O shim, the runner's container path, the run's git and gateway
-sockets, placement proven by the daemon, a contained run's checks and what the container protects.
+sockets, managed checkouts, placement proven by the daemon, a contained run's checks and what the
+container protects.
 
 - **The I/O shim** (slice 18). A berth supervised process has no stdin, so a run's Pilot process
   in the container is `lucy pilot-io --socket <run's I/O socket> -- <the harness>`. It dials the
@@ -101,10 +102,26 @@ sockets, placement proven by the daemon, a contained run's checks and what the c
   `ext::lucy git-relay <socket> %S` with `protocol.ext.allow=always`. A pushed commit becomes the
   run's branch only when lucy's push gate clears it, from the host.
 
+- **Managed checkouts** (berth 0.17.0). Under berth's default `REPO_POLICY=enforce`, a sweep moves
+  any workspace folder that is not a registered repository to quarantine, and Claude's hook refuses
+  work in it. lucy keeps that policy and registers what it makes. Every directory of a run in the
+  container is named `lucy-<12 hex of the Runway>-<12 hex of the run>` (`sandbox.CheckoutPrefix`),
+  then `-<generation>` for the Pilot's checkout or `-c<n>` for a check's. Before a Pilot or a
+  validation run makes one, the runner registers the Runway's prefix with berth, `PUT
+  /v1/orgs/{org}/checkouts/{prefix}`, the API of `berth repo checkouts add`: the Runway's
+  `spec.repository`, the container's `lucy` as the relay, and the runner's `--mount-dir` as the
+  socket directory. It writes only when the entry is missing or differs, so an upgrade that moves
+  the container's `lucy` replaces it at the next run. It registers no repository: berth refuses one
+  the org has not registered, and the run fails to start with berth's `repo add` command. The
+  repository is read from the runner's `--resources` at each run. A Runway with no repository (a
+  local fixture) registers nothing. `lucy preflight` checks each entry
+  ([preflight](preflight.md)).
+
 - **A container run's checkout** (slice 18). For a run whose lease names a checkout, the runner
   makes the run's git socket from its work tree on the host, at the base on the run's branch. It
   serves the socket, at `<mount>/<process>.git`, only once the shim proved its placement. The
-  shim reserves `<work>/<process>-<generation>` after placement. It refuses an existing entry.
+  shim reserves `<work>/<dir>-<generation>` after placement, `<dir>` being the run's directory
+  name above. It refuses an existing entry.
   It starts `lucy pilot-checkout --git <socket> --dir <dir> --prepared -- claude ...`, which clones
   the base into the empty directory and becomes the harness there. The Pilot is told to commit and
   run `git push origin HEAD` before it ends a turn. Before lucy check, the runner takes the commit the
@@ -124,15 +141,17 @@ sockets, placement proven by the daemon, a contained run's checks and what the c
   runner took the Pilot's pushed commit at the end of each turn, before the harness could exit. A
   stopped run's shim stays connected to remove it, unless its program has not exited 30 seconds
   after the stop. A lost run whose shim was killed first leaves its checkout; the org's next Pilot
-  run with a checkout sweeps every `lucy-<hex>-<n>` directory but its own from the working
-  directory, by the same removal, before it reserves its own. A run without a checkout sweeps
+  run with a checkout sweeps every `lucy-<hex>-<hex>-<n>` directory (or an earlier lucy's
+  `lucy-<hex>-<n>`) but its own from the working directory, by the same removal, before it
+  reserves its own. A run without a checkout sweeps
   nothing, so until such a run comes a lost run's checkout stays readable to the org's runs
   without one. Only one run lives in an org's container, so none of them is live. The container's lucy must support the checkout flags.
 
 - **Placement, proven by the daemon** (slice 18). A runner placed in a container stays on the host:
   its lease proves nothing, so it carries no capability, goal or worktree slot
   (`Lease.Deferred`). The runner starts a probe (`runner.ProbeName`, `lucy pilot-io -- lucy
-  version`) in the org's container first (`ProcessExecutor.Place`), and the daemon's answer to its
+  pilot-checkout --relay`, which prints where the container's `lucy` is) in the org's container
+  first (`ProcessExecutor.Place`), and the daemon's answer to its
   proven placement carries the goal and the run's slot, reserved then. When a process of the run
   (its probe, its Pilot, or a check process) sends its placement token
   over its I/O socket, the runner, with `ContainerPlacement.Placer` set, asks the daemon with
@@ -179,7 +198,7 @@ sockets, placement proven by the daemon, a contained run's checks and what the c
   run on the host. Only the stages the cache does not answer go to a `check.StageRunner`, the
   runner's `containerChecks`. Each time, it starts a supervised process of its own there, named
   `<process>-c<n>` and placed and verified as the Pilot's is:
-  `lucy pilot-io -- lucy pilot-checkout --git <socket> --dir <work>/<process>-c<n>/src -- lucy check-stages --root <work> --fresh`.
+  `lucy pilot-io -- lucy pilot-checkout --git <socket> --dir <work>/<dir>-c<n>/src -- lucy check-stages --root <work> --fresh`.
   Its checkout is of the work tree's HEAD on the host. It comes from a git socket of its own
   (`gitsock.PrepareExport`), which serves fetch of that commit only, refuses every push, and is
   served only once the process's placement is proven. `lucy check-stages` makes the check's own
@@ -189,8 +208,8 @@ sockets, placement proven by the daemon, a contained run's checks and what the c
   `--root` alone and refuses the call, so its results never come back. It reads the stages as JSON
   on stdin, runs them with a scrubbed environment whose `HOME`, `TMPDIR`, XDG base directories and
   Go, npm and pip caches point into those, and writes their results as JSON. Then it removes the
-  check's directory `<process>-c<n>`, checkout and fresh directories with it, only a real directory
-  strictly inside `--root` (symlinks resolved), named `lucy-<hex>-c<n>` and holding neither / nor
+  check's directory `<dir>-c<n>`, checkout and fresh directories with it, only a real directory
+  strictly inside `--root` (symlinks resolved), named `lucy-<hex>-<hex>-c<n>` and holding neither / nor
   the home directory, never following a symlink in it, and first giving its owner access to
   directories that lack it, as Go's module cache leaves them; otherwise it keeps it and says why on
   stderr, with the results and exit status unchanged. The runner removes the call's export
