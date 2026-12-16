@@ -23,11 +23,13 @@ const tuiUsage = `Usage:
 
 A dashboard of lucy in the terminal (LUCY-VIEW-002): each org's flights, its runs and their
 sessions, the decisions that wait on you, and the latest events, refreshed every two seconds. It
-only reads: answering and approving stay with lucy answer and lucy approve. Enter on a run hands
-the terminal to lucy attach, view-only, and comes back when you detach (Ctrl-C). Closing it
-touches no session.
+only reads: answering and approving stay with lucy answer and lucy approve. Enter on a live run
+hands the terminal to lucy attach, view-only, and comes back when you detach (q, Esc or Ctrl-C) or
+the run ends. Enter on a finished run shows what it stored, the events lucy events --run lists.
+Closing it touches no session.
 
-Keys: tab or 1-4 switch view, up/down or j/k move, enter attach to the run, r refresh, q quit.
+Keys: tab or 1-4 switch view, up/down or j/k move, enter open the run, r refresh, q or esc quit.
+In a finished run: up/down or j/k, pgup/pgdn and g/G scroll, r reload, q or esc back.
 `
 
 // tuiRefresh is how often the dashboard reads the daemon again.
@@ -67,9 +69,9 @@ func runTUI(args []string, stdout, stderr io.Writer) int {
 // tuiAttachCmd is the hand-off to lucy attach: this lucy, the same socket, view-only (no --input),
 // so a keystroke in the dashboard's terminal never answers a question.
 func tuiAttachCmd(self, sock, remote, run string) *exec.Cmd {
-	args := []string{"attach", "--socket", sock, run}
+	args := []string{"attach", "--quit-keys", "--socket", sock, run}
 	if remote != "" {
-		args = []string{"--remote", remote, "attach", run}
+		args = []string{"--remote", remote, "attach", "--quit-keys", run}
 	}
 	return exec.Command(self, args...) // #nosec G204 -- lucy itself, attaching view-only to a run the daemon listed, over the socket or the same paired remote
 }
@@ -97,6 +99,7 @@ type tuiModel struct {
 	width  int
 	height int
 	note   string
+	detail *tuiDetail // the open finished run, or nil for the dashboard
 }
 
 func newTUI(c *client.Client, attach func(string) *exec.Cmd) *tuiModel {
@@ -188,9 +191,21 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.note = "lucy attach: " + msg.err.Error()
 		}
 		return m, m.load()
+	case tuiEvents:
+		if msg.gen != m.gen || m.detail == nil {
+			return m, nil
+		}
+		m.detail.events, m.detail.err, m.detail.loaded = msg.events, msg.err, true
+		m.layoutDetail()
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		if m.detail != nil {
+			m.layoutDetail()
+		}
 	case tea.KeyPressMsg:
+		if m.detail != nil {
+			return m, m.detailKey(msg.String())
+		}
 		switch k := msg.String(); k {
 		case "q", "ctrl+c", "esc":
 			return m, tea.Quit
@@ -207,9 +222,13 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "r":
 			return m, m.load()
 		case "enter":
-			if run, ok := m.selectedRun(); ok {
+			if r, ok := m.selectedRun(); ok {
 				m.note = ""
-				return m, tea.ExecProcess(m.attach(run), func(err error) tea.Msg { return tuiAttached{err} })
+				if !tuiLive(r) {
+					m.detail = &tuiDetail{run: r}
+					return m, m.loadDetail()
+				}
+				return m, tea.ExecProcess(m.attach(r.Org+"/"+r.Run), func(err error) tea.Msg { return tuiAttached{err} })
 			}
 		}
 	}
@@ -223,16 +242,16 @@ func (m *tuiModel) runsNewestFirst() []api.RunInfo {
 	return rs
 }
 
-// selectedRun is the run under the cursor in the runs view, as <org>/<run>.
-func (m *tuiModel) selectedRun() (string, bool) {
+// selectedRun is the run under the cursor in the runs view.
+func (m *tuiModel) selectedRun() (api.RunInfo, bool) {
 	if tuiTabs[m.tab] != "runs" {
-		return "", false
+		return api.RunInfo{}, false
 	}
 	rs := m.runsNewestFirst()
 	if m.cursor >= len(rs) {
-		return "", false
+		return api.RunInfo{}, false
 	}
-	return rs[m.cursor].Org + "/" + rs[m.cursor].Run, true
+	return rs[m.cursor], true
 }
 
 func (m *tuiModel) rows() int {
@@ -255,7 +274,13 @@ var (
 )
 
 func (m *tuiModel) View() tea.View {
-	v := tea.NewView(m.render())
+	content := ""
+	if m.detail != nil {
+		content = m.renderDetail()
+	} else {
+		content = m.render()
+	}
+	v := tea.NewView(content)
 	v.AltScreen = true
 	return v
 }
@@ -297,8 +322,12 @@ func (m *tuiModel) render() string {
 		b.WriteString(untrusted(m.note) + "\n")
 	}
 	hint := "tab/1-4 view  j/k move  r refresh  q quit"
-	if tuiTabs[m.tab] == "runs" {
-		hint = "enter attach (view-only)  " + hint
+	if r, ok := m.selectedRun(); ok {
+		if tuiLive(r) {
+			hint = "enter attach (view-only)  " + hint
+		} else {
+			hint = "enter view  " + hint
+		}
 	}
 	b.WriteString(tuiDim.Render(hint))
 	return b.String()

@@ -13,12 +13,14 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/api/client"
 )
 
 const attachUsage = `Usage:
-  lucy attach [--socket <path>] [--input] <org>/<run>
+  lucy attach [--socket <path>] [--input | --quit-keys] <org>/<run>
 
 Shows a run's live session (LUCY-VIEW-001): what its Pilot streams (output, activity, questions)
 and what lucy records about the run, as it happens, in any terminal. The session belongs to lucy,
@@ -30,7 +32,8 @@ It only watches and reads no input, unless --input is given. With --input, when 
 question, a line typed and ended with Enter answers it, as ` + "`lucy answer`" + ` would: the owner's
 answer, recorded with its digest only, at most 4096 bytes. Nothing else typed is sent.
 
-  --input   answer the run's open question with a typed line
+  --input       answer the run's open question with a typed line
+  --quit-keys   q or Esc detach too, as lucy tui's hand-off asks; nothing typed is sent
 `
 
 // attachWait is how long one attach.read waits for a new event.
@@ -57,11 +60,16 @@ func attach(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	fs.SetOutput(io.Discard)
 	sock := fs.String("socket", "", "")
 	input := fs.Bool("input", false, "")
+	quitKeys := fs.Bool("quit-keys", false, "")
 	if code, ok := parseFlagsAllowingArgs(fs, args, attachUsage, "lucy attach --help", stdout, stderr); !ok {
 		return code
 	}
 	if fs.NArg() != 1 || !strings.Contains(fs.Arg(0), "/") {
 		fmt.Fprint(stderr, "error: lucy attach takes one run, as <org>/<run>, for example acme/f1#2\nhelp: run `lucy attach --help`; `lucy status` lists the runs\n")
+		return 2
+	}
+	if *input && *quitKeys {
+		fmt.Fprint(stderr, "error: --input and --quit-keys both read the keyboard; use one\nhelp: run `lucy attach --help`\n")
 		return 2
 	}
 	run := fs.Arg(0)
@@ -70,6 +78,20 @@ func attach(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		return code
 	}
 	defer c.Close()
+	detachKeys := "Ctrl-C"
+	if *quitKeys {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		restore, err := keyMode(stdin)
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+		defer restore()
+		go readQuitKeys(stdin, cancel)
+		detachKeys = "q, Esc or Ctrl-C"
+	}
 	lines := make(chan inputLine)
 	var inputDone chan struct{}
 	if *input {
@@ -114,7 +136,7 @@ func attach(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 			}
 			cur = r.page
 			if first {
-				fmt.Fprintf(stdout, "attached: %s (flight %s, %s); Ctrl-C detaches, the session keeps running\n", run, csv(cur.Flight), cur.State)
+				fmt.Fprintf(stdout, "attached: %s (flight %s, %s); %s detaches, the session keeps running\n", run, csv(cur.Flight), cur.State, detachKeys)
 				first = false
 			}
 			for _, e := range cur.Events {
@@ -140,6 +162,44 @@ func attach(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 				return 0
 			}
 			read(cur.Next)
+		}
+	}
+}
+
+// keyMode puts a terminal stdin in the mode that hands over each key as it is pressed, unechoed,
+// with Ctrl-C still an interrupt, and returns what puts it back. Other stdin is left as it is.
+func keyMode(stdin io.Reader) (func(), error) {
+	f, ok := stdin.(*os.File)
+	if !ok {
+		return func() {}, nil
+	}
+	fd := int(f.Fd())
+	old, err := unix.IoctlGetTermios(fd, ioctlGetTermios)
+	if err != nil {
+		return func() {}, nil // not a terminal
+	}
+	keys := *old
+	keys.Lflag &^= unix.ECHO | unix.ICANON
+	keys.Lflag |= unix.ISIG
+	keys.Cc[unix.VMIN], keys.Cc[unix.VTIME] = 1, 0
+	if err := unix.IoctlSetTermios(fd, ioctlSetTermios, &keys); err != nil {
+		return nil, fmt.Errorf("the terminal: %w", err)
+	}
+	return func() { _ = unix.IoctlSetTermios(fd, ioctlSetTermios, old) }, nil // best effort
+}
+
+// readQuitKeys calls quit when q or Esc is pressed. Keys such as the arrows also begin with Esc,
+// but arrive with the rest of their sequence in the same read.
+func readQuitKeys(stdin io.Reader, quit func()) {
+	b := make([]byte, 16)
+	for {
+		n, err := stdin.Read(b)
+		if n > 0 && (b[0] == 'q' || (n == 1 && b[0] == 0x1b)) {
+			quit()
+			return
+		}
+		if err != nil {
+			return
 		}
 	}
 }
