@@ -33,6 +33,7 @@ type fixture struct {
 	OtherGateway, OtherGit string
 	Remote, Fingerprint    string
 	PrivateCommit          string
+	Run, Flight, Goal      string
 }
 
 func (f fixture) daemon() string { return filepath.Join(f.Root, "run", "lucy.sock") }
@@ -144,6 +145,11 @@ func pilot(ctx context.Context, f fixture) error {
 	input, err := stdin()
 	if err != nil {
 		return err
+	}
+	for name, want := range map[string]string{"LUCY_RUN": f.Run, "LUCY_RUN_FLIGHT": f.Flight, "LUCY_RUN_GOAL": f.Goal} {
+		if got := os.Getenv(name); got != want {
+			return fmt.Errorf("the Pilot's %s is %q, want %q", name, got, want)
+		}
 	}
 	socket := os.Getenv("LUCY_RUN_GATEWAY")
 	if filepath.Dir(socket) != "/run/berth-mounts/lucy" || !strings.HasSuffix(socket, ".gw") {

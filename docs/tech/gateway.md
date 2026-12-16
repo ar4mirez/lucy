@@ -2,7 +2,7 @@
 id: tech-gateway
 title: The credential gateway
 status: active
-version: 21
+version: 22
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-004, LUCY-CRED-005, LUCY-SPEC-016, LUCY-VAL-007, LUCY-VAL-009]
 ---
@@ -189,7 +189,8 @@ response headers and bodies. The App JWT is used only for the two authentication
 
 ## The Pilot's environment
 
-The runner gives a Pilot only `PATH`, `HOME`, `TMPDIR` and the run's `LUCY_RUN_*` variables, and
+The runner gives a Pilot only `PATH`, `HOME`, `TMPDIR` and the run's `LUCY_RUN_*` variables (in a
+container they [come over the run's socket](sandbox-pilots.md), never through berth), and
 the harness adapter adds only its fixed switches (and, in a container, the two
 [model route](#the-model-route) variables), whatever the runner's own environment holds. A
 test sets a range of credential variables in the runner's environment and checks that none of

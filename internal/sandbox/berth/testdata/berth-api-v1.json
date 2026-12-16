@@ -9,7 +9,7 @@
     "title": "berth",
     "version": "v1"
   },
-  "x-lucy-excerpt": "The operations of berth API v1 that lucy uses, copied unchanged from berth docs/api/openapi.json at tag v0.15.0 (d8bae95535db013d1ea79b9f82ca1e2863cb2940).",
+  "x-lucy-excerpt": "The operations of berth API v1 that lucy uses, copied unchanged from berth docs/api/openapi.json at tag v0.16.0 (481dd1be9cf7257ebeecfb61bdb8d1b320cd0543).",
   "paths": {
     "/v1": {
       "get": {
@@ -361,7 +361,7 @@
     },
     "/v1/orgs/{org}/inspect": {
       "get": {
-        "description": "What a running org's container holds: each environment variable by name with the kind of its value (a GitHub token, an Anthropic key, a private key, …), and every mount with its flags. Values are never returned. The credentials flag marks a mount target where credentials are conventionally kept, not proof that one is there: every org has /config, /home/node/.claude, /home/node/.config, /opt/claude-secrets/ssh and /etc/ssh/keys. A stopped org is not inspected, and a source that couldn't be seen is marked unknown.",
+        "description": "What a running org's container holds: each environment variable by name with the kind of its value (a GitHub token, an Anthropic key, a private key, …), and every mount with its flags. Values are never returned. The credentials flag marks a mount target where credentials are conventionally kept, not proof that one is there: an org whose credentials are stored has /config, /home/node/.claude, /home/node/.config, /opt/claude-secrets/ssh and /etc/ssh/keys; one with mediated credentials has none of them. A stopped org is not inspected, and a source that couldn't be seen is marked unknown.",
         "operationId": "org_inspect",
         "parameters": [
           {
@@ -545,7 +545,7 @@
           }
         },
         "summary": "What a running org's container holds: each environment variable by name with the kind of its value (a GitHub token, an Anthropic key, a private key, …), and every mount with its flags",
-        "x-berth-about": "What a running org's container holds: each environment variable by name with the kind of its value (a GitHub token, an Anthropic key, a private key, …), and every mount with its flags. Values are never returned. The credentials flag marks a mount target where credentials are conventionally kept, not proof that one is there: every org has /config, /home/node/.claude, /home/node/.config, /opt/claude-secrets/ssh and /etc/ssh/keys. A stopped org is not inspected, and a source that couldn't be seen is marked unknown.",
+        "x-berth-about": "What a running org's container holds: each environment variable by name with the kind of its value (a GitHub token, an Anthropic key, a private key, …), and every mount with its flags. Values are never returned. The credentials flag marks a mount target where credentials are conventionally kept, not proof that one is there: an org whose credentials are stored has /config, /home/node/.claude, /home/node/.config, /opt/claude-secrets/ssh and /etc/ssh/keys; one with mediated credentials has none of them. A stopped org is not inspected, and a source that couldn't be seen is marked unknown.",
         "x-berth-access": "read",
         "x-berth-operation": ""
       }

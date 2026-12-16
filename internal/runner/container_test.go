@@ -36,8 +36,8 @@ import (
 	"github.com/ar4mirez/lucy/internal/tower"
 )
 
-// fakeContainer is berth for the container path's tests: the org's state and placement keys come
-// from the fake berth over its API, and a started process runs here, as the real shim (pilotio)
+// fakeContainer is berth for the container path's tests, for an org with mediated credentials
+// (mediated_test.go): the org's state and placement keys come from the fake berth over its API, and a started process runs here, as the real shim (pilotio)
 // with the test binary as the harness, dialing the run's I/O socket through the runs directory
 // as the container would through its mount. Nothing touches a container.
 type fakeContainer struct {
@@ -62,6 +62,11 @@ func (f *fakeContainer) StartProcess(_ context.Context, org, name string, spec s
 	i := slices.Index(spec.Argv, "--")
 	if i < 0 || len(spec.Argv) < i+2 || spec.Argv[1] != "pilot-io" || spec.Argv[2] != "--socket" {
 		return sandbox.Process{}, errors.New("not a pilot-io process")
+	}
+	for k, v := range spec.Env {
+		if berthCredentialVar(k, v) {
+			return sandbox.Process{}, fmt.Errorf("berth: %s's credentials are mediated: %s is a credential, which its container isn't given", org, k)
+		}
 	}
 	// The runs directory is mounted at mountDir in the container: here, a path under it is the
 	// runs directory's.
@@ -89,12 +94,8 @@ func (f *fakeContainer) StartProcess(_ context.Context, org, name string, spec s
 		env = append(env, k+"="+v)
 	}
 	var checkout *pilotio.Checkout
-	if i == 8 && argv[4] == "--checkout-root" && argv[6] == "--checkout-dir" {
-		generation, err := strconv.Atoi(spec.Env["LUCY_RUN_GENERATION"])
-		if err != nil {
-			return sandbox.Process{}, err
-		}
-		checkout = &pilotio.Checkout{Root: argv[5], Dir: argv[7], Name: PilotCheckoutName(spec.Env["LUCY_RUN"], generation)}
+	if i >= 8 && argv[4] == "--checkout-root" && argv[6] == "--checkout-dir" {
+		checkout = &pilotio.Checkout{Root: argv[5], Dir: argv[7], NameFrom: PilotCheckoutNameFrom}
 	}
 	argv = argv[i+1:]
 	token := berthtest.PlacementToken(org, name, time.Now(), tweak)
@@ -184,7 +185,7 @@ func TestAContainerRunDrivesItsHarnessOverTheSocket(t *testing.T) {
 			t.Errorf("a host path (%s) reaches the container: %s", host, everything)
 		}
 	}
-	for _, k := range []string{"HOME", "TMPDIR", "PATH", "LUCY_RUN_GATEWAY", "ANTHROPIC_UNIX_SOCKET", "ANTHROPIC_BASE_URL"} {
+	for _, k := range append([]string{"HOME", "TMPDIR", "PATH", "LUCY_RUN_GATEWAY", "ANTHROPIC_UNIX_SOCKET", "ANTHROPIC_BASE_URL"}, pilotio.RunEnvNames...) {
 		if _, ok := spec.Env[k]; ok {
 			t.Errorf("the container's process is given %s", k)
 		}
@@ -1140,7 +1141,7 @@ func TestADeferredContainerRunIsPlacedBeforeItsGoalIsKnown(t *testing.T) {
 		t.Fatalf("started %+v, stopped %v", fc.started, fc.stopped)
 	}
 	spec := fc.started[0]
-	if !spec.Placement || spec.Argv[1] != "pilot-io" || spec.Env["LUCY_RUN_GOAL"] != "" || slices.Contains(spec.Argv, p.goal) {
+	if !spec.Placement || spec.Argv[1] != "pilot-io" || !slices.Contains(spec.Argv, pilotio.RunEnvFlag) || len(spec.Env) != 0 || slices.Contains(spec.Argv, p.goal) {
 		t.Fatalf("the probe's process: %+v", spec)
 	}
 	if left, _ := os.ReadDir(fc.runsDir); len(left) != 0 {

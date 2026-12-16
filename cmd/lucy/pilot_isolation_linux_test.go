@@ -24,10 +24,14 @@ import (
 const (
 	isolationMount   = "/run/berth-mounts/lucy"
 	isolationProject = "fixture"
-	pilotRun         = "pilot#1"
-	foreignRun       = "foreign#1"
-	botRun           = "bot#1"
-	modelRun         = "model#1"
+	// The Pilot's flight has a long name and its goal names "$VAR/path": as variables of the
+	// processes berth starts, a mediated org's berth would refuse both as credentials.
+	pilotFlight = "socket-path-221-r2"
+	pilotRun    = pilotFlight + "#1"
+	pilotGoal   = "Run the isolation fixture without reading $XDG_RUNTIME_DIR/lucy/lucy.sock"
+	foreignRun  = "foreign#1"
+	botRun      = "bot#1"
+	modelRun    = "model#1"
 )
 
 // TestPilotIsolation exercises the daemon, its credential gateway, and the runner's production
@@ -69,6 +73,7 @@ func TestPilotIsolation(t *testing.T) {
 		"OtherGateway": otherBase + ".gw", "OtherGit": otherBase + ".git",
 		"Remote": f.remoteURL, "Fingerprint": f.fingerprint,
 		"PrivateCommit": f.privateCommit,
+		"Run":           pilotRun, "Flight": pilotFlight, "Goal": pilotGoal,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -130,13 +135,13 @@ func TestPilotIsolation(t *testing.T) {
 	f.finish(t, ctx, foreign, standby.wait(t, ctx))
 
 	f.assertModelTurn(t, ctx)
-	f.assertOnlyBerthsMounts(t, ctx)
+	f.assertContainerPreflight(t, ctx)
 }
 
-// assertOnlyBerthsMounts runs preflight's container check on the fixture orgs. Their token
-// variables are gone; what it still fails on is berth's own credential mounts, which no berth
-// setting removes (LUCY-CRED-005). When berth can leave them out, this becomes a pass.
-func (f *isolationFixture) assertOnlyBerthsMounts(t *testing.T, ctx context.Context) {
+// assertContainerPreflight runs preflight's container check on the fixture orgs (LUCY-CRED-005).
+// The Pilot's org has mediated credentials, so it passes. The other keeps stored ones: its token
+// variables are gone, and what it still fails on is berth's own credential mounts.
+func (f *isolationFixture) assertContainerPreflight(t *testing.T, ctx context.Context) {
 	t.Helper()
 	// The exit status is 1 while anything fails, here as on the CI host.
 	out, err := exec.CommandContext(ctx, f.lucy, "preflight", "--check", "--json",
@@ -159,6 +164,12 @@ func (f *isolationFixture) assertOnlyBerthsMounts(t *testing.T, ctx context.Cont
 		// What berth could not see follows the findings; it is not one of them.
 		found, _, _ := strings.Cut(r.Detail, "; not seen: ")
 		notAMount := func(finding string) bool { return !strings.HasPrefix(finding, "mount ") }
+		if r.ID == f.org {
+			if r.Status != preflight.Pass {
+				t.Errorf("preflight %s/%s = %s %q, want a mediated org to pass", r.Area, r.ID, r.Status, r.Detail)
+			}
+			continue
+		}
 		if r.Status != preflight.Fail || slices.ContainsFunc(strings.Split(found, "; "), notAMount) ||
 			!strings.Contains(found, "mount /home/node/.claude (credentials)") {
 			t.Errorf("preflight %s/%s = %s %q, want a fail on berth's credential mounts alone", r.Area, r.ID, r.Status, r.Detail)
@@ -169,15 +180,15 @@ func (f *isolationFixture) assertOnlyBerthsMounts(t *testing.T, ctx context.Cont
 	}
 }
 
-// assertModelTurn drives the real harness, in the container with no model login or key, through one
-// turn: its call reaches the model only by the run's gateway socket, where the org's credential is
+// assertModelTurn drives the real harness, in the mediated org's container with no model login or
+// key, through one turn: its call reaches the model only by the run's gateway socket, where the org's credential is
 // added.
 func (f *isolationFixture) assertModelTurn(t *testing.T, ctx context.Context) {
 	t.Helper()
-	if got := isolationCommand(t, ctx, "docker", "exec", "-u", "node", "claude-"+f.foreignOrg, "claude", "--version"); !strings.HasPrefix(got, claudecode.Pinned+" ") {
+	if got := isolationCommand(t, ctx, "docker", "exec", "-u", "node", "claude-"+f.org, "claude", "--version"); !strings.HasPrefix(got, claudecode.Pinned+" ") {
 		t.Fatalf("the container's claude is %q, want %s", got, claudecode.Pinned)
 	}
-	lease := f.lease(t, ctx, f.foreignOrg, modelRun)
+	lease := f.lease(t, ctx, f.org, modelRun)
 	p := &runner.ProcessExecutor{
 		Root: filepath.Join(f.state, "runner", lease.Org), Home: f.home,
 		Harness: claudecode.Adapter{}, Command: []string{"claude"}, StopGrace: time.Second, GatewayDir: f.gatewayDir,

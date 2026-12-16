@@ -67,9 +67,10 @@ func (c *ContainerPlacement) probe(ctx context.Context, l Lease) (Released, erro
 		cwd = "/workspace"
 	}
 	shim := orDefault(c.Shim, "lucy")
-	argv := append(append([]string{}, shim...), "pilot-io", "--socket", path.Join(c.MountDir, name+".io"), "--")
+	argv := append(append([]string{}, shim...), "pilot-io", "--socket", path.Join(c.MountDir, name+".io"),
+		pilotio.RunEnvFlag, "--") // fails here, before the goal is released, on an older lucy
 	argv = append(append(argv, shim...), "version")
-	spec := sandbox.ProcessSpec{Argv: argv, Cwd: cwd, Env: map[string]string{"LUCY_RUN": l.Run, "LUCY_RUN_ORG": l.Org}, Placement: true}
+	spec := sandbox.ProcessSpec{Argv: argv, Cwd: cwd, Placement: true}
 	if _, err := c.Provider.StartProcess(ctx, l.Org, name, spec); err != nil {
 		return Released{}, fmt.Errorf("runner: the run's placement probe could not be started in org %s's container: %w", l.Org, err)
 	}

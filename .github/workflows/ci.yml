@@ -78,7 +78,7 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Build the candidate and install berth 0.15.0
+      - name: Build the candidate and install berth 0.16.0
         run: |
           mkdir -p bin/.pilot-isolation/tmp
           export TMPDIR="$PWD/bin/.pilot-isolation/tmp"
@@ -86,8 +86,8 @@ jobs:
           CGO_ENABLED=0 go test -c -o bin/.pilot-isolation/pilot-probe ./cmd/lucy/testdata/pilotprobe
           archive=bin/.pilot-isolation/berth.tar.gz
           curl --fail --silent --show-error --location --output "$archive" \
-            https://github.com/ar4mirez/berth/releases/download/v0.15.0/berth_0.15.0_linux_amd64.tar.gz
-          echo "d6bba862675fea3a39f182fe2e49376c8417359cadec526373d5d2540f79b416  $archive" | sha256sum --check --strict
+            https://github.com/ar4mirez/berth/releases/download/v0.16.0/berth_0.16.0_linux_amd64.tar.gz
+          echo "04e353744efd1afcd92f9c26177246d67eceb5fb2fbce08c8990c7674b017fee  $archive" | sha256sum --check --strict
           tar -xzf "$archive" -C bin/.pilot-isolation berth
 
       - name: Run the throwaway container acceptance test

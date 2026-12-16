@@ -154,6 +154,10 @@ func (f *isolationFixture) startBerth(t *testing.T, ctx context.Context) {
 		// A new berth org carries empty GH_TOKEN and CLAUDE_CODE_OAUTH_TOKEN lines, variables named
 		// like credentials. Moving its variables into files drops the empty ones (LUCY-CRED-005).
 		f.berthCommand(t, ctx, "env", "migrate", org, "--no-backup")
+		if org == f.org {
+			// The Pilot's org holds no credential: berth then refuses a process started with one.
+			f.berthCommand(t, ctx, "org", "credentials", org, "mediated")
+		}
 		isolationMkdir(t, f.runsDir(org))
 		anchor := isolationListen(t, "unix", filepath.Join(f.runsDir(org), "anchor.sock"))
 		f.berthCommand(t, ctx, "mount", "add", org, "lucy", anchor.Addr().String(), isolationMount+"/anchor.sock")
@@ -282,12 +286,15 @@ func (f *isolationFixture) seedRuns(t *testing.T, ctx context.Context) {
 	}()
 	broker := runner.NewBroker(store, nil)
 	for _, task := range []runner.Task{
-		{Run: pilotRun, Org: f.org, Flight: "pilot"},
+		{Run: pilotRun, Org: f.org, Flight: pilotFlight},
 		{Run: foreignRun, Org: f.foreignOrg, Flight: "foreign"},
-		{Run: modelRun, Org: f.foreignOrg, Flight: "model"},
 		{Run: botRun, Org: f.org, Flight: "bot", Delivery: tower.DeliveryValidate, Head: f.botHead, PullRequest: 7},
+		{Run: modelRun, Org: f.org, Flight: "model"},
 	} {
 		task.Project, task.Goal, task.Base, task.Generation = isolationProject, "Run the isolation fixture", "main", 1
+		if task.Run == pilotRun {
+			task.Goal = pilotGoal
+		}
 		if err := broker.Submit(ctx, task); err != nil {
 			t.Fatal(err)
 		}
@@ -356,7 +363,7 @@ spec:
 // modelRouteYAML is the model route of the org whose run drives the real harness: its credential is
 // a synthetic subscription token in Authorization.
 func (f *isolationFixture) modelRouteYAML(org, port string) string {
-	if org != f.foreignOrg {
+	if org != f.org {
 		return ""
 	}
 	return fmt.Sprintf(`      - name: models

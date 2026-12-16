@@ -8,8 +8,10 @@
 //
 // The protocol is frames on one stream connection: a kind byte, a 4-byte big-endian length and at
 // most MaxFrame bytes of payload. The shim sends Hello (its placement token) and waits. The host
-// verifies the token and answers Ready, or Refused with why and closes. Nothing else is sent before
-// Ready, and the shim starts no program before it. Then the host sends Stdin, StdinClosed and Stop,
+// verifies the token and answers Ready, or Refused with why and closes. Ready's payload, when the
+// host has one, is a JSON object of the run's variables (RunEnvNames), which the shim adds to its
+// program's environment. Nothing else is sent before Ready, and the shim starts no program before
+// it. Then the host sends Stdin, StdinClosed and Stop,
 // and the shim sends Stdout, Stderr, LeaderExited once the program's leader exits (its 4-byte exit
 // code; output may follow) and, last, Exit (a 4-byte exit code).
 //
@@ -23,18 +25,58 @@ import (
 	"cmp"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
+	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/peerns"
 )
+
+// RunEnvFlag is `lucy pilot-io`'s flag saying its runner sends the run's variables with Ready. A
+// lucy that would drop them does not have it, and refuses to run.
+const RunEnvFlag = "--run-env"
+
+// RunEnvNames are the variables a run's host may hand its shim with Ready: the run's identity and
+// free text. They are not among the variables berth starts the process with, because berth
+// classifies those and, for an org with mediated credentials, refuses a value that looks like a
+// credential, which a long flight name or a goal naming "$VAR/path" can. This way they also reach
+// only a process whose placement is proven.
+var RunEnvNames = []string{"LUCY_RUN", "LUCY_RUN_ORG", "LUCY_RUN_PROJECT", "LUCY_RUN_FLIGHT",
+	"LUCY_RUN_GENERATION", "LUCY_RUN_GOAL", "LUCY_RUN_BASE"}
+
+// withRunEnv is env with the variables of Ready's payload set; one that is not the run's refuses
+// the lot.
+func withRunEnv(env []string, payload []byte) ([]string, error) {
+	if len(payload) == 0 {
+		return env, nil
+	}
+	var run map[string]string
+	if err := json.Unmarshal(payload, &run); err != nil {
+		return nil, fmt.Errorf("pilotio: the runner's run variables: %w", err)
+	}
+	env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		_, ok := run[name]
+		return ok
+	})
+	for _, name := range slices.Sorted(maps.Keys(run)) {
+		if !slices.Contains(RunEnvNames, name) {
+			return nil, fmt.Errorf("pilotio: the runner sent the variable %q, which is not the run's", name)
+		}
+		env = append(env, name+"="+run[name])
+	}
+	return env, nil
+}
 
 // Frame kinds.
 const (
@@ -136,8 +178,8 @@ func (w streamWriter) Write(p []byte) (int, error) {
 }
 
 // RunShim is the container's side: it sends token over c, waits for the host's answer, and only
-// on Ready starts argv, relaying its streams over c until it exits; it returns the program's exit
-// code. After placement it reserves checkout, when given, and cleans it before reporting exit. A
+// on Ready starts argv, with env and the run's variables Ready carried, relaying its streams over
+// c until it exits; it returns the program's exit code. After placement it reserves checkout, when given, and cleans it before reporting exit. A
 // refusal starts nothing and returns ErrRefused. When the host goes away or sends Stop, the
 // program's process group is killed.
 func RunShim(ctx context.Context, c net.Conn, token string, argv []string, env []string, checkout *Checkout) (int, error) {
@@ -177,12 +219,13 @@ func RunShim(ctx context.Context, c net.Conn, token string, argv []string, env [
 		}
 	}
 	var cleanup func() error
-	if checkout != nil {
-		cleanup, err = checkout.reserve(report)
-		if err != nil {
-			report("lucy pilot-io: " + err.Error() + "\n")
-			return 1, sendExit(cn, kindExit, 1)
-		}
+	env, err = withRunEnv(env, p)
+	if err == nil && checkout != nil {
+		cleanup, err = checkout.reserve(env, report)
+	}
+	if err != nil {
+		report("lucy pilot-io: " + err.Error() + "\n")
+		return 1, sendExit(cn, kindExit, 1)
 	}
 	code, err := runProgram(ctx, cn, argv, env, checkout != nil)
 	if cleanup != nil {
@@ -406,6 +449,9 @@ type Listener struct {
 	l    net.Listener
 	// ExitIdle, when set, replaces the package's ExitIdle for the sessions Accept returns.
 	ExitIdle time.Duration
+	// RunEnv is what Ready carries to the shim that proves its placement: variables named in
+	// RunEnvNames. Set it before Accept.
+	RunEnv map[string]string
 }
 
 // Listen makes the run's I/O socket at path, 0600: its directory, mounted into the org's
@@ -443,6 +489,13 @@ func (l *Listener) Accept(ctx context.Context, verify func(token string) error) 
 	stop := context.AfterFunc(ctx, func() { _ = l.l.Close() })
 	defer stop()
 	h := &handshakes{won: make(chan *conn, 1)}
+	if len(l.RunEnv) > 0 {
+		b, err := json.Marshal(l.RunEnv)
+		if err != nil {
+			return nil, err
+		}
+		h.ready = b
+	}
 	failed := make(chan error, 1)
 	go func() {
 		for {
@@ -473,9 +526,10 @@ func (l *Listener) Accept(ctx context.Context, verify func(token string) error) 
 
 // handshakes lets the first connection that verifies hold the session, and no other.
 type handshakes struct {
-	mu   sync.Mutex
-	held bool
-	won  chan *conn
+	mu    sync.Mutex
+	held  bool
+	won   chan *conn
+	ready []byte // Ready's payload
 }
 
 // end holds the session for no one, closing a connection that won while Accept gave up.
@@ -518,7 +572,7 @@ func (h *handshakes) run(ctx context.Context, c net.Conn, verify func(token stri
 func (h *handshakes) claim(cn *conn, stop func() bool) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.held || !stop() || cn.send(kindReady, nil) != nil {
+	if h.held || !stop() || cn.send(kindReady, h.ready) != nil {
 		return false
 	}
 	h.held = true

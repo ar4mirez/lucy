@@ -67,6 +67,9 @@ processes that connect by accident or naively; a deliberate process of the daemo
 stopped by it, and is inside the trust boundary already. The Pilot works in a checkout under --container-work (/workspace by default) in the
 container. The harness there reaches its model only over the run's gateway socket, through the org's
 gateway route named models, so the container needs no model key or login.
+The Pilot there gets the run's LUCY_RUN_* variables (below) over the run's I/O socket, not from
+berth, so a mediated org's berth never reads a flight's name or goal as a credential. The runner
+itself refuses a run whose goal or names have the shape of a token or private key.
 lucy is pinned in the container as an org tool, and the harness program there is claude
 unless one follows --. It needs --harness and Linux, where a socket peer's mount namespace can be
 read; elsewhere it refuses to start. --id defaults to a name built from the org, host name and
