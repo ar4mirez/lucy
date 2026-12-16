@@ -79,6 +79,14 @@ func task(run string) Task {
 	return Task{Run: run, Org: "acme", Project: "web", Flight: run, Generation: 1, Goal: "fix the build"}
 }
 
+// place records the proven placement of a container lease's Pilot, without which it is not done.
+func (f *fixture) place(l Lease) {
+	f.t.Helper()
+	if _, err := f.b.Placed(context.Background(), l.Runner, l.Run, l.Fence, ProcessName(l.Run), "c", "2026-12-01T00:00:00Z"); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 func (f *fixture) submit(runs ...string) {
 	f.t.Helper()
 	for _, r := range runs {
@@ -708,6 +716,7 @@ func TestAnOrgsContainerHoldsOneLiveRun(t *testing.T) {
 
 	f.reopen()
 	refused("box2")
+	f.place(l)
 	if err := f.b.Finish(ctx, "box1", "a#1", l.Fence, Result{Outcome: OutcomeDone}); err != nil {
 		t.Fatal(err)
 	}
@@ -727,6 +736,7 @@ func TestAnOrgsContainerHoldsOneLiveRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	bl := f.run("b#1")
+	f.place(Lease{Task: bl.Task, Runner: bl.Runner, Fence: bl.Fence})
 	if err := f.b.Finish(ctx, "box3", "b#1", bl.Fence, Result{Outcome: OutcomeDone}); err != nil {
 		t.Fatal(err)
 	}
@@ -747,6 +757,7 @@ func TestAnEndedContainerRunFreesItsOrg(t *testing.T) {
 		next string
 	}{
 		"done": {func(f *fixture, l Lease) {
+			f.place(l)
 			if err := f.b.Finish(ctx, "box1", l.Run, l.Fence, Result{Outcome: OutcomeDone}); err != nil {
 				t.Fatal(err)
 			}
@@ -879,5 +890,35 @@ func TestTokensAndCost(t *testing.T) {
 	}
 	if err := f.b.Finish(ctx, "r1", "a#2", 1, Result{Outcome: OutcomeDone, CostMicros: -5}); !errors.Is(err, ErrInvalid) && !errors.Is(err, ErrFenced) {
 		t.Fatalf("a negative cost: %v", err)
+	}
+}
+
+// A validation run starts no Pilot, so in a container the proven probe is what lets it be done:
+// before that, Finish refuses done.
+func TestAContainerValidationRunIsDoneOnceItsProbeIsPlaced(t *testing.T) {
+	f := open(t)
+	ctx := context.Background()
+	head := strings.Repeat("a", 40)
+	v := task("v#1")
+	v.Delivery, v.Head, v.PullRequest = tower.DeliveryValidate, head, 7
+	if err := f.b.Submit(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	l, ok, err := f.b.Lease(ctx, "box", PlacementContainer, v.Org, 0)
+	if err != nil || !ok {
+		t.Fatalf("a container lease: %v, %v", ok, err)
+	}
+	if err := f.b.ClearProof(ctx, "box", l.Run, l.Fence, head, 1); err != nil {
+		t.Fatal(err)
+	}
+	done := Result{Outcome: OutcomeDone, Commit: head}
+	if err := f.b.Finish(ctx, "box", l.Run, l.Fence, done); !errors.Is(err, ErrPlacementProof) {
+		t.Fatalf("done unplaced: %v", err)
+	}
+	if _, err := f.b.Placed(ctx, "box", l.Run, l.Fence, ProbeName(l.Run), "c", "2026-12-01T00:00:00Z"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.b.Finish(ctx, "box", l.Run, l.Fence, done); err != nil {
+		t.Fatalf("done with the probe placed: %v", err)
 	}
 }

@@ -202,6 +202,9 @@ func TestAConfirmationLapsesWhenSessionsChange(t *testing.T) {
 	f.request("acme", sandbox.OpDown)
 	f.confirm("acme", sandbox.OpDown)
 	// The session ends and another starts after the owner looked: the container holds one live run.
+	if _, err := f.b.Placed(context.Background(), "r1", l.Run, l.Fence, runner.ProcessName(l.Run), "c", "2026-12-01T00:00:00Z"); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.b.Finish(context.Background(), "r1", l.Run, l.Fence, runner.Result{Outcome: runner.OutcomeDone}); err != nil {
 		t.Fatal(err)
 	}

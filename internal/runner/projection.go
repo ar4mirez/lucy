@@ -45,8 +45,23 @@ type RunInfo struct {
 	Report                 string // when a research run is done: its report, untrusted (LUCY-SPEC-012)
 	Proven                 string // a validation run's commit the daemon proved under Fence (ProofCleared, D15)
 	Placed                 string // the container the run's Pilot was placed in under Fence (Placed, D16); "" until then
+	Probed                 bool   // the run's probe proved its placement under Fence
 	Version                int64  // the run stream's version
 	QueuedSeq              int64  // the queued event's sequence number: the queue's order
+}
+
+// Unplaced reports a run leased to a runner placed in a container that has not yet proven the
+// placement its results rest on: the run's Pilot, or, for a validation run, which starts no Pilot,
+// its probe. A container lease alone proves nothing (D16), so until then the run's runner records
+// no check results for it and does not finish it as done.
+func (ri RunInfo) Unplaced() bool {
+	switch {
+	case ri.Placement != PlacementContainer:
+		return false
+	case ri.Validation():
+		return !ri.Probed
+	}
+	return ri.Placed == ""
 }
 
 // Projector maintains the runner_runs table from the run streams, and the runner_holds table of
@@ -58,7 +73,7 @@ type Projector struct{}
 func (Projector) Name() string { return "runner_runs" }
 
 // Version implements eventstore.Projector.
-func (Projector) Version() int { return 16 }
+func (Projector) Version() int { return 17 }
 
 // Reset implements eventstore.Projector.
 func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
@@ -106,7 +121,8 @@ func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
 			pushed             INTEGER NOT NULL DEFAULT 0,
 			report             TEXT NOT NULL DEFAULT '',
 			proven             TEXT NOT NULL DEFAULT '',
-			placed             TEXT NOT NULL DEFAULT ''
+			placed             TEXT NOT NULL DEFAULT '',
+			probed             INTEGER NOT NULL DEFAULT 0
 		)`,
 		`CREATE INDEX runner_runs_state ON runner_runs (state, queued_seq)`,
 		`CREATE INDEX runner_runs_flight ON runner_runs (org, flight, generation)`,
@@ -190,7 +206,7 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		}
 		q = `UPDATE runner_runs SET version = ?, state = ?, runner = ?, placement = ?, fence = ?, expires_ns = ?, earned_ns = ?,
 			accepted = 0, activity_ns = ?, asking = 0, question = '', question_id = '', given = '', answered = '',
-			push_commit = '', push_branch = '', push_decision_seq = 0, push_withdrawn = 0, placed = '' WHERE run = ?`
+			push_commit = '', push_branch = '', push_decision_seq = 0, push_withdrawn = 0, placed = '', probed = 0 WHERE run = ?`
 		exp := p.ExpiresAt.UnixNano()
 		args = []any{e.StreamVersion, string(StateLeased), p.Runner, string(p.Placement), e.Seq, exp, exp, at, run}
 	case Resumed{}.EventType():
@@ -264,8 +280,13 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		if err := decode(&p); err != nil {
 			return err
 		}
+		if p.Process == ProbeName(run) {
+			q = `UPDATE runner_runs SET version = ?, probed = CASE WHEN fence = ? THEN 1 ELSE probed END WHERE run = ?`
+			args = []any{e.StreamVersion, p.Fence, run}
+			break
+		}
 		if p.Process != ProcessName(run) {
-			// a probe or a check process: the stream moved on, and nothing else is projected
+			// a check process: the stream moved on, and nothing else is projected
 			q, args = `UPDATE runner_runs SET version = ? WHERE run = ?`, []any{e.StreamVersion, run}
 			break
 		}
@@ -305,7 +326,7 @@ func finalState(o Outcome) State {
 
 const runColumns = `run, version, queued_seq, org, project, flight, generation, goal, base, delivery, head, adopted_pr, state, runner, placement,
 	fence, expires_ns, earned_ns, accepted, activity_ns, asking, question, question_id, given, answered, stop, pr, reason,
-	input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_micros, push_commit, push_branch, push_decision_seq, push_withdrawn, pushed, report, proven, placed`
+	input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_micros, push_commit, push_branch, push_decision_seq, push_withdrawn, pushed, report, proven, placed, probed`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -318,7 +339,7 @@ func scanRun(r rowScanner) (RunInfo, error) {
 		&ri.Base, &ri.Delivery, &ri.Head, &ri.PullRequest, &state, &ri.Runner, &placement, &ri.Fence, &expires, &earned, &ri.Accepted, &activity, &asking,
 		&ri.Question, &ri.QuestionID, &ri.Given, &ri.Answered, &stop, &ri.PR, &ri.Reason,
 		&ri.Tokens.Input, &ri.Tokens.Output, &ri.Tokens.CacheRead, &ri.Tokens.CacheWrite, &ri.CostMicros,
-		&ri.PushCommit, &ri.PushBranch, &ri.PushDecisionSeq, &ri.PushWithdrawn, &pushed, &ri.Report, &ri.Proven, &ri.Placed)
+		&ri.PushCommit, &ri.PushBranch, &ri.PushDecisionSeq, &ri.PushWithdrawn, &pushed, &ri.Report, &ri.Proven, &ri.Placed, &ri.Probed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RunInfo{}, ErrNoRun
 	}

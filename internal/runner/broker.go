@@ -707,6 +707,9 @@ func (b *Broker) Finish(ctx context.Context, runner, run string, fence int64, re
 		return fmt.Errorf("%w: a report is at most %d bytes", ErrInvalid, tower.MaxReportBytes)
 	}
 	err := b.held(ctx, runner, run, fence, func(tx *eventstore.Tx, ri RunInfo) error {
+		if res.Outcome == OutcomeDone && ri.Unplaced() {
+			return fmt.Errorf("%w: run %s is not done before its placement is proven", ErrPlacementProof, ri.Run)
+		}
 		if !ri.Validation() && (res.Commit != "" || res.Branch != "") && (ri.PushCommit == "" || res.Commit != ri.PushCommit || res.Branch != ri.PushBranch) {
 			return fmt.Errorf("%w: the run reports a push the daemon did not clear for it", ErrInvalid)
 		}
