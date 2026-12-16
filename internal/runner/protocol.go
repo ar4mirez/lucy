@@ -198,6 +198,9 @@ func (t Task) Validation() bool { return t.Delivery == tower.DeliveryValidate }
 // Research reports whether the run is a research flight's: it delivers a report, never a push.
 func (t Task) Research() bool { return t.Delivery == tower.DeliveryReport }
 
+// Ship reports whether the run is a ship flight's: its delivery is a pull request.
+func (t Task) Ship() bool { return t.Delivery == "" || t.Delivery == tower.DeliveryPullRequest }
+
 // Role is the run's Pilot's role: a researcher for a research run, a ship worker otherwise
 // (LUCY-SPEC-015).
 func (t Task) Role() policy.Role {

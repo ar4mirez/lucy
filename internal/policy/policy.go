@@ -41,8 +41,9 @@ const (
 // Kind is the action requested.
 type Kind string
 
-// Action kinds. Every kind except read and write is privileged. No rule allows exec or fetch yet,
-// so the default deny refuses them; each is still decided and recorded.
+// Action kinds. Every kind except read and write is privileged. Only a ship Pilot in its own org's
+// container is allowed exec (exec.own-container), and no rule allows fetch: the default deny refuses
+// the rest; each is still decided and recorded.
 const (
 	KindRead           Kind = "read"            // read an org's objects
 	KindWrite          Kind = "write"           // change files in a project worktree
@@ -196,7 +197,12 @@ type Facts struct {
 	Research        bool             `json:"research,omitempty"`         // the run is a research flight's, which delivers a report (LUCY-SPEC-012)
 	Adopted         bool             `json:"adopted,omitempty"`          // the pull request is a holder flight's: a bot's, adopted by the owner (D15)
 	Validation      bool             `json:"validation,omitempty"`       // the run is a validation-only run of a holder flight's head: it never pushes (D15)
-	Approvals       []Approval       `json:"approvals,omitempty"`
+	// PlacedOrg is the org whose container the daemon proved the run's Pilot placed in under its
+	// current lease, from the Sandbox provider's signed placement token (D16); "" for a run on the
+	// host, or not yet proven, which runs no shell command.
+	PlacedOrg string     `json:"placed_org,omitempty"`
+	Ship      bool       `json:"ship,omitempty"` // the run is a ship flight's: it delivers a pull request
+	Approvals []Approval `json:"approvals,omitempty"`
 	// Takeover is the takeover gate's answer for a merge (D17), named GateTakeover: whether the
 	// takeover record lets the flight's class merge on its Runway's remote under its posture. A merge
 	// whose facts lack it never merges.

@@ -64,6 +64,16 @@ func (ri RunInfo) Unplaced() bool {
 	return ri.Placed == ""
 }
 
+// PlacedOrg is the org whose container the run's Pilot was proven placed in under Fence, "" for a
+// run on the host or one not yet proven. The daemon records Placed only for a placement token it
+// verified against the run's own org's Sandbox and container, so that org is the run's.
+func (ri RunInfo) PlacedOrg() string {
+	if ri.Placement != PlacementContainer || ri.Placed == "" {
+		return ""
+	}
+	return ri.Org
+}
+
 // Projector maintains the runner_runs table from the run streams, and the runner_holds table of
 // held org containers from the container streams, and the runner_host_org row from HostOrgStream.
 // Register it with the store that the Broker uses.

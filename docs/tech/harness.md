@@ -2,7 +2,7 @@
 id: tech-harness
 title: Harness adapters
 status: active
-version: 8
+version: 9
 owner: ar4mirez
 requirements: [LUCY-RUN-002, LUCY-RUN-003, LUCY-RUN-008, LUCY-RUN-011, LUCY-RUN-013, LUCY-VAL-002]
 ---
@@ -23,8 +23,9 @@ Claude Code adapter is `internal/harness/claudecode`; `lucy runner --harness cla
   permission; the directory is empty until slice 6 puts the checkout there.
 - **Tool prompts.** File tools on paths inside the run's directory, Bash (`exec`) and
   WebFetch or WebSearch (`fetch`) go to `runner.permit`, decided by the policy engine with the
-  Pilot as a worker of the lease's org; no rule allows `exec` or `fetch` yet. Exec and fetch text
-  is recorded only redacted, with a digest. Every other prompt is refused.
+  Pilot as a worker of the lease's org. Only a ship Pilot proven placed in its org's container is
+  allowed `exec` ([policy](policy.md#shell-commands)), on at most 4096 bytes of command; no rule
+  allows `fetch`. Exec and fetch text is recorded only redacted, with a digest. Every other prompt is refused.
 - **Questions** (LUCY-RUN-013). AskUserQuestion streams as `asking` with the question's id on
   every repeat. The broker records `run.answered` (id and digest) and resends the text in each
   heartbeat reply until the runner acknowledges the id; an asking event for an answered id is

@@ -14,6 +14,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/harness"
 	"github.com/ar4mirez/lucy/internal/harness/claudecode"
 	"github.com/ar4mirez/lucy/internal/policy"
+	"github.com/ar4mirez/lucy/internal/tower"
 )
 
 // TestPermit: the policy engine decides a Pilot's prompted file tool as a ship worker of the run's
@@ -59,6 +60,73 @@ func TestPermit(t *testing.T) {
 	if evs, _ := f.store.ReadStream(ctx, policy.Stream, 0, 10); len(evs) != 2 {
 		t.Errorf("a refused permit was recorded as a decision: %d", len(evs))
 	}
+}
+
+// TestPermitExec: the run's own record, not the gatherer of the other facts, says whether a ship
+// Pilot was proven placed in its org's container: only then is its shell command cleared (rule
+// exec.own-container). A host run, an unproven or only probed container run and a research run are
+// refused, and so is a network fetch.
+func TestPermitExec(t *testing.T) {
+	f := open(t)
+	ctx := context.Background()
+	f.b.PermitFactsWith(func(context.Context, RunInfo) policy.Facts {
+		return policy.Facts{PlacedOrg: "acme", Ship: true} // claims the record must overrule
+	})
+	permit := func(l Lease, kind policy.Kind, resource string) Permission {
+		t.Helper()
+		perm, err := f.b.Permit(ctx, l.Runner, l.Run, l.Fence, PermitRequest{Tool: "Bash", Kind: kind, Resource: resource})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return perm
+	}
+	refused := func(what string, l Lease, kind policy.Kind) {
+		t.Helper()
+		if p := permit(l, kind, "go test ./..."); p.Outcome != policy.Denied || p.Rule != "default.deny" {
+			t.Errorf("%s: %+v, want default.deny", what, p)
+		}
+	}
+	place := func(l Lease, process string) {
+		t.Helper()
+		if _, err := f.b.Placed(ctx, l.Runner, l.Run, l.Fence, process, "c1", "2026-12-02T10:00:00Z"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	contained := func(run, delivery string) Lease {
+		t.Helper()
+		if err := f.b.Submit(ctx, Task{Run: run, Org: "acme", Project: "web", Flight: run, Generation: 1, Goal: "g", Delivery: delivery}); err != nil {
+			t.Fatal(err)
+		}
+		l, ok, err := f.b.Lease(ctx, "box", PlacementContainer, "acme", 0)
+		if err != nil || !ok || l.Run != run {
+			t.Fatalf("lease %s: %+v, %v, %v", run, l, ok, err)
+		}
+		return l
+	}
+	finish := func(l Lease) {
+		t.Helper()
+		if err := f.b.Finish(ctx, l.Runner, l.Run, l.Fence, Result{Outcome: OutcomeFailed, Reason: "done with it"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	f.submit("host#1")
+	refused("host run", f.lease("r1", 0), policy.KindExec)
+
+	l := contained("ship#1", tower.DeliveryPullRequest)
+	refused("unplaced container run", l, policy.KindExec)
+	place(l, ProbeName(l.Run))
+	refused("probed, Pilot not placed", l, policy.KindExec)
+	place(l, ProcessName(l.Run))
+	if p := permit(l, policy.KindExec, "git add -A && git commit -m 'a\n\nb'"); p.Outcome != policy.Cleared || p.Rule != "exec.own-container" {
+		t.Errorf("placed ship Pilot: %+v", p)
+	}
+	refused("placed ship Pilot's fetch", l, policy.KindFetch)
+	finish(l)
+
+	l = contained("scout#1", tower.DeliveryReport)
+	place(l, ProcessName(l.Run))
+	refused("research run", l, policy.KindExec)
 }
 
 type fakePermitter struct {

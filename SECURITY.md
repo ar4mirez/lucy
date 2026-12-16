@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 44
+version: 45
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -60,39 +60,8 @@ The controls that answer most of those threats:
 
 ## Credential keys at rest
 
-An org's credentials are kept in lucy's vault ([vault](docs/tech/vault.md)), each sealed with
-AES-256-GCM under that org's own 32-byte key and bound to its org and name, so one org's key opens
-nothing of another's and a sealed file moved or changed does not open (LUCY-CRED-002).
-
-- **Where the keys are.** `keys/<org>.wkey` in the vault directory (0700), each 0600, made once
-  from the system's random source and sealed with AES-256-GCM under a key-encryption key derived
-  from the owner's vault passphrase with PBKDF2-HMAC-SHA256 (600,000 iterations, a random salt;
-  [D14](docs/decisions/D14-vault-passphrase-kek.md)). The passphrase and the derived key are never
-  stored; `keys/kek` holds only the salt, the iteration count and a check value. The sealed
-  credentials are under `orgs/`, apart from the keys. A vault from before keys were wrapped is
-  migrated on its first unlock, its plain keys removed; after that a plain key is refused.
-- **The passphrase.** `lucy gateway` and `lucy vault set` read it from `--passphrase-file` (a
-  plain file only its owner can read, outside the vault and lucy's data directory), else ask once
-  on the terminal with echo off; never from an argument or the environment. It is 12 to 1024 bytes. A lost passphrase cannot be recovered.
-- **Who reads them.** Only the org's gateway process, for its own org; no agent, runner or
-  container ever has a key or a credential, and the daemon holds neither.
-- **What this protects against.** A copy of the vault, keys included, without the passphrase;
-  and one org's gateway reaching another's credentials through the vault. It does not protect
-  against someone who can run code as the owner's user while a gateway is running and read the
-  derived key from its memory, or read a passphrase file: that is the host's account security
-  (`lucy preflight --check`). An OS keystore or hardware-backed key may come later.
-- **Rotation and erasure.** Replacing a credential is `lucy vault set`; deleting an org's key
-  erases all its credentials at once, which offboarding will use (m2). A crash while a key is being
-  published can leave `keys/<org>.wkey.tmp-<hex>`, a second copy of the wrapped key, so erasing an
-  org deletes `keys/<org>.wkey` and every `keys/<org>.wkey.tmp-*` beside it; the first unlock
-  removes any plain `keys/<org>.key.tmp-*` from before keys were wrapped. Changing the passphrase
-  is not built yet.
-- **The proof key.** Each org's Ed25519 proof signing key ([proof](docs/tech/proof.md),
-  LUCY-VAL-007) is sealed in the same vault under a name no credential can take, so no gateway
-  route can send it upstream. Only the org's gateway signs with it, only DSSE in-toto statements,
-  only for the daemon's proof capability. The owner revokes a leaked key with `lucy proof key
-  revoke`: it signs nothing more and its proofs stop verifying; rotation to a new key is m2.
-- **Tests** use keys, passphrases and credentials they generate; nothing reads a real credential.
+Each org's vault is sealed under its own key, and the keys under the owner's passphrase:
+[keys at rest](docs/security/keys-at-rest.md).
 
 ## Capability tokens
 
@@ -197,9 +166,16 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
   performs the operation with fixed Git arguments, a separate configuration for staging and creating
   the commit, and hooks, fsmonitor and signing disabled. Staging checks every component of the path
   inside the checkout, and the Git metadata is protected from Pilot file tools. Arbitrary shell
-  remains denied. The push gate separately clears the exact commit and the run branch. The runner
+  remains denied on the host. The push gate separately clears the exact commit and the run branch. The runner
   uses the gate's resolved local destination over Git's file transport with receive hooks disabled.
   Fixture Flights finish at the pushed branch without calling a forge.
+- **Shell commands only in the org's own container.** The policy engine clears a Pilot's shell
+  command (rule `exec.own-container`) only for the worker of a ship run whose Pilot the daemon
+  proved placed in that org's container under the current lease (placement first, below), on facts
+  the broker takes from the run's own record. A run on the host or not yet proven, a research or
+  validation run and every other actor fall to the default deny, and the fetch tools stay denied
+  to all. A command may hold newlines and tabs; any other control or invisible character refuses
+  it. What such a shell reaches is in [what is left](#what-is-left).
 - **Only the run's sockets cross.** The owner mounts one directory per org into its container
   (`lucy runner --runs-dir`, `--mount-dir`). lucy makes the run's I/O, gateway and git sockets
   there, and an I/O and a git socket for each check process. It mounts no daemon socket, state
@@ -276,6 +252,12 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
   forge's required checks green as well. It must be fixed, by running checks in a fresh container
   or only after the Pilot's processes have ended, before an autonomous posture or a second class
   ([D17](docs/decisions/D17-takeover-by-task-class.md)).
+- **A Pilot's shell reaches more than git.** A commit is delivered only through the git socket and
+  the push gate. The shell can also use what any process of the run can: the run's gateway socket,
+  on every ordinary route of its org under the run's token (never a push-only or daemon route, so
+  never a push or a merge), and whatever network the org's container itself allows, which lucy does
+  not restrict: denying the fetch tools does not stop a command such as `curl`. Nor does
+  `role.blocked-paths` check what a command writes; the push gate checks the final diff.
 - **Host placement is no boundary.** Socket modes keep out other users only. The fixture rule and
   the one host org are what limit it. A host Pilot holds every scope, `sandbox.request` and
   `sandbox.confirm` too, so it could stop a container and confirm it; a container Pilot has no daemon socket.

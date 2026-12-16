@@ -2,7 +2,7 @@
 id: tech-policy
 title: "lucy: the policy engine"
 status: active
-version: 16
+version: 17
 owner: ar4mirez
 requirements: [LUCY-POL-001, LUCY-POL-002, LUCY-POL-003, LUCY-POL-004, LUCY-POL-006, LUCY-POL-007, LUCY-SBX-003]
 ---
@@ -48,14 +48,14 @@ LUCY-SPEC-010) feed them data, not code.
   operation), so an approval lapses when those
   change: a matching approval made under other facts is a deny, not an escalation (LUCY-POL-002,
   rule set version 2; version 3 renamed the outcomes, roles and postures to the glossary's terms;
-  version 4 only annotated two names for the static analyser; version 5 added `exec` and `fetch`; version 6 added `container`; version 7 added `role.blocked-paths`; version 8 added `push` and its rules `push.role`, `push.branch` and `push.gates`; version 9 added the push gates `scans-configured` and `review-passed`; version 10 added `proof-signable`; version 11 added `merge.proof`; version 12 added the push gate `public-text`; version 13 added `reopen` and its rule `reopen.daemon`, and names the closing issues in `merge.closing-refs`; version 14 added `push.delivery`: a research run, whose flight delivers a report, is never cleared to push, on the facts' `research`; version 15 added `update_branch` and its rule `update_branch.adopted`: only the daemon updates a pull request's branch, only a holder flight's (`adopted`), at a known head; version 16 added `prove` and its rule `prove.gates`: only the daemon signs a proof with no push, only of a validation run's commit, on every gate about the commit, and `push.delivery` refuses a validation run's push; version 17 added `fixture_git` and its rule `fixture.git`; version 18 added `merge.takeover` and the facts' `takeover`, the [takeover gate](takeover-gate.md)'s answer).
+  version 4 only annotated two names for the static analyser; version 5 added `exec` and `fetch`; version 6 added `container`; version 7 added `role.blocked-paths`; version 8 added `push` and its rules `push.role`, `push.branch` and `push.gates`; version 9 added the push gates `scans-configured` and `review-passed`; version 10 added `proof-signable`; version 11 added `merge.proof`; version 12 added the push gate `public-text`; version 13 added `reopen` and its rule `reopen.daemon`, and names the closing issues in `merge.closing-refs`; version 14 added `push.delivery`: a research run, whose flight delivers a report, is never cleared to push, on the facts' `research`; version 15 added `update_branch` and its rule `update_branch.adopted`: only the daemon updates a pull request's branch, only a holder flight's (`adopted`), at a known head; version 16 added `prove` and its rule `prove.gates`: only the daemon signs a proof with no push, only of a validation run's commit, on every gate about the commit, and `push.delivery` refuses a validation run's push; version 17 added `fixture_git` and its rule `fixture.git`; version 18 added `merge.takeover` and the facts' `takeover`, the [takeover gate](takeover-gate.md)'s answer; version 19 added `exec.own-container` and the facts' `placed_org` and `ship`, and lets a shell command hold newlines and tabs).
 - **Rules, in order; the first with an opinion decides:** `request.valid`, `facts.valid`,
   `org.isolation` (an org-bound role acts only in its org), `taint.trusted-basis` (a privileged
   request needs a trusted input), `role.blocked-paths` (a Pilot's file write or delete of a path
   the actor role's AgentRole blocks is denied: the facts' `blocked_paths` globs, relative to
   `work_root`, the run's checkout, matched ignoring case by `pathguard.MatchGlob`; `**` matches any
-  number of segments; a shell command is an exec request, refused by default, and is not checked
-  against them), `read.in-org`, `write.worker-only`, `fixture.git`, `credential.gateway-only`,
+  number of segments; a shell command is an exec request, which `exec.own-container` decides, and is not
+  checked against them), `read.in-org`, `write.worker-only`, `fixture.git`, `credential.gateway-only`,
   `merge.role`, `merge.head-known` (deny when the PR's head SHA is unknown), `merge.checks-green` (never red, pending, unknown or with a required check
   unreported), `merge.closing-refs` (denies a pull request that would close an issue its flight does not name, naming them: [closing](closing.md)), `merge.takeover` (denies a merge without the takeover gate's word that lucy holds the flight's class there: [takeover gate](takeover-gate.md)), `merge.proof` (holds without lucy's verified proof of the exact head and a diff with no blocked path), `merge.fixed-list` (needs the owner's approval, then lets
   the posture decide, so a client-posture fixed-list merge needs both the owner's approval and
@@ -65,7 +65,7 @@ LUCY-SPEC-010) feed them data, not code.
   `git.owner`, `container.role` (only the owner and the daemon start, restart or stop an org's
   container), `container.live-sessions` (denied when the live sessions are unknown, cleared when
   there are none, else the owner's confirmation of exactly those sessions:
-  [sandbox](sandbox.md), LUCY-SBX-003), `reopen.daemon` (only the daemon reopens an issue, and only one its flight's merge closed unintended), `update_branch.adopted` (only the daemon updates a pull request's branch, only a holder flight's, at a known head), `prove.gates` (only the daemon signs a proof with no push, only of a validation run's commit, on every gate about the commit), and `default.deny`.
+  [sandbox](sandbox.md), LUCY-SBX-003), `reopen.daemon` (only the daemon reopens an issue, and only one its flight's merge closed unintended), `update_branch.adopted` (only the daemon updates a pull request's branch, only a holder flight's, at a known head), `prove.gates` (only the daemon signs a proof with no push, only of a validation run's commit, on every gate about the commit), `exec.own-container` ([below](#shell-commands)) and `default.deny`.
 - **Decision** (a clearance). `cleared`, `denied` or `holding` (waiting on the owner), with the
   rule, a reason, every approval it rested on (`approvals_used`, in the order the rules used them;
   empty unless cleared), whether any input was untrusted, and the rule set's version and SHA-256 (LUCY-POL-006). The hash
@@ -87,6 +87,18 @@ LUCY-SPEC-010) feed them data, not code.
   refused when declared. A delete inside the task's scratch root is cleared; inside a project it
   needs the owner. Its delete executor, `Guard.RemoveAll`, takes every recursive delete lucy
   makes (LUCY-SEC-005); SECURITY.md (Deletes) owns how it deletes and the inventory of deletes.
+
+### Shell commands
+
+`exec.own-container` clears an `exec` request only for a worker whose run is a ship flight's
+(`ship`, never `research` or `validation`) and whose Pilot the daemon proved placed, under the
+current lease, in the container of the org the request is on (`placed_org`, from `run.placed`:
+[sandbox](sandbox.md)). The broker sets those facts from the run's own record. A missing or
+different fact leaves the request to `default.deny`, so a host run, an unproven container run, a
+research or holder run, the owner and every other actor are refused. No rule allows `fetch`. A
+command may hold newlines and tabs; any other control or invisible character, such as a carriage
+return, an escape or a bidirectional override, is `request.valid`'s deny. SECURITY.md (Pilot
+isolation) says what such a shell reaches.
 
 ### Fixture staging and commits
 
