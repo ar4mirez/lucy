@@ -2,7 +2,7 @@
 id: tech-sandbox
 title: The org sandbox and the runtime seam
 status: active
-version: 23
+version: 24
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002, LUCY-SBX-003, LUCY-SPEC-016]
 ---
@@ -60,11 +60,11 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
 - **The contract.** `internal/sandbox/berth/testdata/berth-api-v1.json` is an unchanged excerpt of
   berth's OpenAPI document with the operations lucy uses: the org's state and its up, restart and
   down; and, for slice 18 ([D16](../decisions/D16-pilots-in-berth-containers.md)), its supervised
-  processes, socket mounts, tool pins and placement keys. The excerpt comes from berth v0.15.0. The
+  processes, socket mounts, tool pins and placement keys. The excerpt comes from berth v0.16.0. The
   tests check every request the client sends against its request schemas, and every answer of the
   fake berth server (`berthtest`, which also applies berth's documented rules: unknown arguments, a
   missing `confirm`, a read-only server) against its response schemas. Unit tests use only the fake;
-  CI's `pilot-isolation` job runs a real berth 0.15.0.
+  CI's `pilot-isolation` job runs a real berth 0.16.0.
 
 - **Inspection.** A provider that can say what an org's container holds without changing it is a
   `sandbox.Inspector`: each variable by name with the kind of its value, every mount with its flags,
@@ -127,7 +127,7 @@ first provider, is `internal/sandbox/berth` ([D3a](../decisions/D3a-berth-sandbo
 
 ## Checked against a real berth
 
-The provider's `up`, `restart` and `down` and the idle stop are checked against a real berth 0.15.0
+The provider's `up`, `restart` and `down` and the idle stop are checked against a real berth 0.16.0
 by CI's `pilot-isolation` job, in a throwaway org ([sandbox-live](../runbooks/sandbox-live.md)).
 
 berth v0.14.0 provides the Sandbox operations lucy's container Pilots use

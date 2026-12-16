@@ -60,13 +60,16 @@ func TestPilotIO(t *testing.T) {
 	if code, _, _ := lucy("pilot-io", "--socket", filepath.Join(dir, "x")); code != 2 {
 		t.Errorf("no program: exit %d, want 2", code)
 	}
+	if code, _, errOut := lucy("pilot-io", "--socket", filepath.Join(dir, "x"), "--checkout-root", dir, "--", "true"); code != 2 || !strings.Contains(errOut, "--checkout-dir") {
+		t.Errorf("half a checkout: exit %d, %q", code, errOut)
+	}
 	t.Setenv("BERTH_PLACEMENT_FILE", "")
 	if code, _, errOut := lucy("pilot-io", "--socket", filepath.Join(dir, "x"), "--", "true"); code != 126 || !strings.Contains(errOut, "BERTH_PLACEMENT_FILE") {
 		t.Errorf("no placement token: exit %d, %q", code, errOut)
 	}
 	t.Setenv("BERTH_PLACEMENT_FILE", tokenFile)
 	out := host(filepath.Join(dir, "a.io"), verify)
-	code, _, errOut := lucy("pilot-io", "--socket", filepath.Join(dir, "a.io"), "--", "sh", "-c", `echo "file=${BERTH_PLACEMENT_FILE:-none}"; exit 4`)
+	code, _, errOut := lucy("pilot-io", "--socket", filepath.Join(dir, "a.io"), "--run-env", "--", "sh", "-c", `echo "file=${BERTH_PLACEMENT_FILE:-none}"; exit 4`)
 	if code != 4 || <-out != "file=none\n" {
 		t.Fatalf("a placed run: exit %d, %q", code, errOut)
 	}

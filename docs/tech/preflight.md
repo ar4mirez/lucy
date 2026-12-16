@@ -2,7 +2,7 @@
 id: tech-preflight
 title: "lucy: preflight"
 status: active
-version: 10
+version: 11
 owner: ar4mirez
 requirements: [LUCY-OPS-001, LUCY-OPS-002, LUCY-SEC-007, LUCY-CRED-005]
 ---
@@ -22,7 +22,7 @@ request. mise itself, git and a container runtime are OS prerequisites: `--check
 
 | Tool | Pin | Installed |
 |---|---|---|
-| berth | 0.15.0 ([D16](../decisions/D16-pilots-in-berth-containers.md)) | always |
+| berth | 0.16.0 ([D16](../decisions/D16-pilots-in-berth-containers.md)) | always |
 | Claude Code | the adapter's pin, 2.1.332 (`claude`) | always |
 | Node | 26.13.1 | with `--with node`, or with an axi tool |
 | gh-axi, chrome-devtools-axi, lavish-axi | 0.1.52, 0.1.46, 0.1.98 (`npm:`) | with `--with <tool>` |
@@ -123,8 +123,9 @@ A new berth org fails on two kinds of thing. Its token variables (`GH_TOKEN`,
 `CLAUDE_CODE_OAUTH_TOKEN`, empty or not) go away: empty their values, then `berth env migrate <org>`
 drops the empty lines and `berth restart <org>` applies it. A lucy workspace needs neither, since
 its model and forge calls go through the org's [gateway](gateway.md). Its credential mounts (the
-Claude login, `~/.config`, the SSH and `sshd` folders, `/config`) stay: berth 0.15.0 has no setting
-that leaves them out, so no berth org passes this check yet.
+Claude login, `~/.config`, the SSH and `sshd` folders, `/config`) stay while its credentials are
+stored. berth 0.16.0 leaves them out, with every credential variable, for an org with mediated
+credentials: `berth org credentials <org> mediated`, then `berth restart <org>`.
 
 ## What --repair repairs
 

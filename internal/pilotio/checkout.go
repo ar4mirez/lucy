@@ -18,12 +18,22 @@ var checkoutName = regexp.MustCompile(`^lucy-[0-9a-f]{12}-[1-9][0-9]*$`)
 // the working directory.
 type Checkout struct {
 	Root, Dir, Name string
+	// NameFrom, when set, gives Name from the program's environment, which holds the run's
+	// variables only once the placement is proven.
+	NameFrom func(env []string) (string, error)
 }
 
 // reserve sweeps checkouts earlier runs' Pilots left in the working directory, then makes the
 // run's own, which must not exist yet. It returns the function that removes it, and reports what
 // it swept or kept through report.
-func (c Checkout) reserve(report func(string)) (func() error, error) {
+func (c Checkout) reserve(env []string, report func(string)) (func() error, error) {
+	if c.NameFrom != nil {
+		name, err := c.NameFrom(env)
+		if err != nil {
+			return nil, err
+		}
+		c.Name = name
+	}
 	if filepath.Dir(c.Dir) != c.Root || filepath.Base(c.Dir) != c.Name || !checkoutName.MatchString(c.Name) {
 		return nil, fmt.Errorf("pilotio: %q must be a direct child of the working directory named for this run", c.Dir)
 	}

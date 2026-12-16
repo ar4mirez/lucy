@@ -2,7 +2,7 @@
 id: D16
 title: "D16: Pilots for real work run only inside their org's berth container"
 status: accepted
-version: 6
+version: 7
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002]
 decided: 2026-12-02
@@ -52,7 +52,9 @@ API authority:
    rule stays as a backstop.
 8. **A separate uid on the host is not built now.**
 
-lucy pins berth v0.15.0 for preflight and the contract excerpt. It was raised from v0.14.0 for
+lucy pins berth v0.16.0 for preflight and the contract excerpt. It was raised from v0.15.0 for
+mediated credentials, under which the runner sends a run's variables over its I/O socket
+([sandbox-pilots](../tech/sandbox-pilots.md)), and from v0.14.0 for
 the container inspect operation (LUCY-CRED-005); v0.14.0 introduced the Sandbox API operations of
 berth#216. The throwaway acceptance job (CI's
 `pilot-isolation`) pins the same release.

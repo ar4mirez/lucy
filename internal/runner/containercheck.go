@@ -93,8 +93,7 @@ func (cc *containerChecks) RunStages(ctx context.Context, stages []check.Stage) 
 	argv = append(append(argv, shim...), gitsock.CheckoutCommand, "--git", path.Join(c.MountDir, name+".git"),
 		"--dir", path.Join(cwd, name, check.CheckoutDir), "--")
 	argv = append(append(argv, shim...), check.StagesCommand, "--root", cwd, check.FreshFlag)
-	spec := sandbox.ProcessSpec{Argv: argv, Cwd: cwd, Env: map[string]string{"LUCY_RUN": cc.run, "LUCY_RUN_ORG": cc.org},
-		Placement: true, StopGrace: cc.grace}
+	spec := sandbox.ProcessSpec{Argv: argv, Cwd: cwd, Placement: true, StopGrace: cc.grace}
 	if _, err := c.Provider.StartProcess(ctx, cc.org, name, spec); err != nil {
 		return nil, fmt.Errorf("runner: the run's check process could not be started in org %s's container: %w", cc.org, err)
 	}

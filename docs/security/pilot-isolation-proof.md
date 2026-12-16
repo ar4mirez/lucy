@@ -2,7 +2,7 @@
 id: security-pilot-isolation-proof
 title: What CI's pilot-isolation job proves
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-SBX-001]
 ---
@@ -12,7 +12,9 @@ requirements: [LUCY-SBX-001]
 The proof behind [Pilot isolation](../../SECURITY.md#pilot-isolation).
 
 CI's `pilot-isolation` job (`TestPilotIsolation`, Linux) starts probes through the runner's
-production path in throwaway berth 0.15.0 containers, with fixture data and credentials only. A
+production path in throwaway berth 0.16.0 containers, with fixture data and credentials only. The
+Pilot's org has mediated credentials; its flight has a long name and its goal names `$VAR/path`,
+which reach it over the run's socket, and `lucy preflight --check` passes its container. A
 control run as the daemon's user gets `runner.lease` answered. From the container, `runner.lease`,
 `decisions.list`, `flights.approve` and `config.reload` fail over the daemon's socket path, an
 unauthenticated remote call and the run's gateway. The probe cannot read the database, the state

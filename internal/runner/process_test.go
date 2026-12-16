@@ -21,6 +21,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/harness/claudecode"
 	"github.com/ar4mirez/lucy/internal/harness/harnesstest"
 	"github.com/ar4mirez/lucy/internal/pathguard"
+	"github.com/ar4mirez/lucy/internal/pilotio"
 )
 
 // TestMain doubles as the program the process executor runs: the executor passes LUCY_RUN, and
@@ -71,6 +72,19 @@ func helper(goal string) int {
 			time.Sleep(time.Minute)
 		}
 		return code
+	}
+	if rest, ok := strings.CutPrefix(goal, "harness-id "); ok {
+		// a harness that keeps the run's variables it was given in LUCY_TEST_RUN_OUT; the lines
+		// after the goal's first are the flight's own words
+		var b strings.Builder
+		for _, name := range pilotio.RunEnvNames {
+			fmt.Fprintf(&b, "%s=%s\x00", name, os.Getenv(name))
+		}
+		if out := os.Getenv("LUCY_TEST_RUN_OUT"); out != "" {
+			_ = os.WriteFile(out, []byte(b.String()), 0o600)
+		}
+		spec, _, _ := strings.Cut(rest, "\n")
+		return fakeHarness(spec, os.Stdout)
 	}
 	switch goal {
 	case "work":

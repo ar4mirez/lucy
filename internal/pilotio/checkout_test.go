@@ -26,7 +26,7 @@ func TestPilotCheckoutRefusesOtherPaths(t *testing.T) {
 	}
 	home := filepath.Join(root, pilotCheckout, "home")
 	t.Setenv("HOME", home)
-	if _, err := (Checkout{Root: root, Dir: filepath.Dir(home), Name: pilotCheckout}).reserve(func(string) {}); err == nil || !strings.Contains(err.Error(), "home directory") {
+	if _, err := (Checkout{Root: root, Dir: filepath.Dir(home), Name: pilotCheckout}).reserve(nil, func(string) {}); err == nil || !strings.Contains(err.Error(), "home directory") {
 		t.Fatalf("reserved the directory holding HOME: %v", err)
 	}
 	t.Setenv("HOME", t.TempDir())
@@ -48,7 +48,7 @@ func TestPilotCheckoutRefusesOtherPaths(t *testing.T) {
 			if err := os.WriteFile(file, []byte("keep"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := (Checkout{Root: tc.root, Dir: tc.dir, Name: pilotCheckout}).reserve(func(string) {}); err == nil {
+			if _, err := (Checkout{Root: tc.root, Dir: tc.dir, Name: pilotCheckout}).reserve(nil, func(string) {}); err == nil {
 				t.Fatal("reserved a path that belongs to someone else")
 			}
 			if b, err := os.ReadFile(file); err != nil || string(b) != "keep" {
@@ -166,7 +166,7 @@ func TestASweepRemovesOnlyEarlierPilotCheckouts(t *testing.T) {
 		t.Fatal(err)
 	}
 	var reports []string
-	cleanup, err := (Checkout{Root: root, Dir: filepath.Join(root, pilotCheckout), Name: pilotCheckout}).reserve(
+	cleanup, err := (Checkout{Root: root, Dir: filepath.Join(root, pilotCheckout), Name: pilotCheckout}).reserve(nil,
 		func(s string) { reports = append(reports, s) })
 	if err != nil {
 		t.Fatal(err)

@@ -2,7 +2,7 @@
 id: tech-sandbox-pilots
 title: Pilots in the org's container
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002]
 ---
@@ -33,11 +33,25 @@ sockets, placement proven by the daemon, a contained run's checks and what the c
   queued, so a harness that does not read it holds up neither a stop nor a hang-up. The
   harness's environment does not carry `BERTH_PLACEMENT_FILE`.
 
+- **The run's variables come over the socket.** A Pilot's `LUCY_RUN`, `LUCY_RUN_ORG`,
+  `LUCY_RUN_PROJECT`, `LUCY_RUN_FLIGHT`, `LUCY_RUN_GENERATION`, `LUCY_RUN_GOAL` and `LUCY_RUN_BASE`
+  are not variables of the process berth starts. For an org with mediated credentials berth
+  classifies those and refuses a value that looks like a credential, which a long flight name, a
+  commit id or a goal naming `$VAR/path` can. The runner sends them with its answer to the proven
+  placement (`pilotio.Listener.RunEnv`), and the shim adds them to the harness's environment,
+  accepting no other name. berth is given only fixed switches and paths lucy builds: the harness
+  adapter's, the model route's two and `LUCY_RUN_GATEWAY`. The probe and check processes get no
+  variable at all. Since berth no longer reads the run's words, the runner refuses to start a Pilot
+  when one of them has the shape of a known token, a private key or a URL's password. It judges by
+  shape only, so a secret of no known shape is not caught. The shim's `--run-env` flag marks the
+  protocol: a `lucy` in the container older than the runner refuses it, and the probe then fails
+  before the goal is handed out, so upgrade the container's `lucy` with the runner.
+
 - **The runner's container path** (slice 18). With `runner.ContainerPlacement` set, the runner, on
   the host, starts a harness run's Pilot in its org's container. It runs `lucy pilot-io --socket
   <mount>/<process>.io -- claude ...` as a supervised process named from the run (`lucy-` and 12 hex
-  digits), with a placement token and only lucy's run variables and the harness's own. No host path,
-  home, `PATH`, scratch directory or gateway socket reaches it. The runner verifies the shim's token
+  digits), with a placement token, the harness's own variables and its gateway socket's path. No host path,
+  home, `PATH`, scratch directory or host gateway socket reaches it. The runner verifies the shim's token
   with the provider's keys and places it against the org's container as it runs now. Then it drives
   the harness over the run's I/O socket as it does a host child: the protocol, the flight recorder,
   questions and results. A prompted file tool's path is checked lexically under the Pilot's working

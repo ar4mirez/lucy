@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -497,5 +498,64 @@ func TestAShimEndedBeforeReadyStartsNothing(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the program ran after the shim was told to stop: %v", err)
+	}
+}
+
+// Ready carries the run's variables to a shim whose placement verified, and they are its
+// program's, over what it had; a variable that is not the run's starts nothing.
+func TestReadyCarriesTheRunsVariables(t *testing.T) {
+	for name, tc := range map[string]struct {
+		env    map[string]string
+		code   int
+		stdout string
+		stderr string
+	}{
+		"the run's": {env: map[string]string{"LUCY_RUN": "f#1", "LUCY_RUN_GOAL": "read $HOME/a\nand $B"},
+			stdout: "f#1|read $HOME/a\nand $B|kept"},
+		"another":  {env: map[string]string{"LD_PRELOAD": "x"}, code: 1, stderr: `"LD_PRELOAD", which is not the run's`},
+		"no value": {stdout: "old||kept"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, err := os.MkdirTemp("", "io") // short: a Unix socket's path is limited
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(dir) }) // a temp dir this test made
+			path := filepath.Join(dir, "run.io")
+			l, err := Listen(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			l.RunEnv = tc.env
+			done := make(chan error, 1)
+			go func() {
+				c, err := net.Dial("unix", path)
+				if err == nil {
+					_, err = RunShim(context.Background(), c, "good-token",
+						[]string{"sh", "-c", `printf '%s|%s|%s' "$LUCY_RUN" "$LUCY_RUN_GOAL" "$KEEP"`},
+						[]string{"PATH=" + os.Getenv("PATH"), "LUCY_RUN=old", "KEEP=kept"}, nil)
+				}
+				done <- err
+			}()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			s, err := l.Accept(ctx, okToken)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out, errOut strings.Builder
+			var copies sync.WaitGroup
+			copies.Go(func() { _, _ = io.Copy(&out, s.Stdout()) })
+			copies.Go(func() { _, _ = io.Copy(&errOut, s.Stderr()) })
+			_ = s.Stdin().Close()
+			copies.Wait()
+			code, err := s.Wait()
+			if err != nil || code != tc.code || out.String() != tc.stdout || !strings.Contains(errOut.String(), tc.stderr) {
+				t.Errorf("code %d, %v; stdout %q; stderr %q", code, err, out.String(), errOut.String())
+			}
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+		})
 	}
 }

@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -24,14 +23,18 @@ import (
 )
 
 const pilotIOUsage = `Usage:
-  lucy pilot-io --socket <path> [--checkout-root <work> --checkout-dir <dir>] -- <program> [args...]
+  lucy pilot-io --socket <path> [--checkout-root <work> --checkout-dir <dir>] [--run-env] --
+    <program> [args...]
 
 Runs inside an org's berth container as a run's Pilot process: the runner on the host starts
 it through berth, never by hand. It dials the run's I/O socket, mounted into the container, sends
 its berth placement token (the file BERTH_PLACEMENT_FILE names) and waits. Only once the runner
 verified where it runs does it start the program, and it relays the program's stdin, stdout and
 stderr, its exit code and a stop, over that socket. A refused placement starts nothing and exits
-126. The program gets the shim's environment without BERTH_PLACEMENT_FILE.
+126. The program gets the shim's environment without BERTH_PLACEMENT_FILE, and the run's
+LUCY_RUN_* variables, which the runner sends over the socket once it verified the placement: berth
+is never given them, so its credential check does not read a flight's name or goal. --run-env says
+the runner does so; a lucy without the flag refuses it rather than drop them.
 For a Pilot with a checkout, the shim reserves the directory named for the run and generation
 under --checkout-root after placement, first removing those earlier runs' Pilots left there. It
 removes the directory after the program exits, and reports a refusal without changing the exit.
@@ -43,6 +46,7 @@ func runPilotIO(args []string, stdout, stderr io.Writer) int {
 	sock := fs.String("socket", "", "")
 	root := fs.String("checkout-root", "", "")
 	dir := fs.String("checkout-dir", "", "")
+	fs.Bool(strings.TrimPrefix(pilotio.RunEnvFlag, "--"), false, "")
 	if code, ok := parseFlagsAllowingArgs(fs, args, pilotIOUsage, "lucy pilot-io --help", stdout, stderr); !ok {
 		return code
 	}
@@ -53,13 +57,11 @@ func runPilotIO(args []string, stdout, stderr io.Writer) int {
 	}
 	var checkout *pilotio.Checkout
 	if *root != "" || *dir != "" {
-		run := os.Getenv("LUCY_RUN")
-		generation, err := strconv.Atoi(os.Getenv("LUCY_RUN_GENERATION"))
-		if *root == "" || *dir == "" || run == "" || err != nil || generation < 1 {
-			fmt.Fprintln(stderr, "error: a Pilot checkout needs --checkout-root, --checkout-dir and the run's lease")
+		if *root == "" || *dir == "" {
+			fmt.Fprintln(stderr, "error: a Pilot checkout needs both --checkout-root and --checkout-dir")
 			return 2
 		}
-		checkout = &pilotio.Checkout{Root: *root, Dir: *dir, Name: runner.PilotCheckoutName(run, generation)}
+		checkout = &pilotio.Checkout{Root: *root, Dir: *dir, NameFrom: runner.PilotCheckoutNameFrom}
 	}
 	tokenFile := os.Getenv("BERTH_PLACEMENT_FILE")
 	if tokenFile == "" {

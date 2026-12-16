@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -121,6 +122,40 @@ func PilotCheckoutName(run string, generation int) string {
 	return fmt.Sprintf("%s-%d", ProcessName(run), generation)
 }
 
+// PilotCheckoutNameFrom is PilotCheckoutName of the run env holds: LUCY_RUN and
+// LUCY_RUN_GENERATION, as the Pilot's shim holds them once its placement is proven.
+func PilotCheckoutNameFrom(env []string) (string, error) {
+	var run, generation string
+	for _, kv := range env {
+		switch name, value, _ := strings.Cut(kv, "="); name {
+		case "LUCY_RUN":
+			run = value
+		case "LUCY_RUN_GENERATION":
+			generation = value
+		}
+	}
+	n, err := strconv.Atoi(generation)
+	if run == "" || err != nil || n < 1 {
+		return "", errors.New("a Pilot checkout needs the run's lease")
+	}
+	return PilotCheckoutName(run, n), nil
+}
+
+// runIdentity is the run's variables as its Pilot sees them, its names and goal among them. They
+// reach a container over the run's I/O socket (pilotio.Listener.RunEnv), never as variables berth
+// starts the process with. berth then does not classify them, so lucy itself refuses one that has
+// the shape of a known token or key: no credential enters the container (LUCY-CRED-005).
+func runIdentity(l Lease) (map[string]string, error) {
+	env := map[string]string{"LUCY_RUN": l.Run, "LUCY_RUN_ORG": l.Org, "LUCY_RUN_PROJECT": l.Project, "LUCY_RUN_FLIGHT": l.Flight,
+		"LUCY_RUN_GENERATION": strconv.Itoa(l.Generation), "LUCY_RUN_GOAL": l.Goal, "LUCY_RUN_BASE": l.Base}
+	for _, name := range pilotio.RunEnvNames {
+		if holdsCredential(env[name]) {
+			return nil, fmt.Errorf("runner: %s holds what has the shape of a token or private key, which an org's container isn't given: take it out of the flight", name)
+		}
+	}
+	return env, nil
+}
+
 // startContainer starts a harness run's Pilot in its org's container. The scratch directory on the
 // host keeps lucy's own records of the run; the Pilot never sees it. A run with a checkout gets it
 // in the container from the run's git socket: the base only, and its pushes into a quarantine. Its
@@ -141,6 +176,11 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 	case !c.valid():
 		pe.cleanup()
 		return nil, errNoContainerChecks
+	}
+	identity, err := runIdentity(l)
+	if err != nil {
+		pe.cleanup()
+		return nil, err
 	}
 	if err := c.claim(l.Org, l.Run); err != nil {
 		pe.cleanup()
@@ -188,7 +228,6 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 		}
 		session.Permit = permitInContainer(pilotWork, protected, l, p.Permitter, log)
 	}
-	var err error
 	if session.Role, err = skills.Instructions(string(l.Role())); err != nil {
 		return fail(err)
 	}
@@ -205,8 +244,9 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 		argv = append(append(append([]string{}, orDefault(c.Shim, "lucy")...), gitsock.CheckoutCommand,
 			"--git", path.Join(c.MountDir, name+".git"), "--dir", pilotWork, gitsock.PreparedFlag, "--"), argv...)
 	}
-	penv := map[string]string{"LUCY_RUN": l.Run, "LUCY_RUN_ORG": l.Org, "LUCY_RUN_PROJECT": l.Project, "LUCY_RUN_FLIGHT": l.Flight,
-		"LUCY_RUN_GENERATION": fmt.Sprint(l.Generation), "LUCY_RUN_GOAL": l.Goal, "LUCY_RUN_BASE": l.Base}
+	// berth classifies every variable here: each is a fixed switch or a path lucy builds. The
+	// run's own go over its I/O socket (identity).
+	penv := map[string]string{}
 	henv := p.Harness.Env()
 	if session.ModelSocket != "" {
 		henv = append(henv, router.ModelEnv(session)...)
@@ -234,6 +274,7 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 	if err != nil {
 		return fail(err)
 	}
+	ln.RunEnv = identity
 	// The harness writes its first messages as soon as it opens, before the shim has proven its
 	// placement: an OS pipe holds them until the session relays them.
 	stdin, stdinW, err := os.Pipe()
@@ -277,6 +318,9 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 	if g != nil {
 		shim = append(shim, "--checkout-root", cwd, "--checkout-dir", pilotWork)
 	}
+	// A lucy in the container older than this runner would drop the run's variables: it refuses
+	// the flag instead.
+	shim = append(shim, pilotio.RunEnvFlag)
 	spec := sandbox.ProcessSpec{Argv: append(append(shim, "--"), argv...), Cwd: cwd, Env: penv, Placement: true, StopGrace: p.StopGrace}
 	cp := &containerProc{c: c, lease: leaseOf(l), org: l.Org, run: l.Run, name: name, ln: ln, git: g, gw: gw, ctx: pe.ctx, stdin: stdin, stdinW: stdinW,
 		done: make(chan struct{}), placed: func(container, capability string) {
