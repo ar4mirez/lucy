@@ -328,6 +328,10 @@ func TestTwoContainerRunnersOfOneOrgShareItsContainer(t *testing.T) {
 	if now, _ := f.store.Head(ctx); now != head {
 		t.Fatalf("waiting runners appended %d events", now-head)
 	}
+	// The fake executor places nothing, so the Pilot's proven placement is recorded here.
+	if _, err := f.b.Placed(ctx, "box1", "a#1", runners[0].Held()[0].Fence, ProcessName("a#1"), "c", "2026-12-01T00:00:00Z"); err != nil {
+		t.Fatal(err)
+	}
 	runners[0].Drain()
 	ex.execs["a#1"].queue = []Update{{Result: &Result{Outcome: OutcomeDone}}}
 	step(t, runners[0])

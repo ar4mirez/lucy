@@ -71,6 +71,10 @@ func (s *Server) checksRecord(ctx context.Context, p *api.ChecksRecordParams) (a
 			return api.ChecksRecorded{}, api.FieldError(api.CodeInvalidParams, "run",
 				"the results are not checked under a lease the runner holds on a run of this Runway")
 		}
+		if ri.Unplaced() {
+			return api.ChecksRecorded{}, api.FieldError(api.CodePlacementProof, "run",
+				"the run's placement in its org's container is not proven, so its runner records no results yet")
+		}
 		actor = "runner/" + p.Runner
 	}
 	evs := make([]eventstore.Payload, 0, len(p.Results))
