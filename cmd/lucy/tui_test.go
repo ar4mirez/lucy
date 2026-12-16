@@ -44,6 +44,8 @@ func key(s string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyEnter}
 	case "tab":
 		return tea.KeyPressMsg{Code: tea.KeyTab}
+	case "esc":
+		return tea.KeyPressMsg{Code: tea.KeyEscape}
 	}
 	return tea.KeyPressMsg{Code: []rune(s)[0], Text: s}
 }
@@ -83,7 +85,7 @@ func TestTUIHandsOffToAttachViewOnly(t *testing.T) {
 	if _, cmd := m.Update(key("enter")); cmd != nil || len(asked) != 0 {
 		t.Fatalf("enter on flights: %v %v", cmd, asked)
 	}
-	// The runs view lists the newest run first: enter attaches to it, then j and enter to the older.
+	// The runs view lists the newest run first, the live one: enter attaches to it.
 	m.Update(key("2"))
 	if out := m.render(); !strings.Contains(out, "leased, asking") || !strings.Contains(out, "enter attach (view-only)") {
 		t.Fatalf("runs:\n%s", out)
@@ -91,9 +93,7 @@ func TestTUIHandsOffToAttachViewOnly(t *testing.T) {
 	if _, cmd := m.Update(key("enter")); cmd == nil {
 		t.Fatal("enter on a run did not hand off")
 	}
-	m.Update(key("j"))
-	m.Update(key("enter"))
-	if !slices.Equal(asked, []string{"acme/f1#2", "acme/f1#1"}) {
+	if !slices.Equal(asked, []string{"acme/f1#2"}) {
 		t.Fatalf("attached to %v", asked)
 	}
 	// Coming back says the session keeps running.
@@ -111,11 +111,11 @@ func TestTUIHandsOffToAttachViewOnly(t *testing.T) {
 // The attach the TUI hands off to is this lucy's attach on the run, on the same socket, view-only.
 func TestTUIAttachCommandIsViewOnly(t *testing.T) {
 	cmd := tuiAttachCmd("/opt/lucy", "/run/lucy.sock", "", "acme/f1#2")
-	if !slices.Equal(cmd.Args, []string{"/opt/lucy", "attach", "--socket", "/run/lucy.sock", "acme/f1#2"}) || slices.Contains(cmd.Args, "--input") {
+	if !slices.Equal(cmd.Args, []string{"/opt/lucy", "attach", "--quit-keys", "--socket", "/run/lucy.sock", "acme/f1#2"}) || slices.Contains(cmd.Args, "--input") {
 		t.Fatalf("attach command %v", cmd.Args)
 	}
 	cmd = tuiAttachCmd("/opt/lucy", "https://127.0.0.1:7443", "home", "acme/f1#2")
-	if !slices.Equal(cmd.Args, []string{"/opt/lucy", "--remote", "home", "attach", "acme/f1#2"}) {
+	if !slices.Equal(cmd.Args, []string{"/opt/lucy", "--remote", "home", "attach", "--quit-keys", "acme/f1#2"}) {
 		t.Fatalf("attach command through a remote %v", cmd.Args)
 	}
 }
@@ -152,6 +152,70 @@ func TestTUIKeepsOneRefreshLoop(t *testing.T) {
 	}
 	if _, cmd := m.Update(tuiTick{last}); cmd == nil || m.gen != last+1 {
 		t.Fatal("the newest tick does not load")
+	}
+}
+
+// Enter on a finished run shows what it stored instead of handing off to an attach that would end
+// at once; it is read once, nothing refreshes while it is open, and q and Esc go back to the runs.
+func TestTUIShowsAFinishedRunsStoredOutput(t *testing.T) {
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	log := "stage test failed:\n\tgot \x1b[2K7\n" + strings.Repeat("line\n", 40) + "the last line"
+	payload, err := json.Marshal(map[string]string{"kind": "output", "text": log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &tuiDaemon{events: []api.EventInfo{
+		{Seq: 3, Type: "run.event", Actor: "runner/local", Time: at, Payload: payload},
+		{Seq: 4, Type: "run.finished", Actor: "runner/local", Time: at, Payload: json.RawMessage(`{"outcome":"failed","reason":"the check failed"}`)},
+	}}
+	m := newTUI(tuiClient(t, d), func(string) *exec.Cmd {
+		t.Fatal("a finished run was handed off to attach")
+		return nil
+	})
+	for _, back := range []string{"q", "esc"} {
+		snap := tuiSnap()
+		snap.gen = m.gen
+		m.Update(snap)
+		m.Update(key("2"))
+		m.Update(key("j")) // the older run, done
+		if out := m.render(); !strings.Contains(out, "enter view") {
+			t.Fatalf("runs:\n%s", out)
+		}
+		_, load := m.Update(key("enter"))
+		if load == nil {
+			t.Fatal("enter did not open the run")
+		}
+		if _, cmd := m.Update(load()); cmd != nil {
+			t.Fatal("reading a finished run scheduled more work")
+		}
+		out := m.View().Content
+		for _, want := range []string{"acme/f1#1  done", "[output]", "stage test failed:", `    got \u001B[2K7`} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("no %q in:\n%s", want, out)
+			}
+		}
+		// A tick or snapshot from before the view opened starts nothing, so it stays still.
+		if _, cmd := m.Update(tuiTick{snap.gen}); cmd != nil {
+			t.Fatal("the refresh loop runs under the detail view")
+		}
+		if _, cmd := m.Update(snap); cmd != nil || m.View().Content != out {
+			t.Fatal("a late snapshot changed the detail view")
+		}
+		m.Update(key("G"))
+		if out := m.View().Content; !strings.Contains(out, "the last line") || !strings.Contains(out, "failed: the check failed") {
+			t.Fatalf("the end:\n%s", out)
+		}
+		m.Update(key("g"))
+		if got := m.View().Content; got != out {
+			t.Fatalf("g does not return to the top:\n%s", got)
+		}
+		_, cmd := m.Update(key(back))
+		if cmd == nil || m.detail != nil {
+			t.Fatalf("%s does not go back", back)
+		}
+		if _, ok := cmd().(tuiSnapshot); !ok || tuiTabs[m.tab] != "runs" || !strings.Contains(m.View().Content, "enter view") {
+			t.Fatalf("%s: not back on the runs, refreshing:\n%s", back, m.View().Content)
+		}
 	}
 }
 
@@ -222,15 +286,17 @@ func tuiClient(t *testing.T, d *tuiDaemon) *client.Client {
 // tuiDaemon answers the TUI's reads with its runs, in one page, and otherwise empty results, and
 // records the methods called.
 type tuiDaemon struct {
-	mu    sync.Mutex
-	calls []string
-	runs  []api.RunInfo
+	mu     sync.Mutex
+	calls  []string
+	runs   []api.RunInfo
+	events []api.EventInfo // answered one per page to events.list of a run
 }
 
 func (d *tuiDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ID     json.RawMessage `json:"id"`
-		Method string          `json:"method"`
+		ID     json.RawMessage  `json:"id"`
+		Method string           `json:"method"`
+		Params api.EventsParams `json:"params"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	d.mu.Lock()
@@ -238,5 +304,15 @@ func (d *tuiDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	d.mu.Unlock()
 	results := map[string]any{api.MethodStatus: api.Status{EventHead: 3}, api.MethodFlights: api.FlightList{}, api.MethodRuns: api.RunsPage{Runs: d.runs},
 		api.MethodDecList: api.CatalogList{}, api.MethodEvents: api.EventsPage{}}
+	if req.Method == api.MethodEvents && req.Params.Run != "" {
+		page := api.EventsPage{Events: []api.EventInfo{}}
+		for i, e := range d.events {
+			if e.Seq > req.Params.AfterSeq {
+				page = api.EventsPage{Events: []api.EventInfo{e}, Next: e.Seq, More: i < len(d.events)-1}
+				break
+			}
+		}
+		results[api.MethodEvents] = page
+	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": results[req.Method]})
 }

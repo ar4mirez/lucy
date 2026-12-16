@@ -274,3 +274,18 @@ func (l *lockedBuffer) String() string {
 	defer l.mu.Unlock()
 	return l.b.String()
 }
+
+// With --quit-keys, as the TUI hands off, q and Esc detach; other keys, arrows too, do not.
+func TestAttachQuitKeys(t *testing.T) {
+	for keys, want := range map[string]bool{"q": true, "\x1b": true, "x": false, "\x1b[A": false, "": false} {
+		quit := false
+		readQuitKeys(strings.NewReader(keys), func() { quit = true })
+		if quit != want {
+			t.Errorf("keys %q: quit %v", keys, quit)
+		}
+	}
+	var out, errOut bytes.Buffer
+	if code := attach(context.Background(), []string{"--input", "--quit-keys", "acme/f1#1"}, strings.NewReader(""), &out, &errOut); code != 2 {
+		t.Fatalf("--input with --quit-keys: %d %s", code, errOut.String())
+	}
+}

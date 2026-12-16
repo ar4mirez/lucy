@@ -2,7 +2,7 @@
 id: tech-viewers
 title: "lucy: viewers"
 status: active
-version: 8
+version: 9
 owner: ar4mirez
 requirements: [LUCY-VIEW-001, LUCY-VIEW-002, LUCY-VIEW-004, LUCY-VIEW-003, LUCY-VIEW-005, LUCY-VIEW-007]
 ---
@@ -28,7 +28,8 @@ structured-protocol process, and what it streams is already in the run's stream 
   once when the run has ended. The wait ends before the daemon's call deadline, with the page, so a
   quiet run never times a read out. It reads only the run's stream and its projection.
 - **Detach.** Ctrl-C, or closing the terminal, detaches; the session keeps running and `lucy attach`
-  attaches again at any time. `lucy attach` ends by itself when the run ends, saying how.
+  attaches again at any time. `lucy attach` ends by itself when the run ends, saying how. With
+  `--quit-keys` (not with `--input`), which the TUI's hand-off passes, q and Esc detach too.
 - **Input.** View-only by default: `lucy attach` reads no input, and when the run asks it points to
   `lucy answer <flight> <answer>` or `--input`. With `--input`, only an answer to an open question:
   a line typed while the run asks is sent as `lucy answer <flight> <line>` would send it
@@ -51,9 +52,13 @@ line, then four views, switched with tab or 1-4.
   events. It reads the daemon every two seconds, with queries only (`status.get`, `flights.list`,
   `runs.list`, `decisions.list`, `events.list`): answering and approving stay with `lucy answer`
   and `lucy approve`.
-- **Hand-off.** Enter on a run hands the terminal to `lucy attach` on that run, the same lucy on the
-  same socket, view-only (no `--input`), and the dashboard comes back when it detaches. Quitting
-  the dashboard, or the hand-off, touches no session.
+- **Hand-off.** Enter on a live run (queued or leased) hands the terminal to `lucy attach` on that
+  run, the same lucy on the same socket, view-only (no `--input`), and the dashboard comes back when
+  it detaches (q, Esc or Ctrl-C) or the run ends. Quitting the dashboard, or the hand-off, touches
+  no session.
+- **Finished runs.** Enter on any other run shows what it stored, the events
+  `lucy events --run <org>/<run>` lists, with their output and logs, scrollable. The dashboard reads
+  them once and stops refreshing until q or Esc goes back to the list; r reads them again.
 - **Untrusted text.** Everything a run, forge or config wrote is escaped as the CLI escapes it.
 
 ## herdr panes
