@@ -39,13 +39,15 @@ var ErrReviewRefused = errors.New("runner: the daemon refused the review request
 
 // reviewTurn asks the daemon to review the work tree's HEAD and waits for it. A review that passed
 // goes on to the push gate (done); blockers go back to the same session while fix rounds remain
-// (fix), and end the run for the owner after them (review_failed), as does a review that could not
-// run. A Runway with no reviewer goes on to the push gate, which holds it. A status of none means
+// (fix), and end the run for the owner after them (review_failed). A review that could not run
+// ends it for the owner as review_unavailable instead: the work passed lucy check, so it is kept,
+// and the owner's retry reviews it again without a new Pilot. A Runway with no reviewer goes on to
+// the push gate, which holds it. A status of none means
 // the daemon lost the review (a restart), so it is asked for again for the same HEAD.
 func (pe *processExecution) reviewTurn() (next string, prompt string) {
 	head, err := runGit(pe.ctx, pe.work, pe.env, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
-		return pe.reviewFailed("the work tree has no commit to review: " + err.Error())
+		return pe.reviewUnavailable("the work tree has no commit to review: " + err.Error())
 	}
 	var r Review
 	request := func() error {
@@ -59,7 +61,7 @@ func (pe *processExecution) reviewTurn() (next string, prompt string) {
 			pe.note("lucy: the Runway has no lucy-review binding, so no review ran; the push gate holds the work")
 			return "done", ""
 		}
-		return pe.reviewFailed("the review could not be asked for: " + err.Error())
+		return pe.reviewUnavailable("the review could not be asked for: " + err.Error())
 	}
 	wait := pe.reviewWait
 	if wait <= 0 {
@@ -68,28 +70,28 @@ func (pe *processExecution) reviewTurn() (next string, prompt string) {
 	deadline := time.Now().Add(wait)
 	for poll := 0; r.State != "done"; poll++ {
 		if time.Now().After(deadline) {
-			return pe.reviewFailed(fmt.Sprintf("the review did not finish within %s", wait))
+			return pe.reviewUnavailable(fmt.Sprintf("the review did not finish within %s", wait))
 		}
 		select {
 		case <-pe.ctx.Done():
-			return pe.reviewFailed("the run was stopped during its review")
+			return pe.reviewUnavailable("the run was stopped during its review")
 		case <-time.After(min(pe.backoff.Backoff(poll+1), 30*time.Second)):
 		}
 		if err := pe.retry("reading the review", func() (err error) {
 			r, err = pe.reviewer.ReviewStatus(pe.ctx, pe.runner, pe.run, pe.fence, head)
 			return err
 		}); err != nil {
-			return pe.reviewFailed("the review could not be read: " + err.Error())
+			return pe.reviewUnavailable("the review could not be read: " + err.Error())
 		}
 		if r.State == "none" {
 			if err := request(); err != nil {
-				return pe.reviewFailed("the review could not be asked for again: " + err.Error())
+				return pe.reviewUnavailable("the review could not be asked for again: " + err.Error())
 			}
 		}
 	}
 	switch {
 	case r.Error != "":
-		return pe.reviewFailed("the review could not run: " + r.Error)
+		return pe.reviewUnavailable("the review could not run: " + r.Error)
 	case r.Passed:
 		pe.note(fmt.Sprintf("lucy: the review passed (%d findings, none blocking)", len(r.Findings)))
 		return "done", ""
@@ -108,11 +110,21 @@ func (pe *processExecution) reviewTurn() (next string, prompt string) {
 
 // reviewFailed notes why and keeps it as the run's reason.
 func (pe *processExecution) reviewFailed(why string) (string, string) {
+	return pe.reviewEnded("review_failed", why)
+}
+
+// reviewUnavailable is reviewFailed for a review that could not run: nothing says the work is
+// wrong, and it is kept for a review-only retry.
+func (pe *processExecution) reviewUnavailable(why string) (string, string) {
+	return pe.reviewEnded("review_unavailable", why)
+}
+
+func (pe *processExecution) reviewEnded(next, why string) (string, string) {
 	pe.note("lucy: nothing was pushed: " + why)
 	pe.mu.Lock()
 	pe.needReason = capText(why)
 	pe.mu.Unlock()
-	return "review_failed", ""
+	return next, ""
 }
 
 // noteFindings records each finding in the run's events, as data.

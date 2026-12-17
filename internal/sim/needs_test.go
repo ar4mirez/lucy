@@ -156,8 +156,8 @@ func TestAPushHeldIsTheOwnersToDecide(t *testing.T) {
 	}
 }
 
-// A run whose review still finds blockers, or could not run, is held for the owner: nothing was
-// pushed, and the Tower asks in its own words, pointing at the run's events (LUCY-VAL-003).
+// A run whose review still finds blockers is held for the owner: nothing was pushed, and the Tower
+// asks in its own words, pointing at the run's events (LUCY-VAL-003).
 func TestAFailedReviewIsTheOwnersToDecide(t *testing.T) {
 	w := newWorld(t, 75)
 	w.Runtime.Script("f1", Work(10*time.Minute), ReviewFailed())
@@ -167,9 +167,97 @@ func TestAFailedReviewIsTheOwnersToDecide(t *testing.T) {
 	if st.State != tower.StateAsking || st.PR != 0 || len(w.Forge.Merges()) != 0 {
 		t.Fatalf("flight %+v", st)
 	}
-	for _, want := range []string{"review", "blockers", "budget", "nothing was pushed", "lucy events --run acme/"} {
+	for _, want := range []string{"review", "blockers", "nothing was pushed", "lucy events --run acme/", "your answer"} {
 		if !strings.Contains(st.Question, want) {
 			t.Errorf("the question lacks %q: %s", want, st.Question)
 		}
+	}
+}
+
+// A retry after a need, or a replacement of a lost session, is told how the earlier run ended and
+// what the owner said (issue 235): the owner's answer to the Tower's question reaches the next
+// Pilot, the earlier answers stay with it for the Pilots after, and an answer to the harness's login
+// is never kept.
+func TestARetryIsToldWhatTheOwnerSaid(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t, 76)
+	w.Runtime.Script("f1", NeedsLogin())
+	w.Runtime.Script("f1", Work(10*time.Minute), ChecksFail())
+	w.Runtime.Script("f1", Work(10*time.Minute), ReviewUnavailable())
+	w.Runtime.Script("f1", DefaultScript()...)
+	dispatch(t, w, spec("f1", policy.PostureGreen))
+	run(t, w, RunOptions{})
+	if err := w.Tower.Answer(ctx, "f1", "done, my login is hunter2"); err != nil {
+		t.Fatal(err)
+	}
+	run(t, w, RunOptions{})
+	wantState(t, w, "f1", tower.StateAsking, "")
+	if err := w.Tower.Answer(ctx, "f1", "retry; the flaky test is TestTimingFlake, do not touch it"); err != nil {
+		t.Fatal(err)
+	}
+	run(t, w, RunOptions{})
+	wantState(t, w, "f1", tower.StateAsking, "")
+	if err := w.Tower.Answer(ctx, "f1", "retry once the budget is back"); err != nil {
+		t.Fatal(err)
+	}
+	run(t, w, RunOptions{})
+	wantState(t, w, "f1", tower.StateTakeoff, "")
+
+	got := w.Runtime.Started
+	if len(got) != 4 {
+		t.Fatalf("%d starts: %+v", len(got), got)
+	}
+	want := []struct{ continues, in, notIn string }{
+		{"", "", "The owner answered"},
+		{"harness_login", "", "hunter2"},
+		{"checks_failed", "TestTimingFlake", "hunter2"},
+		{"review_unavailable", "once the budget is back", "hunter2"},
+	}
+	for i, c := range want {
+		if got[i].Continues != c.continues || !strings.Contains(got[i].Guidance, c.in) || strings.Contains(got[i].Guidance, c.notIn) {
+			t.Errorf("start %d: continues %q guidance %q, want continues %q with %q and without %q", i+1, got[i].Continues, got[i].Guidance, c.continues, c.in, c.notIn)
+		}
+	}
+	if g := got[3].Guidance; !strings.Contains(g, "TestTimingFlake") || strings.Index(g, "TestTimingFlake") > strings.Index(g, "once the budget") {
+		t.Errorf("the last Pilot is told the earlier answer first: %q", g)
+	}
+	checkInvariants(t, w)
+}
+
+// A lost session's replacement is told it was lost, and the owner's earlier answers go on to it.
+func TestAReplacementOfALostPilotIsToldSo(t *testing.T) {
+	w := newWorld(t, 77)
+	w.Runtime.Script("f1", Crash())
+	w.Runtime.Script("f1", DefaultScript()...)
+	dispatch(t, w, spec("f1", policy.PostureGreen))
+	run(t, w, RunOptions{})
+	got := w.Runtime.Started
+	if len(got) != 2 || got[0].Continues != "" || got[1].Continues != tower.ContinuesLost {
+		t.Fatalf("starts %+v", got)
+	}
+}
+
+// A run that asks a question the owner answers goes on, and a later Pilot of the flight is told
+// both the question and the answer.
+func TestAnAnsweredQuestionIsKeptForTheNextPilot(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t, 78)
+	w.Runtime.Script("f1", Ask("which database?"), Work(10*time.Minute), ChecksFail())
+	w.Runtime.Script("f1", DefaultScript()...)
+	dispatch(t, w, spec("f1", policy.PostureGreen))
+	run(t, w, RunOptions{})
+	wantState(t, w, "f1", tower.StateAsking, "")
+	if err := w.Tower.Answer(ctx, "f1", "postgres"); err != nil {
+		t.Fatal(err)
+	}
+	run(t, w, RunOptions{})
+	if err := w.Tower.Answer(ctx, "f1", "retry"); err != nil {
+		t.Fatal(err)
+	}
+	run(t, w, RunOptions{})
+	got := w.Runtime.Started
+	if len(got) != 2 || !strings.Contains(got[1].Guidance, "A Pilot asked: which database?") || !strings.Contains(got[1].Guidance, "The owner answered: postgres") ||
+		!strings.Contains(got[1].Guidance, "The owner answered: retry") {
+		t.Fatalf("starts %+v", got)
 	}
 }

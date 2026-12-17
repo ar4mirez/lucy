@@ -51,14 +51,14 @@ type RunInfo struct {
 }
 
 // Unplaced reports a run leased to a runner placed in a container that has not yet proven the
-// placement its results rest on: the run's Pilot, or, for a validation run, which starts no Pilot,
-// its probe. A container lease alone proves nothing (D16), so until then the run's runner records
+// placement its results rest on: the run's Pilot, or, for a validation run or a review-only run,
+// which start no Pilot, its probe. A container lease alone proves nothing (D16), so until then the run's runner records
 // no check results for it and does not finish it as done.
 func (ri RunInfo) Unplaced() bool {
 	switch {
 	case ri.Placement != PlacementContainer:
 		return false
-	case ri.Validation():
+	case ri.Validation() || ri.ReviewOnly():
 		return !ri.Probed
 	}
 	return ri.Placed == ""
@@ -83,7 +83,7 @@ type Projector struct{}
 func (Projector) Name() string { return "runner_runs" }
 
 // Version implements eventstore.Projector.
-func (Projector) Version() int { return 17 }
+func (Projector) Version() int { return 18 }
 
 // Reset implements eventstore.Projector.
 func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
@@ -102,6 +102,7 @@ func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
 			delivery    TEXT NOT NULL DEFAULT '',
 			head        TEXT NOT NULL DEFAULT '',
 			adopted_pr  INTEGER NOT NULL DEFAULT 0,
+			continues   TEXT NOT NULL DEFAULT '',
 			state       TEXT NOT NULL,
 			runner      TEXT NOT NULL DEFAULT '',
 			placement   TEXT NOT NULL DEFAULT '',
@@ -206,9 +207,9 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		if err := decode(&p); err != nil {
 			return err
 		}
-		q = `INSERT INTO runner_runs (run, version, queued_seq, org, project, flight, generation, goal, base, delivery, head, adopted_pr, state, activity_ns)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-		args = []any{run, e.StreamVersion, e.Seq, p.Org, p.Project, p.Flight, p.Generation, p.Goal, p.Base, p.Delivery, p.Head, p.PR, string(StateQueued), at}
+		q = `INSERT INTO runner_runs (run, version, queued_seq, org, project, flight, generation, goal, base, delivery, head, adopted_pr, continues, state, activity_ns)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		args = []any{run, e.StreamVersion, e.Seq, p.Org, p.Project, p.Flight, p.Generation, p.Goal, p.Base, p.Delivery, p.Head, p.PR, p.Continues, string(StateQueued), at}
 	case Leased{}.EventType():
 		var p Leased
 		if err := decode(&p); err != nil {
@@ -334,7 +335,7 @@ func finalState(o Outcome) State {
 	return StateFailed
 }
 
-const runColumns = `run, version, queued_seq, org, project, flight, generation, goal, base, delivery, head, adopted_pr, state, runner, placement,
+const runColumns = `run, version, queued_seq, org, project, flight, generation, goal, base, delivery, head, adopted_pr, continues, state, runner, placement,
 	fence, expires_ns, earned_ns, accepted, activity_ns, asking, question, question_id, given, answered, stop, pr, reason,
 	input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_micros, push_commit, push_branch, push_decision_seq, push_withdrawn, pushed, report, proven, placed, probed`
 
@@ -346,7 +347,7 @@ func scanRun(r rowScanner) (RunInfo, error) {
 	var expires, earned, activity int64
 	var asking, stop, pushed int
 	err := r.Scan(&ri.Run, &ri.Version, &ri.QueuedSeq, &ri.Org, &ri.Project, &ri.Flight, &ri.Generation, &ri.Goal,
-		&ri.Base, &ri.Delivery, &ri.Head, &ri.PullRequest, &state, &ri.Runner, &placement, &ri.Fence, &expires, &earned, &ri.Accepted, &activity, &asking,
+		&ri.Base, &ri.Delivery, &ri.Head, &ri.PullRequest, &ri.Continues, &state, &ri.Runner, &placement, &ri.Fence, &expires, &earned, &ri.Accepted, &activity, &asking,
 		&ri.Question, &ri.QuestionID, &ri.Given, &ri.Answered, &stop, &ri.PR, &ri.Reason,
 		&ri.Tokens.Input, &ri.Tokens.Output, &ri.Tokens.CacheRead, &ri.Tokens.CacheWrite, &ri.CostMicros,
 		&ri.PushCommit, &ri.PushBranch, &ri.PushDecisionSeq, &ri.PushWithdrawn, &pushed, &ri.Report, &ri.Proven, &ri.Placed, &ri.Probed)

@@ -85,16 +85,18 @@ func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.Lease
 	}
 	res := api.LeaseResult{Leased: true, Run: api.RunLease{
 		Run: l.Run, Org: l.Org, Project: l.Project, Flight: l.Flight, Generation: l.Generation, Goal: l.Goal,
-		Base: l.Base, Delivery: l.Delivery, Head: l.Head, PullRequest: l.PullRequest, Fence: l.Fence, ExpiresAt: l.Expires,
+		Base: l.Base, Delivery: l.Delivery, Head: l.Head, PullRequest: l.PullRequest, Continues: l.Continues, Fence: l.Fence, ExpiresAt: l.Expires,
 	}}
 	if placement == runner.PlacementContainer {
 		// Unproven: the goal and the slot wait for runner.placed, as the capability does.
 		res.Run.Goal, res.Run.Deferred = "", true
 		return res, nil
 	}
+	res.Run.Guidance = b.Guidance(l.Run)
 	// A validation run gets no gateway capability at all: it reads nothing remote beyond the
-	// daemon's own fetch of the pull request's head (D15).
-	if s.opts.Capabilities != nil && !l.Validation() {
+	// daemon's own fetch of the pull request's head (D15). A review-only run starts no Pilot, so it
+	// calls no model through the gateway either.
+	if s.opts.Capabilities != nil && !l.Validation() && !l.ReviewOnly() {
 		// The run's token for its org's gateway. If it cannot be issued the lease is not handed
 		// out; it expires unrenewed, with no slot reserved.
 		tok, err := s.issueRunCapability(ctx, l.Org, l.Run, l.Fence, l.Research())
@@ -275,7 +277,7 @@ func (s *Server) runnerPlaced(ctx context.Context, p *api.PlacedParams) (api.Pla
 	if first || p.Process == runner.ProbeName(ri.Run) {
 		// The goal comes from the run's recorded task, and the slot is the run's own: reserving it
 		// again, as a retry or a restarted daemon does, returns the slot it holds.
-		res.Goal = ri.Goal
+		res.Goal, res.Guidance = ri.Goal, b.Guidance(ri.Run)
 		wt, err := s.reserveSlot(ctx, ri.Task)
 		switch {
 		case err != nil:
@@ -286,7 +288,7 @@ func (s *Server) runnerPlaced(ctx context.Context, p *api.PlacedParams) (api.Pla
 			res.WorktreeDeadline = wt.Deadline.UTC()
 		}
 	}
-	if first && s.opts.Capabilities != nil && !ri.Validation() {
+	if first && s.opts.Capabilities != nil && !ri.Validation() && !ri.ReviewOnly() {
 		if res.Capability, err = s.issueRunCapability(ctx, ri.Org, ri.Run, ri.Fence, ri.Research()); err != nil {
 			return api.PlacedResult{}, err
 		}

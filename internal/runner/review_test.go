@@ -16,7 +16,7 @@ import (
 
 // The oracle is LUCY-VAL-003: once the checks pass, the daemon reviews the run's commit; blockers go
 // back to the same warm session within the same fix rounds, and after them the run ends for the
-// owner (review_failed), as does a review that could not run; a passing review goes on to the push
+// owner (review_failed); a review that could not run ends it for the owner as review_unavailable; a passing review goes on to the push
 // gate. A Runway with no reviewer goes on to the push gate, which holds it.
 
 type fakeReviewer struct {
@@ -118,7 +118,7 @@ func TestAReviewThatCouldNotRunGoesToTheOwner(t *testing.T) {
 	p := &fakePusher{cleared: true, branch: "lucy/f1-2-x"}
 	failed := Review{State: "done", Error: "the org's daily model token budget of 10 is spent"}
 	res, lines := runWithReview(t, "fix-once", &fakeReviewer{answers: []Review{failed}}, p)
-	if res.Outcome != OutcomeNeedsOwner || res.Need != NeedReview || !strings.Contains(res.Reason, "budget") || len(p.asked) != 0 {
+	if res.Outcome != OutcomeNeedsOwner || res.Need != NeedReviewUnavailable || !strings.Contains(res.Reason, "budget") || len(p.asked) != 0 {
 		t.Fatalf("result %+v; events %q", res, lines)
 	}
 }
@@ -139,7 +139,7 @@ func TestARefusedReviewIsNotAskedAgain(t *testing.T) {
 	p := &fakePusher{cleared: true, branch: "lucy/f1-2-x"}
 	rv := &fakeReviewer{err: errors.Join(ErrReviewRefused, errors.New("the commit is not the run's worktree HEAD"))}
 	res, lines := runWithReview(t, "fix-once", rv, p)
-	if res.Outcome != OutcomeNeedsOwner || res.Need != NeedReview || rv.asked != 1 || len(p.asked) != 0 {
+	if res.Outcome != OutcomeNeedsOwner || res.Need != NeedReviewUnavailable || rv.asked != 1 || len(p.asked) != 0 {
 		t.Fatalf("result %+v, asked %d; events %q", res, rv.asked, lines)
 	}
 }

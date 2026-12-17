@@ -46,7 +46,7 @@ func (p *ProcessExecutor) Place(ctx context.Context, l Lease) (Lease, error) {
 		return l, err
 	}
 	l.Deferred, l.Relay = false, relay
-	l.Goal = rel.Goal
+	l.Goal, l.Guidance = rel.Goal, rel.Guidance
 	l.Worktree, l.Branch, l.Fixture = rel.Worktree, rel.Branch, rel.Fixture
 	l.WorktreeState, l.WorktreeError, l.WorktreeDeadline = rel.WorktreeState, rel.WorktreeError, rel.WorktreeDeadline
 	return l, nil

@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 188
+version: 189
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -13,6 +13,19 @@ Changes since the last release. When a version is cut, its section moves to
 `docs/changes/<version>.md` and a fresh `## Unreleased` starts here ([rotation](docs/changes/README.md)).
 
 ## Unreleased
+
+### Changed
+
+- A retry or a replacement run of a Flight now continues the earlier run's work instead of
+  starting from base (#235). The next run's checkout starts at the last commit of the newest
+  earlier run that left unlanded work (marked `refs/lucy/resume/<branch>` in the pool clone), and
+  its Pilot's prompt says so, how the earlier run ended, and every answer the owner gave the
+  Flight, in their words (in the daemon's memory only; the log still keeps the digest). A run that
+  ends because the review could not run (a spent token budget, a failed call) now ends with the
+  new need `review_unavailable`, and the owner's retry starts a review-only run: no new Pilot,
+  only `lucy check`, the review and the push gate on the work that passed. `review_failed` now
+  means blockers after the fix rounds. API schema revision 58: `runner.lease` carries
+  `continues` and `guidance`, and `runner.placed` carries `guidance`.
 
 ### Fixed
 

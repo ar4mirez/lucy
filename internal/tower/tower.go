@@ -256,7 +256,12 @@ type flight struct {
 	state      State
 	session    string
 	generation int
-	lost       int    // sessions lost so far
+	lost       int // sessions lost so far
+	// prevEnd is how the last Pilot session ended when the flight was dispatched again: the need
+	// it ended needs_owner with, or ContinuesLost (from the log). answers is what the owner has
+	// said since the flight began (in memory only): the next Pilot is told it (Guidance).
+	prevEnd    string
+	answers    []ownerAnswer
 	report     string // when reported: the research Pilot's report, untrusted
 	updatedFor string // a holder flight's last branch update: the head and base it was asked for
 	// validating is a holder flight's live validation-only run, of validatingHead; validatedFor the
@@ -641,7 +646,8 @@ func (t *Tower) startPilot(ctx context.Context, f *flight) error {
 	}
 	gen := f.generation + 1
 	session, err := t.cfg.Runtime.Start(ctx, PilotRequest{Flight: f.spec.ID, Org: f.spec.Org, Project: f.spec.Project,
-		Goal: f.spec.Goal, Base: f.spec.Base, Generation: gen, Delivery: f.spec.Delivery})
+		Goal: f.spec.Goal, Base: f.spec.Base, Generation: gen, Delivery: f.spec.Delivery,
+		Continues: f.prevEnd, Guidance: f.guidance()})
 	if errors.Is(err, ErrStartRefused) {
 		return t.record(ctx, f, ActorDaemon, Grounded{Reason: GroundStartFailed, Detail: capText(err.Error())})
 	}
@@ -1094,13 +1100,74 @@ func (t *Tower) Answer(ctx context.Context, id, answer string) error {
 	if f.state != StateAsking {
 		return fmt.Errorf("tower: flight %s is %s, not asking", id, f.state)
 	}
+	question, need := f.question, f.need
 	if f.need == "" { // a question the Tower asks has no session to relay the answer to
 		if err := t.cfg.Runtime.Answer(ctx, f.session, answer); err != nil {
 			return err
 		}
 	}
 	sum := sha256.Sum256([]byte(answer))
-	return t.record(ctx, f, ActorOwner, PilotAnswered{Session: f.session, AnswerSHA256: hex.EncodeToString(sum[:])})
+	if err := t.record(ctx, f, ActorOwner, PilotAnswered{Session: f.session, AnswerSHA256: hex.EncodeToString(sum[:])}); err != nil {
+		return err
+	}
+	f.remember(question, need, answer)
+	return nil
+}
+
+// ownerAnswer is one answer of the owner's the next Pilot is told: Question is the Pilot's own
+// question it answers, empty for an answer to a question the Tower asked.
+type ownerAnswer struct{ Question, Answer string }
+
+// MaxGuidanceBytes bounds the guidance a Pilot is started with: the newest answers that fit.
+const MaxGuidanceBytes = 16 << 10
+
+// harnessNeed is the need whose answer carries no guidance: the owner logs in, and says it is done.
+const harnessNeed = "harness_login"
+
+// remember keeps the owner's answer, in memory, for the flight's next Pilot. An answer to a login
+// the harness needs is not kept: it says nothing to a Pilot, and an owner told never to paste a
+// secret there might have.
+func (f *flight) remember(question, need, answer string) {
+	if need == harnessNeed || strings.TrimSpace(answer) == "" {
+		return
+	}
+	if need != "" {
+		question = ""
+	}
+	f.answers = append(f.answers, ownerAnswer{Question: capBytes(question, 2048), Answer: capBytes(answer, MaxGuidanceBytes)})
+	if len(f.answers) > maxAnswers {
+		f.answers = slices.Clone(f.answers[len(f.answers)-maxAnswers:])
+	}
+}
+
+// maxAnswers is how many of the owner's answers a flight keeps in memory.
+const maxAnswers = 32
+
+// guidance is what the owner has said so far, oldest first, as text for the next Pilot's prompt:
+// the newest answers that fit MaxGuidanceBytes, with a note when older ones were left out. It is
+// empty when the owner has said nothing.
+func (f *flight) guidance() string {
+	var kept []string
+	size, left := 0, false
+	for i := len(f.answers) - 1; i >= 0; i-- {
+		a := f.answers[i]
+		var b strings.Builder
+		if a.Question != "" {
+			fmt.Fprintf(&b, "A Pilot asked: %s\n", oneLine(a.Question))
+		}
+		fmt.Fprintf(&b, "The owner answered: %s", strings.TrimSpace(a.Answer))
+		if size+b.Len() > MaxGuidanceBytes && len(kept) > 0 {
+			left = true
+			break
+		}
+		size += b.Len()
+		kept = append(kept, b.String())
+	}
+	slices.Reverse(kept)
+	if left {
+		kept = append([]string{"(older answers are left out)"}, kept...)
+	}
+	return strings.Join(kept, "\n\n")
 }
 
 // ErrProposalStale is a Propose for a question that is no longer the one open: answered, replaced
@@ -1248,7 +1315,12 @@ func (f *flight) apply(e eventstore.Event, p eventstore.Payload) {
 			enter(StateReview)
 		case ExitLost:
 			f.lost++
+			f.prevEnd = ContinuesLost
 			enter(StateDispatched)
+		case ExitNeedsOwner:
+			f.prevEnd = p.Reason
+		default:
+			f.prevEnd = ""
 		}
 	case PRObserved:
 		f.observed, f.observedAt = p.PullRequest, e.Time
@@ -1384,20 +1456,26 @@ func ownerNeedQuestion(org, runner, session, need string) string {
 	case "checks_failed":
 		return "The Pilot's work still fails lucy check after two fix rounds in its session, so nothing was pushed. " +
 			"Each failing stage and the end of its output are in the run's events: " + events + ". " +
-			"Answer here (for example: retry, with any guidance for the Pilot) and lucy starts a new Pilot on the flight, which gets two fix rounds of its own."
+			"Answer here (for example: retry, with any guidance for the Pilot) and lucy starts a new Pilot on the flight, from the last commit the earlier Pilot made, " +
+			"tells it your answer, and gives it two fix rounds of its own."
 	case "checks_unavailable":
 		return "lucy check could not run on the Pilot's work, so nothing was pushed. " +
 			"Why is in the run's events: " + events + ". " +
-			"Answer here (for example: retry, once it can run) and lucy starts a new Pilot on the flight."
+			"Answer here (for example: retry, once it can run) and lucy starts a new Pilot on the flight, from the last commit the earlier Pilot made, and tells it your answer."
 	case "review_failed":
-		return "lucy's review of the Pilot's work still finds blockers after two fix rounds, or could not run (for example the org's " +
-			"daily model token budget is spent), so nothing was pushed. Each finding, and why, is in the run's events: " + events + ". " +
-			"Answer here (for example: retry, once it is fixed) and lucy starts a new Pilot on the flight."
+		return "lucy's review of the Pilot's work still finds blockers after two fix rounds, so nothing was pushed. " +
+			"Each finding is in the run's events: " + events + ". " +
+			"Answer here (for example: retry, with any guidance for the Pilot) and lucy starts a new Pilot on the flight, from the last commit the earlier Pilot made, " +
+			"and tells it your answer."
+	case "review_unavailable":
+		return "The Pilot's work passed lucy check, but lucy's review of it could not run (for example the org's daily model token budget is spent), " +
+			"so nothing was pushed. Why is in the run's events: " + events + ". The work is kept. " +
+			"Answer here (for example: retry, once the review can run) and lucy starts a run on that work: no new Pilot, only lucy check, the review and the push gate again."
 	case "push_held":
 		return "lucy's push gate did not clear the Pilot's work, so nothing was pushed and no pull request was opened. " +
 			"Each gate that did not pass, and why, is in the run's events: " + events + ". " +
 			"A Runway without checks needs a lucy-check binding first. " +
-			"Answer here (for example: retry, once it is fixed) and lucy starts a new Pilot on the flight."
+			"Answer here (for example: retry, once it is fixed) and lucy starts a new Pilot on the flight, from the last commit the earlier Pilot made, and tells it your answer."
 	}
 	return fmt.Sprintf("The Pilot could not start: its harness needs you first (%s). Answer here once it is done.", need)
 }

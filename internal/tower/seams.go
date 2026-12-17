@@ -50,7 +50,19 @@ type PilotRequest struct {
 	// checks, reviews and, when they pass, proves, with no Pilot and no push (D15).
 	Head string
 	PR   int // for a validation-only run: the pull request whose head it is
+	// Continues says how the flight's previous Pilot run ended, when this run follows one: the
+	// need it ended needs_owner with, or ContinuesLost when its session was lost. The new run's
+	// checkout starts at that run's last commit, and a run that follows a review that could not
+	// run starts no Pilot at all (issue 235).
+	Continues string
+	// Guidance is what the owner has answered since the flight began, in the owner's words, for
+	// the next Pilot's prompt. It is in the Tower's memory only, as the log keeps an answer's
+	// digest and never its text, and so it is not recorded with the start either.
+	Guidance string
 }
+
+// ContinuesLost is PilotRequest.Continues for a run that follows a session that was lost.
+const ContinuesLost = "lost"
 
 // PilotReport is a Pilot session's state, as the runtime last saw it.
 type PilotReport struct {

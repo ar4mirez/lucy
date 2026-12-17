@@ -182,7 +182,7 @@ func runIdentity(l Lease) (map[string]string, error) {
 // in the container from the run's git socket: the base only, and its pushes into a quarantine. Its
 // work tree on the host, work, is where lucy checks, reviews and pushes the commit the Pilot
 // pushed there, through the push gate, as for a run on the host; its checks never run on the host.
-func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work string, env []string, home string, log *slog.Logger) (Execution, error) {
+func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, goal, work string, env []string, home string, log *slog.Logger) (Execution, error) {
 	c := p.Container
 	switch {
 	case !peerns.Supported:
@@ -241,7 +241,7 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, work str
 		pe.cleanup()
 		return nil, err
 	}
-	session := harness.Session{Goal: l.Goal}
+	session := harness.Session{Goal: goal}
 	// The harness reaches its model only through the run's gateway socket, at its path in the
 	// container: the container holds no model key or login (LUCY-CRED-001).
 	router, routed := p.Harness.(harness.ModelRouter)

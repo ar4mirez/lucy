@@ -19,7 +19,12 @@ import (
 
 func servePushFixture(t *testing.T, executor *ProcessExecutor, p *fakePusher, bare string) {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "pushgw")
+	// A Unix socket's path is at most about 100 bytes, and lucy check gives its tests a long TMPDIR.
+	parent := ""
+	if len(os.TempDir()) > 40 {
+		parent = "/tmp"
+	}
+	dir, err := os.MkdirTemp(parent, "pushgw")
 	if err != nil {
 		t.Fatal(err)
 	}

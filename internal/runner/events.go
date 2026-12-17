@@ -17,9 +17,10 @@ type Queued struct {
 	Generation int    `json:"generation"`
 	Goal       string `json:"goal"`
 	Base       string `json:"base"`
-	Delivery   string `json:"delivery,omitempty"` // tower.DeliveryReport for a research run, tower.DeliveryValidate for a validation run
-	Head       string `json:"head,omitempty"`     // a validation run's head
-	PR         int    `json:"pr,omitempty"`       // a validation run's pull request
+	Delivery   string `json:"delivery,omitempty"`  // tower.DeliveryReport for a research run, tower.DeliveryValidate for a validation run
+	Head       string `json:"head,omitempty"`      // a validation run's head
+	PR         int    `json:"pr,omitempty"`        // a validation run's pull request
+	Continues  string `json:"continues,omitempty"` // how the flight's previous run ended (Task.Continues)
 }
 
 // Leased records a runner taking the run. The event's sequence number is the lease's fence.

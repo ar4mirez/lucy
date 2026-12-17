@@ -40,8 +40,9 @@ type Broker struct {
 	// Handback, when configured, checks delivery authority inside the write transaction.
 	Handback func(context.Context, *eventstore.Tx, RunInfo) (bool, error)
 
-	mu      sync.Mutex
-	answers map[string]answer // by run
+	mu       sync.Mutex
+	answers  map[string]answer // by run
+	guidance map[string]string // by run: the owner's words for its Pilot, until the run ends
 }
 
 // answer is an owner's answer waiting for the heartbeat of the lease it was given under.
@@ -56,7 +57,7 @@ func NewBroker(store *eventstore.Store, now func() time.Time) *Broker {
 	if now == nil {
 		now = time.Now
 	}
-	return &Broker{store: store, now: now, answers: map[string]answer{}}
+	return &Broker{store: store, now: now, answers: map[string]answer{}, guidance: map[string]string{}}
 }
 
 // PermitFactsWith makes f the source of the facts Permit decides a Pilot's prompted tool on: what
@@ -126,7 +127,7 @@ func (b *Broker) Submit(ctx context.Context, t Task) error {
 		}
 		_, err = tx.Append(ctx, Stream(t.Org, t.Run), eventstore.NoStream, ActorDaemon, Queued{
 			Org: t.Org, Project: t.Project, Flight: t.Flight, Generation: t.Generation, Goal: capText(t.Goal), Base: t.Base,
-			Delivery: t.Delivery, Head: t.Head, PR: t.PullRequest,
+			Delivery: t.Delivery, Head: t.Head, PR: t.PullRequest, Continues: t.Continues,
 		})
 		return err
 	})
@@ -679,7 +680,33 @@ func (b *Broker) acknowledged(run string, fence int64, question string) {
 func (b *Broker) dropAnswer(run string) {
 	b.mu.Lock()
 	delete(b.answers, run)
+	delete(b.guidance, run)
 	b.mu.Unlock()
+}
+
+// MaxGuidance bounds the guidance a run is given: the owner's answers to the flight's earlier
+// Pilots, as the Tower cut them (newest kept).
+const MaxGuidance = 16 << 10
+
+// Guide keeps text, the owner's words to the flight's earlier Pilots, for run's lease: the Pilot
+// of a retry or a replacement is told them with its goal. The text is held in memory only, like
+// every answer of the owner (the log keeps digests), until the run ends; a daemon that restarts
+// before the run is leased drops it. A run that starts no Pilot (a validation or review-only run)
+// leaves it unused, and an empty text keeps nothing.
+func (b *Broker) Guide(run, text string) {
+	if text = capBytes(text, MaxGuidance); text == "" {
+		return
+	}
+	b.mu.Lock()
+	b.guidance[run] = text
+	b.mu.Unlock()
+}
+
+// Guidance returns what Guide kept for run, "" when nothing.
+func (b *Broker) Guidance(run string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.guidance[run]
 }
 
 // Finish ends runner's run with its result.
@@ -694,8 +721,8 @@ func (b *Broker) Finish(ctx context.Context, runner, run string, fence int64, re
 		return fmt.Errorf("%w: a cost of %d millionths of a dollar", ErrInvalid, res.CostMicros)
 	}
 	if (res.Outcome == OutcomeNeedsOwner) != (res.Need != "") || (res.Need != "" && !KnownNeed(res.Need)) {
-		return fmt.Errorf("%w: a needs_owner run, and only one, names a known need (%s, %s, %s or %s), not %q", ErrInvalid,
-			harness.NeedLogin, NeedChecks, NeedChecksUnavailable, NeedPush, res.Need)
+		return fmt.Errorf("%w: a needs_owner run, and only one, names a known need (%s, %s, %s, %s, %s or %s), not %q", ErrInvalid,
+			harness.NeedLogin, NeedChecks, NeedChecksUnavailable, NeedPush, NeedReview, NeedReviewUnavailable, res.Need)
 	}
 	if (res.Commit != "" || res.Branch != "") && res.Outcome != OutcomeDone {
 		return fmt.Errorf("%w: only a done run reports a pushed commit", ErrInvalid)

@@ -2,7 +2,7 @@
 id: tech-worktree
 title: The worktree pool
 status: active
-version: 10
+version: 11
 owner: ar4mirez
 requirements: [LUCY-RUN-007, LUCY-SPEC-017]
 ---
@@ -53,6 +53,18 @@ Where a run's checkout of its repository comes from (TECH.md section 6). The cod
   is checked out at the head, on the run's branch, which is never pushed, and its base commit is
   the head's merge-base with the base as fetched, so a diff from the base holds every change the
   pull request makes.
+- **A retry's slot (resume).** A fresh lease of a run that follows earlier runs of its flight
+  (`f#2` follows `f#1`: the pool is given them newest first, at most 50) does not start at the
+  base when one of them left work. The daemon takes the newest earlier run whose own branch
+  (`branchFor`, still in `base.git` because a run that ends with unlanded work is quarantined)
+  has commits that are not on `refs/remotes/origin/<base>`, and ignores a tip that has landed or
+  has no history in common with the base. The slot's new branch starts at that tip, the run's base
+  commit is the tip's merge-base with the base (so a diff from the base holds all the flight's work
+  so far), and `base.git` gets the marker `refs/lucy/resume/<new branch>` at the tip, which a
+  runner reads to know the checkout holds earlier work. `worktree.prepared` records `resumed` and
+  `resumed_from`. A lease with no such work, a validation lease and a lease of a first run start at
+  the base as before. The earlier run's branch is never changed, and nothing is pushed: the work
+  reaches the remote only through the push gate, as any run's does.
 - **How a preparation fails.** A failure of the slot's own worktree (a `git worktree add` or reset
   that fails, a path that is not a directory) is recorded as broken, with git's error: the slot is
   never leased again. A failure that is not the slot's own (the fetch, a base the remote lacks, a

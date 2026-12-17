@@ -22,6 +22,7 @@ const (
 	stepPushed
 	stepPushHeld
 	stepReviewFailed
+	stepReviewUnavailable
 	stepChecksUnavailable
 	stepOpenPR
 	stepReport
@@ -64,9 +65,13 @@ func Pushed() Step { return Step{kind: stepPushed} }
 // (LUCY-SPEC-012).
 func Report(text string) Step { return Step{kind: stepReport, text: text} }
 
-// ReviewFailed is a Pilot whose work lucy's review still blocks after its fix rounds, or that could
-// not be reviewed: nothing was pushed (LUCY-VAL-003).
+// ReviewFailed is a Pilot whose work lucy's review still blocks after its fix rounds: nothing was
+// pushed (LUCY-VAL-003).
 func ReviewFailed() Step { return Step{kind: stepReviewFailed} }
+
+// ReviewUnavailable is a Pilot whose work passed lucy check but whose review could not run (a
+// spent model budget, for example): the run ends for the owner with the need review_unavailable.
+func ReviewUnavailable() Step { return Step{kind: stepReviewUnavailable} }
 
 // PushHeld is a Pilot whose work lucy's push gate did not clear: nothing was pushed, and the run
 // ends for the owner (LUCY-VAL-005).
@@ -252,6 +257,9 @@ func (r *Runtime) advance(s *session) {
 			return
 		case stepReviewFailed:
 			s.report, s.final = tower.PilotReport{State: tower.PilotNeedsOwner, Need: "review_failed", Runner: "sim-runner"}, true
+			return
+		case stepReviewUnavailable:
+			s.report, s.final = tower.PilotReport{State: tower.PilotNeedsOwner, Need: "review_unavailable", Runner: "sim-runner"}, true
 			return
 		case stepPushHeld:
 			s.report, s.final = tower.PilotReport{State: tower.PilotNeedsOwner, Need: "push_held", Runner: "sim-runner"}, true

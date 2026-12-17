@@ -290,7 +290,7 @@ func Run(ctx context.Context, opts Options) error {
 	if wtRoot, err = filepath.Abs(wtRoot); err != nil {
 		return err
 	}
-	worktrees := &worktree.Source{Pool: &worktree.Pool{Store: store, Root: wtRoot, Git: opts.WorktreeGit}, Remote: opts.WorktreeRemote,
+	worktrees := &worktree.Source{Pool: &worktree.Pool{Store: store, Root: wtRoot, Git: opts.WorktreeGit, Earlier: runner.EarlierRuns}, Remote: opts.WorktreeRemote,
 		ResolveFixture: fixturePath, Context: ctx, Timeout: opts.WorktreePrepareTimeout, Log: log}
 	// The takeover gate (D17): every path to a real remote asks it.
 	gates := newTakeoverGates(store, worktrees)
