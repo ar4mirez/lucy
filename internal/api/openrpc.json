@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.58.0"
+    "version": "1.59.0"
   },
   "servers": [
     {
@@ -1141,7 +1141,7 @@
                   "type": "string"
                 },
                 "continues": {
-                  "description": "How the flight's previous Pilot run ended, when this run follows one: the need it ended needs_owner with (checks_failed, checks_unavailable, review_failed, review_unavailable, push_held), or lost. The run's worktree already holds that run's commits. A run that follows review_unavailable is a review-only run: it starts no Pilot, runs lucy check on the work, asks for the review and the push gate, and gets no capability.",
+                  "description": "How the flight's previous Pilot run ended, when this run follows one: the need it ended needs_owner with (checks_failed, checks_unavailable, review_failed, review_unavailable, push_held, tools_refused), or lost. The run's worktree already holds that run's commits. A run that follows review_unavailable is a review-only run: it starts no Pilot, runs lucy check on the work, asks for the review and the push gate, and gets no capability.",
                   "type": "string"
                 },
                 "deferred": {
@@ -2410,6 +2410,91 @@
           "required": [
             "flight",
             "state"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "decide",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
+    },
+    {
+      "name": "flights.cancel",
+      "summary": "Cancel, as the owner, a flight that has a Pilot running, queued, asking or about to start (issue 230): the live run is stopped (a queued one at once, a leased one on its runner's next heartbeat, which kills its Pilot) and the flight is grounded as cancelled, recorded as task.grounded with the caller's name and the time, so no replacement Pilot starts. The run's worktree slot lands or is quarantined as for any stopped run. A flight with a pull request in review or holding, or one that ended, has no run to cancel and is refused. Needs decide, as answering and approving do.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "The flight's org.",
+          "required": true,
+          "schema": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "flight",
+          "description": "The flight to cancel.",
+          "required": true,
+          "schema": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "run",
+          "description": "When not 0, the run (generation) to cancel: it must be the flight's current one, or the call is refused and nothing is cancelled.",
+          "required": false,
+          "schema": {
+            "maximum": 100000,
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "by": {
+              "description": "Who cancelled it, as the audit log records it.",
+              "type": "string"
+            },
+            "flight": {
+              "description": "The flight cancelled.",
+              "type": "string"
+            },
+            "org": {
+              "description": "The flight's org.",
+              "type": "string"
+            },
+            "reason": {
+              "description": "The grounding reason: cancelled.",
+              "type": "string"
+            },
+            "run": {
+              "description": "The run that was stopped, as lucy events --run names it; empty when no run was live.",
+              "type": "string"
+            },
+            "state": {
+              "description": "The flight's state after the cancel: grounded.",
+              "type": "string"
+            },
+            "stopped": {
+              "description": "True when a live run was told to stop; false when the flight had none.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "flight",
+            "org",
+            "state",
+            "reason",
+            "by",
+            "stopped"
           ],
           "type": "object"
         }

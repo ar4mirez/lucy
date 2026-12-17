@@ -2,7 +2,7 @@
 id: site-troubleshooting
 title: Troubleshooting
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: []
 ---
@@ -70,6 +70,8 @@ the base branch.
 | The harness version does not match | Run `lucy preflight` |
 | `401 Unauthorized` from the gateway or model | The stored value or the route's auth line is wrong. A subscription token needs `prefix: "Bearer "`, an API key `header: x-api-key`. Store it again, then restart daemon and gateway |
 | The review could not run (`review_unavailable`) | Check the gateway is running, and that the daily token budget is not spent, then answer the Flight (`lucy answer`, for example `retry`). lucy keeps the work that passed `lucy check` and runs only the check, the review and the push on it, with no new Pilot |
+| The Pilot's tool calls were refused (`tools_refused`) | lucy ended the session after five refusals in a row, or five of one tool, so it stops spending tokens. `lucy events --run '<org>/<flight>#<n>'` names the tool and the rule. Change the policy or goal, then answer `retry`, or end the Flight with `lucy cancel <org>/<flight>` |
+| A run you want to stop | `lucy cancel <org>/<flight>`. The Flight is grounded as cancelled and its run's Pilot is killed within one runner heartbeat (20 seconds by default) |
 | A retry started over | It should not: a retry starts from the earlier run's last commit and tells the new Pilot what you answered. Read the new run's first events (`lucy events`) for `continues an earlier run's work`; if the earlier run left no commits, or they have landed, it starts from the base |
 | Scans are not configured | Add check stages of kind `sast` and `dependencies` |
 | `lucy check` failed | Its stage output is in the events. lucy caches a result per file tree, so a flaky failure repeats until the files change |

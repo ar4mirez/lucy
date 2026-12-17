@@ -110,7 +110,9 @@ const Version = 1
 // Revision 58 added a run lease's continues and guidance, and runner.placed's guidance: a retry or a
 // replacement of a flight's Pilot continues the earlier run's work, and a run that follows a review
 // that could not run starts no Pilot.
-const SchemaRevision = 58
+// Revision 59 added flights.cancel, and the need tools_refused a run ends needs_owner with when its
+// Pilot's tool calls keep being refused.
+const SchemaRevision = 59
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

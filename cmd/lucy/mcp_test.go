@@ -20,7 +20,7 @@ import (
 )
 
 // The oracle is LUCY-VIEW-004 and the slice's decision: about nine tools in under 2k tokens of
-// schema; answer and approve stay the owner's recorded actions, with the CLI's proposal-id and
+// schema; answer, approve and cancel stay the owner's recorded actions, with the CLI's proposal-id and
 // digest rule; no tool merges, pushes or touches config; untrusted text comes back escaped.
 
 // mcpDaemon answers each API method with a canned result and records the calls.
@@ -65,6 +65,7 @@ func mcpFixture(t *testing.T) (*mcpDaemon, *client.Client) {
 		api.MethodAnswer:      api.AnswerResult{Flight: "f1", State: "flying"},
 		api.MethodDecList:     api.CatalogList{},
 		api.MethodApprove:     api.ApproveResult{Flight: "f1", State: "merging"},
+		api.MethodCancel:      api.CancelResult{Flight: "f1", Org: "acme", Run: "f1#1", State: "grounded", Reason: "cancelled", By: "local/uid/1000", Stopped: true},
 		api.MethodBenchReport: api.BenchReport{},
 		api.MethodShReport:    api.ShadowReport{},
 	}}
@@ -127,7 +128,7 @@ func text(t *testing.T, m map[string]any) (string, bool) {
 	return c["text"].(string), r["isError"].(bool)
 }
 
-func TestMCPListsNineSmallTools(t *testing.T) {
+func TestMCPListsTenSmallTools(t *testing.T) {
 	_, c := mcpFixture(t)
 	out := session(t, c,
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`,
@@ -143,7 +144,7 @@ func TestMCPListsNineSmallTools(t *testing.T) {
 	for _, x := range tools {
 		names = append(names, x.(map[string]any)["name"].(string))
 	}
-	want := []string{"status", "flights", "events", "questions", "answer", "decisions", "approve", "bench_report", "shadow_report"}
+	want := []string{"status", "flights", "events", "questions", "answer", "decisions", "approve", "cancel", "bench_report", "shadow_report"}
 	if !slices.Equal(names, want) {
 		t.Fatalf("tools %v", names)
 	}
@@ -165,13 +166,14 @@ func TestMCPToolsCallOnlyTheirReadOrOwnerMethods(t *testing.T) {
 		call(7, "shadow_report", `{}`), call(8, "approve", `{"flight":"f1"}`), call(9, "answer", `{"flight":"f1","answer":"staging"}`),
 		call(10, "merge", `{"flight":"f1"}`), call(11, "approve", `{"flight":"f1","force":true}`),
 		call(12, "flights", `{"org":"acme"}`), call(13, "approve", `{"flight":"f1","proposal":"p7.x"}`),
-		call(14, "status", `{"flight":"f1"}`))
+		call(14, "status", `{"flight":"f1"}`), call(15, "cancel", `{"org":"acme","flight":"f1","run_number":1}`),
+		call(16, "cancel", `{"flight":"f1","run":"1"}`))
 	allowed := []string{api.MethodStatus, api.MethodFlights, api.MethodEvents, api.MethodQuestions, api.MethodAnswer, api.MethodDecList,
-		api.MethodApprove, api.MethodBenchReport, api.MethodShReport}
+		api.MethodApprove, api.MethodCancel, api.MethodBenchReport, api.MethodShReport}
 	d.mu.Lock()
 	calls := slices.Clone(d.calls)
 	d.mu.Unlock()
-	if len(calls) != 9 {
+	if len(calls) != 10 {
 		t.Fatalf("calls %v", calls)
 	}
 	for _, m := range calls {
@@ -182,7 +184,15 @@ func TestMCPToolsCallOnlyTheirReadOrOwnerMethods(t *testing.T) {
 	if out["10"]["error"] == nil {
 		t.Fatalf("an unknown tool: %v", out["10"])
 	}
-	for _, id := range []string{"11", "12", "13", "14"} {
+	if txt, isErr := text(t, out["15"]); isErr || !strings.Contains(txt, "cancelled: acme/f1") || !strings.Contains(txt, "state: grounded") {
+		t.Fatalf("cancel: %q", txt)
+	}
+	var cp api.CancelParams
+	_ = json.Unmarshal(d.params[api.MethodCancel], &cp)
+	if cp != (api.CancelParams{Org: "acme", Flight: "f1", Run: 1}) {
+		t.Fatalf("cancel params %+v", cp)
+	}
+	for _, id := range []string{"11", "12", "13", "14", "16"} {
 		if txt, isErr := text(t, out[id]); !isErr || !strings.Contains(txt, "schema") {
 			t.Fatalf("call %s: an argument the tool does not take: %q", id, txt)
 		}

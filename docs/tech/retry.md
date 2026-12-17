@@ -2,7 +2,7 @@
 id: tech-retry
 title: A retry continues the work
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-VAL-002, LUCY-VAL-003, LUCY-RUN-007]
 ---
@@ -18,7 +18,7 @@ and that run continues the work instead of rebuilding it (issue 235):
   session was lost continues the same way.
 - **The Pilot is told.** Its prompt is the goal plus a note from lucy that an earlier Pilot left
   its work in the checkout (and the commit it ends at), how that run ended (`checks_failed`,
-  `review_failed`, `push_held`, lost), and every answer the owner has given the flight, in the
+  `review_failed`, `push_held`, `tools_refused`, lost), and every answer the owner has given the flight, in the
   owner's words and oldest first, with the Pilot's own question beside an answer to one. The
   owner's words live in the daemon's memory, and are never logged, as the log keeps an answer's
   digest only (an answer to a harness login is not kept at all): a daemon restart between the
@@ -33,3 +33,6 @@ and that run continues the work instead of rebuilding it (issue 235):
   `push_held`, all `needs_owner`. A review-only run in a container is placed by its probe, as a
   validation run is. If the slot does not hold the work that was reviewed (its
   `refs/lucy/resume/<branch>` marker missing, or HEAD elsewhere) the run fails to start.
+
+A run the refusal breaker ended (`tools_refused`) is continued the same way; see
+[cancelling a flight and the refusal breaker](cancel.md), which also covers `lucy cancel`.

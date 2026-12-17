@@ -2,7 +2,7 @@
 id: tech-harness
 title: Harness adapters
 status: active
-version: 10
+version: 11
 owner: ar4mirez
 requirements: [LUCY-RUN-002, LUCY-RUN-003, LUCY-RUN-008, LUCY-RUN-011, LUCY-RUN-013, LUCY-VAL-002]
 ---
@@ -26,6 +26,8 @@ Claude Code adapter is `internal/harness/claudecode`; `lucy runner --harness cla
   Pilot as a worker of the lease's org. Only a ship Pilot proven placed in its org's container is
   allowed `exec` ([policy](policy.md#shell-commands)), on at most 4096 bytes of command; no rule
   allows `fetch`. Exec and fetch text is recorded only redacted, with a digest. Every other prompt is refused.
+  A session whose calls keep being refused is ended by the runner's refusal breaker
+  ([cancelling a flight and the refusal breaker](cancel.md)).
 - **Questions** (LUCY-RUN-013). AskUserQuestion streams as `asking` with the question's id on
   every repeat. The broker records `run.answered` (id and digest) and resends the text in each
   heartbeat reply until the runner acknowledges the id; an asking event for an answered id is

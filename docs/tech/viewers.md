@@ -2,7 +2,7 @@
 id: tech-viewers
 title: "lucy: viewers"
 status: active
-version: 9
+version: 12
 owner: ar4mirez
 requirements: [LUCY-VIEW-001, LUCY-VIEW-002, LUCY-VIEW-004, LUCY-VIEW-003, LUCY-VIEW-005, LUCY-VIEW-007]
 ---
@@ -92,15 +92,16 @@ standard library. It talks to the daemon over the same unix socket as the CLI, u
 user, so it has the owner's scopes and adds no authority of its own; each call is recorded as the
 CLI's are.
 
-- **Nine tools,** each one call of one API method, in under 2k tokens of schema (a test holds the
+- **Ten tools,** each one call of one API method, in under 2k tokens of schema (a test holds the
   listed schema under 8000 bytes): `status`, `flights`, `events` (`run`, `after`, `limit`),
   `questions`, `decisions` (`all`), `bench_report` (`org`) and `shadow_report` (`org`) read;
-  `answer` (`flight` with `answer` or `proposal`) and `approve` (`flight`) are the owner's recorded
+  `answer` (`flight` with `answer` or `proposal`), `approve` (`flight`) and `cancel` (`org`,
+  `flight`, optional `run_number`: [cancelling a flight](cancel.md)) are the owner's recorded
   actions.
 - **The CLI's rules.** `answer` takes either a typed answer or a proposal as `lucy questions` shows
   it, `p<id>.<digest>`: the proposal's id and the question's digest, so a proposal for a question
   that changed since is refused, exactly as `lucy answer --accept-proposal`. `approve` is
-  `lucy approve`: lucy decides the merge again on today's facts.
+  `lucy approve`: lucy decides the merge again on today's facts. `cancel` is `lucy cancel`.
 - **Nothing else.** No tool merges, pushes, reloads or edits config; an unknown tool, or an argument
   a tool's schema does not name, is refused before any call.
 - **Untrusted text.** Each tool answers with the CLI's own rows, so everything a run or a forge wrote

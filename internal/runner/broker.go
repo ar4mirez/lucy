@@ -721,8 +721,8 @@ func (b *Broker) Finish(ctx context.Context, runner, run string, fence int64, re
 		return fmt.Errorf("%w: a cost of %d millionths of a dollar", ErrInvalid, res.CostMicros)
 	}
 	if (res.Outcome == OutcomeNeedsOwner) != (res.Need != "") || (res.Need != "" && !KnownNeed(res.Need)) {
-		return fmt.Errorf("%w: a needs_owner run, and only one, names a known need (%s, %s, %s, %s, %s or %s), not %q", ErrInvalid,
-			harness.NeedLogin, NeedChecks, NeedChecksUnavailable, NeedPush, NeedReview, NeedReviewUnavailable, res.Need)
+		return fmt.Errorf("%w: a needs_owner run, and only one, names a known need (%s, %s, %s, %s, %s, %s or %s), not %q", ErrInvalid,
+			harness.NeedLogin, NeedChecks, NeedChecksUnavailable, NeedPush, NeedReview, NeedReviewUnavailable, NeedRefused, res.Need)
 	}
 	if (res.Commit != "" || res.Branch != "") && res.Outcome != OutcomeDone {
 		return fmt.Errorf("%w: only a done run reports a pushed commit", ErrInvalid)

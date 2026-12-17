@@ -1498,6 +1498,12 @@ func ownerNeedQuestion(org, runner, session, need string) string {
 		return "The Pilot's work passed lucy check, but lucy's review of it could not run (for example the org's daily model token budget is spent), " +
 			"so nothing was pushed. Why is in the run's events: " + events + ". The work is kept. " +
 			"Answer here (for example: retry, once the review can run) and lucy starts a run on that work: no new Pilot, only lucy check, the review and the push gate again."
+	case "tools_refused":
+		return "The Pilot's tool calls kept being refused, so lucy ended its session instead of letting it spend tokens on work it cannot do. " +
+			"Which tool was refused, and the rule that refused it, are in the run's events: " + events + ". " +
+			"Change the Runway's policy or the Flight's goal if the Pilot needs that tool, or say here what it should do without it. " +
+			"Answer here (for example: retry, with any guidance for the Pilot) and lucy starts a new Pilot on the flight, from the last commit the earlier Pilot made, " +
+			"and tells it your answer. lucy cancel ends the flight instead."
 	case "push_held":
 		return "lucy's push gate did not clear the Pilot's work, so nothing was pushed and no pull request was opened. " +
 			"Each gate that did not pass, and why, is in the run's events: " + events + ". " +
@@ -1609,8 +1615,15 @@ func (t *Tower) AcknowledgeReopen(ctx context.Context, id string, issue int, by 
 	return t.record(ctx, f, by, ReopenAcknowledged{Issue: issue})
 }
 
-// ErrNoFlight refuses a merge of a flight the Tower does not have.
+// ErrNoFlight refuses a merge or a cancel of a flight the Tower does not have.
 var ErrNoFlight = errors.New("tower: no such flight")
+
+// ErrNoRun refuses a cancel that names a run the flight's current Pilot is not.
+var ErrNoRun = errors.New("tower: the flight's current run is not that one")
+
+// ErrNotCancellable refuses a cancel of a flight that has ended, or whose work is a pull request in
+// review: no run of it is live to stop.
+var ErrNotCancellable = errors.New("tower: the flight has no run to cancel")
 
 // ErrNotInReview refuses a merge of a flight with no pull request in review or holding.
 var ErrNotInReview = errors.New("tower: the flight has no pull request in review or holding")
@@ -1646,4 +1659,43 @@ func (t *Tower) MergeNow(ctx context.Context, id string) (Status, error) {
 		return Status{}, err
 	}
 	return f.status(t.cfg.Backoff), nil
+}
+
+// Cancel is the owner ending a flight (issue 230): the flight's live run is stopped, and the flight
+// is grounded as cancelled, recorded under by, the caller, so the log says who and when. A queued run
+// finishes as stopped at once; a leased one is told on its runner's next heartbeat, kills its Pilot
+// and finishes as stopped, and its worktree slot then lands or is quarantined as for any run. The
+// flight is grounded now, so no replacement Pilot starts. generation, when not 0, must be the
+// flight's current run's. A flight that asks the owner something (even one whose run already ended
+// needing the owner) is cancelled too. org must be the flight's.
+//
+// A flight whose pull request is in review or holding has no run to stop: it is refused, and its
+// merge stays the owner's to decide.
+func (t *Tower) Cancel(ctx context.Context, id, org string, generation int, by string) (st Status, stopped bool, err error) {
+	f, ok := t.flights[id]
+	if !ok || f.spec.Org != org {
+		return Status{}, false, fmt.Errorf("%w: %q", ErrNoFlight, org+"/"+id)
+	}
+	switch f.state {
+	case StateDispatched, StateFlying, StateAsking:
+	default:
+		return Status{}, false, fmt.Errorf("%w: it is %s", ErrNotCancellable, f.state)
+	}
+	if generation != 0 && generation != f.generation {
+		return Status{}, false, fmt.Errorf("%w: it is run %d", ErrNoRun, f.generation)
+	}
+	who := capText(by)
+	var events []eventstore.Payload
+	if f.state == StateFlying || f.state == StateAsking && f.need == "" { // a Pilot's session is live
+		if err := t.cfg.Runtime.Stop(ctx, f.session); err != nil {
+			return Status{}, false, err
+		}
+		stopped = true
+		events = append(events, PilotExited{Session: f.session, Generation: f.generation, Exit: ExitStopped, Reason: "cancelled by " + who})
+	}
+	events = append(events, Grounded{Reason: GroundCancelled, Detail: "cancelled by " + who})
+	if err := t.record(ctx, f, by, events...); err != nil {
+		return Status{}, false, err
+	}
+	return f.status(t.cfg.Backoff), stopped, nil
 }
