@@ -52,6 +52,8 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Fixed
 
+- A base clone that has its origin but no fetch refspec (#223) is given the refspec the next time
+  the pool uses it, instead of being accepted as it was, so a fetch updates `refs/remotes/origin`.
 - `lucy check` no longer reuses a failed stage. Only a pass is reused for the same tree and stage
   config; a stage that failed runs again, so a flaky test can pass on the same tree instead of
   failing from the cache until the tree changes (#234). The failure is still recorded.

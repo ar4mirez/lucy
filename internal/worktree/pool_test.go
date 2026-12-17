@@ -822,6 +822,36 @@ func TestBaseCloneWithoutOriginIsRepaired(t *testing.T) {
 	}
 }
 
+// A base clone that has its origin but no fetch refspec, as when its origin was added by hand, is
+// given the refspec, so a fetch updates refs/remotes/origin.
+func TestBaseCloneWithoutRefspecIsRepaired(t *testing.T) {
+	f := open(t)
+	dir := filepath.Join(f.pool.Root, "acme", "web", "base.git")
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.must(f.g.run(ctx, f.dir, "init", "--quiet", "--bare", "--", dir))
+	f.must(f.g.run(ctx, dir, "remote", "add", "origin", "--", f.repo.Remote))
+	f.must(f.g.run(ctx, dir, "config", "--unset-all", "remote.origin.fetch"))
+	if _, err := f.g.run(ctx, dir, "config", "--get", "remote.origin.fetch"); err == nil {
+		t.Fatal("the fixture has a refspec already")
+	}
+	l, err := f.pool.Acquire(ctx, f.repo, "f1#1", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.BaseSHA != f.head(f.work) {
+		t.Fatalf("lease %+v", l)
+	}
+	spec, err := f.g.run(ctx, dir, "config", "--get-all", "remote.origin.fetch")
+	if err != nil || spec != originRefspec {
+		t.Fatalf("refspec %q, %v", spec, err)
+	}
+	if _, err := f.g.run(ctx, dir, "rev-parse", "--verify", "refs/remotes/origin/main"); err != nil {
+		t.Fatalf("refs/remotes/origin/main: %v", err)
+	}
+}
+
 // Leases of a repository made at once, on its first use, all succeed with distinct slots.
 func TestConcurrentAcquires(t *testing.T) {
 	f := open(t)

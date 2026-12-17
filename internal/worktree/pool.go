@@ -869,6 +869,9 @@ func (p *Pool) query(ctx context.Context, q string, args ...any) ([]SlotInfo, er
 	return out, rows.Err()
 }
 
+// originRefspec is the fetch refspec a base clone's origin carries.
+const originRefspec = "+refs/heads/*:refs/remotes/origin/*"
+
 func (p *Pool) basePath(repo Repo) string {
 	return filepath.Join(p.Root, repo.Org, repo.Name, "base.git")
 }
@@ -876,13 +879,15 @@ func (p *Pool) basePath(repo Repo) string {
 // baseClone returns the repository's bare clone, making it on first use: a bare repository whose
 // origin is the remote, fetched into refs/remotes/origin. A clone left with no origin (making it
 // stopped before the remote was added) is given its origin while it holds no refs; an existing
-// clone of another remote, or one with refs and no origin, is refused.
+// clone of another remote, or one with refs and no origin, is refused. A clone that has the
+// origin but no fetch refspec (its origin added by hand, or making it stopped between the two
+// steps) is given the refspec, for without one a fetch updates no refs/remotes/origin ref.
 func (p *Pool) baseClone(ctx context.Context, repo Repo) (string, error) {
 	dir := p.basePath(repo)
 	g := p.git()
 	steps := [][]string{
 		{"-C", dir, "remote", "add", "origin", "--", repo.Remote},
-		{"-C", dir, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"},
+		{"-C", dir, "config", "remote.origin.fetch", originRefspec},
 	}
 	if fi, err := os.Lstat(dir); err == nil {
 		if !fi.IsDir() {
@@ -904,6 +909,19 @@ func (p *Pool) baseClone(ctx context.Context, repo Repo) (string, error) {
 		case url != repo.Remote:
 			return "", fmt.Errorf("%w: %s/%s is a clone of %q, not %q", ErrInvalid, repo.Org, repo.Name, url, repo.Remote)
 		default:
+			spec, err := g.run(ctx, dir, "config", "--get-all", "remote.origin.fetch")
+			switch {
+			case errors.As(err, &ee) && ee.ExitCode() == 1:
+				if _, err := g.run(ctx, dir, "config", "remote.origin.fetch", originRefspec); err != nil {
+					return "", err
+				}
+			case err != nil:
+				return "", err
+			case strings.TrimSpace(spec) == "":
+				if _, err := g.run(ctx, dir, "config", "--replace-all", "remote.origin.fetch", originRefspec); err != nil {
+					return "", err
+				}
+			}
 			return dir, nil
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
