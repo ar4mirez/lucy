@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -412,17 +413,35 @@ func TestAPlannedRunnerRestartLosesNoWork(t *testing.T) {
 	}
 }
 
-// No runner: the run stays queued, the Pilot timeout stops it and the flight is grounded, and the
-// stopped run is never leased.
-func TestNoRunnerTimesOut(t *testing.T) {
-	w := newWorld(t, 0)
+// No runner: the run stays queued past the Pilot timeout and the flight is not grounded. It says
+// it waits on the owner to start a runner, and when a runner appears it leases the very run that
+// waited, and the flight flies on with the notice gone (audit item D3).
+func TestNoRunnerWaitsOnTheOwner(t *testing.T) {
+	w := newWorld(t, 1)
+	w.silent[0] = true
 	w.dispatch("f1")
-	w.fly(nil)
-	if s := w.flight("f1"); s.State != tower.StateGrounded || s.Reason != tower.GroundTimeout {
+	w.fly(func(minute int) {
+		s := w.flight("f1")
+		switch {
+		case minute == 3 && s.Waiting != "":
+			t.Errorf("minute 3: flagged before the runner wait: %+v", s)
+		case minute == 10 && (s.State != tower.StateFlying || !strings.Contains(s.Waiting, "no runner is serving org acme")):
+			t.Errorf("minute 10: %+v", s)
+		case minute == 45:
+			if s.State != tower.StateFlying || s.Waiting == "" {
+				t.Errorf("minute 45, past the Pilot timeout: the flight must wait, not ground: %+v", s)
+			}
+			if rs := w.runs(); len(rs) != 1 || rs[0].State != runner.StateQueued {
+				t.Errorf("minute 45: runs %+v", rs)
+			}
+			w.silent[0] = false // the owner starts a runner
+		}
+	})
+	if s := w.flight("f1"); s.State == tower.StateGrounded || s.Waiting != "" {
 		t.Fatalf("flight %+v", s)
 	}
-	if rs := w.runs(); len(rs) != 1 || rs[0].State != runner.StateStopped {
-		t.Fatalf("runs %+v", rs)
+	if rs := w.runs(); len(rs) != 1 || rs[0].State != runner.StateDone {
+		t.Fatalf("the waiting run was not the one a runner leased: %+v", rs)
 	}
 }
 

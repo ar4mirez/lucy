@@ -353,6 +353,13 @@ func (m *tuiModel) orgsLine() string {
 	for _, o := range orgs {
 		parts = append(parts, fmt.Sprintf("%s: %d flights, %d live runs", untrusted(o), flights[o], live[o]))
 	}
+	noRunner := map[string]bool{}
+	for _, f := range m.snap.flights.Flights {
+		if f.Waiting != "" && !noRunner[f.Org] {
+			noRunner[f.Org] = true
+			parts = append(parts, fmt.Sprintf("%s: no runner is connected, start one with lucy runner --org %s", untrusted(f.Org), untrusted(f.Org)))
+		}
+	}
 	waiting := len(m.snap.decisions.Decisions)
 	parts = append(parts, fmt.Sprintf("%d decisions wait on you", waiting))
 	return strings.Join(parts, " · ")
@@ -363,8 +370,12 @@ func (m *tuiModel) lines() []string {
 	switch tuiTabs[m.tab] {
 	case "flights":
 		for _, f := range m.snap.flights.Flights {
+			goal := untrusted(f.Goal)
+			if f.Waiting != "" {
+				goal = "[waiting: no runner] " + goal
+			}
 			out = append(out, fmt.Sprintf("%-28s %-10s %-14s runs %-3d %s", untrusted(f.Org+"/"+f.Name), untrusted(f.State),
-				condText(f.Ready), f.Runs, untrusted(f.Goal)))
+				condText(f.Ready), f.Runs, goal))
 		}
 	case "runs":
 		for _, r := range m.runsNewestFirst() {

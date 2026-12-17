@@ -25,10 +25,14 @@ type PilotState string
 // Pilot states.
 const (
 	PilotRunning PilotState = "running" // working
-	PilotAsking  PilotState = "asking"  // waiting on an answer to its question
-	PilotDone    PilotState = "done"    // finished; its pull request is open
-	PilotFailed  PilotState = "failed"  // gave up, with a reason
-	PilotLost    PilotState = "lost"    // the session is gone: the process crashed or the runner lost it
+	// PilotQueued: the session is queued and no runner has taken it yet. It is not working, so the
+	// Pilot timeout does not apply: the Tower waits for a runner, and tells the owner when none has
+	// come within Config.RunnerWait.
+	PilotQueued PilotState = "queued"
+	PilotAsking PilotState = "asking" // waiting on an answer to its question
+	PilotDone   PilotState = "done"   // finished; its pull request is open
+	PilotFailed PilotState = "failed" // gave up, with a reason
+	PilotLost   PilotState = "lost"   // the session is gone: the process crashed or the runner lost it
 	// PilotNeedsOwner: the session did not start because its harness needs the owner first (Need,
 	// a known code, never agent text), so the Tower holds the flight for the owner (LUCY-RUN-008).
 	PilotNeedsOwner PilotState = "needs_owner"

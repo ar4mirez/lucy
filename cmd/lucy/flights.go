@@ -118,6 +118,9 @@ func writeFlights(stdout io.Writer, list api.FlightList) {
 		tokens := f.Tokens.Input + f.Tokens.Output + f.Tokens.CacheRead + f.Tokens.CacheWrite
 		fmt.Fprintf(stdout, "  %s/%s,%s,%s,%s,%s,%d,%d,%s,%s,%s\n", f.Org, f.Name, f.Shape, condText(f.Ready), condText(f.Dispatched), f.State,
 			f.Runs, tokens, dollars(f.CostMicros), untrusted(f.Class), untrusted(f.Goal))
+		if f.Waiting != "" {
+			fmt.Fprintf(stdout, "    %s\n", untrusted(f.Waiting))
+		}
 	}
 }
 

@@ -67,7 +67,7 @@ func (r Runtime) Poll(ctx context.Context, session string) (tower.PilotReport, e
 	}
 	switch ri.State {
 	case StateQueued:
-		return tower.PilotReport{State: tower.PilotRunning}, nil // waiting for a runner; the Pilot timeout still applies
+		return tower.PilotReport{State: tower.PilotQueued}, nil // waiting for a runner: the Tower never grounds a flight for lack of one
 	case StateLeased:
 		if ri.Asking {
 			return tower.PilotReport{State: tower.PilotAsking, Activity: ri.Activity, Question: ri.Question}, nil
