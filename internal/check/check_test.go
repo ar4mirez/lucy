@@ -353,9 +353,10 @@ func TestRunShowsFailuresAndReusesResults(t *testing.T) {
 	if check.Passed(rs) || !rs[1].Failed() || rs[2].Failed() {
 		t.Fatal("a failed hard stage must fail the check, a soft one must not")
 	}
-	// The same tree and configs: every result is reused, nothing runs again.
+	// The same tree and configs: a pass is reused and does not run again; a fail is not reused, it
+	// runs again, and shows the same output.
 	rs2, err := r.Run(ctx, dir, cfg)
-	if err != nil || !rs2[0].Cached || !rs2[1].Cached || rs2[1].Tail != rs[1].Tail {
+	if err != nil || !rs2[0].Cached || rs2[1].Cached || rs2[2].Cached || rs2[1].Outcome != check.Fail || rs2[1].Tail != rs[1].Tail {
 		t.Fatalf("again: %+v, %v", rs2, err)
 	}
 	if b, _ := os.ReadFile(counter); strings.Count(string(b), "built") != 1 {
@@ -367,7 +368,7 @@ func TestRunShowsFailuresAndReusesResults(t *testing.T) {
 		t.Fatal("a changed tree reused a result")
 	}
 	cfg.Stages[0].Run = append(cfg.Stages[0].Run, "again")
-	if rs4, _ := r.Run(ctx, dir, cfg); rs4[0].Cached || !rs4[1].Cached {
+	if rs4, _ := r.Run(ctx, dir, cfg); rs4[0].Cached || rs4[1].Cached {
 		t.Fatalf("a changed stage config: %+v", rs4)
 	}
 }
@@ -579,11 +580,11 @@ func TestStagesRunElsewhereAreKeyedHere(t *testing.T) {
 	if rs[2].Outcome != check.Error || !strings.Contains(rs[2].Tail, "no outcome lucy knows") {
 		t.Fatalf("the lint's result %+v", rs[2])
 	}
-	// The kept pass and fail are reused: only the stage whose result was an error is sent again.
+	// The kept pass is reused; the fail is run again, as is the stage whose result was an error.
 	if _, err := r.Run(ctx, dir, cfg); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.asked) != 2 || !slices.Equal(e.asked[0], []string{"build", "test", "lint"}) || !slices.Equal(e.asked[1], []string{"lint"}) {
+	if len(e.asked) != 2 || !slices.Equal(e.asked[0], []string{"build", "test", "lint"}) || !slices.Equal(e.asked[1], []string{"test", "lint"}) {
 		t.Fatalf("asked %q", e.asked)
 	}
 	e.answer = func([]check.Stage) []check.Result { return []check.Result{{Stage: "test", Outcome: check.Pass}} }

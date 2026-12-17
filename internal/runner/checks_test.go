@@ -296,3 +296,24 @@ func TestADamagedWorktreeIsHeld(t *testing.T) {
 		})
 	}
 }
+
+// A failure's event text is capped to MaxTextBytes: the failing lines keep the start of it and the
+// end of the output the rest, so a long run of passing lines never pushes the failure out.
+func TestStageOutputKeepsTheFailingLinesAndTheEnd(t *testing.T) {
+	var log strings.Builder
+	log.WriteString("--- FAIL: TestTimingFlake (0.01s)\n    flake_test.go:12: took 3s\nFAIL\nFAIL\texample.com/sandbox\t0.30s\n")
+	for i := 0; i < 200; i++ {
+		log.WriteString("ok  \texample.com/pkg" + strconv.Itoa(i) + "\t0.01s\n")
+	}
+	log.WriteString("FAIL\n")
+	r := check.Result{Stage: "test", Enforcement: check.Hard, Outcome: check.Fail, Exit: 1, Tail: check.Tail([]byte(log.String()))}
+	got := stageOutput(r)
+	if len(got) > MaxTextBytes || !strings.Contains(got, "--- FAIL: TestTimingFlake (0.01s)\n    flake_test.go:12: took 3s") ||
+		!strings.HasSuffix(got, "example.com/pkg199      0.01s\nFAIL") || strings.Contains(got, "\t") {
+		t.Fatalf("%d bytes: %q", len(got), got)
+	}
+	// The prompt back to the session carries the whole excerpt.
+	if p := fixPrompt([]check.Result{r}, 1); !strings.Contains(p, "--- FAIL: TestTimingFlake (0.01s)") || !strings.Contains(p, "pkg199") {
+		t.Fatalf("%q", p)
+	}
+}
