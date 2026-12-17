@@ -152,4 +152,7 @@ jobs:
           # and watchdog is reported as Apache-2.0 AND Python-2.0. Named one by one, so neither
           # licence is allowed for any other dependency. An exception here skips the licence
           # check only; a known vulnerability in these packages still fails the job.
-          allow-dependencies-licenses: pkg:pypi/certifi, pkg:pypi/pathspec, pkg:pypi/watchdog
+          # golang.org/x/sys is reported as BSD-3-Clause AND LicenseRef-scancode-google-patent-license-golang
+          # (BSD-3-Clause plus Google's Go patent grant). It is named alone, so the patent-grant
+          # licence is not allowed for any other dependency, and its vulnerability checks still apply.
+          allow-dependencies-licenses: pkg:pypi/certifi, pkg:pypi/pathspec, pkg:pypi/watchdog, pkg:golang/golang.org/x/sys
