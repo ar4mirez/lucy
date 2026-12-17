@@ -190,7 +190,26 @@ type Task struct {
 	// head it checks, reviews and proves, with no Pilot and no push, and that pull request.
 	Head        string `json:"head,omitempty"`
 	PullRequest int    `json:"pull_request,omitempty"`
+	// Continues says how the flight's previous Pilot run ended, when this run follows one: the
+	// need it ended needs_owner with (NeedChecks, NeedReviewUnavailable, ...), or ContinuesLost
+	// for a run that was lost. Empty for the flight's first run, and for a restart after a run
+	// that ended any other way. A run's slot already holds that run's work (worktree.Pool.Earlier).
+	Continues string `json:"continues,omitempty"`
 }
+
+// ContinuesLost is Task.Continues for a run that follows one whose lease expired.
+const ContinuesLost = "lost"
+
+// validContinues reports whether c is a value Task.Continues may hold.
+func validContinues(c string) bool { return c == "" || c == ContinuesLost || KnownNeed(c) }
+
+// ReviewOnly reports whether the run is a ship run that follows one whose work passed lucy check
+// but whose review could not run (NeedReviewUnavailable): the work is already in its slot, so the
+// run starts no Pilot. It runs lucy check on that work (the kept passes make it quick), asks for
+// the review and the push gate, and ends for the owner as any run does when one of them does not
+// pass. Like a validation run it gets no gateway capability, and its placement in a container is
+// its probe's.
+func (t Task) ReviewOnly() bool { return t.Ship() && t.Continues == NeedReviewUnavailable }
 
 // Validation reports whether the run is a validation-only run of a holder flight's head (D15).
 func (t Task) Validation() bool { return t.Delivery == tower.DeliveryValidate }
@@ -224,6 +243,11 @@ type Lease struct {
 	// Capability is the run's capability token for its org's gateway (LUCY-CRED-003), when the
 	// daemon issued one. It is never serialized, logged or given to the work's environment.
 	Capability string `json:"-"`
+	// Guidance is what the owner has told the flight's earlier Pilots, as the Tower relayed it
+	// when it started this run (Broker.Guide): the owner's words, for the next Pilot's prompt.
+	// Like the owner's answers it is kept in the daemon's memory only, so it is never serialized
+	// or logged, and a container run gets it with its goal, once its placement is proven.
+	Guidance string `json:"-"`
 	// Relay is where lucy is in the org's container, as the run's placement probe said (Place): the
 	// runner registers it with berth as the relay of the run's checkouts. It stays in the runner.
 	Relay string `json:"-"`
@@ -329,6 +353,28 @@ func RunID(flight string, generation int) string {
 	return flight + "#" + strconv.Itoa(generation)
 }
 
+// maxEarlierRuns bounds how many earlier generations of a flight EarlierRuns names.
+const maxEarlierRuns = 50
+
+// EarlierRuns returns the run ids of the generations of run's flight before run's own, newest
+// first, at most maxEarlierRuns of them: the runs whose work a replacement or a retry continues.
+// It returns none for an id that is not a Pilot run's (RunID).
+func EarlierRuns(run string) []string {
+	i := strings.LastIndex(run, "#")
+	if i <= 0 {
+		return nil
+	}
+	gen, err := strconv.Atoi(run[i+1:])
+	if err != nil || gen < 2 || run[i+1:] != strconv.Itoa(gen) {
+		return nil
+	}
+	var out []string
+	for g := gen - 1; g >= 1 && len(out) < maxEarlierRuns; g-- {
+		out = append(out, RunID(run[:i], g))
+	}
+	return out
+}
+
 var runnerID = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
 
 // CheckRunnerID reports whether id is a valid runner id: lower case letters, digits, '.', '_'
@@ -347,6 +393,10 @@ func checkTask(t Task) error {
 		return bad("a task needs a run, an org, a project, a flight and a goal")
 	case t.Generation < 1:
 		return bad("a task's generation starts at 1")
+	case !validContinues(t.Continues):
+		return bad(fmt.Sprintf("a task cannot continue a run that ended %q", t.Continues))
+	case t.Continues != "" && t.Generation < 2:
+		return bad("a task's first generation continues no run")
 	case len(t.Run) > maxIDBytes || len(t.Org) > maxIDBytes || len(t.Project) > maxIDBytes || len(t.Flight) > maxIDBytes:
 		return bad("a task's run, org, project and flight are at most 200 bytes")
 	case strings.ContainsAny(t.Org, "/#") || strings.ContainsRune(t.Run, '/'):

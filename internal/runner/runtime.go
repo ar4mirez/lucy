@@ -25,8 +25,15 @@ var _ tower.Runtime = Runtime{}
 // so the flight is grounded; any other error (the store, an outage) the Tower retries.
 func (r Runtime) Start(ctx context.Context, req tower.PilotRequest) (string, error) {
 	run := RunID(req.Flight, req.Generation)
+	continues := req.Continues
+	if req.Generation < 2 || !validContinues(continues) {
+		continues = "" // a value no run is told: the run is as any other
+	}
+	// Kept before the run is queued, so a runner that leases it at once is told it.
+	r.Broker.Guide(run, req.Guidance)
 	err := r.Broker.Submit(ctx, Task{Run: run, Org: req.Org, Project: req.Project, Flight: req.Flight,
-		Generation: req.Generation, Goal: req.Goal, Base: req.Base, Delivery: req.Delivery, Head: req.Head, PullRequest: req.PR})
+		Generation: req.Generation, Goal: req.Goal, Base: req.Base, Delivery: req.Delivery, Head: req.Head, PullRequest: req.PR,
+		Continues: continues})
 	if errors.Is(err, ErrExists) {
 		ri, rerr := r.Broker.Run(ctx, run)
 		if rerr != nil {
@@ -35,6 +42,9 @@ func (r Runtime) Start(ctx context.Context, req tower.PilotRequest) (string, err
 		if ri.Org == req.Org && ri.Flight == req.Flight && ri.Generation == req.Generation {
 			return run, nil
 		}
+	}
+	if err != nil {
+		r.Broker.dropAnswer(run) // nothing was queued: nothing is told
 	}
 	if errors.Is(err, ErrInvalid) || errors.Is(err, ErrExists) || errors.Is(err, ErrStale) {
 		return "", fmt.Errorf("%w: %w", tower.ErrStartRefused, err)

@@ -36,10 +36,16 @@ type Leased struct {
 
 // Prepared records a leased slot made ready for its run: its worktree is at BaseSHA, on the run's
 // branch. Only then does the run's work start in it.
+//
+// A run that continues the work an earlier run of its flight left starts at Resumed, a commit
+// ahead of BaseSHA (the commit that work forks from the base branch at), on the branch of the
+// earlier run ResumedFrom, which stays as it was.
 type Prepared struct {
-	Slot    int    `json:"slot"`
-	Run     string `json:"run"`
-	BaseSHA string `json:"base_sha"`
+	Slot        int    `json:"slot"`
+	Run         string `json:"run"`
+	BaseSHA     string `json:"base_sha"`
+	Resumed     string `json:"resumed,omitempty"`
+	ResumedFrom string `json:"resumed_from,omitempty"`
 }
 
 // PrepareFailed records a leased slot that could not be made ready for its run, for a reason that

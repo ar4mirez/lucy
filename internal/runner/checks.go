@@ -29,13 +29,19 @@ const MaxCheckAttempts = 5
 const NeedPush = "push_held"
 
 // NeedReview is what a run needs the owner for when the daemon's review of its commit still finds
-// blockers after the fix rounds, or could not run (a spent budget, a failed call): nothing was
-// pushed (LUCY-VAL-003).
+// blockers after the fix rounds: nothing was pushed (LUCY-VAL-003).
 const NeedReview = "review_failed"
+
+// NeedReviewUnavailable is what a run needs the owner for when its work passed lucy check but the
+// daemon's review of it could not run (a spent model budget, a failed call, a review that did not
+// finish): nothing was pushed, and the work is kept. The owner's retry starts a review-only run on
+// that work, never a new Pilot (Task.ReviewOnly).
+const NeedReviewUnavailable = "review_unavailable"
 
 // KnownNeed reports whether need is one a run may end needs_owner with.
 func KnownNeed(need string) bool {
-	return need == harness.NeedLogin || need == NeedChecks || need == NeedChecksUnavailable || need == NeedPush || need == NeedReview
+	return need == harness.NeedLogin || need == NeedChecks || need == NeedChecksUnavailable || need == NeedPush || need == NeedReview ||
+		need == NeedReviewUnavailable
 }
 
 // MaxFixRounds is how many times a Pilot whose work fails lucy check gets the failures back in its
@@ -240,15 +246,8 @@ func (pe *processExecution) afterTurn(exit *harness.Exit) {
 		}
 	}
 	pe.mu.Lock()
-	switch next {
-	case "exhausted":
-		pe.need = NeedChecks
-	case "unavailable":
-		pe.need = NeedChecksUnavailable
-	case "held":
-		pe.need = NeedPush
-	case "review_failed":
-		pe.need = NeedReview
+	if need := needFor(next); need != "" {
+		pe.need = need
 	}
 	pe.mu.Unlock()
 	_ = pe.conn.Close() // the session is over: closing its input lets the harness exit

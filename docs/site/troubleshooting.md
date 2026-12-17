@@ -2,7 +2,7 @@
 id: site-troubleshooting
 title: Troubleshooting
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: []
 ---
@@ -69,7 +69,8 @@ the base branch.
 | The org's home has no login | [Log the host Pilot in](get-started/model-access.md#log-the-host-pilot-in) |
 | The harness version does not match | Run `lucy preflight` |
 | `401 Unauthorized` from the gateway or model | The stored value or the route's auth line is wrong. A subscription token needs `prefix: "Bearer "`, an API key `header: x-api-key`. Store it again, then restart daemon and gateway |
-| The review could not run | Check the gateway is running, and that the daily token budget is not spent |
+| The review could not run (`review_unavailable`) | Check the gateway is running, and that the daily token budget is not spent, then answer the Flight (`lucy answer`, for example `retry`). lucy keeps the work that passed `lucy check` and runs only the check, the review and the push on it, with no new Pilot |
+| A retry started over | It should not: a retry starts from the earlier run's last commit and tells the new Pilot what you answered. Read the new run's first events (`lucy events`) for `continues an earlier run's work`; if the earlier run left no commits, or they have landed, it starts from the base |
 | Scans are not configured | Add check stages of kind `sast` and `dependencies` |
 | `lucy check` failed | Its stage output is in the events. lucy caches a result per file tree, so a flaky failure repeats until the files change |
 

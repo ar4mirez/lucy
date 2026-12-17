@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 33
+version: 34
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007, LUCY-VAL-011]
 ---
@@ -114,7 +114,8 @@ to the same warm session as a new turn, and checks again when that turn ends: at
 rounds. When the checks still fail after the second, the session ends and the run finishes
 `needs_owner` with the need `checks_failed`: nothing is pushed, and the Tower asks the owner, in
 its own words, what next; the owner's answer starts a new Pilot on the flight, which gets two fix
-rounds of its own. A Runway without checks, or a run whose work tree is not the top of its own
+rounds of its own and starts from the earlier run's last commit, told what the owner answered
+([a retry continues the work](retry.md)). A Runway without checks, or a run whose work tree is not the top of its own
 repository checkout (a scratch directory, even one inside some other work tree), ends as before,
 with a note in the run's events.
 
@@ -124,7 +125,7 @@ never `checks_failed` and uses no fix round. The runner tries that step again wi
 backoff as a Pilot's start retries, at most five times, until the run is stopped. When it still
 cannot, the session ends and the run finishes `needs_owner` with the need `checks_unavailable`
 and the reason `checks could not run: <error>`; the Tower asks the owner, in its own words, and
-the answer starts a new Pilot.
+the answer starts a new Pilot on the earlier run's work.
 
 For either need the run's displayed reason is the need itself, never runner text. The Tower's
 question points the owner at the run's events, with the exact command to read them:
@@ -171,7 +172,7 @@ checks. See [the forge client](forge.md).
 
 When a gate fails or Git cannot confirm the push, the run ends `needs_owner` with the need
 `push_held`. The run's events name each failing gate and its reason. The Tower asks
-the owner in its own words; the owner's answer starts a new Pilot. The one exception is a
+the owner in its own words; the owner's answer starts a new Pilot on the earlier run's work. The one exception is a
 `public-text` finding only in the run's commit messages, which goes back to the Pilot within the fix
 rounds first ([public text](public-text.md)). A run with no repository
 checkout pushes nothing and ends done with no pull request. A run whose leased worktree is no longer
@@ -271,9 +272,18 @@ is not retried. The daemon reviews in the background and records `review.complet
   (Claude Code's: `anthropic`) is allowed and recorded as same-family. The run stores reviewer text
   as data in its events and gives it to the Pilot only inside a fix-round message.
 - **Outcome.** No blocker: the push gate's `review-passed` passes. Blockers go back to the same warm
-  session within the same two fix rounds as check failures; after them, or when the review could
-  not run, the run ends `needs_owner` with `review_failed`, and nothing is pushed. A Runway without
+  session within the same two fix rounds as check failures; after them the run ends `needs_owner`
+  with `review_failed`, and nothing is pushed. When the review could not run (a spent token
+  budget, a failed call, a review that did not finish), the work passed `lucy check` and nothing
+  says it is wrong, so the run ends `needs_owner` with `review_unavailable` instead, and the work
+  is kept ([a retry continues the work](retry.md)). A Runway without
   a reviewer fails the gate, and its work waits for the owner.
+
+## A retry continues the work
+
+The owner's answer after a run ends `needs_owner` starts the next run from the earlier run's last
+commit, told what the owner said; after `review_unavailable` it starts a review-only run, with no
+new Pilot. [A retry continues the work](retry.md) has the details.
 
 ## Docs check
 

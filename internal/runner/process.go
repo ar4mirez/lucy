@@ -116,7 +116,7 @@ const prDirective = harness.PRDirective
 // repository instructions from (LUCY-RUN-007); its TMPDIR stays its scratch directory. A run whose
 // worktree could not be leased fails without starting.
 func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error) {
-	if (len(p.Command) == 0 || p.Command[0] == "") && !l.Validation() {
+	if (len(p.Command) == 0 || p.Command[0] == "") && !l.Validation() && !l.ReviewOnly() {
 		return nil, errors.New("runner: the process executor has no command")
 	}
 	if l.WorktreeError != "" {
@@ -203,8 +203,23 @@ func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error)
 	if l.Validation() {
 		return p.startValidation(pe, l, work, env)
 	}
+	if l.ReviewOnly() {
+		return p.startReviewOnly(ctx, pe, l, work, env)
+	}
+	goal := l.Goal
+	if l.Generation > 1 {
+		// A later run of the flight: its slot may hold the work an earlier Pilot left, and the Pilot
+		// is told so, and what the owner has answered since.
+		gctx, cancel := context.WithTimeout(ctx, versionTimeout)
+		resumed := resumedAt(gctx, work, env, l.Branch)
+		cancel()
+		goal = pilotGoal(l, resumed)
+		if resumed != "" {
+			pe.lines = append(pe.lines, Event{Kind: KindOutput, Text: "lucy: this run continues an earlier run's work: its checkout starts at " + resumed})
+		}
+	}
 	if p.Container != nil {
-		return p.startContainer(pe, l, work, env, home, log)
+		return p.startContainer(pe, l, goal, work, env, home, log)
 	}
 	if p.GatewayDir != "" && l.Capability != "" {
 		upstream := filepath.Join(p.GatewayDir, l.Org+".sock")
@@ -215,7 +230,7 @@ func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error)
 		env = append(env, "LUCY_RUN_GATEWAY="+pe.gw.socket)
 	}
 	args := slices.Clip(p.Command[1:])
-	session := harness.Session{Goal: l.Goal}
+	session := harness.Session{Goal: goal}
 	if p.Permitter != nil {
 		var protected []string
 		if p.Harness != nil {
@@ -913,31 +928,8 @@ func (p *ProcessExecutor) startValidation(pe *processExecution, l Lease, work st
 	pe.runner, pe.run, pe.fence, pe.leased = l.Runner, l.Run, l.Fence, true
 	pe.reviewer, pe.reviewWait = p.Reviewer, p.ReviewWait
 	pe.rounds = MaxFixRounds // a failing stage or a blocking finding ends it: there is no session to fix in
-	if c := p.Container; c != nil {
-		// A runner that places real work in containers: the head is a bot's, and its check stages
-		// run in the org's container, which holds this run alone while it does.
-		if !peerns.Supported {
-			pe.cleanup()
-			return nil, ErrContainerUnsupported
-		}
-		if !c.valid() {
-			pe.cleanup()
-			return nil, errNoContainerChecks
-		}
-		if err := c.claim(l.Org, l.Run); err != nil {
-			pe.cleanup()
-			return nil, err
-		}
-		if err := c.register(context.Background(), l); err != nil {
-			c.release(l.Org, l.Run)
-			pe.cleanup()
-			return nil, err
-		}
-		pe.contained = true
-		pe.stages = &containerChecks{c: c, lease: leaseOf(l), org: l.Org, project: l.Project, run: l.Run, work: work, env: slices.Clone(env), dir: pe.dir, grace: p.StopGrace,
-			onRefuse: func(service, why string) {
-				pe.note(fmt.Sprintf("lucy: a check's git socket refused %s: %s", cmp.Or(service, "a connection"), why))
-			}}
+	if err := p.containStages(pe, l, work, env); err != nil {
+		return nil, err
 	}
 	pe.ctx, pe.cancel = context.WithCancel(context.Background())
 	go func() {
@@ -954,6 +946,40 @@ func (p *ProcessExecutor) startValidation(pe *processExecution, l Lease, work st
 		pe.mu.Unlock()
 	}()
 	return pe, nil
+}
+
+// containStages places the check stages of a run that starts no Pilot in the org's container, when
+// the runner places work in containers: the work is a bot's, so its stages run there, in the org's
+// container, which holds this run alone while it does. It cleans the run up and returns the error
+// when it cannot; otherwise the run releases the container when it ends.
+func (p *ProcessExecutor) containStages(pe *processExecution, l Lease, work string, env []string) error {
+	c := p.Container
+	if c == nil {
+		return nil
+	}
+	if !peerns.Supported {
+		pe.cleanup()
+		return ErrContainerUnsupported
+	}
+	if !c.valid() {
+		pe.cleanup()
+		return errNoContainerChecks
+	}
+	if err := c.claim(l.Org, l.Run); err != nil {
+		pe.cleanup()
+		return err
+	}
+	if err := c.register(context.Background(), l); err != nil {
+		c.release(l.Org, l.Run)
+		pe.cleanup()
+		return err
+	}
+	pe.contained = true
+	pe.stages = &containerChecks{c: c, lease: leaseOf(l), org: l.Org, project: l.Project, run: l.Run, work: work, env: slices.Clone(env), dir: pe.dir, grace: p.StopGrace,
+		onRefuse: func(service, why string) {
+			pe.note(fmt.Sprintf("lucy: a check's git socket refused %s: %s", cmp.Or(service, "a connection"), why))
+		}}
+	return nil
 }
 
 // validation is a validation run's work: the head checked, reviewed and proven, or why not.

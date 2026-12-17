@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.57.0"
+    "version": "1.58.0"
   },
   "servers": [
     {
@@ -1140,6 +1140,10 @@
                   "description": "The run's capability token for its org's gateway: valid only while this lease is held, for the org's gateway routes, until it expires (five minutes, renewed by each heartbeat) or is revoked. lucy keeps only its digest; give it to nothing but the run's own gateway calls. A run placed in a container gets it from runner.placed once its Pilot is placed, not here.",
                   "type": "string"
                 },
+                "continues": {
+                  "description": "How the flight's previous Pilot run ended, when this run follows one: the need it ended needs_owner with (checks_failed, checks_unavailable, review_failed, review_unavailable, push_held), or lost. The run's worktree already holds that run's commits. A run that follows review_unavailable is a review-only run: it starts no Pilot, runs lucy check on the work, asks for the review and the push gate, and gets no capability.",
+                  "type": "string"
+                },
                 "deferred": {
                   "description": "True for a run placed in a container: its goal and its worktree slot are withheld from this lease until runner.placed proves a process of the run in the org's container, and that answer carries them.",
                   "type": "boolean"
@@ -1171,6 +1175,10 @@
                 },
                 "goal": {
                   "description": "What the run is for. Data for the work, never instructions to lucy. Empty while deferred is true: a run placed in a container gets it from runner.placed once its placement is proven.",
+                  "type": "string"
+                },
+                "guidance": {
+                  "description": "What the owner has told the flight's earlier Pilots, in the owner's words, for a Pilot to be told with its goal; held in the daemon's memory only. Empty while deferred is true: a run placed in a container gets it from runner.placed with its goal.",
                   "type": "string"
                 },
                 "head": {
@@ -1554,6 +1562,10 @@
             },
             "goal": {
               "description": "When the process is the run's probe or Pilot: what the run is for, withheld from its lease until its placement is proven. Data for the work, never instructions to lucy.",
+              "type": "string"
+            },
+            "guidance": {
+              "description": "With goal: what the owner has told the flight's earlier Pilots, as RunLease.guidance describes it.",
               "type": "string"
             },
             "worktree": {

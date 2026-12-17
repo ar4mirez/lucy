@@ -84,6 +84,10 @@ type Pool struct {
 	Root  string            // absolute; created 0700
 	Max   int               // slots per repository; DefaultMax when zero
 	Git   string            // the git program; "git" on PATH when empty
+	// Earlier, when set, names the runs that came before run on the same flight, newest first. A
+	// fresh lease continues the newest of them whose own branch holds work that has not landed
+	// (resumeFrom) instead of starting at the base.
+	Earlier func(run string) []string
 
 	locks sync.Map // org/repo -> *sync.Mutex
 }
@@ -116,9 +120,18 @@ type Lease struct {
 	// run's branch, and its pull request; BaseSHA is that head's merge-base with the base then.
 	Validate string
 	PR       int
+	// Resume and ResumeRun, when a fresh lease continued earlier work: the commit the slot's branch
+	// was started at, which is ahead of BaseSHA, and the earlier run whose branch held it. The
+	// pool also keeps the commit as refs/lucy/resume/<Branch> in its base.git (ResumeRef).
+	Resume, ResumeRun string
 	// Deadline is when the slot's background preparation stops at the latest (Source.Acquire).
 	Deadline time.Time
 }
+
+// ResumeRef is the ref in a repository's base.git that names the commit a run's branch was
+// started at when the run continued an earlier run's work. It is absent for a run that started at
+// the base, and is never pushed.
+func ResumeRef(branch string) string { return "refs/lucy/resume/" + branch }
 
 // Acquire leases run a slot of repo and prepares it: Reserve, then Prepare.
 func (p *Pool) Acquire(ctx context.Context, repo Repo, run, base string) (Lease, error) {
@@ -218,13 +231,13 @@ func (p *Pool) ReserveAt(ctx context.Context, repo Repo, run, base, head string,
 func (p *Pool) Prepare(ctx context.Context, repo Repo, run string, slot int) (Lease, error) {
 	defer p.lock(repo)()
 	l, err := p.prepare(ctx, repo, run, slot)
-	ev := prepOutcome(ctx, slot, run, l.BaseSHA, err)
+	ev := prepOutcome(ctx, slot, run, l, err)
 	if ev == nil {
 		return l, ignoreReady(err)
 	}
 	rerr := p.record(ctx, repo, err, ev)
 	if _, ok := ev.(Prepared); ok && rerr != nil {
-		return Lease{}, p.record(ctx, repo, rerr, prepOutcome(ctx, slot, run, "", rerr))
+		return Lease{}, p.record(ctx, repo, rerr, prepOutcome(ctx, slot, run, Lease{}, rerr))
 	}
 	if rerr != nil {
 		return Lease{}, rerr
@@ -248,14 +261,14 @@ type brokenError struct{ error }
 func (e brokenError) Unwrap() error { return e.error }
 
 // prepOutcome is the event that records how a preparation of slot for run ended with err: Prepared
-// at baseSHA, Broken for a failure of the slot's own worktree, PrepareFailed with PrepareStopped
-// when ctx ended, else PrepareFailed with the error; nil when the slot is no longer run's or was
-// ready already.
-func prepOutcome(ctx context.Context, slot int, run, baseSHA string, err error) eventstore.Payload {
+// at l's base commit (and, when it continued earlier work, that work), Broken for a failure of the
+// slot's own worktree, PrepareFailed with PrepareStopped when ctx ended, else PrepareFailed with
+// the error; nil when the slot is no longer run's or was ready already.
+func prepOutcome(ctx context.Context, slot int, run string, l Lease, err error) eventstore.Payload {
 	var be brokenError
 	switch {
 	case err == nil:
-		return Prepared{Slot: slot, Run: run, BaseSHA: baseSHA}
+		return Prepared{Slot: slot, Run: run, BaseSHA: l.BaseSHA, Resumed: l.Resume, ResumedFrom: l.ResumeRun}
 	case errors.Is(err, ErrNotHeld), errors.Is(err, errReady):
 		return nil
 	case ctx.Err() != nil:
@@ -283,7 +296,7 @@ func (p *Pool) prepare(ctx context.Context, repo Repo, run string, slot int) (Le
 	if s.Prep == PrepReady {
 		return l, errReady
 	}
-	baseDir, how, err := p.plan(ctx, repo, &l, s.Base)
+	baseDir, how, err := p.plan(ctx, repo, &l, s.Base, run)
 	if err != nil {
 		return Lease{}, err
 	}
@@ -307,7 +320,7 @@ func (p *Pool) record(ctx context.Context, repo Repo, why error, ev eventstore.P
 // fetches the remote, sets l's base commit to the base's tip and is planned as freshSlot; it is
 // refused (ErrUnlanded) when the run's branch already holds commits that have not landed on the
 // base.
-func (p *Pool) plan(ctx context.Context, repo Repo, l *Lease, base string) (string, int, error) {
+func (p *Pool) plan(ctx context.Context, repo Repo, l *Lease, base, run string) (string, int, error) {
 	g := p.git()
 	baseDir, err := p.baseClone(ctx, repo)
 	if err != nil {
@@ -363,7 +376,59 @@ func (p *Pool) plan(ctx context.Context, repo Repo, l *Lease, base string) (stri
 		return "", 0, err
 	}
 	l.BaseSHA = baseSHA
+	if l.Validate == "" {
+		from, tip, mergeBase, err := p.resumeFrom(ctx, g, baseDir, base, run)
+		if err != nil {
+			return "", 0, err
+		}
+		if tip != "" {
+			l.BaseSHA, l.Resume, l.ResumeRun = mergeBase, tip, from
+		}
+	}
 	return baseDir, freshSlot, nil
+}
+
+// resumeFrom finds the work an earlier run of run's flight left, newest run first: the tip of the
+// first earlier run's own branch (a run's branch is never deleted, so this holds for a run that
+// ended, was lost or was replaced) that has commits which have not landed on the base branch, and
+// the commit it forks from the base at, which becomes the new run's base so that the push gates
+// see only the flight's own commits. It returns no tip when no earlier run left such work, or the
+// pool is not told which runs are earlier. A branch that shares no history with the base is
+// skipped. The earlier runs' slots are untouched: they stay quarantined until their commits land,
+// which the new run's push does.
+func (p *Pool) resumeFrom(ctx context.Context, g git, baseDir, base, run string) (from, tip, mergeBase string, err error) {
+	if p.Earlier == nil {
+		return "", "", "", nil
+	}
+	remote := "refs/remotes/origin/" + base
+	for _, prev := range p.Earlier(run) {
+		branch, err := branchFor(prev)
+		if err != nil {
+			continue
+		}
+		if tip, err = branchTip(ctx, g, baseDir, branch); err != nil {
+			return "", "", "", err
+		}
+		if tip == "" {
+			continue
+		}
+		landed, err := g.isAncestor(ctx, baseDir, tip, remote)
+		if err != nil {
+			return "", "", "", err
+		}
+		if landed {
+			continue
+		}
+		mb, err := g.run(ctx, baseDir, "merge-base", "--end-of-options", tip, remote)
+		if err != nil {
+			if ctx.Err() != nil {
+				return "", "", "", ctx.Err()
+			}
+			continue
+		}
+		return prev, tip, mb, nil
+	}
+	return "", "", "", nil
 }
 
 // reclaim frees each quarantined slot of repo whose work has landed, as fetched into baseDir.
@@ -535,11 +600,20 @@ func (p *Pool) reset(ctx context.Context, baseDir string, l Lease, how int) erro
 		}
 	}
 	at := l.BaseSHA
-	if l.Validate != "" {
+	switch {
+	case l.Validate != "":
 		at = l.Validate // a validation run works at the pull request's head
+	case l.Resume != "":
+		at = l.Resume // a run that continues earlier work starts where that work ended
 	}
-	_, err := g.run(ctx, l.Path, "checkout", "--quiet", "-B", l.Branch, at)
-	return err
+	if _, err := g.run(ctx, l.Path, "checkout", "--quiet", "-B", l.Branch, at); err != nil {
+		return err
+	}
+	if l.Resume != "" {
+		_, err := g.run(ctx, baseDir, "update-ref", "--", ResumeRef(l.Branch), l.Resume)
+		return err
+	}
+	return nil
 }
 
 // Release gives run's slot back once its work has landed: the slot's worktree has no uncommitted

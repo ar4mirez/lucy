@@ -2,7 +2,7 @@
 id: tech-harness
 title: Harness adapters
 status: active
-version: 9
+version: 10
 owner: ar4mirez
 requirements: [LUCY-RUN-002, LUCY-RUN-003, LUCY-RUN-008, LUCY-RUN-011, LUCY-RUN-013, LUCY-VAL-002]
 ---
@@ -44,6 +44,14 @@ Claude Code adapter is `internal/harness/claudecode`; `lucy runner --harness cla
   `harnesstest`, which plays the harness's side and follows its documented settings rules;
   `harness-check.yml` checks the newest release nightly and reports it ready or held. Transcripts
   captured from real sessions wait on a real model login (D3c).
+
+## A later run's prompt
+
+The first message of a run's session is its goal. For a later run of a flight (`f#2` and on) whose
+checkout holds an earlier run's work, or that was given the owner's answers, the runner adds a
+note from lucy after the goal: the earlier work is in the checkout (with its last commit), how
+the earlier run ended, and the owner's answers in the owner's words ([a retry continues the
+work](retry.md)). `LUCY_RUN_GOAL` stays the goal alone.
 
 ## Account state, before every spawn
 

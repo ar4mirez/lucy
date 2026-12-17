@@ -107,7 +107,10 @@ const Version = 1
 // class suspended at a dispatch.
 // Revision 56 added takeover.handback and its hand-off table.
 // Revision 57 added sandbox.request: the owner's guarded up, restart or down of an org's container.
-const SchemaRevision = 57
+// Revision 58 added a run lease's continues and guidance, and runner.placed's guidance: a retry or a
+// replacement of a flight's Pilot continues the earlier run's work, and a run that follows a review
+// that could not run starts no Pilot.
+const SchemaRevision = 58
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

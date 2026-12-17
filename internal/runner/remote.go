@@ -62,7 +62,7 @@ func (r Remote) Probed(ctx context.Context, runner, run string, fence int64, tok
 	if err != nil {
 		return Released{}, remoteError(err)
 	}
-	return Released{Container: res.Container, Goal: res.Goal, Worktree: res.Worktree, Fixture: res.Fixture, Branch: res.Branch,
+	return Released{Container: res.Container, Goal: res.Goal, Guidance: res.Guidance, Worktree: res.Worktree, Fixture: res.Fixture, Branch: res.Branch,
 		WorktreeState: res.WorktreeState, WorktreeError: res.WorktreeError, WorktreeDeadline: res.WorktreeDeadline}, nil
 }
 
@@ -83,8 +83,8 @@ func (r Remote) Lease(ctx context.Context, runner string, placement Placement, o
 	l := res.Run
 	return Lease{
 		Task: Task{Run: l.Run, Org: l.Org, Project: l.Project, Flight: l.Flight, Generation: l.Generation,
-			Goal: l.Goal, Base: l.Base, Delivery: l.Delivery, Head: l.Head, PullRequest: l.PullRequest},
-		Runner: runner, Fence: l.Fence, Expires: l.ExpiresAt, Capability: l.Capability, Deferred: l.Deferred,
+			Goal: l.Goal, Base: l.Base, Delivery: l.Delivery, Head: l.Head, PullRequest: l.PullRequest, Continues: l.Continues},
+		Runner: runner, Fence: l.Fence, Expires: l.ExpiresAt, Capability: l.Capability, Guidance: l.Guidance, Deferred: l.Deferred,
 		Worktree: l.Worktree, Fixture: l.Fixture, Branch: l.Branch, WorktreeState: l.WorktreeState, WorktreeError: l.WorktreeError,
 		WorktreeDeadline: l.WorktreeDeadline,
 	}, true, nil

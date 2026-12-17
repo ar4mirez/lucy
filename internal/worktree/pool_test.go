@@ -868,7 +868,7 @@ func TestEveryPreparationOutcomeIsRecorded(t *testing.T) {
 		"no longer the run's": {ctx, ErrNotHeld, nil},
 		"ready already":       {ctx, errReady, nil},
 	} {
-		got := prepOutcome(c.ctx, 3, "r#1", "abc", c.err)
+		got := prepOutcome(c.ctx, 3, "r#1", Lease{BaseSHA: "abc"}, c.err)
 		if c.want == nil && got != nil || c.want != nil && any(got) != c.want {
 			t.Errorf("%s: %#v, want %#v", name, got, c.want)
 		}
