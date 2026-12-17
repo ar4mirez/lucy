@@ -403,7 +403,8 @@ type processExecution struct {
 	capability   string            // a container run's capability for its org's gateway, from its Pilot's placement and the heartbeats since
 	sync         func() string     // a container run: takes the Pilot's pushed commit into work, or says why not
 	pushedBranch string
-	asked        bool // the last event buffered was the open question
+	asked        bool           // the last event buffered was the open question
+	refusals     refusalBreaker // the session's refused tool calls: past RefusalLimit the session ends (NeedRefused)
 	stopped      bool
 	result       *Result
 }
@@ -479,6 +480,7 @@ func (pe *processExecution) harnessLine(b []byte) {
 	evs, exit := pe.conn.Decode(b)
 	if exit != nil && exit.OK {
 		pe.mu.Lock()
+		pe.breakRefusals(evs, false) // the turn ended: nothing more is spent, so only the count is kept
 		for _, e := range evs {
 			kind := EventKind(e.Kind)
 			if !kind.Valid() {
@@ -497,13 +499,19 @@ func (pe *processExecution) harnessLine(b []byte) {
 		}
 	}
 	pe.mu.Lock()
-	defer pe.mu.Unlock()
 	for _, e := range evs {
 		kind := EventKind(e.Kind)
 		if !kind.Valid() {
 			kind = KindActivity
 		}
 		pe.push(harnessEvent(kind, e))
+	}
+	broken := exit == nil && pe.breakRefusals(evs, true) != ""
+	pe.mu.Unlock()
+	if broken { // the Pilot's tool calls keep being refused: it can only spend tokens
+		if err := pe.proc.kill(); err != nil {
+			pe.log.Warn("runner could not kill a session its refusal breaker ended", "dir", pe.dir, "err", err)
+		}
 	}
 }
 

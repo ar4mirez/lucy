@@ -261,6 +261,10 @@ func (FinalFlightHandedBack) EventVersion() int { return 1 }
 
 const GroundHandback = "handed_back"
 
+// GroundCancelled grounds a flight the owner cancelled (flights.cancel). The task.grounded event's
+// actor is who cancelled it, and its time is when; its Detail repeats both for a reader of the flight.
+const GroundCancelled = "cancelled"
+
 // Grounded ends a flight without a takeoff.
 type Grounded struct {
 	Reason string `json:"reason"`

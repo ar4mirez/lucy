@@ -21,10 +21,10 @@ const mcpUsage = `Usage:
   lucy mcp [--socket <path>]
 
 Serves lucy to Claude chat as an MCP server (LUCY-VIEW-004) on stdin and stdout, over the daemon's
-socket. Nine tools, each one call of lucy's API, read-mostly: status, flights, events, questions,
-decisions, bench_report and shadow_report read; answer and approve are the owner's recorded
-actions, with the same scopes and rules as lucy answer and lucy approve, and an accepted proposal
-must name the question's digest. No tool merges, pushes or touches config. Every text a run or the
+socket. Ten tools, each one call of lucy's API, read-mostly: status, flights, events, questions,
+decisions, bench_report and shadow_report read; answer, approve and cancel are the owner's recorded
+actions, with the same scopes and rules as lucy answer, lucy approve and lucy cancel, and an
+accepted proposal must name the question's digest. No tool merges, pushes or touches config. Every text a run or the
 forge wrote comes back escaped, as untrusted data. Configure it as a stdio server running
 ` + "`lucy mcp`" + ` under your own user.
 `
@@ -48,6 +48,7 @@ type mcpTool struct {
 type mcpArgs struct {
 	Org      string `json:"org"`
 	Run      string `json:"run"`
+	RunNo    int    `json:"run_number"`
 	After    int64  `json:"after"`
 	Limit    int    `json:"limit"`
 	Flight   string `json:"flight"`
@@ -149,6 +150,17 @@ var mcpTools = []mcpTool{
 				return err
 			}
 			fmt.Fprintf(w, "approved: %s\nstate: %s\n", res.Flight, res.State)
+			return nil
+		}},
+	{Name: "cancel", Description: "Cancel, as the owner, a flight: its live run is stopped and the flight grounded as cancelled, recorded under the caller's name.",
+		InputSchema: obj(map[string]any{"org": str("the flight's org"), "flight": str("the flight"),
+			"run_number": map[string]any{"type": "integer", "minimum": 0, "description": "optional: the flight's current run, or nothing is cancelled"}}, "org", "flight"),
+		method: api.MethodCancel, call: func(ctx context.Context, c *client.Client, a mcpArgs, w io.Writer) error {
+			var res api.CancelResult
+			if err := c.Call(ctx, api.MethodCancel, api.CancelParams{Org: a.Org, Flight: a.Flight, Run: a.RunNo}, &res); err != nil {
+				return err
+			}
+			writeCancel(w, res)
 			return nil
 		}},
 	{Name: "bench_report", Description: "The validation benchmark per task class: caught, missed, extras, the takeover gate.",

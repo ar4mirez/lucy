@@ -66,6 +66,9 @@ func continuesNote(continues string) string {
 		return "The earlier run ended because lucy's review still found blockers in its work after its fix rounds."
 	case NeedPush:
 		return "The earlier run ended because lucy's push gate did not clear its work."
+	case NeedRefused:
+		return "The earlier run ended because its tool calls kept being refused by lucy's policy, so lucy ended its session. " +
+			"Do not retry a tool that was refused the same way: use another approach, or say in your report what you could not do."
 	case ContinuesLost:
 		return "The earlier run was lost before it finished."
 	}

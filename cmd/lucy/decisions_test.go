@@ -135,3 +135,58 @@ func TestDecisionsAck(t *testing.T) {
 		t.Fatalf("ack without an id: %d", code)
 	}
 }
+
+// lucy cancel (issue 230) ends a flight whose Pilot is asking, recorded under the caller; what does
+// not fit is refused with nothing cancelled, and a flight that ended has nothing more to cancel.
+func TestCancelCommand(t *testing.T) {
+	sock := startDaemonWith(t, func(db string) {
+		ctx := context.Background()
+		reg, err := daemon.Registry()
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := eventstore.Open(ctx, db, eventstore.Options{Registry: reg, Projectors: daemon.Projectors(),
+			SnapshotDir: filepath.Join(filepath.Dir(db), "state")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.Append(ctx, "task/acme/f1", eventstore.NoStream, "daemon",
+			tower.Dispatched{Org: "acme", Project: "web", Goal: "g", Base: "main", Posture: policy.PostureOwner,
+				Delivery: tower.DeliveryPullRequest, Acceptance: "a"},
+			tower.PilotStarted{Session: "f1#1", Generation: 1},
+			tower.PilotAsked{Session: "f1#1", Question: "which account?"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, args := range [][]string{{"cancel"}, {"cancel", "f1"}, {"cancel", "acme/"}, {"cancel", "/f1"}, {"cancel", "acme/f1#0"},
+		{"cancel", "acme/f1#x"}, {"cancel", "acme/f1/x"}, {"cancel", "acme/f1", "acme/f2"}} {
+		if code, _, errOut := lucy(append(args, "--socket", sock)...); code != 2 || !strings.Contains(errOut, "help: run `lucy cancel --help`") {
+			t.Errorf("%v: code %d stderr %q", args, code, errOut)
+		}
+	}
+	if code, out, _ := lucy("cancel", "--help"); code != 0 || !strings.Contains(out, "Usage:") || !strings.Contains(out, "decide scope") {
+		t.Errorf("cancel --help: %d %q", code, out)
+	}
+	if code, _, errOut := lucy("cancel", "--socket", sock, "acme/nosuch"); code != 1 || !strings.Contains(errOut, "no flight acme/nosuch") {
+		t.Fatalf("a flight there is not: %d %q", code, errOut)
+	}
+	if code, _, errOut := lucy("cancel", "--socket", sock, "other/f1"); code != 1 || !strings.Contains(errOut, "no flight other/f1") {
+		t.Fatalf("another org's flight: %d %q", code, errOut)
+	}
+	if code, _, errOut := lucy("cancel", "--socket", sock, "acme/f1#7"); code != 1 || !strings.Contains(errOut, "nothing was cancelled") {
+		t.Fatalf("a run the flight is not on: %d %q", code, errOut)
+	}
+	code, out, errOut := lucy("cancel", "--socket", sock, "acme/f1#1")
+	if code != 0 || !strings.Contains(out, "cancelled: acme/f1\nstate: grounded\nby: local/uid/") || !strings.Contains(out, "run: f1#1 (told to stop") {
+		t.Fatalf("cancel: %d %q %q", code, out, errOut)
+	}
+	if code, _, errOut := lucy("cancel", "--socket", sock, "acme/f1"); code != 1 || !strings.Contains(errOut, "no run to cancel") {
+		t.Fatalf("cancel it again: %d %q", code, errOut)
+	}
+	if code, out, _ := lucy("decisions", "--socket", sock); code != 0 || !strings.Contains(out, "nothing waits on you") {
+		t.Errorf("the cancelled flight's question stays open: %d %q", code, out)
+	}
+}

@@ -23,6 +23,7 @@ const (
 	stepPushHeld
 	stepReviewFailed
 	stepReviewUnavailable
+	stepToolsRefused
 	stepChecksUnavailable
 	stepOpenPR
 	stepReport
@@ -72,6 +73,10 @@ func ReviewFailed() Step { return Step{kind: stepReviewFailed} }
 // ReviewUnavailable is a Pilot whose work passed lucy check but whose review could not run (a
 // spent model budget, for example): the run ends for the owner with the need review_unavailable.
 func ReviewUnavailable() Step { return Step{kind: stepReviewUnavailable} }
+
+// ToolsRefused is a Pilot whose tool calls kept being refused: the refusal breaker ended its session
+// (runner.RefusalLimit), and the run ends for the owner with the need tools_refused.
+func ToolsRefused() Step { return Step{kind: stepToolsRefused} }
 
 // PushHeld is a Pilot whose work lucy's push gate did not clear: nothing was pushed, and the run
 // ends for the owner (LUCY-VAL-005).
@@ -260,6 +265,9 @@ func (r *Runtime) advance(s *session) {
 			return
 		case stepReviewUnavailable:
 			s.report, s.final = tower.PilotReport{State: tower.PilotNeedsOwner, Need: "review_unavailable", Runner: "sim-runner"}, true
+			return
+		case stepToolsRefused:
+			s.report, s.final = tower.PilotReport{State: tower.PilotNeedsOwner, Need: "tools_refused", Runner: "sim-runner"}, true
 			return
 		case stepPushHeld:
 			s.report, s.final = tower.PilotReport{State: tower.PilotNeedsOwner, Need: "push_held", Runner: "sim-runner"}, true

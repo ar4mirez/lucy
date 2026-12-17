@@ -23,6 +23,10 @@ type Approvals interface {
 	AcknowledgeReopen(ctx context.Context, flight string, issue int) error
 	// MergeNow has the Tower decide the flight's merge now, through its one merge function.
 	MergeNow(ctx context.Context, flight string) (tower.Status, error)
+	// Cancel stops the flight's live run and grounds it as cancelled, recorded under by. run, when
+	// not 0, must be the flight's current run.
+	// It reports whether a live run was told to stop.
+	Cancel(ctx context.Context, org, flight string, run int, by string) (st tower.Status, stopped bool, err error)
 }
 
 // ErrNotHolding refuses an approval of a flight that holds for no merge.
@@ -146,6 +150,39 @@ func (s *Server) flightsMerge(ctx context.Context, p *api.MergeParams) (api.Merg
 		return api.MergeResult{}, err
 	}
 	return api.MergeResult{Flight: st.ID, State: string(st.State), Outcome: string(st.Outcome), Rule: st.Rule, Reason: st.Why}, nil
+}
+
+// Cancel implements Approvals.
+func (q TowerQuestions) Cancel(ctx context.Context, org, flight string, run int, by string) (tower.Status, bool, error) {
+	q.Lock.Lock()
+	defer q.Lock.Unlock()
+	return q.Tower.Cancel(ctx, flight, org, run, by)
+}
+
+// flightsCancel cancels, as the owner, a flight's live run and the flight (issue 230).
+func (s *Server) flightsCancel(ctx context.Context, p *api.CancelParams) (api.CancelResult, error) {
+	if s.opts.Approvals == nil {
+		return api.CancelResult{}, api.NewError(api.CodeUnavailable, "this daemon hosts no Tower")
+	}
+	caller, _ := api.CallerFrom(ctx)
+	by := caller.Actor()
+	st, stopped, err := s.opts.Approvals.Cancel(ctx, p.Org, p.Flight, p.Run, by)
+	switch {
+	case errors.Is(err, tower.ErrNoFlight):
+		return api.CancelResult{}, api.FieldError(api.CodeInvalidParams, "flight", "no flight "+p.Org+"/"+p.Flight+"; lucy flights lists them")
+	case errors.Is(err, tower.ErrNoRun):
+		return api.CancelResult{}, api.FieldError(api.CodeInvalidParams, "run", err.Error()+"; nothing was cancelled")
+	case errors.Is(err, tower.ErrNotCancellable):
+		return api.CancelResult{}, api.FieldError(api.CodeInvalidParams, "flight",
+			"flight "+p.Org+"/"+p.Flight+" has no run to cancel ("+strings.TrimPrefix(err.Error(), tower.ErrNotCancellable.Error()+": ")+"); lucy flights shows its state")
+	case err != nil:
+		return api.CancelResult{}, err
+	}
+	out := api.CancelResult{Flight: st.ID, Org: st.Org, State: string(st.State), Reason: st.Reason, By: by, Stopped: stopped}
+	if stopped {
+		out.Run = st.Session
+	}
+	return out, nil
 }
 
 // flightsAdopt adopts, as the owner, a pull request lucy did not open as a holder flight (D15).

@@ -48,6 +48,7 @@ Usage:
   lucy decisions [--all] [--json]
   lucy flights [--json]
   lucy approve <flight>
+  lucy cancel <org>/<flight>[#<run>]
   lucy merge <flight>
   lucy sandbox up|restart|down <org> | held | confirm <org> <op> <decision>
   lucy gateway --org <org> [--listen <path>]
@@ -83,6 +84,7 @@ Selected commands:
   flights        list the Flights the daemon loaded; --json as the spec's BacklogTask;
                  report prints a research Flight's report; adopt holds a bot's pull request
   approve        approve, as the owner, the merge a flight holds for
+  cancel         cancel a flight: stop its live run and ground it, recorded under your name
   merge          ask for a flight's merge to be decided now, through lucy's one merge function
   sandbox        start, restart or stop an org's container; list and confirm those that wait on you
   gateway        run an org's credential gateway
@@ -183,6 +185,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runFlights(args[1:], stdout, stderr)
 	case "approve":
 		return runApprove(args[1:], stdout, stderr)
+	case "cancel":
+		return runCancel(args[1:], stdout, stderr)
 	case "merge":
 		return runMerge(args[1:], stdout, stderr)
 	case "runner":
@@ -217,7 +221,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 // remoteCommands are the commands lucy --remote runs: each does nothing but call the daemon's API
 // and print, so it acts on the remote daemon and nothing on this machine.
-var remoteCommands = []string{"status", "events", "flights", "questions", "answer", "decisions", "approve", "merge", "attach", "mcp",
+var remoteCommands = []string{"status", "events", "flights", "questions", "answer", "decisions", "approve", "cancel", "merge", "attach", "mcp",
 	"tui", "devices", "bench", "shadow", "takeover", "handback", "sandbox", "capability", "worktree", "audit", "proof"}
 
 // localCommand names the command in args when lucy --remote refuses it, and returns "" for one of

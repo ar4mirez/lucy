@@ -537,6 +537,13 @@ func ev(k harness.Kind, text string) harness.Event {
 	return harness.Event{Kind: k, Source: Source, Text: text}
 }
 
+// toolEv is an activity event for lucy's decision on a prompted tool: refused, or allowed.
+func toolEv(text, tool string, refused bool) harness.Event {
+	e := ev(harness.Activity, text)
+	e.Tool, e.Refused = tool, refused
+	return e
+}
+
 // Decode implements harness.Conn: while a question waits, any other events are followed by the
 // question again, so what the harness says meanwhile never hides that the session is waiting.
 func (c *conn) Decode(line []byte) ([]harness.Event, *harness.Exit) {
@@ -663,14 +670,14 @@ func (c *conn) control(m message) []harness.Event {
 		}
 		if !allowed {
 			_ = c.respond(m.RequestID, permission{Behavior: "deny", Message: "lucy: " + tool + " was refused: " + why})
-			return []harness.Event{ev(harness.Activity, "refused tool: "+tool+": "+capped(why, 200))}
+			return []harness.Event{toolEv("refused tool: "+tool+": "+capped(why, 200), tool, true)}
 		}
 		_ = c.respond(m.RequestID, permission{Behavior: "allow", UpdatedInput: m.Request.Input})
-		return []harness.Event{ev(harness.Activity, "allowed tool: "+tool)}
+		return []harness.Event{toolEv("allowed tool: "+tool, tool, false)}
 	}
 	if m.Request.ToolName != askTool {
 		_ = c.respond(m.RequestID, permission{Behavior: "deny", Message: "lucy: " + tool + " needs a permission this run does not have"})
-		return []harness.Event{ev(harness.Activity, "refused tool: "+tool)}
+		return []harness.Event{toolEv("refused tool: "+tool+": needs a permission this run does not have", tool, true)}
 	}
 	q := &question{requestID: m.RequestID, input: m.Request.Input, event: ev(harness.Asking, strings.Join(questionTexts(m.Request.Input), "\n"))}
 	q.event.Question = capped(m.RequestID, 200)

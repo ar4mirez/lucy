@@ -38,10 +38,15 @@ const NeedReview = "review_failed"
 // that work, never a new Pilot (Task.ReviewOnly).
 const NeedReviewUnavailable = "review_unavailable"
 
+// NeedRefused is what a run needs the owner for when its Pilot's tool calls kept being refused: the
+// refusal breaker (RefusalLimit) ended the session, so it stops spending tokens on work it cannot do.
+// Its reason names the refused tool and the rule that refused it.
+const NeedRefused = "tools_refused"
+
 // KnownNeed reports whether need is one a run may end needs_owner with.
 func KnownNeed(need string) bool {
 	return need == harness.NeedLogin || need == NeedChecks || need == NeedChecksUnavailable || need == NeedPush || need == NeedReview ||
-		need == NeedReviewUnavailable
+		need == NeedReviewUnavailable || need == NeedRefused
 }
 
 // MaxFixRounds is how many times a Pilot whose work fails lucy check gets the failures back in its

@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 189
+version: 190
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -13,6 +13,22 @@ Changes since the last release. When a version is cut, its section moves to
 `docs/changes/<version>.md` and a fresh `## Unreleased` starts here ([rotation](docs/changes/README.md)).
 
 ## Unreleased
+
+### Added
+
+- `lucy cancel <org>/<flight>[#<run>]` (#230) cancels a Flight as the owner: its live run is
+  stopped (a queued run at once, a run a runner holds on that runner's next heartbeat, which
+  kills the Pilot) and the Flight is grounded as `cancelled`, so no replacement Pilot starts. The
+  audit log records who cancelled it and when. It needs decide scope, as `lucy answer` does, and
+  is also the API method `flights.cancel` (schema revision 59) and the MCP tool `cancel`. A Flight
+  whose pull request is in review or held has no run to stop and is refused. The TUI has no cancel
+  key.
+- A refusal breaker (#230): a Pilot whose tool calls are refused five times in a row, or one tool
+  five times without being allowed once, has its session ended, so a run that cannot succeed stops
+  spending tokens. The run ends `needs_owner` with the new need `tools_refused`, naming the tool
+  and the rule that refused it, and the Tower opens one question for the owner. Answering `retry`
+  continues from the earlier run's last commit, as for the other needs. The threshold,
+  `runner.RefusalLimit`, is not configurable.
 
 ### Changed
 

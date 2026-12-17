@@ -837,6 +837,26 @@ func TestFinishNeedsOwner(t *testing.T) {
 	}
 }
 
+// A run ended by the refusal breaker finishes needs_owner with NeedRefused, a need a retry may
+// continue from (issue 230).
+func TestFinishNeedsOwnerWhenToolsAreRefused(t *testing.T) {
+	ctx := context.Background()
+	f := open(t)
+	if err := f.b.Submit(ctx, Task{Run: "a#1", Org: "acme", Project: "web", Flight: "a", Generation: 1, Goal: "g"}); err != nil {
+		t.Fatal(err)
+	}
+	l, ok, err := f.b.Lease(ctx, "r1", PlacementHost, "acme", 0)
+	if err != nil || !ok {
+		t.Fatalf("lease: %v, %v", ok, err)
+	}
+	if err := f.b.Finish(ctx, "r1", l.Run, l.Fence, Result{Outcome: OutcomeNeedsOwner, Need: NeedRefused, Reason: "5 tool calls in a row were refused"}); err != nil {
+		t.Fatal(err)
+	}
+	if ri := f.run("a#1"); ri.State != StateNeedsOwner || ri.Reason != NeedRefused || !validContinues(NeedRefused) {
+		t.Fatalf("run %+v", ri)
+	}
+}
+
 // A run's steps report their tokens as usage events, summed on the run, and its finish its cost;
 // a flight's runs are summed over every generation (LUCY-RUN-011). Tokens ride only on a usage
 // event, and a usage event always carries them.

@@ -302,6 +302,51 @@ func TestQuestionStaysOpen(t *testing.T) {
 	}
 }
 
+// TestToolDecisionsAreMarked: every decision on a prompted tool carries the tool and whether it was
+// refused, for the runner's refusal breaker; a question, a handled command and a hook carry neither.
+func TestToolDecisionsAreMarked(t *testing.T) {
+	permit := func(tool string, _ harness.Access, resource string) (bool, string) {
+		if strings.Contains(resource, "ok") {
+			return true, ""
+		}
+		return false, "no rule allows this action"
+	}
+	conn, err := Adapter{}.Open(&capture{}, harness.Session{Goal: "g", Permit: permit,
+		MediateCommand: func(c string) (bool, string) { return c == "git push", "the runner pushes" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(id, tool, input string) []byte {
+		return []byte(`{"type":"control_request","request_id":"` + id + `","request":{"subtype":"can_use_tool","tool_name":"` + tool + `","input":` + input + `}}`)
+	}
+	for _, c := range []struct {
+		line    []byte
+		tool    string
+		refused bool
+	}{
+		{request("r1", "Bash", `{"command":"echo ok"}`), "Bash", false},
+		{request("r2", "Bash", `{"command":"rm -rf /"}`), "Bash", true},
+		{request("r3", "NotebookEdit", `{}`), "NotebookEdit", true},  // a tool with no permission lucy gives
+		{request("r4", "Bash", `{"command":"git push"}`), "", false}, // the runner handled it itself
+		{request("r5", "AskUserQuestion", `{"questions":[{"question":"q?"}]}`), "", false},
+		{[]byte(`{"type":"control_request","request_id":"h1","request":{"subtype":"hook_callback","callback_id":"lucy-hook:PreToolUse","input":{"tool_name":"Bash"}}}`), "", false},
+	} {
+		evs, _ := conn.Decode(c.line)
+		var got harness.Event
+		for _, e := range evs {
+			if e.Tool != "" || e.Refused {
+				got = e
+			}
+		}
+		if got.Tool != c.tool || got.Refused != c.refused {
+			t.Errorf("Decode(%s): tool %q refused %v, want %q %v (events %+v)", c.line, got.Tool, got.Refused, c.tool, c.refused, evs)
+		}
+		if c.refused && !strings.Contains(got.Text, "refused tool: "+c.tool) {
+			t.Errorf("a refusal reads %q", got.Text)
+		}
+	}
+}
+
 // TestLiveHarness checks an installed harness against the adapter's contract without a model, a
 // login or the network: it reads the version and checks that --help still lists every flag the
 // adapter passes. It runs only when LUCY_HARNESS_BIN names the program, as the scheduled harness

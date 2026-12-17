@@ -52,6 +52,11 @@ type Event struct {
 	Question string // when asking: the question's id, the same on every repeat of it; untrusted
 	Hook     string // when a hook: its event name, one of Hooks
 	Tokens   Tokens // when usage: the tokens to add
+	// Tool, on an activity that records a decision on a prompted tool, is the tool, and Refused says
+	// the decision was a refusal. The runner counts them for its refusal breaker (runner.RefusalLimit);
+	// a tool lucy's runner handled itself, or a question, sets neither. Untrusted: the model names it.
+	Tool    string
+	Refused bool
 }
 
 // Hooks are the lifecycle hook events a harness may report, by Claude Code's names. A hook event

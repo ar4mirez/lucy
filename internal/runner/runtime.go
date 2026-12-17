@@ -111,5 +111,11 @@ func (r Runtime) Answer(ctx context.Context, session, answer string) error {
 	return r.Broker.Answer(ctx, session, answer)
 }
 
-// Stop implements tower.Runtime.
-func (r Runtime) Stop(ctx context.Context, session string) error { return r.Broker.Stop(ctx, session) }
+// Stop implements tower.Runtime. A session with no run has nothing to stop: a flight the owner
+// cancels is grounded all the same.
+func (r Runtime) Stop(ctx context.Context, session string) error {
+	if err := r.Broker.Stop(ctx, session); err != nil && !errors.Is(err, ErrNoRun) {
+		return err
+	}
+	return nil
+}

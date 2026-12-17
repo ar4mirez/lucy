@@ -38,6 +38,7 @@ type simExecution struct {
 	session  string
 	activity time.Time
 	asked    string
+	stopped  bool // the runner told it to stop, as the Tower asked
 }
 
 func (e simExecutor) Start(ctx context.Context, l runner.Lease) (runner.Execution, error) {
@@ -47,6 +48,9 @@ func (e simExecutor) Start(ctx context.Context, l runner.Lease) (runner.Executio
 }
 
 func (x *simExecution) Poll() runner.Update {
+	if x.stopped { // as a process executor's: a session it was told to stop ends stopped
+		return runner.Update{Result: &runner.Result{Outcome: runner.OutcomeStopped, Reason: "stopped"}}
+	}
 	rep, _ := x.rt.Poll(context.Background(), x.session)
 	var u runner.Update
 	if rep.Activity.After(x.activity) {
@@ -79,7 +83,10 @@ func (x *simExecution) Poll() runner.Update {
 	return u
 }
 
-func (x *simExecution) Stop() { _ = x.rt.Stop(context.Background(), x.session) }
+func (x *simExecution) Stop() {
+	x.stopped = true
+	_ = x.rt.Stop(context.Background(), x.session)
+}
 
 type world struct {
 	t       *testing.T
@@ -479,5 +486,76 @@ func TestStartIsIdempotentPerGeneration(t *testing.T) {
 		if _, err := rt.Start(context.Background(), bad); !errors.Is(err, tower.ErrStartRefused) {
 			t.Errorf("%s: %v, want tower.ErrStartRefused", name, err)
 		}
+	}
+}
+
+// A flight cancelled while its Pilot works: the run is told to stop on its runner's next heartbeat,
+// the runner stops the session and finishes the run as stopped, and the flight, grounded at the
+// cancel, never gets a replacement (issue 230).
+func TestCancelStopsALeasedRunOnItsNextHeartbeat(t *testing.T) {
+	w := newWorld(t, 1)
+	w.dispatch("f1", sim.Work(2*time.Hour), sim.Pushed())
+	cancelled := false
+	w.fly(func(minute int) {
+		if minute == 5 {
+			rs := w.runs()
+			if len(rs) != 1 || rs[0].State != runner.StateLeased {
+				t.Fatalf("minute 5: runs %+v, want one leased", rs)
+			}
+			if _, stopped, err := w.tower.Cancel(context.Background(), "f1", "acme", 1, "local/uid/1000"); err != nil || !stopped {
+				t.Fatalf("cancel: stopped %v, %v", stopped, err)
+			}
+			cancelled = true
+		}
+	})
+	if !cancelled {
+		t.Fatal("never cancelled")
+	}
+	// The flight is over at the cancel; its runner still has the stop to hear and the run to finish.
+	for range 10 {
+		for _, r := range w.runners {
+			if err := r.Step(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w.sim.Clock.Advance(time.Minute)
+	}
+	if s := w.flight("f1"); s.State != tower.StateGrounded || s.Reason != tower.GroundCancelled || s.Generation != 1 {
+		t.Fatalf("flight %+v", s)
+	}
+	rs := w.runs()
+	if len(rs) != 1 || rs[0].State != runner.StateStopped || !rs[0].Stop {
+		t.Fatalf("runs %+v, want the one run stopped by the Tower's request", rs)
+	}
+	if merges := w.sim.Forge.Merges(); len(merges) != 0 {
+		t.Fatalf("merges %+v", merges)
+	}
+}
+
+// A flight cancelled while its run waits for a runner: the run ends at once, as stopped, so a runner
+// that appears later leases nothing.
+func TestCancelEndsAQueuedRunAtOnce(t *testing.T) {
+	w := newWorld(t, 1)
+	w.silent[0] = true
+	w.dispatch("f1")
+	if err := w.tower.Step(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rs := w.runs(); len(rs) != 1 || rs[0].State != runner.StateQueued {
+		t.Fatalf("runs %+v, want one queued", rs)
+	}
+	if _, stopped, err := w.tower.Cancel(context.Background(), "f1", "acme", 0, "local/uid/1000"); err != nil || !stopped {
+		t.Fatalf("cancel: stopped %v, %v", stopped, err)
+	}
+	if rs := w.runs(); len(rs) != 1 || rs[0].State != runner.StateStopped || !strings.Contains(rs[0].Reason, "stopped before a runner took it") {
+		t.Fatalf("runs %+v", rs)
+	}
+	w.silent[0] = false
+	w.fly(nil)
+	if s := w.flight("f1"); s.State != tower.StateGrounded || s.Reason != tower.GroundCancelled {
+		t.Fatalf("flight %+v", s)
+	}
+	if rs := w.runs(); len(rs) != 1 {
+		t.Fatalf("runs %+v: a cancelled flight started another", rs)
 	}
 }

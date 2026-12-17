@@ -81,6 +81,7 @@ const (
 	MethodWtDiscard   = "worktree.discard"
 	MethodDecList     = "decisions.list"
 	MethodApprove     = "flights.approve"
+	MethodCancel      = "flights.cancel"
 	MethodDecAck      = "decisions.ack"
 	MethodMerge       = "flights.merge"
 	MethodAdopt       = "flights.adopt"
@@ -128,6 +129,7 @@ var methods = []Method{
 	{MethodAdopt, "Adopt, as the owner, a pull request lucy did not open as a holder flight: only one a bot its Runway names under spec.bots opened onto the Runway's base, and only when the daemon dispatches (--dispatch) and its takeover gate lets the Runway through: on a real repository, a holder flight is never flown under a takeover, which is of a ship class (D17). The flight has no Pilot; the Tower watches the pull request as its own and merges it only on a cleared decision of its exact head, lucy's proof included. Never automatic.", "command", ScopeDecide, true, typeOf[AdoptParams](), typeOf[AdoptResult]()},
 	{MethodDecAck, "Acknowledge, as the owner, the report of an issue lucy reopened after a flight's merge closed it though the flight did not name it (LUCY-VAL-009): the owner's recorded word on the flight, which closes the decision and changes nothing else.", "command", ScopeDecide, true, typeOf[AckParams](), typeOf[AckResult]()},
 	{MethodApprove, "Approve, as the owner, the merge a flight holds for: the Tower then asks the policy engine again with the approval, bound to the facts it holds now.", "command", ScopeDecide, true, typeOf[ApproveParams](), typeOf[ApproveResult]()},
+	{MethodCancel, "Cancel, as the owner, a flight that has a Pilot running, queued, asking or about to start (issue 230): the live run is stopped (a queued one at once, a leased one on its runner's next heartbeat, which kills its Pilot) and the flight is grounded as cancelled, recorded as task.grounded with the caller's name and the time, so no replacement Pilot starts. The run's worktree slot lands or is quarantined as for any stopped run. A flight with a pull request in review or holding, or one that ended, has no run to cancel and is refused. Needs decide, as answering and approving do.", "command", ScopeDecide, true, typeOf[CancelParams](), typeOf[CancelResult]()},
 	{MethodQuestions, "The Pilots' open questions, as the Tower records them: each flight that is asking, oldest first.", "query", ScopeRead, false, typeOf[NoParams](), typeOf[QuestionsList]()},
 	{MethodAnswer, "Answer a flight's open question; the Tower relays the answer to its Pilot and records only its digest.", "command", ScopeDecide, true, typeOf[AnswerParams](), typeOf[AnswerResult]()},
 	{MethodDevices, "The devices paired with the remote transport (LUCY-VIEW-006), revoked ones too: each one's id, name and scopes. A device's credential is recorded only as its SHA-256 and never shown again.", "query", ScopeAdmin, false, typeOf[NoParams](), typeOf[DeviceList]()},
@@ -431,7 +433,7 @@ type RunLease struct {
 	Delivery         string    `json:"delivery,omitempty" doc:"The flight's delivery path: report for a research run, which runs a researcher, finishes with its report and is never cleared to push; validate for a validation run, which runs no Pilot or program: lucy check and the review on its head, then proof.request, never a push; absent or pull-request for a ship worker's run."`
 	Head             string    `json:"head,omitempty" doc:"For a validation run: the pull request's head it validates, at which its slot is checked out."`
 	PullRequest      int       `json:"pull_request,omitempty" doc:"For a validation run: the pull request whose head it validates."`
-	Continues        string    `json:"continues,omitempty" doc:"How the flight's previous Pilot run ended, when this run follows one: the need it ended needs_owner with (checks_failed, checks_unavailable, review_failed, review_unavailable, push_held), or lost. The run's worktree already holds that run's commits. A run that follows review_unavailable is a review-only run: it starts no Pilot, runs lucy check on the work, asks for the review and the push gate, and gets no capability."`
+	Continues        string    `json:"continues,omitempty" doc:"How the flight's previous Pilot run ended, when this run follows one: the need it ended needs_owner with (checks_failed, checks_unavailable, review_failed, review_unavailable, push_held, tools_refused), or lost. The run's worktree already holds that run's commits. A run that follows review_unavailable is a review-only run: it starts no Pilot, runs lucy check on the work, asks for the review and the push gate, and gets no capability."`
 	Guidance         string    `json:"guidance,omitempty" doc:"What the owner has told the flight's earlier Pilots, in the owner's words, for a Pilot to be told with its goal; held in the daemon's memory only. Empty while deferred is true: a run placed in a container gets it from runner.placed with its goal."`
 	Fence            int64     `json:"fence" doc:"The fencing token: name it on every heartbeat and finish. Fences only grow; an old one is refused."`
 	ExpiresAt        time.Time `json:"expires_at" doc:"When the lease expires unless renewed, UTC."`
@@ -927,6 +929,24 @@ type ApproveParams struct {
 type ApproveResult struct {
 	Flight string `json:"flight" doc:"The flight approved."`
 	State  string `json:"state" doc:"The flight's state after the approval."`
+}
+
+// CancelParams names the flight, and optionally its run, to cancel.
+type CancelParams struct {
+	Org    string `json:"org" lucy:"required,maxlen=200" doc:"The flight's org."`
+	Flight string `json:"flight" lucy:"required,maxlen=200" doc:"The flight to cancel."`
+	Run    int    `json:"run,omitempty" lucy:"min=0,max=100000" doc:"When not 0, the run (generation) to cancel: it must be the flight's current one, or the call is refused and nothing is cancelled."`
+}
+
+// CancelResult answers flights.cancel.
+type CancelResult struct {
+	Flight  string `json:"flight" doc:"The flight cancelled."`
+	Org     string `json:"org" doc:"The flight's org."`
+	Run     string `json:"run,omitempty" doc:"The run that was stopped, as lucy events --run names it; empty when no run was live."`
+	State   string `json:"state" doc:"The flight's state after the cancel: grounded."`
+	Reason  string `json:"reason" doc:"The grounding reason: cancelled."`
+	By      string `json:"by" doc:"Who cancelled it, as the audit log records it."`
+	Stopped bool   `json:"stopped" doc:"True when a live run was told to stop; false when the flight had none."`
 }
 
 // FlightList answers flights.list.
