@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 32
+version: 33
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007, LUCY-VAL-011]
 ---
@@ -62,8 +62,15 @@ its timeout runs out. It gets only `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `L
 no cloud or forge setting. A check in an org's container gets, in place of the container's, a
 `HOME`, `TMPDIR` and caches of its own, new and empty, removed with its checkout
 ([sandbox](sandbox.md)). Every stage runs, so one check shows every failure. Only failures are
-shown: the stage, its exit status (or that it timed out or could not start) and the end of its
-output, at most 40 lines and 4096 bytes of valid UTF-8. `lucy check` exits 1 when a hard stage
+shown: the stage, its exit status (or that it timed out or could not start) and its output as an
+excerpt of at most 40 lines and 4096 bytes of valid UTF-8, with its tabs as spaces: the lines
+that say what failed (go test's `--- FAIL` lines with their messages and `FAIL` lines, a panic and
+its first frames, and other `FAIL`, `FAILED` and `fatal error:` lines), found as the output goes
+by, then its end. The failing lines come first, under `[lucy check: the failing lines]`, only
+when the end does not already show them, and the end follows under `[lucy check: the end of the
+output]`, so a failure above the end is never hidden. The same excerpt goes to the Pilot in a fix
+round; an event's text, which is shorter, keeps the first half for the failing lines and the rest
+for the end. `lucy check` exits 1 when a hard stage
 failed, and also when the daemon refuses to keep the results, after showing the failures. An
 interrupt stops the running stage with all its processes.
 
@@ -89,8 +96,9 @@ runs, and `lucy check` prints why, as `cache bypassed: dirty submodule <path>`,
 `cache bypassed: nested repository <path> is not a registered submodule` or
 `cache bypassed: nested repository <path> is a registered submodule not in the index`. `check.Uncovered` lists
 them, so the push gate (PR 3) can refuse to push while any is uncovered. The
-same stage on the same tree is not run again: its kept pass or fail, with its output's tail, is
-reused. A timeout or a stage that could not start is never kept. Results are recorded as
+same stage on the same tree is not run again: its kept pass is reused. A fail is kept as the
+record of what ran, but never reused: the stage runs again, so a flaky stage can pass on the same
+tree, and its new result replaces the fail. A timeout or a stage that could not start is never kept. Results are recorded as
 `check.stage_ran` on the org's `check/<org>` stream, by whoever ran them (`checks.record`); the
 daemon keeps only a pass or a fail, for a stage the Runway's checks name with that exact config,
 its key matching its tree and config. `checks.lookup` returns kept results with who recorded them,

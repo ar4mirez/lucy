@@ -27,12 +27,13 @@ Runs a Runway's checks (build, test, lint, and any other stage its CodeAnalysis 
 type lucy-check names) in the git work tree <dir>, the current directory by default, as plain
 processes: no agent drives them (LUCY-VAL-001). Each stage runs its argv with only PATH, HOME,
 USER, LOGNAME, the locale, TERM, TZ and TMPDIR from your environment: no token and no socket of
-lucy's reaches it. Only failures are shown: the failing stage, its exit status and the last 40
-lines of its output, at most 4096 bytes.
+lucy's reaches it. Only failures are shown: the failing stage, its exit status, the lines of its
+output that say what failed (FAIL and panic lines, with their messages) and the end of its output,
+in at most 40 lines and 4096 bytes.
 
 Each stage's result is kept by the daemon, by the work tree's hash (tracked and untracked files,
-not ignored ones) and the stage's own config, so the same stage on the same tree is not run again
-(LUCY-VAL-006). It exits 0 when no hard stage failed, 1 when one did, or when the daemon would not
+not ignored ones) and the stage's own config, so a stage that passed on the same tree is not run
+again (LUCY-VAL-006). A failure is never reused: the stage runs again, so a flaky one can pass. It exits 0 when no hard stage failed, 1 when one did, or when the daemon would not
 keep the results (after showing the failures). A Runway without exactly one lucy-check binding in
 use has no checks: lucy check says so, its pull requests wait for you, and lucy config status shows
 each binding's Checks condition.

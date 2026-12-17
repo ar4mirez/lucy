@@ -13,7 +13,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/ar4mirez/lucy/internal/pathguard"
 )
@@ -35,7 +34,7 @@ type Result struct {
 	Key         string        `json:"key"`    // the cache key: tree and config
 	Outcome     string        `json:"outcome"`
 	Exit        int           `json:"exit"`           // the exit status; -1 when it did not exit on its own
-	Tail        string        `json:"tail,omitempty"` // a failure's last output lines, capped
+	Tail        string        `json:"tail,omitempty"` // a failure's output as it is shown: failing lines, then the end, capped
 	Duration    time.Duration `json:"duration_ns"`
 	Cached      bool          `json:"-"` // reused from an earlier run of the same stage on the same tree
 	// CacheBypassed says why the run neither reused nor kept any result, when it did not: its tree
@@ -46,15 +45,17 @@ type Result struct {
 // Failed reports whether the result fails the check: a hard stage that did not pass.
 func (r Result) Failed() bool { return r.Enforcement == Hard && r.Outcome != Pass }
 
-// Output caps: a failure shows at most TailLines lines and TailBytes bytes of its output's end.
+// Output caps: a failure shows at most TailLines lines and TailBytes bytes of its output: the end,
+// and above it the failing lines the end does not show (Tail).
 const (
 	TailLines = 40
 	TailBytes = 4096
 	keepBytes = 64 << 10 // what is kept of a stage's output while it runs
 )
 
-// Cache reuses and keeps results by key. Only a pass or a fail is kept: a timeout or an error may
-// not happen again on the same tree.
+// Cache reuses and keeps results by key. Only a pass or a fail is kept, a timeout or an error may
+// not happen again on the same tree, and only a pass is reused: a fail is kept as the record of
+// what ran, but a flaky stage must get to pass on the same tree, so a stage that failed runs again.
 type Cache interface {
 	Lookup(ctx context.Context, keys []string) (map[string]Result, error)
 	Record(ctx context.Context, results []Result) error
@@ -62,7 +63,7 @@ type Cache interface {
 
 // Runner runs a Runway's checks in a work tree.
 type Runner struct {
-	Cache Cache // nil: nothing is reused or kept
+	Cache Cache // nil: nothing is reused or kept; only a pass is reused
 	// Env is the environment each stage gets; Scrubbed(os.Environ()) when nil.
 	Env []string
 	// Stages, when set, runs the stages the cache does not answer somewhere else, in a checkout of
@@ -77,8 +78,8 @@ type StageRunner interface {
 	RunStages(ctx context.Context, stages []Stage) ([]Result, error)
 }
 
-// Run hashes the work tree at dir, then runs each stage in order, reusing a result kept for the
-// same tree and stage config. While any part of the tree is not covered by its hash (see
+// Run hashes the work tree at dir, then runs each stage in order, reusing a pass kept for the
+// same tree and stage config (a kept fail is never reused: that stage runs again). While any part of the tree is not covered by its hash (see
 // Uncovered), the cache is bypassed: nothing is reused or kept, and each result says why. It
 // returns every stage's result; the check passes when no hard stage failed. Every stage runs, so
 // one run shows every failure.
@@ -114,7 +115,7 @@ func (r *Runner) Run(ctx context.Context, dir string, c Config) ([]Result, error
 		var pending []Stage
 		var at []int
 		for i, s := range c.Stages {
-			if res, ok := cached[keys[i]]; !ok || (res.Outcome != Pass && res.Outcome != Fail) {
+			if res, ok := cached[keys[i]]; !ok || res.Outcome != Pass {
 				pending, at = append(pending, s), append(at, i)
 			}
 		}
@@ -135,7 +136,7 @@ func (r *Runner) Run(ctx context.Context, dir string, c Config) ([]Result, error
 	out := make([]Result, 0, len(c.Stages))
 	var fresh []Result
 	for i, s := range c.Stages {
-		if res, ok := cached[keys[i]]; ok && (res.Outcome == Pass || res.Outcome == Fail) {
+		if res, ok := cached[keys[i]]; ok && res.Outcome == Pass {
 			res.Cached = true
 			out = append(out, res)
 			continue
@@ -270,7 +271,7 @@ func runStage(ctx context.Context, dir string, env []string, s Stage) Result {
 	res := Result{Stage: s.Name, Enforcement: s.Enforcement, Exit: -1}
 	sctx, cancel := context.WithTimeout(ctx, s.Timeout)
 	defer cancel()
-	buf := &tailBuffer{max: keepBytes}
+	buf := newOutputBuffer()
 	cmd := exec.CommandContext(sctx, s.Run[0], s.Run[1:]...) // #nosec G204 -- the owner's configured check, an argv array, never a shell string
 	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, env, buf, buf
 	ownProcessGroup(cmd)
@@ -293,40 +294,24 @@ func runStage(ctx context.Context, dir string, env []string, s Stage) Result {
 		res.Outcome = Error
 		fmt.Fprintf(buf, "\nlucy check: %s could not be run: %v\n", s.Name, err)
 	}
-	res.Tail = Tail(buf.Bytes())
+	res.Tail = buf.Excerpt()
 	return res
 }
 
-// Tail is the end of a stage's output as a failure shows it: valid UTF-8, at most TailLines lines
-// and TailBytes bytes, starting on a line.
-func Tail(b []byte) string {
-	t := strings.ToValidUTF8(strings.TrimRight(string(b), "\n"), "\uFFFD")
-	if len(t) > TailBytes {
-		t = t[len(t)-TailBytes:]
-		for len(t) > 0 && !utf8.RuneStart(t[0]) {
-			t = t[1:]
-		}
-		if i := strings.IndexByte(t, '\n'); i >= 0 {
-			t = t[i+1:]
-		}
-	}
-	lines := strings.Split(t, "\n")
-	if len(lines) > TailLines {
-		lines = lines[len(lines)-TailLines:]
-	}
-	return strings.Join(lines, "\n")
-}
-
-// tailBuffer keeps the last max bytes written to it.
+// tailBuffer keeps the last max bytes written to it, and counts the lines it let go.
 type tailBuffer struct {
-	max int
-	b   []byte
+	max     int
+	b       []byte
+	dropped int  // the newlines in what it dropped
+	cut     bool // it dropped something, so its first line may be a part of one
 }
 
 func (t *tailBuffer) Write(p []byte) (int, error) {
 	t.b = append(t.b, p...)
-	if len(t.b) > t.max {
-		t.b = append(t.b[:0], t.b[len(t.b)-t.max:]...)
+	if n := len(t.b) - t.max; n > 0 {
+		t.dropped += bytes.Count(t.b[:n], []byte{'\n'})
+		t.cut = true
+		t.b = append(t.b[:0], t.b[n:]...)
 	}
 	return len(p), nil
 }

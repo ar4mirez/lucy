@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,8 +13,9 @@ import (
 )
 
 // The oracle is LUCY-VAL-001 and LUCY-VAL-006: lucy check runs a Runway's stages as plain processes,
-// shows only failures, keeps each stage's result by tree and stage config so the same stage on the
-// same tree does not run again, and says so when a Runway has no checks.
+// shows only failures, keeps each stage's result by tree and stage config so the same passing stage
+// on the same tree does not run again (a fail is never reused), and says so when a Runway has no
+// checks.
 func TestLucyCheck(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
@@ -56,8 +58,10 @@ func TestLucyCheck(t *testing.T) {
 		strings.Contains(out, "build") || !strings.Contains(out, ": 1 passed, 1 failed, 1 soft failures, 0 reused\n") {
 		t.Fatalf("a failing check: %d %q %q", code, out, errOut)
 	}
-	// The same tree: every result is reused, nothing runs again.
-	if code, out, _ := lucy("check", "--socket", sock, "acme/web", dir); code != 1 || !strings.Contains(out, "3 reused") {
+	// The same tree: the pass is reused and does not run again; a fail is never reused, so the failing
+	// stages run again (and show their output again).
+	if code, out, _ := lucy("check", "--socket", sock, "acme/web", dir); code != 1 || !strings.Contains(out, ": 1 passed, 1 failed, 1 soft failures, 1 reused\n") ||
+		!strings.Contains(out, "FAIL test (exit 2)\n  TestLogin failed\n") {
 		t.Fatalf("again: %d %q", code, out)
 	}
 	if b, _ := os.ReadFile(counter); strings.Count(string(b), "built") != 1 {
@@ -70,7 +74,7 @@ func TestLucyCheck(t *testing.T) {
 	if code, out, _ := lucy("check", "--socket", sock, "acme/web", dir); code != 0 || !strings.Contains(out, ": 2 passed, 0 failed, 1 soft failures, 0 reused\n") || strings.Contains(out, "FAIL") {
 		t.Fatalf("fixed: %d %q", code, out)
 	}
-	if code, out, _ := lucy("events", "--socket", sock); code != 0 || strings.Count(out, "check.stage_ran") != 6 {
+	if code, out, _ := lucy("events", "--socket", sock); code != 0 || strings.Count(out, "check.stage_ran") != 8 {
 		t.Fatalf("events: %q", out)
 	}
 	// A Runway without a lucy-check binding in use has no checks: none at all, two (one of them
@@ -163,5 +167,26 @@ func TestPrintCheckShowsACacheBypass(t *testing.T) {
 	}
 	if code := printCheck(rs, &out); code != 0 || strings.Count(out.String(), "cache bypassed: dirty submodule lib\n") != 1 {
 		t.Fatalf("%d %q", code, out.String())
+	}
+}
+
+// A failure shows its failing lines before the end of the output, and its tabs as the terminal shows
+// them, not as the text \u0009.
+func TestPrintCheckShowsTheFailingLinesFirstAndNoEscapedTabs(t *testing.T) {
+	var log strings.Builder
+	log.WriteString("--- FAIL: TestTimingFlake (0.01s)\n    flake_test.go:12: took 3s\nFAIL\nFAIL\texample.com/sandbox\t0.30s\n")
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&log, "ok  \texample.com/pkg%d\t0.01s\n", i)
+	}
+	log.WriteString("FAIL\n")
+	rs := []check.Result{{Stage: "test", Enforcement: check.Hard, Tree: strings.Repeat("a", 40), Outcome: check.Fail, Exit: 1, Tail: check.Tail([]byte(log.String()))}}
+	var out strings.Builder
+	if code := printCheck(rs, &out); code != 1 {
+		t.Fatalf("exit %d", code)
+	}
+	got := out.String()
+	fail, end := strings.Index(got, "--- FAIL: TestTimingFlake"), strings.Index(got, "example.com/pkg99")
+	if fail < 0 || end < fail || strings.Contains(got, `\u0009`) || !strings.Contains(got, "FAIL    example.com/sandbox") {
+		t.Fatalf("the failing lines are not first, or a tab is escaped:\n%s", got)
 	}
 }
