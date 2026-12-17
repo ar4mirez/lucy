@@ -86,7 +86,31 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "  %s,%t,%s,%d,%d,%s\n", csv(s.Org), s.Armed, s.Day, s.Tokens, s.DailyTokens, csv(s.Route))
 		}
 	}
+	writeNoRunner(ctx, c, stdout)
 	return 0
+}
+
+// writeNoRunner says plainly which orgs have a queued run and no runner to take it: the flights
+// wait on the owner, and nothing grounds them. It prints nothing when every org is served, or when
+// the daemon cannot list its flights.
+func writeNoRunner(ctx context.Context, c *client.Client, stdout io.Writer) {
+	var list api.FlightList
+	if err := c.Call(ctx, api.MethodFlights, api.NoParams{}, &list); err != nil {
+		return
+	}
+	var lines []string
+	for _, f := range list.Flights {
+		if f.Waiting != "" {
+			lines = append(lines, fmt.Sprintf("  %s/%s: %s\n", untrusted(f.Org), untrusted(f.Name), untrusted(f.Waiting)))
+		}
+	}
+	if len(lines) == 0 {
+		return
+	}
+	fmt.Fprintf(stdout, "no_runner[%d]: no runner is connected for the org of each flight below; its run stays queued\n", len(lines))
+	for _, l := range lines {
+		fmt.Fprint(stdout, l)
+	}
 }
 
 func runEvents(args []string, stdout, stderr io.Writer) int {

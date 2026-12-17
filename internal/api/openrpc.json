@@ -2167,6 +2167,10 @@
                     },
                     "required": [],
                     "type": "object"
+                  },
+                  "waiting": {
+                    "description": "When the flight's run is queued and no runner has taken it for a while: that the flight waits on the owner to start a runner for the org, and how. The run stays queued and is leased as soon as a runner appears; nothing grounds the flight for it. Empty otherwise.",
+                    "type": "string"
                   }
                 },
                 "required": [

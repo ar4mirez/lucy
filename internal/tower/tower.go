@@ -69,6 +69,7 @@ func (s State) Final() bool {
 const (
 	DefaultPollInterval = time.Minute
 	DefaultPilotTimeout = 30 * time.Minute
+	DefaultRunnerWait   = 5 * time.Minute // a queued run no runner has taken for this long is shown as waiting on the owner
 	DefaultPatience     = 24 * time.Hour
 	DefaultMaxRestarts  = 1
 	maxTextBytes        = 1024 // a question or a reason kept in an event
@@ -93,6 +94,7 @@ type Config struct {
 	Clock    Clock
 
 	PollInterval time.Duration // how often a driver should Step while a flight is active
+	RunnerWait   time.Duration // a run no runner has taken for this long is flagged as waiting on the owner; it is never grounded for it
 	PilotTimeout time.Duration // a Pilot with no activity for this long is stopped and the flight grounded
 	Patience     time.Duration // a pull request with no change toward a clearance for this long grounds the flight
 	MaxRestarts  int           // lost Pilot sessions the Tower replaces before grounding; 0 means DefaultMaxRestarts, -1 none
@@ -234,6 +236,10 @@ type Status struct {
 	Validating         string      // a holder flight's head a validation-only run is proving now; empty when none
 	Since              time.Time   // when the flight entered its state
 	StepError          string      // why its last step failed; empty after a clean step
+	// Waiting says, when the flight's run is queued and no runner has taken it for Config.RunnerWait,
+	// that the flight waits on the owner to start a runner. The run stays queued and is leased as
+	// soon as a runner appears; nothing grounds the flight meanwhile. Empty otherwise.
+	Waiting string
 
 	// ProposalID, ProposedBy and Proposed are a supervisor's proposed answer to the open question:
 	// a suggestion, waiting on the owner's answer (LUCY-RUN-010). The id is "p" and the stream
@@ -293,6 +299,7 @@ type flight struct {
 	reason                                   string
 
 	// The flight's step backoff, kept in memory only: a restarted Tower retries every flight at once.
+	noRunner bool // the queued run has had no runner for Config.RunnerWait; rebuilt by the next poll after a restart
 	stepErr  error
 	failures int
 	stepAt   time.Time
@@ -316,6 +323,9 @@ func New(ctx context.Context, cfg Config) (*Tower, error) {
 	}
 	if cfg.PollInterval <= 0 {
 		cfg.PollInterval = DefaultPollInterval
+	}
+	if cfg.RunnerWait <= 0 {
+		cfg.RunnerWait = DefaultRunnerWait
 	}
 	if cfg.PilotTimeout <= 0 {
 		cfg.PilotTimeout = DefaultPilotTimeout
@@ -527,6 +537,9 @@ func (f *flight) status(b converge.Options) Status {
 	if f.stepErr != nil {
 		s.StepError = f.stepErr.Error()
 	}
+	if f.noRunner && f.state == StateFlying {
+		s.Waiting = NoRunnerText(f.spec.Org, f.session)
+	}
 	if f.state == StateAsking && f.proposal.By != "" {
 		s.ProposalID, s.ProposedBy, s.Proposed, s.ProposalTruncated = f.proposalID, f.proposal.By, f.proposal.Answer, f.proposal.Truncated
 	}
@@ -665,7 +678,12 @@ func (t *Tower) watchPilot(ctx context.Context, f *flight) error {
 	exited := func(exit string, pr int, reason string) PilotExited {
 		return PilotExited{Session: f.session, Generation: f.generation, Exit: exit, PR: pr, Reason: capText(reason)}
 	}
+	f.noRunner = false
 	switch rep.State {
+	case PilotQueued:
+		// No runner has taken the run. That is the owner's to fix, not the flight's failure: the run
+		// stays queued, so a runner that appears leases it, and nothing times out into a grounding.
+		f.noRunner = f.state == StateFlying && t.cfg.Clock.Now().Sub(f.progress) >= t.cfg.RunnerWait
 	case PilotRunning:
 		last := f.progress
 		if rep.Activity.After(last) {
@@ -897,6 +915,8 @@ func (t *Tower) watchValidation(ctx context.Context, f *flight) error {
 	}
 	v := Validated{Session: f.validating, Head: f.validatingHead}
 	switch rep.State {
+	case PilotQueued:
+		return nil // no runner has taken it yet: it waits, and never times out for lack of one
 	case PilotRunning:
 		if t.cfg.Clock.Now().Sub(maxTime(f.validatingSince, rep.Activity)) < t.cfg.PilotTimeout {
 			return nil
@@ -1434,6 +1454,13 @@ func capBytes(s string, n int) string {
 func proposed(session string, p Proposal) AnswerProposed {
 	answer := capBytes(p.Answer, spec.MaxProposeBytes)
 	return AnswerProposed{Session: session, By: capText(p.By), Answer: answer, Truncated: len(answer) < len(p.Answer)}
+}
+
+// NoRunnerText is what the owner reads when a flight's run is queued and no runner has taken it:
+// who is missing and how to start one.
+func NoRunnerText(org, run string) string {
+	return fmt.Sprintf("waiting on you: no runner is serving org %s, so run %s stays queued. Start one with `lucy runner --org %s -- <command>` "+
+		"(see docs/runbooks/daemon.md); the run is leased as soon as a runner appears, and nothing grounds the flight meanwhile.", org, run, org)
 }
 
 // ownerNeedQuestion is the Tower's question to the owner when a Pilot could not start because its

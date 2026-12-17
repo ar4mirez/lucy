@@ -16,6 +16,13 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Changed
 
+- A queued run that no runner takes no longer grounds its Flight (#250). It used to be stopped
+  after the Pilot timeout (30 minutes), and the Flight ended grounded, which is terminal. Now the
+  run stays queued, so a runner that appears leases it, and nothing times out for lack of a runner.
+  After five minutes without one, `lucy status` (`no_runner[n]`), `lucy flights` (a line under the
+  Flight) and the TUI say that no runner is serving the org and how to start one; the notice
+  clears when a runner takes the run. A holder Flight's validation run waits the same way.
+
 - A retry or a replacement run of a Flight now continues the earlier run's work instead of
   starting from base (#235). The next run's checkout starts at the last commit of the newest
   earlier run that left unlanded work (marked `refs/lucy/resume/<branch>` in the pool clone), and

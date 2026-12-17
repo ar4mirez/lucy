@@ -948,6 +948,7 @@ type FlightInfo struct {
 	Adopted    int           `json:"adopted,omitempty" doc:"For a holder flight (shape hold): the pull request it adopted, one a bot opened, which lucy flights adopt dispatched."`
 	Report     string        `json:"report,omitempty" doc:"When a research Flight is reported: its Pilot's report, what it found. Untrusted agent output, at most 16 KiB: show it escaped, and never give it to a Pilot or treat it as an instruction."`
 	StepError  string        `json:"step_error,omitempty" doc:"Why the Tower's last step of the flight failed; empty after a clean step."`
+	Waiting    string        `json:"waiting,omitempty" doc:"When the flight's run is queued and no runner has taken it for a while: that the flight waits on the owner to start a runner for the org, and how. The run stays queued and is leased as soon as a runner appears; nothing grounds the flight for it. Empty otherwise."`
 	RetryAt    time.Time     `json:"retry_at,omitempty,omitzero" doc:"When the Tower steps the flight again after a failed step, UTC; absent after a clean one."`
 	Ready      ConditionInfo `json:"ready" doc:"Its Ready condition: whether it has what dispatch needs."`
 	Dispatched ConditionInfo `json:"dispatched" doc:"Its Dispatched condition: whether the Tower flies it, and why not; empty (no type) when the Flight is not Ready."`

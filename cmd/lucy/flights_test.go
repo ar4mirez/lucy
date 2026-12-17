@@ -192,3 +192,20 @@ func TestFlightsAdoptSendsTheClass(t *testing.T) {
 		}
 	}
 }
+
+// A flight whose queued run has no runner says so under its row, so the owner reads that no runner
+// is connected and how to start one (audit item D3).
+func TestWriteFlightsSaysNoRunnerIsConnected(t *testing.T) {
+	var out strings.Builder
+	writeFlights(&out, api.FlightList{Flights: []api.FlightInfo{
+		{Org: "acme", Name: "f1", Shape: "ship", State: "flying", Goal: "fix it", Waiting: "waiting on you: no runner is serving org acme, so run f1#1 stays queued."},
+		{Org: "acme", Name: "f2", Shape: "ship", State: "flying", Goal: "other"},
+	}})
+	got := out.String()
+	if !strings.Contains(got, "\n    \"waiting on you: no runner is serving org acme, so run f1#1 stays queued.\"\n") {
+		t.Fatalf("no waiting line under f1:\n%s", got)
+	}
+	if strings.Count(got, "waiting on you") != 1 {
+		t.Fatalf("a flight with a runner shows no notice:\n%s", got)
+	}
+}
