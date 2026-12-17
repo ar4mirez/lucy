@@ -37,6 +37,20 @@ func TestDefaultRunnerID(t *testing.T) {
 	}
 }
 
+// shortRunnerRoot returns a fresh directory directly under /tmp, removed when t ends. A run's
+// gateway socket lives under the runner root and a Unix socket path holds about 107 bytes, but
+// lucy check puts $TMPDIR on a long path, so a root built under $TMPDIR (t.TempDir, os.MkdirTemp
+// with an empty dir) can be refused. The refusals these tests look for come from somewhere else.
+func shortRunnerRoot(t *testing.T) string {
+	t.Helper()
+	root, err := os.MkdirTemp("/tmp", "l")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	return root
+}
+
 // A --root that is short as written but resolves through a symlink to a path too long for a run's
 // gateway socket is refused before the runner starts.
 func TestRunnerRefusesARootTooLongOnceResolved(t *testing.T) {
@@ -44,11 +58,7 @@ func TestRunnerRefusesARootTooLongOnceResolved(t *testing.T) {
 	if err := os.Mkdir(long, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	links, err := os.MkdirTemp("", "l")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(links) })
+	links := shortRunnerRoot(t)
 	link := filepath.Join(links, "r")
 	if err := os.Symlink(long, link); err != nil {
 		t.Fatal(err)
@@ -97,7 +107,7 @@ func TestRunnerContainerPlacementOpensBerthFromTheOrgsBinding(t *testing.T) {
 	runs := t.TempDir()
 	resources := t.TempDir()
 	args := []string{"runner", "--org", "acme", "--placement", "container", "--socket", sock, "--harness", "claude-code",
-		"--runs-dir", runs, "--resources", resources}
+		"--runs-dir", runs, "--resources", resources, "--root", shortRunnerRoot(t)}
 	code, _, errOut := lucy(args...)
 	if !peerns.Supported {
 		// Container placement is refused before the binding is read.
@@ -186,11 +196,7 @@ func TestOpenContainerProvider(t *testing.T) {
 func TestRunnerRefusesAnotherOrgsRoot(t *testing.T) {
 	// The temp dir itself is the root: a run's gateway socket path must stay short, and on macOS
 	// the resolved temp dir (/private/var/folders/...) leaves no room for a subdirectory.
-	root, err := os.MkdirTemp("", "l")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(root) })
+	root := shortRunnerRoot(t)
 	sock := filepath.Join(root, "none.sock")
 	if err := runner.ClaimRoot(root, "acme"); err != nil {
 		t.Fatal(err)
