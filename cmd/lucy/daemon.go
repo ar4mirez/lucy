@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/ar4mirez/lucy/internal/api"
@@ -142,14 +143,19 @@ func parseFlagsAllowingArgs(fs *flag.FlagSet, args []string, usage, helpCmd stri
 // local socket.
 var remoteTarget string
 
+// socketsTried is every socket path the last dial looked at for the daemon when --socket named
+// none; callFailed lists them when no daemon answers.
+var socketsTried []string
+
 // dial returns a client for the socket (the default when empty), or nil and an exit code.
 func dial(sock string, stderr io.Writer) (*client.Client, int) {
 	if remoteTarget != "" {
 		return dialRemote(remoteTarget, stderr)
 	}
+	socketsTried = nil
 	if sock == "" {
 		var err error
-		if sock, err = daemon.DefaultSocketPath(); err != nil {
+		if sock, socketsTried, err = daemon.ClientSocket(); err != nil {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return nil, 1
 		}
@@ -162,6 +168,11 @@ func callFailed(err error, c *client.Client, stderr io.Writer) int {
 	var ae *api.Error
 	switch {
 	case errors.Is(err, client.ErrNotRunning):
+		if len(socketsTried) > 1 {
+			fmt.Fprintf(stderr, "error: lucy daemon is not running (no daemon at %s)\nhelp: start it with `lucy daemon`; to reach one started in another environment, set XDG_RUNTIME_DIR to its runtime directory or pass --socket\n",
+				strings.Join(socketsTried, " or "))
+			return 1
+		}
 		fmt.Fprintf(stderr, "error: lucy daemon is not running (no daemon at %s)\nhelp: start it with `lucy daemon`\n", c.Socket())
 	case errors.As(err, &ae):
 		fmt.Fprintf(stderr, "error: %s (%s)\n", ae.Message, ae.Code.Kind())

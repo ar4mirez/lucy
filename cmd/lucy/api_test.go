@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/api"
+	"github.com/ar4mirez/lucy/internal/api/client"
 	"github.com/ar4mirez/lucy/internal/daemon"
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/testenv"
@@ -52,6 +54,21 @@ func TestClientCommandsWithoutADaemon(t *testing.T) {
 			!strings.Contains(errOut, "help: start it with `lucy daemon`") {
 			t.Errorf("%v: code %d stdout %q stderr %q", cmd, code, out, errOut)
 		}
+	}
+}
+
+// When no daemon answers and the client looked at more than one path (XDG_RUNTIME_DIR unset), the
+// error names every path and says how to point at another environment's daemon (#221).
+func TestNoDaemonErrorNamesEveryPathTried(t *testing.T) {
+	t.Cleanup(func() { socketsTried = nil })
+	socketsTried = []string{"/tmp/lucy-1000/lucy.sock", "/run/user/1000/lucy/lucy.sock"}
+	var errOut bytes.Buffer
+	c := client.New(socketsTried[0], "lucy-test", "v")
+	code := callFailed(fmt.Errorf("%w (no daemon at %s)", client.ErrNotRunning, c.Socket()), c, &errOut)
+	got := errOut.String()
+	if code != 1 || !strings.Contains(got, "/tmp/lucy-1000/lucy.sock or /run/user/1000/lucy/lucy.sock") ||
+		!strings.Contains(got, "XDG_RUNTIME_DIR") || !strings.Contains(got, "--socket") {
+		t.Fatalf("code %d stderr %q", code, got)
 	}
 }
 

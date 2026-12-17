@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 190
+version: 191
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -52,6 +52,11 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Fixed
 
+- The CLI finds a daemon started under a systemd user unit from a shell without `XDG_RUNTIME_DIR`
+  (#221): on Linux it also looks at `/run/user/<uid>/lucy/lucy.sock`, in a directory it checks the
+  way the daemon checks its own, and uses it when the temp-dir socket has none. When no daemon
+  answers, the error names every path it looked at and says to set `XDG_RUNTIME_DIR` or pass
+  `--socket`.
 - A base clone that has its origin but no fetch refspec (#223) is given the refspec the next time
   the pool uses it, instead of being accepted as it was, so a fetch updates `refs/remotes/origin`.
 - `lucy check` no longer reuses a failed stage. Only a pass is reused for the same tree and stage

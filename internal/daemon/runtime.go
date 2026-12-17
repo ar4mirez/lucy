@@ -63,6 +63,56 @@ func DefaultSocketPath() (string, error) {
 	return filepath.Join(d, SocketFile), nil
 }
 
+// runUserDir is where systemd gives each user a runtime directory (/run/user/<uid>). It is a
+// variable so a test can stand in a directory of its own.
+var runUserDir = "/run/user"
+
+// ClientSocket returns the socket a client should dial to reach the running daemon, and every path
+// it looked at, the one a daemon of this shell's environment serves first.
+//
+// With XDG_RUNTIME_DIR set that is the one DefaultSocketPath. Without it (a non-login shell, su,
+// cron) a daemon started under a systemd user unit still serves /run/user/<uid>/lucy/lucy.sock, so
+// on Linux the client also looks there: it picks the first path, in that order, whose directory is
+// one this user owns alone (as prepareRuntimeDir demands of a daemon's) and holds a socket. When
+// none does it returns the default, so the error names where a daemon would be started. Only the
+// client's lookup changes; the daemon's choice of path does not.
+func ClientSocket() (sock string, tried []string, err error) {
+	def, err := DefaultSocketPath()
+	if err != nil {
+		return "", nil, err
+	}
+	tried = []string{def}
+	if os.Getenv("XDG_RUNTIME_DIR") != "" || runtime.GOOS != "linux" {
+		return def, tried, nil
+	}
+	alt := filepath.Join(runUserDir, strconv.Itoa(os.Getuid()), "lucy")
+	if guardRuntimeDir(alt) != nil || filepath.Dir(def) == alt {
+		return def, tried, nil // a test binary is kept from the user's own directory; nothing to add
+	}
+	tried = append(tried, filepath.Join(alt, SocketFile))
+	for _, p := range tried {
+		if usableSocket(p) {
+			return p, tried, nil
+		}
+	}
+	return def, tried, nil
+}
+
+// usableSocket reports whether path is a socket in a directory only this user can use: a real
+// directory (not a symlink), owned by this user, with no group or other permissions.
+func usableSocket(path string) bool {
+	dir := filepath.Dir(path)
+	fi, err := os.Lstat(dir)
+	if err != nil || !fi.IsDir() || fi.Mode().Perm()&0o077 != 0 {
+		return false
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Geteuid() {
+		return false
+	}
+	sfi, err := os.Lstat(path)
+	return err == nil && sfi.Mode().Type() == fs.ModeSocket
+}
+
 // prepareRuntimeDir creates dir 0700 if needed and refuses it unless it is a real directory (not a
 // symlink) owned by this user with no group or other permissions.
 func prepareRuntimeDir(dir string) error {
