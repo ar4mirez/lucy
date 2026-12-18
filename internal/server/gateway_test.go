@@ -28,7 +28,6 @@ import (
 	"github.com/ar4mirez/lucy/internal/gateway"
 	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/runner"
-	"github.com/ar4mirez/lucy/internal/tower"
 )
 
 // A gateway process records through the API: the daemon decides each credential use from its own
@@ -114,7 +113,7 @@ func TestGatewayRecordsThroughTheAPI(t *testing.T) {
 	}))
 	t.Cleanup(up.Close)
 	_, port, _ := strings.Cut(strings.TrimPrefix(up.URL, "https://"), ":")
-	routes := []gateway.Route{{Name: "github", Upstream: "https://example.com:" + port, Credential: "github", Scope: "repo:acme/web",
+	routes := []gateway.Route{{Name: gateway.ModelRoute, Upstream: "https://example.com:" + port, Credential: "github", Scope: "repo:acme/web",
 		Prefix: "Bearer ", Allow: []gateway.Rule{{Methods: []string{"GET"}, Path: "/repos/acme/web"}}}}
 	f := start(t, os.Geteuid(), 0, func(o *Options) {
 		o.Gateways = &gateway.StoreRecorder{Store: o.Store}
@@ -127,7 +126,7 @@ func TestGatewayRecordsThroughTheAPI(t *testing.T) {
 	hc := withToken(tok)
 	rec := gateway.Remote{Client: f.client}
 	got, err := rec.Routes(ctx, "acme")
-	if err != nil || len(got) != 1 || got[0].Name != "github" || got[0].Upstream != routes[0].Upstream || got[0].Credential != "github" {
+	if err != nil || len(got) != 1 || got[0].Name != gateway.ModelRoute || got[0].Upstream != routes[0].Upstream || got[0].Credential != "github" {
 		t.Fatalf("routes %+v, %v", got, err)
 	}
 	if none, err := rec.Routes(ctx, "beta"); err != nil || len(none) != 0 {
@@ -156,7 +155,7 @@ func TestGatewayRecordsThroughTheAPI(t *testing.T) {
 	t.Cleanup(g.Close)
 	front := httptest.NewServer(g)
 	t.Cleanup(front.Close)
-	resp, err := hc.Get(front.URL + "/github/repos/acme/web/pulls")
+	resp, err := hc.Get(front.URL + "/models/repos/acme/web/pulls")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +164,7 @@ func TestGatewayRecordsThroughTheAPI(t *testing.T) {
 	if resp.StatusCode != 200 || string(body) != "ok /repos/acme/web/pulls auth=Bearer "+gateway.Redacted {
 		t.Fatalf("status %d body %q", resp.StatusCode, body)
 	}
-	resp, err = hc.Get(front.URL + "/github/repos/acme/other")
+	resp, err = hc.Get(front.URL + "/models/repos/acme/other")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +194,7 @@ func TestGatewayRecordsThroughTheAPI(t *testing.T) {
 	}
 
 	// The daemon decides from its own routes: a route it does not have, or another upstream, is refused.
-	if _, err := rec.Decide(ctx, "acme", gateway.Use{Route: "github", Method: "GET", Path: "/x", Upstream: "evil.example:443", Capability: tok}); !errors.Is(err, gateway.ErrUnknownRoute) {
+	if _, err := rec.Decide(ctx, "acme", gateway.Use{Route: gateway.ModelRoute, Method: "GET", Path: "/x", Upstream: "evil.example:443", Capability: tok}); !errors.Is(err, gateway.ErrUnknownRoute) {
 		t.Fatalf("another upstream: %v", err)
 	}
 }
@@ -204,7 +203,7 @@ func TestGatewayRecordsThroughTheAPI(t *testing.T) {
 // allowed route is decided and recorded with the hash of the whole path, and a method lucy does
 // not forward is refused and recorded with the method clipped.
 func TestGatewayRecordsEveryRequestThroughTheAPI(t *testing.T) {
-	routes := []gateway.Route{{Name: "github", Upstream: "https://example.com", Credential: "github", Scope: "repo:acme/web",
+	routes := []gateway.Route{{Name: gateway.ModelRoute, Upstream: "https://example.com", Credential: "github", Scope: "repo:acme/web",
 		Allow: []gateway.Rule{{Methods: []string{"GET"}, Path: "/repos/acme/web"}}}}
 	f := start(t, os.Geteuid(), 0, func(o *Options) {
 		o.Gateways = &gateway.StoreRecorder{Store: o.Store}
@@ -241,7 +240,7 @@ func TestGatewayRecordsEveryRequestThroughTheAPI(t *testing.T) {
 	}
 
 	long := "/repos/acme/web/" + strings.Repeat("a/", 2100) + "z"
-	resp, err := hc.Get(front.URL + "/github" + long)
+	resp, err := hc.Get(front.URL + "/models" + long)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +253,7 @@ func TestGatewayRecordsEveryRequestThroughTheAPI(t *testing.T) {
 	if err := json.Unmarshal(evs[0].Payload, &fw); err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256([]byte("/github" + long))
+	sum := sha256.Sum256([]byte("/models" + long))
 	if !strings.HasSuffix(fw.Path, " sha256:"+hex.EncodeToString(sum[:])) {
 		t.Fatalf("the recorded path %q does not hash the whole path", fw.Path)
 	}
@@ -292,7 +291,7 @@ func TestGatewayRecordsEveryRequestThroughTheAPI(t *testing.T) {
 	}
 
 	method := strings.Repeat("A", 20)
-	req, err := http.NewRequest(method, front.URL+"/github/repos/acme/web", nil)
+	req, err := http.NewRequest(method, front.URL+"/models/repos/acme/web", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,14 +319,14 @@ func TestGatewayMethodsWithoutARecorder(t *testing.T) {
 	if r, err := f.client.GatewayRoutes(ctx, "acme"); err != nil || len(r.Routes) != 0 {
 		t.Fatalf("routes %+v, %v", r, err)
 	}
-	_, err := f.client.GatewayUse(ctx, api.GatewayUseParams{Org: "acme", Route: "github", Method: "GET", Path: "/x", Upstream: "example.com"})
+	_, err := f.client.GatewayUse(ctx, api.GatewayUseParams{Org: "acme", Route: gateway.ModelRoute, Method: "GET", Path: "/x", Upstream: "example.com"})
 	wantCode(t, err, api.CodeUnavailable)
 }
 
 // The owner sees the capabilities issued, by id and never the token, and revokes one; the gateway's
 // recorder then refuses it.
 func TestCapabilitiesListAndRevoke(t *testing.T) {
-	routes := []gateway.Route{{Name: "github", Upstream: "https://example.com", Credential: "github",
+	routes := []gateway.Route{{Name: gateway.ModelRoute, Upstream: "https://example.com", Credential: "github",
 		Allow: []gateway.Rule{{Methods: []string{"GET"}, Path: "/"}}}}
 	f := start(t, os.Geteuid(), 0, func(o *Options) {
 		o.Gateways = &gateway.StoreRecorder{Store: o.Store}
@@ -342,10 +341,10 @@ func TestCapabilitiesListAndRevoke(t *testing.T) {
 		t.Fatalf("list %+v, %v", list, err)
 	}
 	c := list.Capabilities[0]
-	if c.ID != capability.ID(tok) || c.Org != "acme" || c.Run != "f1#1" || strings.Join(c.Routes, ",") != "github" || c.Revoked {
+	if c.ID != capability.ID(tok) || c.Org != "acme" || c.Run != "f1#1" || strings.Join(c.Routes, ",") != gateway.ModelRoute || c.Revoked {
 		t.Fatalf("capability %+v", c)
 	}
-	use := gateway.Use{Route: "github", Method: "GET", Path: "/x", Upstream: "example.com", Capability: tok}
+	use := gateway.Use{Route: gateway.ModelRoute, Method: "GET", Path: "/x", Upstream: "example.com", Capability: tok}
 	if d, err := f.srv.opts.Gateways.Decide(ctx, "acme", use); err != nil || !d.Cleared {
 		t.Fatalf("before revoking: %+v, %v", d, err)
 	}
@@ -369,58 +368,6 @@ func TestCapabilitiesListAndRevoke(t *testing.T) {
 	wantCode(t, err, api.CodeUnavailable)
 }
 
-// A research run's lease carries a read-only capability: the gateway's recorder refuses it a
-// write on a route that allows one, and records the refusal, but clears its read. A ship run's
-// capability on the same write is cleared as before.
-func TestAResearchRunsCapabilityIsReadOnly(t *testing.T) {
-	routes := []gateway.Route{{Name: "github", Upstream: "https://example.com", Credential: "github",
-		Allow: []gateway.Rule{{Methods: []string{"GET", "POST"}, Path: "/"}}}}
-	f := start(t, os.Geteuid(), 0, func(o *Options) {
-		o.Gateways = &gateway.StoreRecorder{Store: o.Store}
-		if err := o.Gateways.SetRoutes(map[string][]gateway.Route{"acme": routes}); err != nil {
-			t.Fatal(err)
-		}
-		withCapabilities(o)
-	})
-	ship := leaseCapability(t, f)
-	if err := f.srv.opts.Runs.Submit(ctx, runner.Task{Run: "scout#1", Org: "acme", Project: "web", Flight: "scout", Generation: 1, Goal: "why?",
-		Delivery: tower.DeliveryReport}); err != nil {
-		t.Fatal(err)
-	}
-	l, err := f.client.RunnerLease(ctx, api.LeaseParams{Runner: "r1", Org: "acme", TTLSeconds: 300})
-	if err != nil || !l.Leased || l.Run.Run != "scout#1" || l.Run.Capability == "" {
-		t.Fatalf("lease %+v, %v", l, err)
-	}
-	scout := l.Run.Capability
-	use := func(tok, method string) gateway.Use {
-		return gateway.Use{Route: "github", Method: method, Path: "/repos/acme/web/issues", Upstream: "example.com", Capability: tok}
-	}
-	if d, err := f.srv.opts.Gateways.Decide(ctx, "acme", use(scout, "POST")); err != nil || d.Cleared || !strings.Contains(d.Reason, "read-only") {
-		t.Fatalf("a research run's POST: %+v, %v; want it refused as read-only", d, err)
-	}
-	if ok, err := f.srv.opts.Gateways.Verify(ctx, "acme", use(scout, "PATCH")); err != nil || ok {
-		t.Fatalf("a research run's PATCH verified: %v, %v", ok, err)
-	}
-	evs, err := f.srv.opts.Store.ReadStream(ctx, gateway.Stream("acme"), 0, 100)
-	if err != nil || len(evs) != 2 {
-		t.Fatalf("gateway events %v, %v", evs, err)
-	}
-	for _, e := range evs {
-		d, err := eventstore.DecodeAs[gateway.Denied](f.srv.opts.Store.Registry(), e)
-		if err != nil || d.Run != "scout#1" || d.Capability != capability.ID(scout) || !strings.Contains(d.Reason, "read-only") {
-			t.Fatalf("the refusal's record: %+v, %v", d, err)
-		}
-	}
-	for _, method := range []string{"GET", "HEAD"} {
-		if d, err := f.srv.opts.Gateways.Decide(ctx, "acme", use(scout, method)); err != nil || !d.Cleared {
-			t.Fatalf("a research run's %s: %+v, %v; want it cleared", method, d, err)
-		}
-	}
-	if d, err := f.srv.opts.Gateways.Decide(ctx, "acme", use(ship, "POST")); err != nil || !d.Cleared {
-		t.Fatalf("a ship run's POST: %+v, %v; want it cleared", d, err)
-	}
-}
-
 type testClock struct {
 	mu  sync.Mutex
 	now time.Time
@@ -438,7 +385,7 @@ func (c *testClock) add(d time.Duration) {
 // lease ran out and was replaced loses it at once, its old tokens revoked.
 func TestHeartbeatRenewsTheCapability(t *testing.T) {
 	clock := &testClock{now: time.Now()}
-	routes := []gateway.Route{{Name: "github", Upstream: "https://example.com", Credential: "github",
+	routes := []gateway.Route{{Name: gateway.ModelRoute, Upstream: "https://example.com", Credential: "github",
 		Allow: []gateway.Rule{{Methods: []string{"GET"}, Path: "/"}}}}
 	f := start(t, os.Geteuid(), 0, func(o *Options) {
 		o.Gateways = &gateway.StoreRecorder{Store: o.Store}
@@ -452,11 +399,11 @@ func TestHeartbeatRenewsTheCapability(t *testing.T) {
 	tok := leaseCapability(t, f)
 	use := func(tok string) gateway.Decision {
 		t.Helper()
-		ok, err := f.srv.opts.Gateways.Verify(ctx, "acme", gateway.Use{Route: "github", Method: "GET", Path: "/x", Upstream: "example.com", Capability: tok})
+		ok, err := f.srv.opts.Gateways.Verify(ctx, "acme", gateway.Use{Route: gateway.ModelRoute, Method: "GET", Path: "/x", Upstream: "example.com", Capability: tok})
 		if err != nil {
 			t.Fatal(err)
 		}
-		d, err := f.srv.opts.Gateways.Decide(ctx, "acme", gateway.Use{Route: "github", Method: "GET", Path: "/x", Upstream: "example.com", Capability: tok})
+		d, err := f.srv.opts.Gateways.Decide(ctx, "acme", gateway.Use{Route: gateway.ModelRoute, Method: "GET", Path: "/x", Upstream: "example.com", Capability: tok})
 		if err != nil || ok != d.Cleared {
 			t.Fatalf("verified %v, decided %+v, %v", ok, d, err)
 		}
@@ -504,7 +451,7 @@ func TestHeartbeatRenewsTheCapability(t *testing.T) {
 // revoked by the daemon's expiry sweep.
 func TestAnExpiredLeaseLosesItsCapability(t *testing.T) {
 	clock := &testClock{now: time.Now()}
-	routes := []gateway.Route{{Name: "github", Upstream: "https://example.com", Credential: "github",
+	routes := []gateway.Route{{Name: gateway.ModelRoute, Upstream: "https://example.com", Credential: "github",
 		Allow: []gateway.Rule{{Methods: []string{"GET"}, Path: "/"}}}}
 	f := start(t, os.Geteuid(), 0, func(o *Options) {
 		o.Gateways = &gateway.StoreRecorder{Store: o.Store}
@@ -528,7 +475,7 @@ func TestAnExpiredLeaseLosesItsCapability(t *testing.T) {
 	}
 	tok = beat.Capability
 	clock.add(90 * time.Second) // the lease ran out; the token's own expiry has not
-	ok, err := f.srv.opts.Gateways.Verify(ctx, "acme", gateway.Use{Route: "github", Method: "GET", Path: "/x", Upstream: "example.com", Capability: tok})
+	ok, err := f.srv.opts.Gateways.Verify(ctx, "acme", gateway.Use{Route: gateway.ModelRoute, Method: "GET", Path: "/x", Upstream: "example.com", Capability: tok})
 	if err != nil || ok {
 		t.Fatalf("after the lease ran out: %v, %v", ok, err)
 	}
@@ -550,7 +497,7 @@ func TestAnExpiredLeaseLosesItsCapability(t *testing.T) {
 
 // A run the Tower asked to stop gets no renewal, and its token is revoked.
 func TestAStoppedRunLosesItsCapability(t *testing.T) {
-	routes := []gateway.Route{{Name: "github", Upstream: "https://example.com", Credential: "github",
+	routes := []gateway.Route{{Name: gateway.ModelRoute, Upstream: "https://example.com", Credential: "github",
 		Allow: []gateway.Rule{{Methods: []string{"GET"}, Path: "/"}}}}
 	f := start(t, os.Geteuid(), 0, func(o *Options) {
 		o.Gateways = &gateway.StoreRecorder{Store: o.Store}
@@ -571,7 +518,7 @@ func TestAStoppedRunLosesItsCapability(t *testing.T) {
 	if err != nil || !beat.Stop || beat.Capability != "" {
 		t.Fatalf("heartbeat %+v, %v", beat, err)
 	}
-	ok, err := f.srv.opts.Gateways.Verify(ctx, "acme", gateway.Use{Route: "github", Method: "GET", Path: "/x", Upstream: "example.com", Capability: tok})
+	ok, err := f.srv.opts.Gateways.Verify(ctx, "acme", gateway.Use{Route: gateway.ModelRoute, Method: "GET", Path: "/x", Upstream: "example.com", Capability: tok})
 	if err != nil || ok {
 		t.Fatalf("a stopped run's token: %v, %v", ok, err)
 	}

@@ -64,7 +64,7 @@ func TestOnlyTheClearedPushResponseCarriesItsCapability(t *testing.T) {
 	if _, err := b.Placed(ctx, "r1", l.Run, l.Fence, runner.ProcessName(l.Run), "fixture", "now"); err != nil {
 		t.Fatal(err)
 	}
-	ordinary, err := f.srv.issueRunCapability(ctx, l.Org, l.Run, l.Fence, false)
+	ordinary, err := f.srv.issueRunCapability(ctx, l.Org, l.Run, l.Fence)
 	if err != nil {
 		t.Fatal(err)
 	}

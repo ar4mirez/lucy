@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -96,6 +97,37 @@ func TestRunnerContainerPlacementNeedsItsSetup(t *testing.T) {
 		if code != 2 || !strings.Contains(errOut, want) || strings.Contains(errOut, "not running") {
 			t.Errorf("%s: code %d stderr %q", name, code, errOut)
 		}
+	}
+}
+
+// Only a container's network is narrowed to a run's egress set: a host runner refuses
+// --require-egress before it dials the daemon.
+func TestRunnerRequireEgressNeedsAContainer(t *testing.T) {
+	testenv.Isolate(t)
+	sock := filepath.Join(t.TempDir(), "none.sock")
+	code, _, errOut := lucy("runner", "--org", "acme", "--socket", sock, "--require-egress", "--", "true")
+	if code != 2 || !strings.Contains(errOut, "--require-egress needs --placement container") {
+		t.Fatalf("code %d stderr %q", code, errOut)
+	}
+}
+
+// runwayEgress reads a Runway's egress set from the daemon's resources: none when it names none.
+func TestRunwayEgressReadsTheRunwaysSet(t *testing.T) {
+	dir := t.TempDir()
+	doc := "apiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: { name: web, namespace: acme }\nspec: { repository: acme/web, egress: [proxy.golang.org, '@python'] }\n" +
+		"---\napiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: { name: docs, namespace: acme }\nspec: { repository: acme/docs }\n"
+	if err := os.WriteFile(filepath.Join(dir, "runways.yaml"), []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	egress := runwayEgress(dir)
+	if hosts, err := egress("acme", "web"); err != nil || !slices.Equal(hosts, []string{"proxy.golang.org", "@python"}) {
+		t.Fatalf("web: %q, %v", hosts, err)
+	}
+	if hosts, err := egress("acme", "docs"); err != nil || len(hosts) != 0 {
+		t.Fatalf("docs: %q, %v", hosts, err)
+	}
+	if _, err := egress("acme", "none"); err == nil {
+		t.Fatal("a Runway that is not there has an egress set")
 	}
 }
 

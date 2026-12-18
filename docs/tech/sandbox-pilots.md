@@ -2,7 +2,7 @@
 id: tech-sandbox-pilots
 title: Pilots in the org's container
 status: active
-version: 6
+version: 7
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002]
 ---
@@ -218,6 +218,12 @@ container protects.
   the work tree. A result for another stage, or with an unknown outcome, is an error result, and a
   count that does not match fails the check. A validation run holds its org's container while it
   runs, as a Pilot run does.
+
+- **The run's egress** ([egress](egress.md)). While a run holds its org's container, the runner
+  narrows the container's network to the run's egress set, its Runway's `spec.egress`, from before
+  anything of the run starts there until it releases the container, where the org's Sandbox
+  provider can (`sandbox.Egress`). berth cannot yet: the container keeps the org's whole
+  allowlist, and the run's record says so, unless `--require-egress` refuses the run.
 
 - **What the container protects** (slice 18). What holds, what is left and what CI's
   `pilot-isolation` job proves are in [SECURITY.md](../../SECURITY.md#pilot-isolation).

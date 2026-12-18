@@ -2,7 +2,7 @@
 id: tech-gateway
 title: The credential gateway
 status: active
-version: 22
+version: 23
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-004, LUCY-CRED-005, LUCY-SPEC-016, LUCY-VAL-007, LUCY-VAL-009]
 ---
@@ -33,8 +33,8 @@ How a worker reaches a service without ever holding its credential (TECH.md sect
 - **Capability.** Every request carries a capability token in `X-Lucy-Capability`
   ([capabilities](capability.md)); one without is refused before any credential is read, the
   daemon checks the token in `gateway.verify` before the credential is read or the upstream looked
-  up, and again in `gateway.use` before the credential's use is decided. A research run's token
-  is read-only: any method but GET or HEAD is refused and recorded, whatever the route allows,
+  up, and again in `gateway.use` before the credential's use is decided. A run's token covers
+  the model route alone and is read-only: any method but GET or HEAD is refused and recorded, whatever the route allows,
   except a call of [the model](#the-model-route). It is never forwarded. A supervisor capability (`supervisor/<org>`, LUCY-RUN-010) binds to the
   org's model route alone and lives for at most ten minutes. The
   gateway verifies it the same way, with no lease to check. A proof capability (`proof/<org>`) is
@@ -100,8 +100,10 @@ the route their own configs name, which can be the same one.
   `ANTHROPIC_BASE_URL` to `http://gateway/models`. Claude Code starts only with a login or a key,
   so lucy's session settings give it an `apiKeyHelper` that prints the fixed word `lucy-gateway`.
   It is no credential: the gateway drops the worker's `Authorization` and `X-Api-Key`.
-- **Research runs** may `POST` this route's `/v1/messages` and `/v1/messages/count_tokens`, since
-  a Pilot cannot work without its model. Every other write stays refused.
+- **Every run** may `POST` this route's `/v1/messages` and `/v1/messages/count_tokens`, since
+  a Pilot cannot work without its model. Its token covers this route alone and is read-only, so
+  every other write, and every other route, stays refused. A shell in the run's container can make
+  the same calls; each is recorded against the run ([egress](egress.md)).
 - An org with no `models` route has its Pilot's first model call refused (`no such route`), and
   the run fails.
 - One upstream call, headers and body, is bounded at five minutes, a model's streamed answer
