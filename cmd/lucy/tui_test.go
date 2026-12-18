@@ -318,6 +318,36 @@ func (d *tuiDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": results[req.Method]})
 }
 
+// The header names this binary's version beside the daemon's, and warns when they differ: a
+// dashboard left open across an upgrade is an older program than the daemon it reads (D1). The
+// tab bar's digits are hotkeys, bracketed, and what each tab holds is a count after its name (D2).
+func TestTUIHeaderShowsBothVersionsAndTheTabKeys(t *testing.T) {
+	m := newTUI(tuiClient(t, &tuiDaemon{}), func(string) *exec.Cmd { return nil })
+	snap := tuiSnap()
+	snap.gen = m.gen
+	m.Update(snap)
+	m.version = snap.status.ServerVersion
+	same := m.render()
+	if !strings.Contains(same, "lucy tui "+snap.status.ServerVersion+" (daemon "+snap.status.ServerVersion+")") || strings.Contains(same, "version mismatch") {
+		t.Fatalf("matching versions:\n%s", same)
+	}
+	m.version = "0.24.3"
+	old := m.render()
+	for _, want := range []string{"lucy tui 0.24.3 (daemon " + snap.status.ServerVersion + ")", "version mismatch: this is 0.24.3, the daemon is " + snap.status.ServerVersion} {
+		if !strings.Contains(old, want) {
+			t.Fatalf("no %q in:\n%s", want, old)
+		}
+	}
+	for _, want := range []string{"[1] flights (", "[2] runs (", "[3] decisions (", "[4] events "} {
+		if !strings.Contains(same, want) {
+			t.Errorf("the tab bar lacks %q:\n%s", want, same)
+		}
+	}
+	if want := fmt.Sprintf("[3] decisions (%d)", len(snap.decisions.Decisions)); !strings.Contains(same, want) {
+		t.Errorf("the tab bar lacks the decisions count %q:\n%s", want, same)
+	}
+}
+
 // A finished run's stored view says how it ended: the state and reason in its title, and the need
 // and reason on the event that ended it; lucy events --run shows the same (D4).
 func TestTUIStoredViewSaysWhyARunEnded(t *testing.T) {

@@ -100,10 +100,13 @@ type tuiModel struct {
 	height int
 	note   string
 	detail *tuiDetail // the open finished run, or nil for the dashboard
+	// version is this binary's version, which the header shows beside the daemon's: a dashboard
+	// left running across an upgrade is an older program than the daemon it reads.
+	version string
 }
 
 func newTUI(c *client.Client, attach func(string) *exec.Cmd) *tuiModel {
-	return &tuiModel{c: c, attach: attach, width: 100, height: 30}
+	return &tuiModel{c: c, attach: attach, width: 100, height: 30, version: version}
 }
 
 type tuiTick struct{ gen int }
@@ -271,6 +274,7 @@ var (
 	tuiActive   = lipgloss.NewStyle().Bold(true).Reverse(true)
 	tuiSelected = lipgloss.NewStyle().Reverse(true)
 	tuiDim      = lipgloss.NewStyle().Faint(true)
+	tuiWarn     = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("3"))
 )
 
 func (m *tuiModel) View() tea.View {
@@ -288,13 +292,18 @@ func (m *tuiModel) View() tea.View {
 // render draws the dashboard. Everything a run, forge or config wrote is escaped with untrusted.
 func (m *tuiModel) render() string {
 	var b strings.Builder
-	head := "lucy"
-	if m.snap.status.ServerVersion != "" {
-		head += " " + m.snap.status.ServerVersion
+	head := "lucy tui " + untrusted(m.version)
+	daemon := m.snap.status.ServerVersion
+	if daemon != "" {
+		head += " (daemon " + untrusted(daemon) + ")"
 	}
 	fmt.Fprintf(&b, "%s  %s\n", tuiTitle.Render(head), tuiDim.Render(m.orgsLine()))
+	if daemon != "" && daemon != m.version {
+		b.WriteString(tuiWarn.Render(cut(fmt.Sprintf("version mismatch: this is %s, the daemon is %s. Quit, check PATH with lucy --version, start lucy tui again",
+			untrusted(m.version), untrusted(daemon)), m.width-2)) + "\n")
+	}
 	for i, t := range tuiTabs {
-		label := fmt.Sprintf(" %d %s ", i+1, t)
+		label := fmt.Sprintf(" [%d] %s%s ", i+1, t, m.tabCount(t))
 		if i == m.tab {
 			label = tuiActive.Render(label)
 		}
@@ -309,6 +318,9 @@ func (m *tuiModel) render() string {
 		b.WriteString(tuiDim.Render("  nothing here") + "\n")
 	}
 	room := max(m.height-7, 3)
+	if daemon != "" && daemon != m.version {
+		room = max(room-1, 3)
+	}
 	start := max(0, min(m.cursor-room/2, len(lines)-room))
 	for i := start; i < len(lines) && i < start+room; i++ {
 		line := cut(lines[i], m.width-2)
@@ -331,6 +343,21 @@ func (m *tuiModel) render() string {
 	}
 	b.WriteString(tuiDim.Render(hint))
 	return b.String()
+}
+
+// tabCount is a tab's row count in parentheses, with a space before it, or nothing for the events
+// tab, which shows only the latest few. The digit before a tab's name is the key to press; the
+// count is what is in it.
+func (m *tuiModel) tabCount(tab string) string {
+	switch tab {
+	case "flights":
+		return fmt.Sprintf(" (%d)", len(m.snap.flights.Flights))
+	case "runs":
+		return fmt.Sprintf(" (%d)", len(m.snap.runs))
+	case "decisions":
+		return fmt.Sprintf(" (%d)", len(m.snap.decisions.Decisions))
+	}
+	return ""
 }
 
 // orgsLine counts each org's flights and live runs.

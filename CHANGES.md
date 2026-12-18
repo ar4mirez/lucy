@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 194
+version: 195
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -59,6 +59,11 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Fixed
 
+- `lucy tui`'s header names its own version beside the daemon's, `lucy tui 0.24.5 (daemon 0.24.5)`,
+  and warns when they differ (D1). It showed only the daemon's, so a dashboard left open across an
+  upgrade, an older program than the daemon, read as current. The tab bar's digits are bracketed
+  as keys, with a count after each name: `[1] flights (3)  [2] runs (12)  [3] decisions (0)`; they
+  read as counts before (D2).
 - A run's stored view and `lucy events --run` say why a run ended (D4). The stored view's event for
   a run that ended shows its need and reason (`needs_owner: need harness_login`, `failed: exit
   status 3`), and `lucy events --run` gives the ending event its outcome as the kind and the need,
