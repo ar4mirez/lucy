@@ -17,6 +17,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/api/client"
@@ -51,6 +52,9 @@ func key(s string) tea.KeyPressMsg {
 	}
 	return tea.KeyPressMsg{Code: []rune(s)[0], Text: s}
 }
+
+// screen is the dashboard as it reads, without colours.
+func screen(m *tuiModel) string { return ansi.Strip(m.render()) }
 
 func TestTUIShowsEachViewEscaped(t *testing.T) {
 	m := newTUI(nil, nil)
@@ -89,7 +93,7 @@ func TestTUIHandsOffToAttachViewOnly(t *testing.T) {
 	}
 	// The runs view lists the newest run first, the live one: enter attaches to it.
 	m.Update(key("2"))
-	if out := m.render(); !strings.Contains(out, "leased, asking") || !strings.Contains(out, "enter attach (view-only)") {
+	if out := screen(m); !strings.Contains(out, "leased, asking") || !strings.Contains(out, "enter attach (view-only)") {
 		t.Fatalf("runs:\n%s", out)
 	}
 	if _, cmd := m.Update(key("enter")); cmd == nil {
@@ -100,8 +104,8 @@ func TestTUIHandsOffToAttachViewOnly(t *testing.T) {
 	}
 	// Coming back says the session keeps running.
 	m.Update(tuiAttached{})
-	if !strings.Contains(m.render(), "detached; the session keeps running") {
-		t.Fatalf("after attach:\n%s", m.render())
+	if !strings.Contains(screen(m), "detached; the session keeps running") {
+		t.Fatalf("after attach:\n%s", screen(m))
 	}
 	if _, cmd := m.Update(key("q")); cmd == nil {
 		t.Fatal("q does not quit")
@@ -180,7 +184,7 @@ func TestTUIShowsAFinishedRunsStoredOutput(t *testing.T) {
 		m.Update(snap)
 		m.Update(key("2"))
 		m.Update(key("j")) // the older run, done
-		if out := m.render(); !strings.Contains(out, "enter view") {
+		if out := screen(m); !strings.Contains(out, "enter view") {
 			t.Fatalf("runs:\n%s", out)
 		}
 		_, load := m.Update(key("enter"))
@@ -190,8 +194,8 @@ func TestTUIShowsAFinishedRunsStoredOutput(t *testing.T) {
 		if _, cmd := m.Update(load()); cmd != nil {
 			t.Fatal("reading a finished run scheduled more work")
 		}
-		out := m.View().Content
-		for _, want := range []string{"acme/f1#1  done", "[output]", "stage test failed:", `    got \u001B[2K7`} {
+		out := ansi.Strip(m.View().Content)
+		for _, want := range []string{"acme/f1#1  ✓ done", "[output]", "stage test failed:", `    got \u001B[2K7`} {
 			if !strings.Contains(out, want) {
 				t.Fatalf("no %q in:\n%s", want, out)
 			}
@@ -200,22 +204,22 @@ func TestTUIShowsAFinishedRunsStoredOutput(t *testing.T) {
 		if _, cmd := m.Update(tuiTick{snap.gen}); cmd != nil {
 			t.Fatal("the refresh loop runs under the detail view")
 		}
-		if _, cmd := m.Update(snap); cmd != nil || m.View().Content != out {
+		if _, cmd := m.Update(snap); cmd != nil || ansi.Strip(m.View().Content) != out {
 			t.Fatal("a late snapshot changed the detail view")
 		}
 		m.Update(key("G"))
-		if out := m.View().Content; !strings.Contains(out, "the last line") || !strings.Contains(out, "failed: the check failed") {
+		if out := ansi.Strip(m.View().Content); !strings.Contains(out, "the last line") || !strings.Contains(out, "failed: the check failed") {
 			t.Fatalf("the end:\n%s", out)
 		}
 		m.Update(key("g"))
-		if got := m.View().Content; got != out {
+		if got := ansi.Strip(m.View().Content); got != out {
 			t.Fatalf("g does not return to the top:\n%s", got)
 		}
 		_, cmd := m.Update(key(back))
 		if cmd == nil || m.detail != nil {
 			t.Fatalf("%s does not go back", back)
 		}
-		if _, ok := cmd().(tuiSnapshot); !ok || tuiTabs[m.tab] != "runs" || !strings.Contains(m.View().Content, "enter view") {
+		if _, ok := cmd().(tuiSnapshot); !ok || tuiTabs[m.tab] != "runs" || !strings.Contains(ansi.Strip(m.View().Content), "enter view") {
 			t.Fatalf("%s: not back on the runs, refreshing:\n%s", back, m.View().Content)
 		}
 	}
@@ -243,7 +247,7 @@ func TestTUIKeepsEveryLiveRun(t *testing.T) {
 	}
 	m := newTUI(nil, nil)
 	m.Update(s)
-	if out := m.render(); !strings.Contains(out, "acme: 0 flights, 3 live runs") {
+	if out := screen(m); !strings.Contains(out, "acme: 0 flights, 3 live runs") {
 		t.Fatalf("the orgs line:\n%s", out)
 	}
 }
@@ -356,12 +360,12 @@ func TestTUIHeaderShowsBothVersionsAndTheTabKeys(t *testing.T) {
 	snap.gen = m.gen
 	m.Update(snap)
 	m.version = snap.status.ServerVersion
-	same := m.render()
+	same := screen(m)
 	if !strings.Contains(same, "lucy tui "+snap.status.ServerVersion+" (daemon "+snap.status.ServerVersion+")") || strings.Contains(same, "version mismatch") {
 		t.Fatalf("matching versions:\n%s", same)
 	}
 	m.version = "0.24.3"
-	old := m.render()
+	old := screen(m)
 	for _, want := range []string{"lucy tui 0.24.3 (daemon " + snap.status.ServerVersion + ")", "version mismatch: this is 0.24.3, the daemon is " + snap.status.ServerVersion} {
 		if !strings.Contains(old, want) {
 			t.Fatalf("no %q in:\n%s", want, old)
@@ -392,8 +396,8 @@ func TestTUIStoredViewSaysWhyARunEnded(t *testing.T) {
 		m.detail = &tuiDetail{run: api.RunInfo{Org: "acme", Run: "f1#1", State: state, Reason: reason}, loaded: true,
 			events: []api.EventInfo{{Seq: 4, Type: "run.finished", Actor: "runner/local", Time: at, Payload: json.RawMessage(c.payload)}}}
 		m.layoutDetail()
-		out := m.View().Content
-		if !strings.Contains(out, "acme/f1#1  "+c.title) || !strings.Contains(out, "    "+c.event) {
+		out := ansi.Strip(m.View().Content)
+		if !strings.Contains(out, "acme/f1#1  "+map[string]string{"failed": "✗ ", "needs_owner": "! "}[state]+c.title) || !strings.Contains(out, "    "+c.event) {
 			t.Errorf("%s:\n%s", c.title, out)
 		}
 	}
@@ -432,12 +436,12 @@ var (
 func TestTUIApprovesAMergeAfterYes(t *testing.T) {
 	d := &tuiDaemon{}
 	m := decisionsModel(t, d, tuiMerge)
-	if out := m.render(); !strings.Contains(out, "a approve merge") {
+	if out := screen(m); !strings.Contains(out, "a approve merge") {
 		t.Fatalf("the footer lacks the key:\n%s", out)
 	}
 	for _, no := range []string{"n", "q", "esc"} {
 		m.Update(key("a"))
-		if out := m.render(); !strings.Contains(out, "approve the merge of acme/f1 (DEC-0007)?  y/n") {
+		if out := screen(m); !strings.Contains(out, "approve the merge of acme/f1 (DEC-0007)?  y/n") {
 			t.Fatalf("no y/n:\n%s", out)
 		}
 		if _, cmd := m.Update(key("j")); cmd != nil || m.decide == nil {
@@ -461,14 +465,14 @@ func TestTUIApprovesAMergeAfterYes(t *testing.T) {
 	if want := []string{`flights.approve {"flight":"f1"}`}; !slices.Equal(d.sent, want) {
 		t.Fatalf("sent %v", d.sent)
 	}
-	if out := m.render(); !strings.Contains(out, "approved acme/f1: review") {
+	if out := screen(m); !strings.Contains(out, "approved acme/f1: review") {
 		t.Fatalf("no result:\n%s", out)
 	}
 	d.refuse = "flight f1 holds for no approval"
 	m.Update(key("a"))
 	_, send = m.Update(key("y"))
 	m.Update(send())
-	if out := m.render(); !strings.Contains(out, "not approved acme/f1: invalid params: flight f1 holds for no approval") {
+	if out := screen(m); !strings.Contains(out, "not approved acme/f1: invalid params: flight f1 holds for no approval") {
 		t.Fatalf("no refusal:\n%s", out)
 	}
 }
@@ -477,11 +481,11 @@ func TestTUIApprovesAMergeAfterYes(t *testing.T) {
 func TestTUIAnswersAQuestionWithAnOfferedOption(t *testing.T) {
 	d := &tuiDaemon{}
 	m := decisionsModel(t, d, tuiQuestion)
-	if out := m.render(); !strings.Contains(out, "a answer") || strings.Contains(out, "a approve") {
+	if out := screen(m); !strings.Contains(out, "a answer") || strings.Contains(out, "a approve") {
 		t.Fatalf("the footer:\n%s", out)
 	}
 	m.Update(key("a"))
-	out := m.render()
+	out := screen(m)
 	for _, want := range []string{`Which\u001B[2K account?`, "[1] staging (safe)", "[2] production", "1-2 pick"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("no %q in:\n%q", want, out)
@@ -494,7 +498,7 @@ func TestTUIAnswersAQuestionWithAnOfferedOption(t *testing.T) {
 		}
 	}
 	m.Update(key("2"))
-	if out := m.render(); !strings.Contains(out, "answer acme/f2 with production?  y/n") || tuiTabs[m.tab] != "decisions" {
+	if out := screen(m); !strings.Contains(out, "answer acme/f2 with production?  y/n") || tuiTabs[m.tab] != "decisions" {
 		t.Fatalf("no y/n:\n%s", out)
 	}
 	_, send := m.Update(key("y"))
@@ -505,7 +509,7 @@ func TestTUIAnswersAQuestionWithAnOfferedOption(t *testing.T) {
 	if want := []string{`questions.answer {"flight":"f2","answer":"production"}`}; !slices.Equal(d.sent, want) {
 		t.Fatalf("sent %v", d.sent)
 	}
-	if out := m.render(); !strings.Contains(out, "answered acme/f2: flying") {
+	if out := screen(m); !strings.Contains(out, "answered acme/f2: flying") {
 		t.Fatalf("no result:\n%s", out)
 	}
 }
@@ -523,17 +527,17 @@ func TestTUIDecisionKeyOnlyWhereItApplies(t *testing.T) {
 		x := api.CatalogDecision{ID: "DEC-0009", Kind: c.kind, Org: "acme", Subject: "f1", Body: c.body,
 			Options: []api.CatalogOption{{ID: "confirm", Description: "lucy sandbox confirm acme down 1"}}}
 		m := decisionsModel(t, d, x)
-		if out := m.render(); strings.Contains(out, "a answer") || strings.Contains(out, "a approve") {
+		if out := screen(m); strings.Contains(out, "a answer") || strings.Contains(out, "a approve") {
 			t.Errorf("%q: the footer offers a key:\n%s", c.body, out)
 		}
 		m.width = 200
-		if _, cmd := m.Update(key("a")); cmd != nil || m.decide != nil || !strings.Contains(m.render(), c.want) {
-			t.Errorf("%q:\n%s", c.body, m.render())
+		if _, cmd := m.Update(key("a")); cmd != nil || m.decide != nil || !strings.Contains(screen(m), c.want) {
+			t.Errorf("%q:\n%s", c.body, screen(m))
 		}
 	}
 	m := decisionsModel(t, d, tuiMerge)
 	m.Update(key("1"))
-	if m.Update(key("a")); m.decide != nil || strings.Contains(m.render(), "a approve") {
+	if m.Update(key("a")); m.decide != nil || strings.Contains(screen(m), "a approve") {
 		t.Fatal("the key acts outside the decisions view")
 	}
 	m.Update(key("3"))
@@ -544,8 +548,8 @@ func TestTUIDecisionKeyOnlyWhereItApplies(t *testing.T) {
 	newer.ID = "DEC-0010"
 	snap.decisions.Decisions = []api.CatalogDecision{newer}
 	m.Update(snap)
-	if _, cmd := m.Update(key("y")); cmd != nil || m.decide != nil || !strings.Contains(m.render(), "DEC-0007 changed or closed: nothing sent") {
-		t.Fatalf("a superseded decision:\n%s", m.render())
+	if _, cmd := m.Update(key("y")); cmd != nil || m.decide != nil || !strings.Contains(screen(m), "DEC-0007 changed or closed: nothing sent") {
+		t.Fatalf("a superseded decision:\n%s", screen(m))
 	}
 	if len(d.sent) != 0 {
 		t.Fatalf("sent %v", d.sent)

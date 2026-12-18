@@ -2,7 +2,7 @@
 id: site-using-tui
 title: The dashboard
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: []
 ---
@@ -35,7 +35,42 @@ question with one of its offered options, and cancel a flight; everything else y
 | `r` | Refresh now |
 | `Enter` | Open the selected run |
 | `a` | Decisions view: approve the selected merge, or answer the selected question |
+| `?` | Show every key; `?`, `q` or `Esc` closes it |
 | `q`, `Esc`, `Ctrl-C` | Back, or quit |
+
+The footer lists the keys that act on what is selected.
+
+## Colours and characters
+
+The dashboard is violet and pink, in a dark or a light version after your terminal's background;
+it stays dark if the terminal does not say.
+
+| Setting | Does |
+|---|---|
+| `--theme dark` or `--theme light` | Picks the version instead of asking the terminal |
+| `--theme mono` | No colour; bold and reverse video stay |
+| `NO_COLOR` set to any non-empty value | No colour, whatever `--theme` says |
+| `--ascii` | Plain characters for the state glyphs and the other marks |
+
+Every state is a glyph and its word, so none is told by colour alone:
+
+| State | Glyph | `--ascii` |
+|---|---|---|
+| `dispatched`, `queued` | `○` | `o` |
+| `flying`, `leased` | `▶` | `>` |
+| `asking`, `leased, asking` | `?` | `?` |
+| `review` | `◐` | `~` |
+| `holding` | `‖` | `=` |
+| `takeoff`, `reported`, `done` | `✓` | `+` |
+| `outside`, `pushed` | `↗`, `↑` | `^` |
+| `grounded`, `stopped` | `■` | `x`, `-` |
+| `failed` | `✗` | `x` |
+| `lost` | `◌` | `%` |
+| `needs_owner` | `!` | `!` |
+| `open` (a decision) | `●` | `*` |
+
+`lucy flights`, `lucy events` and `lucy decisions` print the same facts as plain text, for a screen
+reader.
 
 ## Acting on a decision
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	bkey "charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/ar4mirez/lucy/internal/api"
@@ -146,20 +147,22 @@ func (m *tuiModel) startDecide() {
 
 // decideKey answers the open picker or y/n: a number picks an option, y sends, n, q or esc drop it,
 // ctrl+c quits; any other key leaves it open.
-func (m *tuiModel) decideKey(k string) tea.Cmd {
-	act := *m.decide
+func (m *tuiModel) decideKey(k tea.KeyPressMsg) tea.Cmd {
+	act, keys := *m.decide, m.keys
 	switch {
-	case k == "ctrl+c":
+	case bkey.Matches(k, keys.Interrupt):
 		return tea.Quit
-	case k == "q" || k == "esc" || (k == "n" && act.confirming()):
+	case bkey.Matches(k, keys.Drop) || (bkey.Matches(k, keys.SendNo) && act.confirming()):
 		m.decide = nil
 		m.note = "nothing sent for " + act.id
-	case k == "y" && act.confirming():
+	case bkey.Matches(k, keys.SendYes) && act.confirming():
 		m.decide = nil
-		m.note = "sending " + act.id + "…"
+		m.note = "sending " + act.id + m.theme.ellipsis()
 		return m.sendDecide(act)
-	case !act.confirming() && len(k) == 1 && k[0] >= '1' && int(k[0]-'1') < len(act.choices):
-		m.decide.answer = act.choices[k[0]-'1']
+	case !act.confirming() && bkey.Matches(k, keys.Pick):
+		if i := int(k.String()[0] - '1'); i < len(act.choices) {
+			m.decide.answer = act.choices[i]
+		}
 	}
 	return nil
 }
@@ -220,20 +223,21 @@ func decidedNote(msg tuiDecided) string {
 func (m *tuiModel) decidePrompt() []string {
 	act, width := m.decide, m.width-2
 	if act.kind == decision.KindMerge {
-		return []string{tuiWarn.Render(cut("approve the merge of "+untrusted(act.name())+" ("+act.id+")?  y/n", width))}
+		return []string{m.theme.warn.Render(m.cut("approve the merge of "+untrusted(act.name())+" ("+act.id+")?  y/n", width))}
 	}
 	var out []string
 	for _, line := range strings.Split(act.body, "\n") {
 		out = append(out, wrap(untrusted(line), max(width, 20))...)
 	}
 	if room := max(m.height/3, 2); len(out) > room {
-		out = append(out[:room-1], "… (lucy questions shows it all)")
+		out = append(out[:room-1], m.theme.ellipsis()+" (lucy questions shows it all)")
 	}
 	if act.answer != "" {
-		return append(out, tuiWarn.Render(cut("answer "+untrusted(act.name())+" with "+untrusted(act.answer)+"?  y/n", width)))
+		return append(out, m.theme.warn.Render(m.cut("answer "+untrusted(act.name())+" with "+untrusted(act.answer)+"?  y/n", width)))
 	}
 	for i, c := range act.choices {
-		out = append(out, cut(fmt.Sprintf("[%d] %s", i+1, untrusted(c)), width))
+		out = append(out, m.cut(fmt.Sprintf("[%d] %s", i+1, untrusted(c)), width))
 	}
-	return append(out, tuiDim.Render(fmt.Sprintf("1-%d pick  esc cancel", len(act.choices))))
+	return append(out, m.theme.helpView(width).ShortHelpView([]bkey.Binding{
+		described(m.keys.Pick, fmt.Sprintf("1-%d", len(act.choices)), "pick"), m.keys.Drop}))
 }

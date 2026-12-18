@@ -2,7 +2,7 @@
 id: tech-viewers
 title: "lucy: viewers"
 status: active
-version: 15
+version: 16
 owner: ar4mirez
 requirements: [LUCY-VIEW-001, LUCY-VIEW-002, LUCY-VIEW-004, LUCY-VIEW-003, LUCY-VIEW-005, LUCY-VIEW-007]
 ---
@@ -70,7 +70,13 @@ line, then four views, switched with tab or 1-4.
 - **Finished runs.** Enter on any other run shows what it stored, the events
   `lucy events --run <org>/<run>` lists, with their output and logs, scrollable. The dashboard reads
   them once and stops refreshing until q or Esc goes back to the list; r reads them again.
-- **Untrusted text.** Everything a run, forge or config wrote is escaped as the CLI escapes it.
+- **Untrusted text.** Everything a run, forge or config wrote is escaped as the CLI escapes it,
+  before it is styled.
+- **Look.** Colours are named roles with a dark and a light value in one file; the dashboard asks
+  the terminal for its background and is dark until told. `--theme dark|light|mono` overrides, and
+  any non-empty `NO_COLOR` removes colour. Every state is a glyph and its word; `--ascii` uses plain
+  characters.
+- **Keys.** One keymap drives the key handling, the footer and the `?` page.
 
 ## herdr panes
 

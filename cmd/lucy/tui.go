@@ -11,15 +11,17 @@ import (
 	"strings"
 	"time"
 
+	bkey "charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/api/client"
 )
 
 const tuiUsage = `Usage:
-  lucy tui [--socket <path>]
+  lucy tui [--socket <path>] [--theme dark|light|mono] [--ascii]
 
 A dashboard of lucy in the terminal (LUCY-VIEW-002): each org's flights, its runs and their
 sessions, the decisions that wait on you, and the latest events, refreshed every two seconds. In
@@ -33,8 +35,12 @@ hands the terminal to lucy attach, view-only, and comes back when you detach (q,
 the run ends. Enter on a finished run shows what it stored, the events lucy events --run lists.
 Closing it touches no session.
 
+Colours follow the terminal's background, dark until it says; --theme picks one, mono none, and
+NO_COLOR set to any non-empty value turns colour off whatever --theme says. Every state is a glyph
+and its word; --ascii draws the glyphs and the rest of the screen's marks in plain characters.
+
 Keys: tab or 1-4 switch view, up/down or j/k move, enter open the run, a approve or answer a
-decision, c cancel the flight, r refresh, q or esc quit.
+decision, c cancel the flight, r refresh, ? every key, q or esc quit.
 In a finished run: up/down or j/k, pgup/pgdn and g/G scroll, r reload, q or esc back.
 `
 
@@ -51,8 +57,18 @@ func runTUI(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("tui", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	sock := fs.String("socket", "", "")
+	theme := fs.String("theme", "", "")
+	ascii := fs.Bool("ascii", false, "")
 	if code, ok := parseFlags(fs, args, tuiUsage, "lucy tui --help", stdout, stderr); !ok {
 		return code
+	}
+	switch *theme {
+	case "":
+		*theme = tuiThemeAuto
+	case tuiThemeDark, tuiThemeLight, tuiThemeMono:
+	default:
+		fmt.Fprintf(stderr, "error: --theme is dark, light or mono, not %q\nhelp: run `lucy tui --help`\n", *theme)
+		return 2
 	}
 	c, code := dial(*sock, stderr)
 	if c == nil {
@@ -65,7 +81,13 @@ func runTUI(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	m := newTUI(c, func(run string) *exec.Cmd { return tuiAttachCmd(self, c.Socket(), remoteTarget, run) })
-	if _, err := tea.NewProgram(m).Run(); err != nil {
+	noColor := os.Getenv("NO_COLOR")
+	m.setTheme(*theme, noColor, *ascii)
+	var opts []tea.ProgramOption
+	if noColor != "" {
+		opts = append(opts, tea.WithColorProfile(tuiColorProfile(colorprofile.Detect(os.Stdout, os.Environ()))))
+	}
+	if _, err := tea.NewProgram(m, opts...).Run(); err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
@@ -113,16 +135,34 @@ type tuiModel struct {
 	// version is this binary's version, which the header shows beside the daemon's: a dashboard
 	// left running across an upgrade is an older program than the daemon it reads.
 	version string
+	// themeMode is --theme, or auto, which follows the terminal's background.
+	themeMode string
+	theme     tuiTheme
+	keys      tuiKeys
+	help      bool // the ? page is open
+	helpTop   int  // its first line shown
 }
 
 func newTUI(c *client.Client, attach func(string) *exec.Cmd) *tuiModel {
-	return &tuiModel{c: c, attach: attach, width: 100, height: 30, version: version}
+	m := &tuiModel{c: c, attach: attach, width: 100, height: 30, version: version}
+	m.setTheme(tuiThemeAuto, "", false)
+	return m
+}
+
+// setTheme takes --theme, NO_COLOR and --ascii.
+func (m *tuiModel) setTheme(mode, noColor string, ascii bool) {
+	m.themeMode, m.theme, m.keys = mode, tuiThemeFor(mode, noColor, ascii), newTUIKeys(ascii)
 }
 
 type tuiTick struct{ gen int }
 type tuiAttached struct{ err error }
 
-func (m *tuiModel) Init() tea.Cmd { return m.load() }
+func (m *tuiModel) Init() tea.Cmd {
+	if m.themeMode == tuiThemeAuto && !m.theme.mono {
+		return tea.Batch(m.load(), tea.RequestBackgroundColor)
+	}
+	return m.load()
+}
 
 // load reads the daemon once: only queries. Each load is a new generation, and only the newest
 // generation's snapshot and tick carry on the refresh loop, so there is one loop at a time.
@@ -185,6 +225,10 @@ func readSnapshot(ctx context.Context, c *client.Client) tuiSnapshot {
 
 func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case tea.BackgroundColorMsg:
+		if m.themeMode == tuiThemeAuto && !m.theme.mono {
+			m.theme = newTUITheme(msg.IsDark(), m.theme.mono, m.theme.ascii)
+		}
 	case tuiSnapshot:
 		if msg.gen != m.gen {
 			return m, nil
@@ -223,46 +267,57 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.layoutDetail()
 		}
 	case tea.KeyPressMsg:
-		if m.detail != nil {
-			return m, m.detailKey(msg.String())
-		}
-		if m.confirm != nil {
-			return m, m.confirmKey(msg.String())
-		}
-		if m.decide != nil {
-			return m, m.decideKey(msg.String())
-		}
-		switch k := msg.String(); k {
-		case "q", "ctrl+c", "esc":
-			return m, tea.Quit
-		case "tab", "right", "l":
-			m.tab, m.cursor = (m.tab+1)%len(tuiTabs), 0
-		case "shift+tab", "left", "h":
-			m.tab, m.cursor = (m.tab+len(tuiTabs)-1)%len(tuiTabs), 0
-		case "1", "2", "3", "4":
-			m.tab, m.cursor = int(k[0]-'1'), 0
-		case "down", "j":
-			m.cursor = min(m.cursor+1, max(m.rows()-1, 0))
-		case "up", "k":
-			m.cursor = max(m.cursor-1, 0)
-		case "r":
-			return m, m.load()
-		case "c":
-			m.askCancel()
-		case "a":
-			m.startDecide()
-		case "enter":
-			if r, ok := m.selectedRun(); ok {
-				m.note = ""
-				if !tuiLive(r) {
-					m.detail = &tuiDetail{run: r}
-					return m, m.loadDetail()
-				}
-				return m, tea.ExecProcess(m.attach(r.Org+"/"+r.Run), func(err error) tea.Msg { return tuiAttached{err} })
-			}
-		}
+		return m, m.keyPress(msg)
 	}
 	return m, nil
+}
+
+// keyPress gives a key to whatever is open: the ? page, the stored run, a confirmation, or else the
+// dashboard.
+func (m *tuiModel) keyPress(msg tea.KeyPressMsg) tea.Cmd {
+	k := m.keys
+	switch {
+	case m.help:
+		return m.helpKey(msg)
+	case m.detail != nil:
+		return m.detailKey(msg)
+	case m.confirm != nil:
+		return m.confirmKey(msg)
+	case m.decide != nil:
+		return m.decideKey(msg)
+	}
+	switch {
+	case bkey.Matches(msg, k.Quit):
+		return tea.Quit
+	case bkey.Matches(msg, k.Help):
+		m.help, m.helpTop = true, 0
+	case bkey.Matches(msg, k.NextView):
+		m.tab, m.cursor = (m.tab+1)%len(tuiTabs), 0
+	case bkey.Matches(msg, k.PrevView):
+		m.tab, m.cursor = (m.tab+len(tuiTabs)-1)%len(tuiTabs), 0
+	case bkey.Matches(msg, k.Views):
+		m.tab, m.cursor = int(msg.String()[0]-'1'), 0
+	case bkey.Matches(msg, k.Down):
+		m.cursor = min(m.cursor+1, max(m.rows()-1, 0))
+	case bkey.Matches(msg, k.Up):
+		m.cursor = max(m.cursor-1, 0)
+	case bkey.Matches(msg, k.Refresh):
+		return m.load()
+	case bkey.Matches(msg, k.Cancel):
+		m.askCancel()
+	case bkey.Matches(msg, k.Act):
+		m.startDecide()
+	case bkey.Matches(msg, k.Open):
+		if r, ok := m.selectedRun(); ok {
+			m.note = ""
+			if !tuiLive(r) {
+				m.detail = &tuiDetail{run: r}
+				return m.loadDetail()
+			}
+			return tea.ExecProcess(m.attach(r.Org+"/"+r.Run), func(err error) tea.Msg { return tuiAttached{err} })
+		}
+	}
+	return nil
 }
 
 // runsNewestFirst are the runs as the runs view lists them.
@@ -296,17 +351,11 @@ func (m *tuiModel) rows() int {
 	return len(m.snap.events.Events)
 }
 
-var (
-	tuiTitle    = lipgloss.NewStyle().Bold(true)
-	tuiActive   = lipgloss.NewStyle().Bold(true).Reverse(true)
-	tuiSelected = lipgloss.NewStyle().Reverse(true)
-	tuiDim      = lipgloss.NewStyle().Faint(true)
-	tuiWarn     = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("3"))
-)
-
 func (m *tuiModel) View() tea.View {
 	content := ""
-	if m.detail != nil {
+	if m.help {
+		content = m.renderHelp()
+	} else if m.detail != nil {
 		content = m.renderDetail()
 	} else {
 		content = m.render()
@@ -324,25 +373,25 @@ func (m *tuiModel) render() string {
 	if daemon != "" {
 		head += " (daemon " + untrusted(daemon) + ")"
 	}
-	fmt.Fprintf(&b, "%s  %s\n", tuiTitle.Render(head), tuiDim.Render(m.orgsLine()))
+	fmt.Fprintf(&b, "%s  %s\n", m.theme.title.Render(head), m.theme.dim.Render(m.orgsLine()))
 	if daemon != "" && daemon != m.version {
-		b.WriteString(tuiWarn.Render(cut(fmt.Sprintf("version mismatch: this is %s, the daemon is %s. Quit, check PATH with lucy --version, start lucy tui again",
+		b.WriteString(m.theme.warn.Render(m.cut(fmt.Sprintf("version mismatch: this is %s, the daemon is %s. Quit, check PATH with lucy --version, start lucy tui again",
 			untrusted(m.version), untrusted(daemon)), m.width-2)) + "\n")
 	}
 	for i, t := range tuiTabs {
 		label := fmt.Sprintf(" [%d] %s%s ", i+1, t, m.tabCount(t))
 		if i == m.tab {
-			label = tuiActive.Render(label)
+			label = m.theme.active.Render(label)
 		}
 		b.WriteString(label)
 	}
 	b.WriteString("\n\n")
 	if m.snap.err != nil {
-		fmt.Fprintf(&b, "cannot read the daemon: %s\n", untrusted(m.snap.err.Error()))
+		b.WriteString(m.theme.bad.Render("cannot read the daemon: "+untrusted(m.snap.err.Error())) + "\n")
 	}
 	lines := m.lines()
 	if len(lines) == 0 {
-		b.WriteString(tuiDim.Render("  nothing here") + "\n")
+		b.WriteString(m.theme.dim.Render("  nothing here") + "\n")
 	}
 	room := max(m.height-7, 3)
 	if daemon != "" && daemon != m.version {
@@ -355,40 +404,47 @@ func (m *tuiModel) render() string {
 	}
 	start := max(0, min(m.cursor-room/2, len(lines)-room))
 	for i := start; i < len(lines) && i < start+room; i++ {
-		line := cut(lines[i], m.width-2)
+		line, lead := m.cut(lines[i], m.width-2), "  "
 		if i == m.cursor {
-			line = tuiSelected.Render(line)
+			// The chips' own colours would end the selection's: draw the line plain.
+			line, lead = m.theme.selected.Render(ansi.Strip(line)), m.theme.marker()
 		}
-		b.WriteString("  " + line + "\n")
+		b.WriteString(lead + line + "\n")
 	}
 	b.WriteString("\n")
 	if m.note != "" {
 		b.WriteString(untrusted(m.note) + "\n")
 	}
 	if m.confirm != nil {
-		b.WriteString(tuiWarn.Render(cut(untrusted(m.confirm.prompt()), m.width-2)))
+		b.WriteString(m.theme.warn.Render(m.cut(untrusted(m.confirm.prompt()), m.width-2)))
 		return b.String()
 	}
 	if prompt != nil {
 		b.WriteString(strings.Join(prompt, "\n"))
 		return b.String()
 	}
-	hint := "tab/1-4 view  j/k move  r refresh  q quit"
-	if _, _, ok := m.cancelTarget(); ok {
-		hint = "c cancel flight  " + hint
+	b.WriteString(m.theme.helpView(m.width).ShortHelpView(m.footer()))
+	return b.String()
+}
+
+// footer is the keys that act on what is under the cursor, then the ones that always do.
+func (m *tuiModel) footer() []bkey.Binding {
+	k := m.keys
+	var out []bkey.Binding
+	if h := m.decideHint(); h != "" {
+		out = append(out, described(k.Act, "a", h))
 	}
 	if r, ok := m.selectedRun(); ok {
+		desc := "view"
 		if tuiLive(r) {
-			hint = "enter attach (view-only)  " + hint
-		} else {
-			hint = "enter view  " + hint
+			desc = "attach (view-only)"
 		}
+		out = append(out, described(k.Open, "enter", desc))
 	}
-	if h := m.decideHint(); h != "" {
-		hint = h + "  " + hint
+	if _, _, ok := m.cancelTarget(); ok {
+		out = append(out, described(k.Cancel, "c", "cancel flight"))
 	}
-	b.WriteString(tuiDim.Render(hint))
-	return b.String()
+	return append(out, k.Help, described(k.NextView, "tab/1-4", "view"), described(k.Down, "j/k", "move"), k.Refresh, k.Quit)
 }
 
 // tabCount is a tab's row count in parentheses, with a space before it, or nothing for the events
@@ -435,7 +491,7 @@ func (m *tuiModel) orgsLine() string {
 	}
 	waiting := len(m.snap.decisions.Decisions)
 	parts = append(parts, fmt.Sprintf("%d decisions wait on you", waiting))
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, m.theme.separator())
 }
 
 func (m *tuiModel) lines() []string {
@@ -447,25 +503,21 @@ func (m *tuiModel) lines() []string {
 			if f.Waiting != "" {
 				goal = "[waiting: no runner] " + goal
 			}
-			out = append(out, fmt.Sprintf("%-28s %-10s %-14s runs %-3d %s", untrusted(f.Org+"/"+f.Name), untrusted(f.State),
+			out = append(out, fmt.Sprintf("%-28s %s %-14s runs %-3d %s", untrusted(f.Org+"/"+f.Name), pad(m.theme.flightChip(f.State), 12),
 				condText(f.Ready), f.Runs, goal))
 		}
 	case "runs":
 		for _, r := range m.runsNewestFirst() {
-			state := r.State
-			if r.Asking {
-				state += ", asking"
-			}
 			extra := r.Reason
 			if r.PR > 0 {
 				extra = fmt.Sprintf("PR #%d", r.PR)
 			}
-			out = append(out, fmt.Sprintf("%-28s %-18s %-10s %s %s", untrusted(r.Org+"/"+r.Run), untrusted(state), untrusted(r.Placement),
+			out = append(out, fmt.Sprintf("%-28s %s %-10s %s %s", untrusted(r.Org+"/"+r.Run), pad(m.theme.runChip(r), 18), untrusted(r.Placement),
 				r.Activity.Local().Format("15:04:05"), untrusted(extra)))
 		}
 	case "decisions":
 		for _, d := range m.snap.decisions.Decisions {
-			out = append(out, fmt.Sprintf("%-10s %-20s %s", d.ID, untrusted(d.Scope), untrusted(d.Summary)))
+			out = append(out, fmt.Sprintf("%-10s %s %-20s %s", d.ID, pad(m.theme.decisionChip(d.Lifecycle), 10), untrusted(d.Scope), untrusted(d.Summary)))
 		}
 	default:
 		evs := m.snap.events.Events
@@ -478,11 +530,10 @@ func (m *tuiModel) lines() []string {
 	return out
 }
 
-// cut shortens s to n runes, marking the cut.
-func cut(s string, n int) string {
-	r := []rune(s)
-	if n < 2 || len(r) <= n {
+// cut shortens s, which may be styled, to n columns, marking the cut.
+func (m *tuiModel) cut(s string, n int) string {
+	if n < 2 {
 		return s
 	}
-	return string(r[:n-1]) + "…"
+	return ansi.Truncate(s, n, m.theme.ellipsis())
 }
