@@ -1,9 +1,11 @@
 package server
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/spec"
@@ -83,5 +85,19 @@ func TestAuditVerify(t *testing.T) {
 	// policy.evaluate appends its api.command and its policy.decision.
 	if !rep.Verified || rep.Entries != 2 || rep.Head == "" {
 		t.Fatalf("report %+v", rep)
+	}
+}
+
+// A verify takes as long as the chain is long, so audit.verify has its own deadline and an
+// ordinary call's does not cut it off.
+func TestAuditVerifyOutlastsTheCallDeadline(t *testing.T) {
+	f := start(t, os.Getuid(), 0, func(o *Options) { o.CallTimeout = time.Nanosecond })
+	ctx := context.Background()
+	if _, err := f.client.Resources(ctx, api.ResourcesParams{}); !api.IsCode(err, api.CodeTimeout) {
+		t.Fatalf("an ordinary call past its deadline: %v", err)
+	}
+	rep, err := f.client.VerifyAudit(ctx)
+	if err != nil || !rep.Verified {
+		t.Fatalf("report %+v, %v", rep, err)
 	}
 }

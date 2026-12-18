@@ -2,7 +2,7 @@
 id: runbook-audit
 title: Exporting and verifying lucy's audit chain
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-OPS-004]
 ---
@@ -55,3 +55,9 @@ unlocked, since its proof key signs; for a check, only the lucy binary.
 `audit: broken` names the entry that fails and why: the file was changed. `signature: broken`
 means another key signed it, the statement is about another file (its SHA-256 differs), or it
 names another chain. Without `--bundle` and `--key` only the chain is checked, and it says so.
+
+## A verify of the running daemon that times out
+
+`lucy audit verify` recomputes every entry, so it takes longer as the chain grows (seconds for tens
+of thousands of entries). It has its own deadline of five minutes. Past that it reports a timeout,
+which says nothing about the chain: run it again when the machine is idle.

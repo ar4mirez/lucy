@@ -118,7 +118,8 @@ func runPreflight(args []string, stdout, stderr io.Writer) int {
 	env, closeEnv := realPreflightEnv(*sock)
 	defer closeEnv()
 	env.Containers = preflightContainers(*resources)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	// audit.verify may take its own deadline on top of the other checks'.
+	ctx, cancel := context.WithTimeout(context.Background(), api.AuditVerifyTimeout+2*time.Minute)
 	defer cancel()
 	results := preflight.Check(ctx, env)
 	if *asJSON {

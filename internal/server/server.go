@@ -306,6 +306,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if req.Method == api.MethodBackupTake || req.Method == api.MethodBackupCopy || req.Method == api.MethodAuditExport {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(api.BackupTimeout + WriteTimeout))
 	}
+	if req.Method == api.MethodAudit {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(api.AuditVerifyTimeout + WriteTimeout))
+	}
 	s.write(w, http.StatusOK, s.dispatch(ctx, req))
 }
 
@@ -330,7 +333,11 @@ func (s *Server) dispatch(ctx context.Context, req *api.Request) *api.Response {
 	if e := api.DecodeParams(req.Params, params); e != nil {
 		return fail(e)
 	}
-	ctx, cancel := context.WithTimeout(ctx, s.opts.CallTimeout)
+	timeout := s.opts.CallTimeout
+	if m.Name == api.MethodAudit {
+		timeout = api.AuditVerifyTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if m.Mutating {
 		if err := s.record(ctx, caller, m, req); err != nil {

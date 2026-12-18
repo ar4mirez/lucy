@@ -55,6 +55,9 @@ func invariants(ctx context.Context, env Env) []Result {
 	if env.Daemon != nil {
 		rep, err := env.Daemon.Audit(ctx)
 		switch {
+		case errors.Is(err, context.DeadlineExceeded) || api.IsCode(err, api.CodeTimeout):
+			ar.Status, ar.Detail, ar.Fix = Unknown, "audit.verify timed out, so the chain was not checked: "+err.Error(),
+				"run lucy audit verify when the machine is idle"
 		case err != nil:
 			ar.Status, ar.Detail, ar.Fix = Unknown, "audit.verify failed: "+err.Error(), ""
 		case !rep.Verified:

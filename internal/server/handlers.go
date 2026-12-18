@@ -354,6 +354,10 @@ func (s *Server) verifyAudit(ctx context.Context, _ *api.NoParams) (api.AuditRep
 		s.opts.Log.Warn("audit chain broken", "seq", ve.Seq, "reason", ve.Reason)
 		return api.AuditReport{Entries: ve.Index - 1, BrokenAtSeq: ve.Seq, Reason: ve.Reason}, nil
 	case err != nil:
+		// A cancelled query can fail with the driver's own error; report the deadline it hit.
+		if ctx.Err() != nil {
+			return api.AuditReport{}, ctx.Err()
+		}
 		return api.AuditReport{}, err
 	}
 	return api.AuditReport{Verified: true, Entries: rep.Entries, Head: rep.Head}, nil
