@@ -155,14 +155,8 @@ func writeEvents(stdout io.Writer, page api.EventsPage, after int64, run string)
 		row := fmt.Sprintf("  %d,%s,%d,%s,%d,%s,%s", e.Seq, csv(e.Stream), e.StreamVersion, e.Type,
 			e.TypeVersion, e.Time.Format(time.RFC3339Nano), csv(e.Actor))
 		if run != "" {
-			var p struct {
-				Kind string `json:"kind"`
-				Text string `json:"text"`
-			}
-			if e.Type == "run.event" {
-				_ = json.Unmarshal(e.Payload, &p) // a payload that does not decode shows no kind or text
-			}
-			row += "," + untrusted(p.Kind) + "," + untrusted(p.Text)
+			kind, text := runEventSummary(e)
+			row += "," + untrusted(kind) + "," + untrusted(text)
 		}
 		fmt.Fprintln(stdout, row)
 	}
@@ -173,6 +167,51 @@ func writeEvents(stdout io.Writer, page api.EventsPage, after int64, run string)
 			fmt.Fprintf(stdout, "more: run `lucy events --after %d`\n", page.Next)
 		}
 	}
+}
+
+// runEventSummary is the kind and text a run's event shows in lucy events --run: a streamed event's
+// own; for the event that ends the run, its outcome as the kind and, as the text, the need, the
+// reason (an exit status, a failed check) and the pull request it reported, so a run that ended
+// says why; and for the others that end or replace one, the fact. Empty for the rest. Reason and
+// text are untrusted: the caller escapes them.
+func runEventSummary(e api.EventInfo) (kind, text string) {
+	switch e.Type {
+	case "run.event":
+		var p struct {
+			Kind string `json:"kind"`
+			Text string `json:"text"`
+		}
+		_ = json.Unmarshal(e.Payload, &p) // a payload that does not decode shows no kind or text
+		return p.Kind, p.Text
+	case "run.finished":
+		var p struct {
+			Outcome string `json:"outcome"`
+			Need    string `json:"need"`
+			Reason  string `json:"reason"`
+			PR      int    `json:"pr"`
+		}
+		_ = json.Unmarshal(e.Payload, &p)
+		var parts []string
+		if p.Need != "" {
+			parts = append(parts, "need "+p.Need)
+		}
+		if p.Reason != "" {
+			parts = append(parts, p.Reason)
+		}
+		if p.PR > 0 {
+			parts = append(parts, fmt.Sprintf("PR #%d", p.PR))
+		}
+		return p.Outcome, strings.Join(parts, ": ")
+	case "run.expired":
+		return "lost", "the lease expired: no runner renewed it"
+	case "run.replaced":
+		var p struct {
+			By string `json:"by"`
+		}
+		_ = json.Unmarshal(e.Payload, &p)
+		return "lost", "replaced by " + p.By
+	}
+	return "", ""
 }
 
 // csv quotes a value that would break the row: a comma, quote or newline.

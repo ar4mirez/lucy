@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 193
+version: 194
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -59,6 +59,11 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Fixed
 
+- A run's stored view and `lucy events --run` say why a run ended (D4). The stored view's event for
+  a run that ended shows its need and reason (`needs_owner: need harness_login`, `failed: exit
+  status 3`), and `lucy events --run` gives the ending event its outcome as the kind and the need,
+  reason and pull request as the text, where it showed nothing; a lease that expired and a run
+  replaced by a newer one show as `lost` with the fact.
 - A flag after a command's first argument is read, not taken as text or a name (#159). `lucy answer
   <flight> <answer> --socket <path>` sent the answer to the default daemon with `--socket <path>`
   as part of its text; the flag now names the daemon, as one before the flight does. The same holds
