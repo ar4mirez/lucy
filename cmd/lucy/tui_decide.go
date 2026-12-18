@@ -223,7 +223,7 @@ func decidedNote(msg tuiDecided) string {
 func (m *tuiModel) decidePrompt() []string {
 	act, width := m.decide, m.width-2
 	if act.kind == decision.KindMerge {
-		return []string{m.theme.warn.Render(m.cut("approve the merge of "+untrusted(act.name())+" ("+act.id+")?  y/n", width))}
+		return m.styled(m.theme.warn, "approve the merge of "+untrusted(act.name())+" ("+act.id+")?  y/n")
 	}
 	var out []string
 	for _, line := range strings.Split(act.body, "\n") {
@@ -233,7 +233,7 @@ func (m *tuiModel) decidePrompt() []string {
 		out = append(out[:room-1], m.theme.ellipsis()+" (lucy questions shows it all)")
 	}
 	if act.answer != "" {
-		return append(out, m.theme.warn.Render(m.cut("answer "+untrusted(act.name())+" with "+untrusted(act.answer)+"?  y/n", width)))
+		return append(out, m.styled(m.theme.warn, "answer "+untrusted(act.name())+" with "+untrusted(act.answer)+"?  y/n")...)
 	}
 	for i, c := range act.choices {
 		out = append(out, m.cut(fmt.Sprintf("[%d] %s", i+1, untrusted(c)), width))

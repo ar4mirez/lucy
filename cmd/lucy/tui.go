@@ -35,6 +35,10 @@ hands the terminal to lucy attach, view-only, and comes back when you detach (q,
 the run ends. Enter on a finished run shows what it stored, the events lucy events --run lists.
 Closing it touches no session.
 
+The header counts what needs you and what is live, over a tab bar; under 12 rows the tab bar is
+dropped. The lists are tables whose columns drop as the terminal narrows, under 100 and under 60
+columns. Under the flights, the selected flight's goal and its path to takeoff, drawn from its state.
+
 Colours follow the terminal's background, dark until it says; --theme picks one, mono none, and
 NO_COLOR set to any non-empty value turns colour off whatever --theme says. Every state is a glyph
 and its word; --ascii draws the glyphs and the rest of the screen's marks in plain characters.
@@ -365,66 +369,68 @@ func (m *tuiModel) View() tea.View {
 	return v
 }
 
-// render draws the dashboard. Everything a run, forge or config wrote is escaped with untrusted.
+// tuiShort is the terminal height under which the dashboard drops its tab bar and spacing.
+const tuiShort = 12
+
+// render draws the dashboard: the header and tab bar, the view's table, the selected flight's path,
+// and the footer or the open confirmation. The list takes the rows the rest leaves. Everything a
+// run, forge or config wrote is escaped with untrusted.
 func (m *tuiModel) render() string {
-	var b strings.Builder
-	head := "lucy tui " + untrusted(m.version)
-	daemon := m.snap.status.ServerVersion
-	if daemon != "" {
-		head += " (daemon " + untrusted(daemon) + ")"
-	}
-	fmt.Fprintf(&b, "%s  %s\n", m.theme.title.Render(head), m.theme.dim.Render(m.orgsLine()))
-	if daemon != "" && daemon != m.version {
-		b.WriteString(m.theme.warn.Render(m.cut(fmt.Sprintf("version mismatch: this is %s, the daemon is %s. Quit, check PATH with lucy --version, start lucy tui again",
-			untrusted(m.version), untrusted(daemon)), m.width-2)) + "\n")
-	}
-	for i, t := range tuiTabs {
-		label := fmt.Sprintf(" [%d] %s%s ", i+1, t, m.tabCount(t))
-		if i == m.tab {
-			label = m.theme.active.Render(label)
+	short := m.height < tuiShort
+	var top []string
+	if short {
+		top = append(top, m.header(tuiTabs[m.tab]+m.tabCount(tuiTabs[m.tab])))
+	} else {
+		top = append(top, m.header(""))
+		if orgs := m.orgsLine(); orgs != "" {
+			top = append(top, m.theme.dim.Render(m.cut(orgs, m.width)))
 		}
-		b.WriteString(label)
 	}
-	b.WriteString("\n\n")
-	if m.snap.err != nil {
-		b.WriteString(m.theme.bad.Render("cannot read the daemon: "+untrusted(m.snap.err.Error())) + "\n")
+	top = append(top, m.warnings()...)
+	if !short {
+		top = append(top, m.tabBar(), m.theme.rule(m.width))
 	}
-	lines := m.lines()
+	head, lines := m.table()
+	if len(lines) > 0 {
+		top = append(top, "  "+m.theme.dim.Render(head))
+	}
+
+	var bottom []string
+	if !short {
+		bottom = append(bottom, "")
+	}
+	if m.note != "" {
+		bottom = append(bottom, wrap(untrusted(m.note), max(m.width, 20))...)
+	}
+	switch {
+	case m.confirm != nil:
+		bottom = append(bottom, m.styled(m.theme.warn, untrusted(m.confirm.prompt()))...)
+	case m.decide != nil:
+		bottom = append(bottom, m.decidePrompt()...)
+	default:
+		bottom = append(bottom, m.theme.helpView(m.width).ShortHelpView(m.footer()))
+	}
+
+	room := m.height - len(top) - len(bottom)
 	if len(lines) == 0 {
-		b.WriteString(m.theme.dim.Render("  nothing here") + "\n")
+		lines = []string{m.theme.dim.Render("nothing here")}
 	}
-	room := max(m.height-7, 3)
-	if daemon != "" && daemon != m.version {
-		room = max(room-1, 3)
+	// The path shows only where the list keeps a few rows, and never beside a confirmation.
+	if strip := m.trackStrip(); !short && m.confirm == nil && m.decide == nil && room-len(strip) >= min(len(lines), 3) {
+		bottom = append(strip, bottom...)
+		room -= len(strip)
 	}
-	var prompt []string
-	if m.decide != nil {
-		prompt = m.decidePrompt()
-		room = max(room-len(prompt)+1, 3)
-	}
+	room = max(room, 1)
 	start := max(0, min(m.cursor-room/2, len(lines)-room))
 	for i := start; i < len(lines) && i < start+room; i++ {
-		line, lead := m.cut(lines[i], m.width-2), "  "
-		if i == m.cursor {
+		line, lead := lines[i], "  "
+		if i == m.cursor && m.rows() > 0 {
 			// The chips' own colours would end the selection's: draw the line plain.
-			line, lead = m.theme.selected.Render(ansi.Strip(line)), m.theme.marker()
+			line, lead = m.theme.selected.Render(pad(ansi.Strip(line), m.width-2)), m.theme.marker()
 		}
-		b.WriteString(lead + line + "\n")
+		top = append(top, lead+line)
 	}
-	b.WriteString("\n")
-	if m.note != "" {
-		b.WriteString(untrusted(m.note) + "\n")
-	}
-	if m.confirm != nil {
-		b.WriteString(m.theme.warn.Render(m.cut(untrusted(m.confirm.prompt()), m.width-2)))
-		return b.String()
-	}
-	if prompt != nil {
-		b.WriteString(strings.Join(prompt, "\n"))
-		return b.String()
-	}
-	b.WriteString(m.theme.helpView(m.width).ShortHelpView(m.footer()))
-	return b.String()
+	return strings.Join(append(top, bottom...), "\n")
 }
 
 // footer is the keys that act on what is under the cursor, then the ones that always do.
@@ -432,7 +438,7 @@ func (m *tuiModel) footer() []bkey.Binding {
 	k := m.keys
 	var out []bkey.Binding
 	if h := m.decideHint(); h != "" {
-		out = append(out, described(k.Act, "a", h))
+		out = append(out, described(k.Act, "a", strings.TrimPrefix(h, "a ")))
 	}
 	if r, ok := m.selectedRun(); ok {
 		desc := "view"
@@ -460,74 +466,6 @@ func (m *tuiModel) tabCount(tab string) string {
 		return fmt.Sprintf(" (%d)", len(m.snap.decisions.Decisions))
 	}
 	return ""
-}
-
-// orgsLine counts each org's flights and live runs.
-func (m *tuiModel) orgsLine() string {
-	flights, live := map[string]int{}, m.snap.live
-	for _, f := range m.snap.flights.Flights {
-		flights[f.Org]++
-	}
-	var orgs []string
-	for o := range flights {
-		orgs = append(orgs, o)
-	}
-	for o := range live {
-		if _, ok := flights[o]; !ok {
-			orgs = append(orgs, o)
-		}
-	}
-	sort.Strings(orgs)
-	var parts []string
-	for _, o := range orgs {
-		parts = append(parts, fmt.Sprintf("%s: %d flights, %d live runs", untrusted(o), flights[o], live[o]))
-	}
-	noRunner := map[string]bool{}
-	for _, f := range m.snap.flights.Flights {
-		if f.Waiting != "" && !noRunner[f.Org] {
-			noRunner[f.Org] = true
-			parts = append(parts, fmt.Sprintf("%s: no runner is connected, start one with lucy runner --org %s", untrusted(f.Org), untrusted(f.Org)))
-		}
-	}
-	waiting := len(m.snap.decisions.Decisions)
-	parts = append(parts, fmt.Sprintf("%d decisions wait on you", waiting))
-	return strings.Join(parts, m.theme.separator())
-}
-
-func (m *tuiModel) lines() []string {
-	var out []string
-	switch tuiTabs[m.tab] {
-	case "flights":
-		for _, f := range m.snap.flights.Flights {
-			goal := untrusted(f.Goal)
-			if f.Waiting != "" {
-				goal = "[waiting: no runner] " + goal
-			}
-			out = append(out, fmt.Sprintf("%-28s %s %-14s runs %-3d %s", untrusted(f.Org+"/"+f.Name), pad(m.theme.flightChip(f.State), 12),
-				condText(f.Ready), f.Runs, goal))
-		}
-	case "runs":
-		for _, r := range m.runsNewestFirst() {
-			extra := r.Reason
-			if r.PR > 0 {
-				extra = fmt.Sprintf("PR #%d", r.PR)
-			}
-			out = append(out, fmt.Sprintf("%-28s %s %-10s %s %s", untrusted(r.Org+"/"+r.Run), pad(m.theme.runChip(r), 18), untrusted(r.Placement),
-				r.Activity.Local().Format("15:04:05"), untrusted(extra)))
-		}
-	case "decisions":
-		for _, d := range m.snap.decisions.Decisions {
-			out = append(out, fmt.Sprintf("%-10s %s %-20s %s", d.ID, pad(m.theme.decisionChip(d.Lifecycle), 10), untrusted(d.Scope), untrusted(d.Summary)))
-		}
-	default:
-		evs := m.snap.events.Events
-		for i := len(evs) - 1; i >= 0; i-- {
-			e := evs[i]
-			out = append(out, fmt.Sprintf("%-6d %s %-24s %-22s %s", e.Seq, e.Time.Local().Format("15:04:05"), untrusted(e.Type),
-				untrusted(e.Stream), untrusted(e.Actor)))
-		}
-	}
-	return out
 }
 
 // cut shortens s, which may be styled, to n columns, marking the cut.

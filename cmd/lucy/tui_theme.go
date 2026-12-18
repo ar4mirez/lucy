@@ -2,6 +2,7 @@ package main
 
 import (
 	"image/color"
+	"strings"
 
 	"charm.land/bubbles/v2/help"
 	"charm.land/lipgloss/v2"
@@ -34,6 +35,9 @@ var (
 	tuiSelectFg = tuiRole{"#ffffff", "#000000"}
 	tuiOnAccent = tuiRole{"#140c26", "#ffffff"}
 )
+
+// tuiBrand is the program's name, one colour a letter, violet to pink.
+var tuiBrand = [4]tuiRole{{"#8f6bff", "#5b21b6"}, {"#b66cf0", "#7e22ce"}, {"#e06bd3", "#a21caf"}, {"#ff6fae", "#be185d"}}
 
 // tuiTheme is the styles of one background, or of no colour at all.
 type tuiTheme struct {
@@ -106,6 +110,36 @@ func (t tuiTheme) marker() string {
 		return t.mark.Render(">") + " "
 	}
 	return t.mark.Render("▌") + " "
+}
+
+// brand is the header's mark and name.
+func (t tuiTheme) brand() string {
+	bar := "▌"
+	if t.ascii {
+		bar = "|"
+	}
+	out := t.mark.Render(bar)
+	for i, r := range "lucy" {
+		style := t.title
+		if !t.mono {
+			hex := tuiBrand[i].light
+			if t.dark {
+				hex = tuiBrand[i].dark
+			}
+			style = style.Foreground(lipgloss.Color(hex))
+		}
+		out += style.Render(string(r))
+	}
+	return out
+}
+
+// rule is a faint line across width columns.
+func (t tuiTheme) rule(width int) string {
+	line := "─"
+	if t.ascii {
+		line = "-"
+	}
+	return t.dim.Render(strings.Repeat(line, max(width, 0)))
 }
 
 // helpView is the bubbles help model in this theme's colours; width 0 is unbounded.

@@ -2,7 +2,7 @@
 id: tech-viewers
 title: "lucy: viewers"
 status: active
-version: 16
+version: 17
 owner: ar4mirez
 requirements: [LUCY-VIEW-001, LUCY-VIEW-002, LUCY-VIEW-004, LUCY-VIEW-003, LUCY-VIEW-005, LUCY-VIEW-007]
 ---
@@ -52,10 +52,15 @@ does not exist is refused with the flight's runs and what its next one waits on.
 emulator: each org's flights and live runs, and how many decisions wait on the owner, on one
 line, then four views, switched with tab or 1-4.
 
-- **Views.** Flights (state, readiness, runs, goal); runs, newest first (state, asking, placement,
-  last activity, pull request or reason); the decisions that wait on the owner; the latest 20
-  events. It reads the daemon every two seconds, with queries only (`status.get`, `flights.list`,
+- **Views.** Flights (state, readiness, runway, posture, runs, cost, goal); runs, newest first
+  (state, asking, placement, last activity, pull request or reason); the decisions that wait on the
+  owner; the latest 20 events. It reads the daemon every two seconds, with queries only (`status.get`, `flights.list`,
   `runs.list`, `decisions.list`, `events.list`). Besides what you confirm (below), it writes nothing.
+- **Layout.** A header (versions, decisions that need the owner, live runs), the orgs' counts and
+  warnings, a tab bar, and one table per view. A column names the narrowest terminal that shows it
+  (all from 100 columns, fewer from 60, name, state and one more below); under 12 rows the tab bar
+  goes. The selected flight's path is drawn under the flights from its state only, so a grounded
+  flight shows no position. A confirmation is wrapped, never cut.
 - **Acting on a decision.** In the decisions view, `a` approves a held merge (`flights.approve`,
   as `lucy approve`) or answers a question with one of the options the Pilot offered
   (`questions.answer`, as `lucy answer`), each only after `y`. The options are read from the
