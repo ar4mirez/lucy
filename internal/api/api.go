@@ -112,7 +112,8 @@ const Version = 1
 // that could not run starts no Pilot.
 // Revision 59 added flights.cancel, and the need tools_refused a run ends needs_owner with when its
 // Pilot's tool calls keep being refused.
-const SchemaRevision = 59
+// Revision 60 added flights.list's latest_run and run_state: a flight's newest run and its state.
+const SchemaRevision = 60
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

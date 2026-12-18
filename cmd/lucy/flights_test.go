@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/api"
+	"github.com/ar4mirez/lucy/internal/backlog"
 	"github.com/ar4mirez/lucy/internal/spec"
 )
 
@@ -207,5 +209,42 @@ func TestWriteFlightsSaysNoRunnerIsConnected(t *testing.T) {
 	}
 	if strings.Count(got, "waiting on you") != 1 {
 		t.Fatalf("a flight with a runner shows no notice:\n%s", got)
+	}
+}
+
+// lucy flights shows each flight's newest run and that run's state, in the table and in --json
+// (#229); a flight with no run shows neither.
+func TestFlightsShowTheLatestRun(t *testing.T) {
+	list := api.FlightList{Flights: []api.FlightInfo{
+		{Org: "acme", Name: "fix", Shape: "ship", State: "flying", Runs: 2, LatestRun: "acme/fix#2", RunState: "leased", Goal: "fix it"},
+		{Org: "acme", Name: "new", Shape: "ship", Goal: "not yet"},
+	}}
+	var out bytes.Buffer
+	writeFlights(&out, list)
+	got := out.String()
+	for _, want := range []string{"runs,run,run_state,tokens,cost,class,goal}:", "acme/fix,ship,", ",2,acme/fix#2,leased,0,$0.0000,,fix it\n", ",0,,,0,$0.0000,,not yet\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the table lacks %q:\n%s", want, got)
+		}
+	}
+	task := backlog.Task(list.Flights[0])
+	if task["latestRun"] != "acme/fix#2" || task["runState"] != "leased" {
+		t.Errorf("the backlog task: %v", task)
+	}
+	if err := backlog.Validate(task); err != nil {
+		t.Error(err)
+	}
+	if task := backlog.Task(list.Flights[1]); task["latestRun"] != nil || task["runState"] != nil {
+		t.Errorf("a flight with no run: %v", task)
+	}
+}
+
+// A run's id can be typed with @ instead of #, which a shell would read as a comment.
+func TestParseFlightRefTakesAt(t *testing.T) {
+	for ref, want := range map[string]int{"acme/f1#2": 2, "acme/f1@2": 2, "acme/f1": 0} {
+		org, flight, run, ok := parseFlightRef(ref)
+		if !ok || org != "acme" || flight != "f1" || run != want {
+			t.Errorf("%s: %q %q %d %v", ref, org, flight, run, ok)
+		}
 	}
 }

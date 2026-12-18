@@ -30,7 +30,9 @@ const (
 //     dispatch a Ready Flight for a reason other than dispatch being off (the takeover gate, an
 //     invalid Pipeline or WorktreePool, a name in use);
 //   - labels: shape:<shape>, runway:<runway> and autonomy:<posture>;
-//   - class: its task class (D17), empty when it has none. The schema permits fields it does not
+//   - class: its task class (D17), empty when it has none;
+//   - latestRun and runState: its newest run's id, org/flight#generation, as lucy attach takes it,
+//     and that run's state; absent before its first run. The schema permits fields it does not
 //     list.
 func Task(f api.FlightInfo) map[string]any {
 	title := strings.TrimSpace(f.Goal)
@@ -46,6 +48,9 @@ func Task(f api.FlightInfo) map[string]any {
 		status = StatusReady
 	}
 	t := map[string]any{"id": f.Org + "/" + f.Name, "title": title, "status": status, "dispatchable": ready, "class": f.Class}
+	if f.LatestRun != "" {
+		t["latestRun"], t["runState"] = f.LatestRun, f.RunState
+	}
 	if !ready && f.Ready.Message != "" {
 		t["dispatchableReason"] = f.Ready.Message
 	}

@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.59.0"
+    "version": "1.60.0"
   },
   "servers": [
     {
@@ -2070,6 +2070,10 @@
                     "description": "What the Flight is for, as its config says. Owner-written.",
                     "type": "string"
                   },
+                  "latest_run": {
+                    "description": "The id of the flight's newest run, as lucy attach takes it: \u003corg\u003e/\u003cflight\u003e#\u003cgeneration\u003e. Empty before its first run.",
+                    "type": "string"
+                  },
                   "name": {
                     "description": "The Flight's name.",
                     "type": "string"
@@ -2119,6 +2123,10 @@
                   "retry_at": {
                     "description": "When the Tower steps the flight again after a failed step, UTC; absent after a clean one.",
                     "format": "date-time",
+                    "type": "string"
+                  },
+                  "run_state": {
+                    "description": "The state of that run: queued, leased, done, failed, needs_owner, lost or stopped. Empty before its first run.",
                     "type": "string"
                   },
                   "runs": {

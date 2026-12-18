@@ -2,7 +2,7 @@
 id: runbook-daemon
 title: The daemon and its API
 status: active
-version: 50
+version: 51
 owner: ar4mirez
 requirements: [LUCY-RUN-001, LUCY-RUN-005, LUCY-OPS-005, LUCY-API-001, LUCY-API-003, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-002, LUCY-POL-003, LUCY-SPEC-003, LUCY-SPEC-007, LUCY-SPEC-009]
 ---
@@ -18,7 +18,7 @@ API method. **Needs:** lucy installed; for changes, the repository and `mise ins
 
 | Item | Value |
 |---|---|
-| Socket | `$XDG_RUNTIME_DIR/lucy/lucy.sock`, else `$TMPDIR/lucy-<uid>/lucy.sock` (`/tmp/lucy-<uid>/` on Linux without a runtime dir) |
+| Socket | `$XDG_RUNTIME_DIR/lucy/lucy.sock`, else `$TMPDIR/lucy-<uid>/lucy.sock` (`/tmp/lucy-<uid>/` on Linux without a runtime dir). Without it a Linux client also tries `/run/user/<uid>/lucy/lucy.sock` (same dir checks) |
 | Lock | `lucy.lock` beside the socket; held while a daemon runs |
 | Modes | Runtime dir 0700, owned by the user, not a symlink; socket 0600 |
 | Database | As in the [database runbook](database.md) |
@@ -308,7 +308,7 @@ its keys. A lost passphrase cannot be recovered: keep it in your password manage
 
 | Symptom | Cause and fix |
 |---|---|
-| `lucy daemon is not running` | No socket, or nobody listening on it. Start `lucy daemon`; check `--socket` and `XDG_RUNTIME_DIR` match between the two shells |
+| `lucy daemon is not running` | No socket, or nobody listening on it. The error names each path tried. Start `lucy daemon`; check `--socket` and `XDG_RUNTIME_DIR` match between the two shells |
 | `another lucy daemon is running` | The lock is held. `lucy status` shows its pid; `lucy daemon stop` stops it |
 | `insecure runtime directory ... want 0700` | The dir is readable by others, a symlink or another user's. Fix the mode as printed, or remove a dir someone else planted in `/tmp` |
 | `... exists and is not a socket` | A file sits at the socket path. lucy never removes anything but a stale socket; move the file away |

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -315,4 +316,68 @@ func (d *tuiDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		results[api.MethodEvents] = page
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": results[req.Method]})
+}
+
+// The header names this binary's version beside the daemon's, and warns when they differ: a
+// dashboard left open across an upgrade is an older program than the daemon it reads (D1). The
+// tab bar's digits are hotkeys, bracketed, and what each tab holds is a count after its name (D2).
+func TestTUIHeaderShowsBothVersionsAndTheTabKeys(t *testing.T) {
+	m := newTUI(tuiClient(t, &tuiDaemon{}), func(string) *exec.Cmd { return nil })
+	snap := tuiSnap()
+	snap.gen = m.gen
+	m.Update(snap)
+	m.version = snap.status.ServerVersion
+	same := m.render()
+	if !strings.Contains(same, "lucy tui "+snap.status.ServerVersion+" (daemon "+snap.status.ServerVersion+")") || strings.Contains(same, "version mismatch") {
+		t.Fatalf("matching versions:\n%s", same)
+	}
+	m.version = "0.24.3"
+	old := m.render()
+	for _, want := range []string{"lucy tui 0.24.3 (daemon " + snap.status.ServerVersion + ")", "version mismatch: this is 0.24.3, the daemon is " + snap.status.ServerVersion} {
+		if !strings.Contains(old, want) {
+			t.Fatalf("no %q in:\n%s", want, old)
+		}
+	}
+	for _, want := range []string{"[1] flights (", "[2] runs (", "[3] decisions (", "[4] events "} {
+		if !strings.Contains(same, want) {
+			t.Errorf("the tab bar lacks %q:\n%s", want, same)
+		}
+	}
+	if want := fmt.Sprintf("[3] decisions (%d)", len(snap.decisions.Decisions)); !strings.Contains(same, want) {
+		t.Errorf("the tab bar lacks the decisions count %q:\n%s", want, same)
+	}
+}
+
+// A finished run's stored view says how it ended: the state and reason in its title, and the need
+// and reason on the event that ended it; lucy events --run shows the same (D4).
+func TestTUIStoredViewSaysWhyARunEnded(t *testing.T) {
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		payload, title, event string
+	}{
+		{`{"outcome":"failed","reason":"exit status 3"}`, "failed: exit status 3", "failed: exit status 3"},
+		{`{"outcome":"needs_owner","need":"harness_login"}`, "needs_owner: harness_login", "needs_owner: need harness_login"},
+	} {
+		state, reason, _ := strings.Cut(c.title, ": ")
+		m := newTUI(tuiClient(t, &tuiDaemon{}), func(string) *exec.Cmd { return nil })
+		m.detail = &tuiDetail{run: api.RunInfo{Org: "acme", Run: "f1#1", State: state, Reason: reason}, loaded: true,
+			events: []api.EventInfo{{Seq: 4, Type: "run.finished", Actor: "runner/local", Time: at, Payload: json.RawMessage(c.payload)}}}
+		m.layoutDetail()
+		out := m.View().Content
+		if !strings.Contains(out, "acme/f1#1  "+c.title) || !strings.Contains(out, "    "+c.event) {
+			t.Errorf("%s:\n%s", c.title, out)
+		}
+	}
+	var out bytes.Buffer
+	page := api.EventsPage{Events: []api.EventInfo{
+		{Seq: 5, Type: "run.finished", Stream: "run/acme/f1#1", Time: at, Payload: json.RawMessage(`{"outcome":"failed","reason":"exit status 3"}`)},
+		{Seq: 6, Type: "run.finished", Stream: "run/acme/f1#2", Time: at, Payload: json.RawMessage(`{"outcome":"needs_owner","need":"harness_login"}`)},
+		{Seq: 7, Type: "run.expired", Stream: "run/acme/f1#3", Time: at, Payload: json.RawMessage(`{"fence":2}`)},
+	}}
+	writeEvents(&out, page, 0, "acme/f1#1")
+	for _, want := range []string{",failed,exit status 3\n", ",needs_owner,need harness_login\n", ",lost,the lease expired: no runner renewed it\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("lucy events --run lacks %q:\n%s", want, out.String())
+		}
+	}
 }

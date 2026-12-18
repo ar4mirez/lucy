@@ -25,13 +25,14 @@ const flightsUsage = `Usage:
 Lists every Flight the daemon loaded, by org and name: its shape, whether it is ready, whether the
 Tower flies it, the Tower's state of it and its task class, empty when it has none: the class its
 dispatch recorded for a Flight the Tower flies, else its config's spec.class. runs is how many
-runs, one per Pilot generation, the Flight has had; tokens (every kind, cache included) and cost
+runs, one per Pilot generation, the Flight has had; run is the newest one's id, as lucy attach takes
+it, and run_state its state, both empty before the first run; tokens (every kind, cache included) and cost
 (in US dollars, as each harness reported it: untrusted) are summed over all of those runs. --json
 prints each as the spec's
 BacklogTask document (the front matter of a backlog task), one JSON object per line, checked
 against the vendored schema: id is org/name, title its goal, status the Tower's state or ready or
 not ready, dispatchable whether it is ready, blocked why a ready one is not dispatched, class its
-task class ("" when none).
+task class ("" when none), latestRun and runState the newest run and its state (absent before the first).
 
 report prints a reported research Flight's report: what its Pilot found. It is untrusted text an
 agent wrote, at most 16 KiB, printed line by line with every control or invisible character
@@ -113,11 +114,11 @@ func writeFlights(stdout io.Writer, list api.FlightList) {
 		fmt.Fprint(stdout, "flights[0]: no Flight is loaded\n")
 		return
 	}
-	fmt.Fprintf(stdout, "flights[%d]{flight,shape,ready,dispatched,state,runs,tokens,cost,class,goal}:\n", len(list.Flights))
+	fmt.Fprintf(stdout, "flights[%d]{flight,shape,ready,dispatched,state,runs,run,run_state,tokens,cost,class,goal}:\n", len(list.Flights))
 	for _, f := range list.Flights {
 		tokens := f.Tokens.Input + f.Tokens.Output + f.Tokens.CacheRead + f.Tokens.CacheWrite
-		fmt.Fprintf(stdout, "  %s/%s,%s,%s,%s,%s,%d,%d,%s,%s,%s\n", f.Org, f.Name, f.Shape, condText(f.Ready), condText(f.Dispatched), f.State,
-			f.Runs, tokens, dollars(f.CostMicros), untrusted(f.Class), untrusted(f.Goal))
+		fmt.Fprintf(stdout, "  %s/%s,%s,%s,%s,%s,%d,%s,%s,%d,%s,%s,%s\n", f.Org, f.Name, f.Shape, condText(f.Ready), condText(f.Dispatched), f.State,
+			f.Runs, untrusted(f.LatestRun), f.RunState, tokens, dollars(f.CostMicros), untrusted(f.Class), untrusted(f.Goal))
 		if f.Waiting != "" {
 			fmt.Fprintf(stdout, "    %s\n", untrusted(f.Waiting))
 		}

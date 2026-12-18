@@ -114,6 +114,7 @@ func eventLines(events []api.EventInfo, width int) []string {
 			Text    string `json:"text"`
 			Hook    string `json:"hook"`
 			Outcome string `json:"outcome"`
+			Need    string `json:"need"`
 			Reason  string `json:"reason"`
 			Tokens  struct {
 				Input  int64 `json:"input"`
@@ -133,8 +134,10 @@ func eventLines(events []api.EventInfo, width int) []string {
 		case p.Kind == "usage":
 			text = fmt.Sprintf("%d input, %d output tokens", p.Tokens.Input, p.Tokens.Output)
 		case text == "":
-			text = strings.TrimPrefix(p.Outcome+": "+p.Reason, ": ")
-			text = strings.TrimSuffix(text, ": ")
+			// The outcome of a run that ended, with its need and reason.
+			if k, t := runEventSummary(e); k != "" || t != "" {
+				text = strings.TrimSuffix(k+": "+t, ": ")
+			}
 		}
 		if text == "" {
 			continue

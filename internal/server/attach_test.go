@@ -243,3 +243,85 @@ func TestAViewerThatDiesLeavesTheSessionRunning(t *testing.T) {
 		t.Fatalf("after the viewer died %+v: %v", page, shown)
 	}
 }
+
+// A flight named alone stands for its live run, or its latest when none is live; <flight>@<n> names
+// run n with no # to quote; a run that does not exist is refused with the flight's runs and what
+// its next run waits on (#229).
+func TestAttachByFlightAndNoSuchRun(t *testing.T) {
+	flights := []api.FlightInfo{{Org: "acme", Name: "f1", State: "asking"}}
+	f := start(t, os.Geteuid(), 0, func(o *Options) {
+		withBroker(o)
+		o.Flights = func() []api.FlightInfo { return flights }
+	})
+	submit := func(gen int) {
+		t.Helper()
+		id := "f1#" + string(rune('0'+gen))
+		if err := f.srv.opts.Runs.Submit(ctx, runner.Task{Run: id, Org: "acme", Project: "web", Flight: "f1", Generation: gen, Goal: "g"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs := func(name string) string { return attachRead(t, f, api.AttachParams{Run: name}).Run }
+	help := func(name string) string {
+		t.Helper()
+		ae := wantCode(t, f.client.Call(ctx, api.MethodAttach, api.AttachParams{Run: name}, &api.AttachPage{}), api.CodeInvalidParams)
+		return ae.Data.Help
+	}
+
+	// No run yet: the flight is named, and the next run waits on the owner's answer.
+	if h := help("acme/f1"); !strings.Contains(h, "no such run acme/f1") || !strings.Contains(h, "has no run yet") || !strings.Contains(h, "`lucy questions`") {
+		t.Errorf("a flight with no run: %q", h)
+	}
+	if h := help("acme/nope"); !strings.Contains(h, "no Flight of that name has a run") || !strings.Contains(h, "lucy flights") {
+		t.Errorf("a name no flight has: %q", h)
+	}
+
+	submit(1)
+	if got := runs("acme/f1"); got != "acme/f1#1" {
+		t.Errorf("the flight's only run: %q", got)
+	}
+	if got := runs("acme/f1@1"); got != "acme/f1#1" {
+		t.Errorf("a run with @: %q", got)
+	}
+	r, err := runner.New(runner.Config{ID: "local", Org: "acme", Protocol: runner.Remote{Client: f.client}, Executor: oneShotExecutor{},
+		Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if err := r.Step(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	submit(2)
+	// Run 1 is over and run 2 is live: the flight stands for the live one; run 1 stays nameable.
+	if got := runs("acme/f1"); got != "acme/f1#2" {
+		t.Errorf("the live run: %q", got)
+	}
+	if got := runs("acme/f1#1"); got != "acme/f1#1" {
+		t.Errorf("run 1: %q", got)
+	}
+	// Once run 2 is over too, no run is live and the flight stands for its latest.
+	for range 3 {
+		if err := r.Step(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p := attachRead(t, f, api.AttachParams{Run: "acme/f1"}); p.Run != "acme/f1#2" || p.State != "done" {
+		t.Errorf("the latest run: %+v", p)
+	}
+	h := help("acme/f1#9")
+	for _, want := range []string{"no such run acme/f1#9", "acme/f1#1 (done)", "acme/f1#2 (done)", "run 3 starts once its Pilot's question is answered"} {
+		if !strings.Contains(h, want) {
+			t.Errorf("the refusal %q lacks %q", h, want)
+		}
+	}
+	// The flight ended: no further run starts, and the latest run is the one a bare flight names.
+	flights[0].State = "grounded"
+	if h := help("acme/f1@9"); !strings.Contains(h, "the Flight is grounded: no further run starts") {
+		t.Errorf("a finished flight: %q", h)
+	}
+	// Another org's flight is none of this org's.
+	if h := help("beta/f1"); !strings.Contains(h, "no such run beta/f1") {
+		t.Errorf("another org: %q", h)
+	}
+}

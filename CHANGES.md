@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 190
+version: 195
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,13 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- Run ids are easy to find and type (#229). `lucy flights` shows each flight's newest run and its
+  state (`run`, `run_state`; `--json` adds `latestRun` and `runState`), and `flights.list` carries
+  `latest_run` and `run_state` (schema revision 60). `lucy attach <org>/<flight>` attaches to the
+  flight's live run, else its latest, and follows that run from then on. A run id may be typed
+  `<flight>@<n>`, which needs no shell quoting where `<flight>#<n>` does, in `lucy attach`,
+  `lucy cancel` and `lucy events --run`. A run that does not exist is refused with the flight's
+  runs and what its next run waits on, not a bare `invalid params`.
 - `lucy cancel <org>/<flight>[#<run>]` (#230) cancels a Flight as the owner: its live run is
   stopped (a queued run at once, a run a runner holds on that runner's next heartbeat, which
   kills the Pilot) and the Flight is grounded as `cancelled`, so no replacement Pilot starts. The
@@ -52,6 +59,27 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Fixed
 
+- `lucy tui`'s header names its own version beside the daemon's, `lucy tui 0.24.5 (daemon 0.24.5)`,
+  and warns when they differ (D1). It showed only the daemon's, so a dashboard left open across an
+  upgrade, an older program than the daemon, read as current. The tab bar's digits are bracketed
+  as keys, with a count after each name: `[1] flights (3)  [2] runs (12)  [3] decisions (0)`; they
+  read as counts before (D2).
+- A run's stored view and `lucy events --run` say why a run ended (D4). The stored view's event for
+  a run that ended shows its need and reason (`needs_owner: need harness_login`, `failed: exit
+  status 3`), and `lucy events --run` gives the ending event its outcome as the kind and the need,
+  reason and pull request as the text, where it showed nothing; a lease that expired and a run
+  replaced by a newer one show as `lost` with the fact.
+- A flag after a command's first argument is read, not taken as text or a name (#159). `lucy answer
+  <flight> <answer> --socket <path>` sent the answer to the default daemon with `--socket <path>`
+  as part of its text; the flag now names the daemon, as one before the flight does. The same holds
+  for every command that takes arguments (`cancel`, `attach`, `flights report`, `capability
+  revoke` and the rest): a flag the command defines is read wherever it stands, one that needs a
+  value and has none is refused, and a `--` still ends the flags.
+- The CLI finds a daemon started under a systemd user unit from a shell without `XDG_RUNTIME_DIR`
+  (#221): on Linux it also looks at `/run/user/<uid>/lucy/lucy.sock`, in a directory it checks the
+  way the daemon checks its own, and uses it when the temp-dir socket has none. When no daemon
+  answers, the error names every path it looked at and says to set `XDG_RUNTIME_DIR` or pass
+  `--socket`.
 - A base clone that has its origin but no fetch refspec (#223) is given the refspec the next time
   the pool uses it, instead of being accepted as it was, so a fetch updates `refs/remotes/origin`.
 - `lucy check` no longer reuses a failed stage. Only a pass is reused for the same tree and stage

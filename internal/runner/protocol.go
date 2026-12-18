@@ -353,6 +353,16 @@ func RunID(flight string, generation int) string {
 	return flight + "#" + strconv.Itoa(generation)
 }
 
+// NormalizeRunSeparator reads a run id's last "@<n>" as "#<n>": a flight's name never holds an @,
+// and unlike a # (which starts a comment in most shells) it needs no quoting: acme/f1@2.
+func NormalizeRunSeparator(run string) string {
+	i := strings.LastIndex(run, "@")
+	if i <= 0 || i == len(run)-1 || strings.Trim(run[i+1:], "0123456789") != "" {
+		return run
+	}
+	return run[:i] + "#" + run[i+1:]
+}
+
 // maxEarlierRuns bounds how many earlier generations of a flight EarlierRuns names.
 const maxEarlierRuns = 50
 

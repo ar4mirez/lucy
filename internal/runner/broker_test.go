@@ -908,6 +908,9 @@ func TestTokensAndCost(t *testing.T) {
 	if got := u["acme/a"]; got.Runs != 2 || got.Tokens != (Tokens{Input: 2600, Output: 120, CacheRead: 1000, CacheWrite: 14}) || got.CostMicros != 51200 {
 		t.Fatalf("the flight's usage %+v", got)
 	}
+	if got := u["acme/a"]; got.LatestRun != "a#2" || got.LatestState != StateDone {
+		t.Fatalf("the flight's newest run %q (%s), want a#2 (done)", got.LatestRun, got.LatestState)
+	}
 	if err := f.b.Finish(ctx, "r1", "a#2", 1, Result{Outcome: OutcomeDone, CostMicros: -5}); !errors.Is(err, ErrInvalid) && !errors.Is(err, ErrFenced) {
 		t.Fatalf("a negative cost: %v", err)
 	}

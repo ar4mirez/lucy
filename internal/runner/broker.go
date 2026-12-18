@@ -938,6 +938,10 @@ type FlightUsage struct {
 	Runs       int
 	Tokens     Tokens
 	CostMicros int64
+	// LatestRun is the id of the flight's newest run (its highest generation) and LatestState its
+	// state; empty for a flight with no run.
+	LatestRun   string
+	LatestState State
 }
 
 // FlightsUsage sums every flight's runs, every generation, by org and flight ("org/flight").
@@ -957,7 +961,25 @@ func (b *Broker) FlightsUsage(ctx context.Context) (map[string]FlightUsage, erro
 		}
 		out[org+"/"+flight] = u
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	latest, err := b.store.QueryContext(ctx, `SELECT r.org, r.flight, r.run, r.state FROM runner_runs r
+		WHERE r.generation = (SELECT max(generation) FROM runner_runs WHERE org = r.org AND flight = r.flight)`)
+	if err != nil {
+		return nil, err
+	}
+	defer latest.Close() //nolint:errcheck // read-only
+	for latest.Next() {
+		var org, flight, run, state string
+		if err := latest.Scan(&org, &flight, &run, &state); err != nil {
+			return nil, err
+		}
+		u := out[org+"/"+flight]
+		u.LatestRun, u.LatestState = run, State(state)
+		out[org+"/"+flight] = u
+	}
+	return out, latest.Err()
 }
 
 // ClearPush records, on the run's stream, that the daemon cleared runner's run under fence to push

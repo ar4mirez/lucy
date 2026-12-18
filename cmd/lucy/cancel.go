@@ -10,6 +10,7 @@ import (
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/api/client"
+	"github.com/ar4mirez/lucy/internal/runner"
 )
 
 const cancelUsage = `Usage:
@@ -36,7 +37,7 @@ func parseFlightRef(ref string) (org, flight string, run int, ok bool) {
 	if !found || org == "" || rest == "" {
 		return "", "", 0, false
 	}
-	flight, n, hasRun := strings.Cut(rest, "#")
+	flight, n, hasRun := strings.Cut(runner.NormalizeRunSeparator(rest), "#")
 	if flight == "" || strings.Contains(flight, "/") {
 		return "", "", 0, false
 	}
