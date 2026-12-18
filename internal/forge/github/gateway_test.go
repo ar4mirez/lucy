@@ -246,7 +246,7 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if f.closed {
 			state = "closed"
 		}
-		f.ok(w, r, f.encode(map[string]any{"number": 7, "state": state}))
+		f.ok(w, r, f.encode(map[string]any{"number": 7, "state": state, "title": "Fix login", "body": "It fails.\n\n## Acceptance\n\nIt works."}))
 	case "PATCH " + repoPath + "/issues/7":
 		f.checkBody(r, map[string]string{"state": "open"})
 		f.closed = false

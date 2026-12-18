@@ -203,3 +203,13 @@ func (s *Server) flightsAdopt(ctx context.Context, p *api.AdoptParams) (api.Adop
 	}
 	return out, nil
 }
+
+// flightsNew writes, as the owner, a new Flight resource and reloads the config, recorded under the
+// caller's name (docs/tech/flight-new.md).
+func (s *Server) flightsNew(ctx context.Context, p *api.FlightNewParams) (api.FlightNewResult, error) {
+	if s.opts.NewFlight == nil {
+		return api.FlightNewResult{}, api.NewError(api.CodeUnavailable, "this daemon writes no config")
+	}
+	caller, _ := api.CallerFrom(ctx)
+	return s.opts.NewFlight(ctx, *p, caller.Actor())
+}

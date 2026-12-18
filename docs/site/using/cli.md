@@ -2,7 +2,7 @@
 id: site-using-cli
 title: Everyday commands
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: []
 ---
@@ -35,6 +35,7 @@ lucy reads `*.yaml` files from its `resources/` directory
 | Check files without the daemon | `lucy config validate` |
 | Make the running daemon re-read them | `lucy config reload` |
 | See what it admitted, and why not | `lucy config status` |
+| Write a new Flight without YAML | `lucy flight new --org acme --runway web --from-issue 42 --dry-run`, then again without `--dry-run` ([Flight](../reference/configuration/flight.md#write-one-without-yaml)) |
 
 A new Flight starts on reload. A reload can tighten rules, never loosen them: restart the daemon
 for that. A new gateway route needs the daemon **and** the gateway restarted.
@@ -82,4 +83,6 @@ lucy waits for you. Nothing is approved by silence.
 
 `lucy mcp` serves a small set of these as MCP tools. Add it to your MCP client as a stdio server
 with the command `lucy` and the argument `mcp`. It can read status, Flights, events, questions,
-decisions and reports, answer a question and approve. It cannot merge, push or edit config.
+decisions and reports, answer a question, approve, cancel, and write a new Flight (`flight_new`).
+It cannot merge or push, and it changes no other config. [Use lucy from Claude chat](../how-to/mcp.md)
+lists the tools.

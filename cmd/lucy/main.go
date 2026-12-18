@@ -47,6 +47,7 @@ Usage:
   lucy answer <flight> <answer>...
   lucy decisions [--all] [--json]
   lucy flights [--json]
+  lucy flight new --org <org> --runway <runway> [--name <n>] [--goal <g>] [--acceptance <a>] [--from-issue <n>] [--dry-run] ...
   lucy approve <flight>
   lucy cancel <org>/<flight>[#<run>]
   lucy merge <flight>
@@ -85,6 +86,7 @@ Selected commands:
                  report prints a research Flight's report; adopt holds a bot's pull request
   approve        approve, as the owner, the merge a flight holds for
   cancel         cancel a flight: stop its live run and ground it, recorded under your name
+  flight         write a new Flight resource from flags (or a forge issue), checked, then reload
   merge          ask for a flight's merge to be decided now, through lucy's one merge function
   sandbox        start, restart or stop an org's container; list and confirm those that wait on you
   gateway        run an org's credential gateway
@@ -181,6 +183,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runAnswer(args[1:], stdout, stderr)
 	case "decisions":
 		return runDecisions(args[1:], stdout, stderr)
+	case "flight":
+		return runFlight(args[1:], stdout, stderr)
 	case "flights":
 		return runFlights(args[1:], stdout, stderr)
 	case "approve":
@@ -221,7 +225,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 // remoteCommands are the commands lucy --remote runs: each does nothing but call the daemon's API
 // and print, so it acts on the remote daemon and nothing on this machine.
-var remoteCommands = []string{"status", "events", "flights", "questions", "answer", "decisions", "approve", "cancel", "merge", "attach", "mcp",
+var remoteCommands = []string{"status", "events", "flights", "flight", "questions", "answer", "decisions", "approve", "cancel", "merge", "attach", "mcp",
 	"tui", "devices", "bench", "shadow", "takeover", "handback", "sandbox", "capability", "worktree", "audit", "proof"}
 
 // localCommand names the command in args when lucy --remote refuses it, and returns "" for one of

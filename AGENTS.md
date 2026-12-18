@@ -2,7 +2,7 @@
 id: agents
 title: Instructions for coding agents
 status: active
-version: 10
+version: 11
 owner: ar4mirez
 requirements: [LUCY-REPO-002, LUCY-REPO-004, LUCY-REPO-007]
 ---
@@ -36,7 +36,7 @@ Toolchain: `mise install` (Go is pinned in `mise.toml` and `go.mod`). On shared 
 ## Layout
 
 - `cmd/lucy/`: the lucy binary (version, help, self-update, `daemon`, `status`, `events`, `config`,
-  `audit`, `runner`, `questions`, `answer`, `decisions`, `flights`, `approve`, `merge`, `sandbox`, `gateway`, `vault`,
+  `audit`, `runner`, `questions`, `answer`, `decisions`, `flights`, `flight`, `approve`, `merge`, `sandbox`, `gateway`, `vault`,
   `capability`, `proof`, `worktree`, `shadow`, `bench`, `attach`, `mcp`, `tui`, `devices`, `remote`, `check`, `backup`, `preflight`, `replay`, `pilot-io`, `pilot-checkout`, `git-relay`, `check-stages`, `takeover` and `handback` so far).
 - `internal/doccheck/`: the doc-rules checker and its test.
 - `docs/`: PRD, milestones, decisions, runbooks, security, changes, and the generated index.

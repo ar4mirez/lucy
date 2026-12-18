@@ -106,6 +106,10 @@ type Options struct {
 	// LastReload is the last config reload's outcome when it was not applied, which resources.list
 	// carries. Nil, or a zero outcome, means none.
 	LastReload func() api.ReloadOutcome
+	// NewFlight writes a new Flight resource into the config directory and reloads it, recorded under
+	// by, which flights.new serves (docs/tech/flight-new.md). Nil means this daemon writes no config:
+	// the method answers unavailable.
+	NewFlight func(ctx context.Context, p api.FlightNewParams, by string) (api.FlightNewResult, error)
 	// Containers is the guarded view of the org containers, which sandbox.request, sandbox.held and
 	// sandbox.confirm serve: the daemon's, in front of each org's Sandbox binding. Nil means this
 	// daemon has no Sandbox binding open: nothing is held, and a request or a confirmation is

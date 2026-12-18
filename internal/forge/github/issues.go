@@ -114,3 +114,54 @@ func (r repository) closedIssuePage(ctx context.Context, number int, cursor stri
 	}
 	return p, nil
 }
+
+// Issue is an issue's text and state, as the forge returned them: untrusted.
+type Issue struct {
+	Number int
+	Title  string
+	Body   string
+	Open   bool
+}
+
+// maxIssueText caps an issue's title and body as lucy reads them: GitHub's own limit on a body is
+// 65,536 characters, so anything longer is not an issue's text.
+const maxIssueText = 1 << 18
+
+// Issue reads an issue of this repository: its title, body and whether it is open. A number that
+// names a pull request is refused.
+func (c *Client) Issue(ctx context.Context, name string, number int) (Issue, error) {
+	if number <= 0 {
+		return Issue{}, errors.New("github forge: invalid issue number")
+	}
+	r, err := c.repository(name)
+	if err != nil {
+		return Issue{}, err
+	}
+	var issue struct {
+		Number      int       `json:"number"`
+		State       string    `json:"state"`
+		Title       *string   `json:"title"`
+		Body        *string   `json:"body"`
+		PullRequest *struct{} `json:"pull_request"`
+	}
+	if err := r.get(ctx, r.issuePath(number), nil, &issue); err != nil {
+		return Issue{}, err
+	}
+	if issue.Number != number || issue.PullRequest != nil {
+		return Issue{}, errors.New("github forge: the requested number does not identify an issue")
+	}
+	if issue.State != "open" && issue.State != "closed" {
+		return Issue{}, errors.New("github forge: the issue has an unknown state")
+	}
+	if issue.Title == nil {
+		return Issue{}, errors.New("github forge: the issue has no title")
+	}
+	out := Issue{Number: number, Title: *issue.Title, Open: issue.State == "open"}
+	if issue.Body != nil {
+		out.Body = *issue.Body
+	}
+	if len(out.Title)+len(out.Body) > maxIssueText {
+		return Issue{}, errors.New("github forge: the issue's text is too long")
+	}
+	return out, nil
+}

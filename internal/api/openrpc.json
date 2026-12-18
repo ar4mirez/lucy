@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.61.0"
+    "version": "1.62.0"
   },
   "servers": [
     {
@@ -2250,6 +2250,214 @@
             "outcome",
             "rule",
             "reason"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "decide",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
+    },
+    {
+      "name": "flights.new",
+      "summary": "Write, as the owner, a new Flight resource into the config directory and reload it, without hand-written YAML (docs/tech/flight-new.md): the daemon builds the YAML from the fields, fills goal, acceptance and closes from a forge issue when from_issue names one, and checks the directory with the new file as lucy config validate does. It writes the file (\u003corg\u003e/flights/\u003cname\u003e.yaml, never over an existing one) only when nothing in the directory is refused, the Flight is Ready, its name is used by no other Flight and no flight the Tower flies or flew, and its autonomy is not looser than its Runway's posture; then it records config.flight_created under the caller's name and reloads. Otherwise it writes nothing and lists why. dry_run returns the YAML and the problems without writing. Needs decide, as answering, approving and cancelling do.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "The airspace (org): the Flight's namespace.",
+          "required": true,
+          "schema": {
+            "maxLength": 63,
+            "type": "string"
+          }
+        },
+        {
+          "name": "name",
+          "description": "The Flight's name: a lower-case letter, then up to 62 lower-case letters, digits or '-'. When empty, issue-\u003cn\u003e for from_issue, or for closes when it names one issue.",
+          "required": false,
+          "schema": {
+            "maxLength": 63,
+            "type": "string"
+          }
+        },
+        {
+          "name": "runway",
+          "description": "The Runway, in the org, that the result is delivered to.",
+          "required": true,
+          "schema": {
+            "maxLength": 63,
+            "type": "string"
+          }
+        },
+        {
+          "name": "class",
+          "description": "Its task class, [a-z0-9][a-z0-9-]{0,31}; none when empty.",
+          "required": false,
+          "schema": {
+            "maxLength": 32,
+            "type": "string"
+          }
+        },
+        {
+          "name": "closes",
+          "description": "The issues its pull request closes. When absent and from_issue is set, that issue.",
+          "required": false,
+          "schema": {
+            "items": {
+              "maximum": 999999999,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxItems": 32,
+            "type": "array"
+          }
+        },
+        {
+          "name": "goal",
+          "description": "What it is for, up to 4096 characters. When empty and from_issue is set, the issue's title and body without its acceptance section.",
+          "required": false,
+          "schema": {
+            "maxLength": 16384,
+            "type": "string"
+          }
+        },
+        {
+          "name": "acceptance",
+          "description": "Its acceptance test, up to 4096 characters. When empty and from_issue is set, the issue's acceptance section: the text under its first heading that starts with Acceptance.",
+          "required": false,
+          "schema": {
+            "maxLength": 16384,
+            "type": "string"
+          }
+        },
+        {
+          "name": "autonomy",
+          "description": "owner, green or client; it may only tighten its Runway's posture. When empty, the Runway's posture applies (the file states none), and a Runway that sets none is refused.",
+          "required": false,
+          "schema": {
+            "maxLength": 16,
+            "type": "string"
+          }
+        },
+        {
+          "name": "delivery",
+          "description": "pull-request or report; when empty, the one its shape needs: pull-request for ship.",
+          "required": false,
+          "schema": {
+            "maxLength": 16,
+            "type": "string"
+          }
+        },
+        {
+          "name": "shape",
+          "description": "ship or research; ship when empty.",
+          "required": false,
+          "schema": {
+            "maxLength": 16,
+            "type": "string"
+          }
+        },
+        {
+          "name": "from_issue",
+          "description": "An issue of the Runway's repository, read through the org's forge, whose text fills goal, acceptance and closes when they are empty. Forge text: untrusted, and it becomes the Pilot's goal; read the YAML (dry_run) first.",
+          "required": false,
+          "schema": {
+            "maximum": 999999999,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "dry_run",
+          "description": "Build and check the Flight, and return its YAML, without writing it.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "by": {
+              "description": "Who wrote it, as the audit log records it.",
+              "type": "string"
+            },
+            "dry_run": {
+              "description": "True when nothing was written because dry_run asked for none.",
+              "type": "boolean"
+            },
+            "file": {
+              "description": "Its file, relative to the config directory.",
+              "type": "string"
+            },
+            "flight": {
+              "description": "The Flight's name, given or derived.",
+              "type": "string"
+            },
+            "inherits": {
+              "description": "True when that posture is its Runway's: the file states no autonomy, so the Runway's applies, which the Flight may only tighten.",
+              "type": "boolean"
+            },
+            "org": {
+              "description": "The Flight's org.",
+              "type": "string"
+            },
+            "posture": {
+              "description": "The posture it is flown under: owner, green or client.",
+              "type": "string"
+            },
+            "refused": {
+              "description": "Why the Flight was not written; empty when it was, or would be on a dry run. May quote forge text: show it escaped.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "reload": {
+              "description": "The reload that followed the write: applied, unless the directory changed under it.",
+              "properties": {
+                "applied": {
+                  "description": "Whether the new config replaced the old: true when no resource was refused.",
+                  "type": "boolean"
+                },
+                "failed": {
+                  "description": "Why the config directory could not be read, when it could not: the daemon then keeps its last good config whole.",
+                  "type": "string"
+                },
+                "refused": {
+                  "description": "The refused resources, each as its source, reason and message, when the reload was not applied.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "tightened": {
+                  "description": "How many flights in flight moved to a stricter posture.",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "applied",
+                "tightened"
+              ],
+              "type": "object"
+            },
+            "written": {
+              "description": "True when the file was written and config.flight_created recorded.",
+              "type": "boolean"
+            },
+            "yaml": {
+              "description": "The Flight as written, or as it would be. It may hold forge text (from_issue): show it escaped.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "org",
+            "written"
           ],
           "type": "object"
         }
