@@ -83,7 +83,7 @@ func runAuditVerify(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	defer c.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), client.DefaultTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), api.AuditVerifyTimeout+client.DefaultTimeout)
 	defer cancel()
 	rep, err := c.VerifyAudit(ctx)
 	if err != nil {

@@ -71,6 +71,18 @@ func (c *Client) Wait(d time.Duration) {
 	}
 }
 
+// waiting returns an HTTP client like c's that waits up to d, or c's own wait if that is longer, for
+// one slow call, and a func that closes its connections once the call is done.
+func (c *Client) waiting(d time.Duration) (*http.Client, func()) {
+	tr, ok := c.hc.Transport.(*http.Transport)
+	if !ok || c.hc.Timeout >= d {
+		return c.hc, func() {}
+	}
+	tr = tr.Clone()
+	tr.ResponseHeaderTimeout = d
+	return &http.Client{Transport: tr, CheckRedirect: c.hc.CheckRedirect, Timeout: d}, tr.CloseIdleConnections
+}
+
 // Socket is the socket path the client dials, or the remote transport's address.
 func (c *Client) Socket() string {
 	if c.base != "" {
@@ -184,7 +196,13 @@ func (c *Client) Call(ctx context.Context, method string, params, result any) er
 	if c.bearer != "" {
 		hreq.Header.Set("Authorization", "Bearer "+c.bearer)
 	}
-	resp, err := c.hc.Do(hreq)
+	hc := c.hc
+	if method == api.MethodAudit {
+		var done func()
+		hc, done = c.waiting(api.AuditVerifyTimeout + DefaultTimeout)
+		defer done()
+	}
+	resp, err := hc.Do(hreq)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT) {
 			return fmt.Errorf("%w (no daemon at %s)", ErrNotRunning, c.Socket())

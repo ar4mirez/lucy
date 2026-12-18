@@ -3,11 +3,14 @@ package client
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ar4mirez/lucy/internal/api"
 )
@@ -80,4 +83,35 @@ func TestCallErrors(t *testing.T) {
 			t.Errorf("got %v", err)
 		}
 	})
+}
+
+// The client waits for audit.verify past its ordinary wait, and for nothing else.
+func TestAuditVerifyWaitsLonger(t *testing.T) {
+	dir, err := os.MkdirTemp("", "lucyc-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "s.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int64
+	hs := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"verified":true}}`, calls.Add(1))
+	})}
+	go hs.Serve(ln) //nolint:errcheck // closed at cleanup
+	t.Cleanup(func() { hs.Close() })
+	c := New(sock, "test", "0")
+	t.Cleanup(c.Close)
+	c.Wait(50 * time.Millisecond)
+	if rep, err := c.VerifyAudit(context.Background()); err != nil || !rep.Verified {
+		t.Fatalf("audit.verify: %+v, %v", rep, err)
+	}
+	if _, err := c.Health(context.Background()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("an ordinary call: %v", err)
+	}
 }

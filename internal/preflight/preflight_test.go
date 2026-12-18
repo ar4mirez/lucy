@@ -189,13 +189,14 @@ type fakeDaemon struct {
 	runs    []api.RunInfo
 	audit   api.AuditReport
 	backups api.BackupList
+	err     error // Audit's
 }
 
 func (d fakeDaemon) Status(context.Context) (api.Status, error) {
 	return api.Status{ServerVersion: "1.2.3", PID: 7, UptimeSeconds: 60}, nil
 }
 func (d fakeDaemon) Runs(context.Context) ([]api.RunInfo, error)     { return d.runs, nil }
-func (d fakeDaemon) Audit(context.Context) (api.AuditReport, error)  { return d.audit, nil }
+func (d fakeDaemon) Audit(context.Context) (api.AuditReport, error)  { return d.audit, d.err }
 func (d fakeDaemon) Backups(context.Context) (api.BackupList, error) { return d.backups, nil }
 
 func TestIncidents(t *testing.T) {
@@ -241,6 +242,15 @@ func TestIncidents(t *testing.T) {
 	m = byID(preflight.Check(context.Background(), env))
 	if m["incidents/duplicate-runs"].Status != preflight.Pass || m["incidents/backups"].Status != preflight.Pass || m["invariants/audit-chain"].Status != preflight.Pass {
 		t.Fatalf("a healthy daemon: %+v", m)
+	}
+	// A verify that ran out of time, at the daemon or the client, is unknown and says so: never a
+	// pass, and never a broken chain.
+	for _, err := range []error{api.NewError(api.CodeTimeout, "the call took longer than its deadline"), context.DeadlineExceeded} {
+		env.Daemon = fakeDaemon{err: err}
+		r := byID(preflight.Check(context.Background(), env))["invariants/audit-chain"]
+		if r.Status != preflight.Unknown || !strings.Contains(r.Detail, "timed out, so the chain was not checked") {
+			t.Fatalf("a verify that timed out (%v): %+v", err, r)
+		}
 	}
 }
 

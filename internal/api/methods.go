@@ -104,6 +104,11 @@ const (
 // daemon runs the work under this deadline of its own, and a client waits for it this long.
 const BackupTimeout = 15 * time.Minute
 
+// AuditVerifyTimeout bounds one audit.verify: it recomputes every entry, so its time grows with the
+// chain, far past an ordinary call's deadline. The daemon runs it this long, and a client waits for
+// its answer a little longer.
+const AuditVerifyTimeout = 5 * time.Minute
+
 var methods = []Method{
 	{MethodDiscover, "The API's OpenRPC document: every method, its params, result and errors.", "query", ScopeRead, false, typeOf[NoParams](), typeOf[json.RawMessage]()},
 	{MethodHello, "Negotiate the API version and learn the caller's identity, scopes and the methods it may call.", "hello", ScopeRead, false, typeOf[HelloParams](), typeOf[Welcome]()},
