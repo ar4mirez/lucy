@@ -48,6 +48,9 @@ recorded as config.flight_created under your name, and the reload follows it at 
                 becomes the Pilot's goal: read it with --dry-run first.
   --dry-run     print the YAML on stdout and write nothing; problems go to stderr (exit 1)
 
+Exits 0 when the Flight is written and the reload applied, or a dry run found nothing wrong; 1 when
+it was refused (nothing written) or the reload that followed did not apply; 2 on a usage error.
+
 Requires decide scope, as lucy answer, lucy approve and lucy cancel do.
 `
 

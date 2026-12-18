@@ -2,7 +2,7 @@
 id: site-cli-clients
 title: Sessions and remote devices
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: []
 generated: true
@@ -40,10 +40,11 @@ Usage:
   lucy mcp [--socket <path>]
 
 Serves lucy to Claude chat as an MCP server (LUCY-VIEW-004) on stdin and stdout, over the daemon's
-socket. Nine tools, each one call of lucy's API, read-mostly: status, flights, events, questions,
-decisions, bench_report and shadow_report read; answer and approve are the owner's recorded
-actions, with the same scopes and rules as lucy answer and lucy approve, and an accepted proposal
-must name the question's digest. No tool merges, pushes or touches config. Every text a run or the
+socket. Eleven tools, each one call of lucy's API, read-mostly: status, flights, events, questions,
+decisions, bench_report and shadow_report read; answer, approve, cancel and flight_new are the
+owner's recorded actions, with the same scopes and rules as lucy answer, lucy approve, lucy cancel
+and lucy flight new, and an accepted proposal must name the question's digest. No tool merges or
+pushes; only flight_new writes config: one new Flight file, never over another. Every text a run or the
 forge wrote comes back escaped, as untrusted data. Configure it as a stdio server running
 `lucy mcp` under your own user.
 ```
