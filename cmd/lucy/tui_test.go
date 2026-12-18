@@ -60,7 +60,7 @@ func TestTUIShowsEachViewEscaped(t *testing.T) {
 	m := newTUI(nil, nil)
 	m.Update(tuiSnap())
 	out := m.render()
-	if !strings.Contains(out, "acme: 1 flights, 1 live runs") || !strings.Contains(out, "1 decisions wait on you") {
+	if !strings.Contains(out, "acme: 1 flights, 1 live runs") || !strings.Contains(ansi.Strip(out), "1 need you") {
 		t.Fatalf("the orgs line:\n%s", out)
 	}
 	if !strings.Contains(out, `fix\u001B]0;owned\u0007 it`) || strings.Contains(out, "]0;owned\x07") {

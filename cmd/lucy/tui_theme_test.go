@@ -116,7 +116,8 @@ func contrast(a, b string) float64 {
 
 func TestTUIPaletteIsReadable(t *testing.T) {
 	for name, r := range map[string]tuiRole{"accent": tuiAccent, "pink": tuiPink, "muted": tuiMuted, "ok": tuiOK,
-		"amber": tuiAmber, "bad": tuiBad, "info": tuiInfo} {
+		"amber": tuiAmber, "bad": tuiBad, "info": tuiInfo,
+		"brand l": tuiBrand[0], "brand u": tuiBrand[1], "brand c": tuiBrand[2], "brand y": tuiBrand[3]} {
 		if d, l := contrast(r.dark, "#0f1117"), contrast(r.light, "#fbfbfd"); d < 4.5 || l < 4.5 {
 			t.Errorf("%s: contrast %.1f on dark, %.1f on light", name, d, l)
 		}

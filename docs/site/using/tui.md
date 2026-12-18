@@ -2,7 +2,7 @@
 id: site-using-tui
 title: The dashboard
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: []
 ---
@@ -39,6 +39,35 @@ question with one of its offered options, and cancel a flight; everything else y
 | `q`, `Esc`, `Ctrl-C` | Back, or quit |
 
 The footer lists the keys that act on what is selected.
+
+## Screen
+
+The header shows this binary's version and the daemon's, how many decisions need you and how many
+runs are live. Under it are each org's counts, any warning, and the tab bar.
+
+Each view is a table. A narrower terminal shows fewer columns:
+
+| View | 100 columns and up | 60 to 99 | Under 60 |
+|---|---|---|---|
+| Flights | name, state, ready, runway, posture, runs, cost, goal | name, state, ready, runs, cost | name, state, cost |
+| Runs | run, state, where, last activity, result | the same | run, state, last activity |
+| Decisions | id, state, kind, scope, summary | id, state, scope, summary | id, state, scope |
+| Events | seq, time, type, stream, actor | seq, time, type, stream | time, type, stream |
+
+A tab bar that does not fit keeps the other views' numbers only. Under 12 rows there is no tab bar:
+the header names the view.
+
+### Flight path
+
+Under the flights list are the selected flight's goal and its path, `dispatch`, `fly`, `review`,
+`hold`, `takeoff` for a ship flight and `dispatch`, `fly`, `report` for a research flight, with the
+step its state puts it on. It is drawn from the state alone:
+
+- A `grounded` flight has every step open: where it stopped is not recorded.
+- An `outside` flight was merged outside lucy, so no step is filled.
+- A `takeoff` flight leaves `hold` open, since it need not have held.
+
+The path is hidden when the terminal is too short for it and the list, and beside a confirmation.
 
 ## Colours and characters
 
