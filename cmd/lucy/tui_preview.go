@@ -136,7 +136,7 @@ func (m *tuiModel) runPane(width, height int) []string {
 	width = max(width, 1)
 	t := m.theme
 	p := &tuiPaneText{m: m, width: width}
-	head := t.title.Render(untrusted(r.Org+"/"+r.Run)) + "  " + t.runChip(r)
+	head := t.title.Render(untrusted(r.Org+"/"+r.Run)) + "  " + m.runChip(r)
 	if r.Placement != "" {
 		head += "  " + untrusted(r.Placement)
 	}

@@ -33,6 +33,7 @@ var (
 	tuiInfo     = tuiRole{"#58b6ff", "#0a66c2"}
 	tuiSelectBg = tuiRole{"#2b2440", "#e8ddfb"}
 	tuiSelectFg = tuiRole{"#ffffff", "#000000"}
+	tuiLitBg    = tuiRole{"#4a1f3d", "#fbd5e8"} // behind a row that just changed
 	tuiOnAccent = tuiRole{"#140c26", "#ffffff"}
 )
 
@@ -44,7 +45,7 @@ type tuiTheme struct {
 	dark, mono, ascii bool
 
 	title, active, selected, mark, dim, warn, bad lipgloss.Style
-	ok, info, live, muted, key                    lipgloss.Style
+	ok, info, live, muted, key, lit               lipgloss.Style
 }
 
 // newTUITheme builds the styles. mono keeps bold, faint and reverse, so the selection still shows.
@@ -52,6 +53,7 @@ func newTUITheme(dark, mono, ascii bool) tuiTheme {
 	t := tuiTheme{dark: dark, mono: mono, ascii: ascii}
 	plain := lipgloss.NewStyle()
 	t.title, t.active, t.selected = plain.Bold(true), plain.Bold(true).Reverse(true), plain.Reverse(true)
+	t.lit = plain.Bold(true).Underline(true)
 	t.mark, t.dim, t.warn, t.bad = plain.Bold(true), plain.Faint(true), plain.Bold(true), plain.Bold(true)
 	t.ok, t.info, t.live, t.muted, t.key = plain, plain, plain.Bold(true), plain.Faint(true), plain.Bold(true)
 	if mono {
@@ -66,6 +68,7 @@ func newTUITheme(dark, mono, ascii bool) tuiTheme {
 	t.title = t.title.Foreground(c(tuiPink))
 	t.active = plain.Bold(true).Foreground(c(tuiOnAccent)).Background(c(tuiAccent))
 	t.selected = plain.Bold(true).Foreground(c(tuiSelectFg)).Background(c(tuiSelectBg))
+	t.lit = plain.Bold(true).Foreground(c(tuiSelectFg)).Background(c(tuiLitBg))
 	t.mark = t.mark.Foreground(c(tuiAccent))
 	t.dim = plain.Foreground(c(tuiMuted))
 	t.muted = t.dim

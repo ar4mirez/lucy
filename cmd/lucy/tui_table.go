@@ -118,7 +118,7 @@ func (m *tuiModel) table() (string, []string) {
 			if r.PR > 0 {
 				extra = fmt.Sprintf("PR #%d", r.PR)
 			}
-			rows = append(rows, []string{untrusted(r.Org + "/" + r.Run), m.theme.runChip(r), untrusted(r.Placement),
+			rows = append(rows, []string{untrusted(r.Org + "/" + r.Run), m.runChip(r), untrusted(r.Placement),
 				r.Activity.Local().Format("15:04:05"), untrusted(extra)})
 		}
 	case "decisions":

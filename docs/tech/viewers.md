@@ -2,7 +2,7 @@
 id: tech-viewers
 title: "lucy: viewers"
 status: active
-version: 18
+version: 19
 owner: ar4mirez
 requirements: [LUCY-VIEW-001, LUCY-VIEW-002, LUCY-VIEW-004, LUCY-VIEW-003, LUCY-VIEW-005, LUCY-VIEW-007]
 ---
@@ -100,6 +100,10 @@ line, then four views, switched with tab or 1-4.
   any non-empty `NO_COLOR` removes colour. Every state is a glyph and its word; `--ascii` uses plain
   characters.
 - **Keys.** One keymap drives the key handling, the footer and the `?` page.
+- **Motion.** A leased run that is not asking has a bubbles spinner for its glyph; its ticks start
+  when such a chip is on the drawn screen and end at the first tick after none is. A flight, run or
+  decision whose state differs from the last good refresh is highlighted for 1.2 s (the events view
+  has no states, and a newly listed item is not a change). `--no-motion` turns both off.
 
 ## herdr panes
 
