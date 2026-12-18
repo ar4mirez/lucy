@@ -22,13 +22,16 @@ const tuiUsage = `Usage:
   lucy tui [--socket <path>]
 
 A dashboard of lucy in the terminal (LUCY-VIEW-002): each org's flights, its runs and their
-sessions, the decisions that wait on you, and the latest events, refreshed every two seconds. It
-only reads: answering and approving stay with lucy answer and lucy approve. Enter on a live run
+sessions, the decisions that wait on you, and the latest events, refreshed every two seconds.
+Answering and approving stay with lucy answer and lucy approve. c on a flight, in the flights or
+runs view, cancels it as lucy cancel does, after you confirm with y (n or esc keeps it); a flight
+that already finished, or has no run to stop, is refused and nothing is sent. Enter on a live run
 hands the terminal to lucy attach, view-only, and comes back when you detach (q, Esc or Ctrl-C) or
 the run ends. Enter on a finished run shows what it stored, the events lucy events --run lists.
 Closing it touches no session.
 
-Keys: tab or 1-4 switch view, up/down or j/k move, enter open the run, r refresh, q or esc quit.
+Keys: tab or 1-4 switch view, up/down or j/k move, enter open the run, c cancel the flight,
+r refresh, q or esc quit.
 In a finished run: up/down or j/k, pgup/pgdn and g/G scroll, r reload, q or esc back.
 `
 
@@ -100,6 +103,8 @@ type tuiModel struct {
 	height int
 	note   string
 	detail *tuiDetail // the open finished run, or nil for the dashboard
+	// confirm is the flight a cancel asks y/n for, or nil when none is asked.
+	confirm *tuiCancel
 	// version is this binary's version, which the header shows beside the daemon's: a dashboard
 	// left running across an upgrade is an older program than the daemon it reads.
 	version string
@@ -194,6 +199,9 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.note = "lucy attach: " + msg.err.Error()
 		}
 		return m, m.load()
+	case tuiCancelled:
+		m.note = cancelledNote(msg)
+		return m, m.load()
 	case tuiEvents:
 		if msg.gen != m.gen || m.detail == nil {
 			return m, nil
@@ -208,6 +216,9 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		if m.detail != nil {
 			return m, m.detailKey(msg.String())
+		}
+		if m.confirm != nil {
+			return m, m.confirmKey(msg.String())
 		}
 		switch k := msg.String(); k {
 		case "q", "ctrl+c", "esc":
@@ -224,6 +235,8 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.cursor = max(m.cursor-1, 0)
 		case "r":
 			return m, m.load()
+		case "c":
+			m.askCancel()
 		case "enter":
 			if r, ok := m.selectedRun(); ok {
 				m.note = ""
@@ -333,7 +346,14 @@ func (m *tuiModel) render() string {
 	if m.note != "" {
 		b.WriteString(untrusted(m.note) + "\n")
 	}
+	if m.confirm != nil {
+		b.WriteString(tuiWarn.Render(cut(untrusted(m.confirm.prompt()), m.width-2)))
+		return b.String()
+	}
 	hint := "tab/1-4 view  j/k move  r refresh  q quit"
+	if _, _, ok := m.cancelTarget(); ok {
+		hint = "c cancel flight  " + hint
+	}
 	if r, ok := m.selectedRun(); ok {
 		if tuiLive(r) {
 			hint = "enter attach (view-only)  " + hint
