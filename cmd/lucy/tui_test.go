@@ -300,6 +300,10 @@ type tuiDaemon struct {
 	cancelErr *api.Error         // when set, the answer to flights.cancel
 	sent      []string           // each approval or answer: the method and its params
 	refuse    string             // when set, approvals and answers are refused with it
+	attaches  []api.AttachParams // the attach.read calls
+	attach    api.AttachPage     // the answer to attach.read
+	// refuseAttach, when set, is what attach.read is refused with.
+	refuseAttach string
 }
 
 func (d *tuiDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -330,9 +334,18 @@ func (d *tuiDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if req.Method == api.MethodApprove || req.Method == api.MethodAnswer {
 		d.sent = append(d.sent, req.Method+" "+string(req.Raw))
 	}
+	if req.Method == api.MethodAttach {
+		var p api.AttachParams
+		_ = json.Unmarshal(req.Raw, &p)
+		d.attaches = append(d.attaches, p)
+	}
 	d.mu.Unlock()
+	if req.Method == api.MethodAttach && d.refuseAttach != "" {
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": api.NewError(api.CodeInvalidParams, d.refuseAttach)})
+		return
+	}
 	results := map[string]any{api.MethodStatus: api.Status{EventHead: 3}, api.MethodFlights: api.FlightList{}, api.MethodRuns: api.RunsPage{Runs: d.runs},
-		api.MethodDecList: api.CatalogList{}, api.MethodEvents: api.EventsPage{},
+		api.MethodDecList: api.CatalogList{}, api.MethodEvents: api.EventsPage{}, api.MethodAttach: d.attach,
 		api.MethodApprove: api.ApproveResult{Flight: "f1", State: "review"}, api.MethodAnswer: api.AnswerResult{Flight: "f1", State: "flying"}}
 	if d.refuse != "" && (req.Method == api.MethodApprove || req.Method == api.MethodAnswer) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": api.NewError(api.CodeInvalidParams, d.refuse)})

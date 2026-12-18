@@ -215,7 +215,7 @@ func TestTUIEnterOnRunsAtEveryWidth(t *testing.T) {
 		m := frameModel(t, tuiThemeDark, width, 30)
 		m.attach = func(string) *exec.Cmd { asked++; return exec.Command("true") }
 		m.Update(key("2"))
-		if out := screen(m); strings.Contains(out, "╭") || !strings.Contains(out, "enter attach") {
+		if out := screen(m); strings.Contains(out, "╭─ Live") != (width >= tuiWide) || !strings.Contains(out, "enter attach") {
 			t.Errorf("runs at %d:\n%s", width, out)
 		}
 		if _, cmd := m.Update(key("enter")); cmd == nil || asked != 1 {

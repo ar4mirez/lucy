@@ -286,7 +286,8 @@ func TestTUIKeysKeepTheirMeaning(t *testing.T) {
 		{"tab", 1, 0}, {"j", 1, 1}, {"j", 1, 1}, {"k", 1, 0}, {"down", 1, 1}, {"up", 1, 0}, {"l", 2, 0}, {"right", 3, 0},
 		{"tab", 0, 0}, {"shift+tab", 3, 0}, {"h", 2, 0}, {"left", 1, 0}, {"4", 3, 0}, {"2", 1, 0}, {"3", 2, 0}, {"1", 0, 0},
 	} {
-		if _, cmd := m.Update(press(c.key)); cmd != nil || m.tab != c.tab || m.cursor != c.cursor {
+		// update, not Update: arriving on a live run also starts the preview's rest.
+		if cmd := m.update(press(c.key)); cmd != nil || m.tab != c.tab || m.cursor != c.cursor {
 			t.Fatalf("%s: tab %d cursor %d, want %d %d", c.key, m.tab, m.cursor, c.tab, c.cursor)
 		}
 	}

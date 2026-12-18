@@ -10,18 +10,19 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// The panes: from tuiWide columns up, the flights, decisions and events views show the list on the
-// left and the selected item's detail on the right; under it they show one pane, and enter opens the
-// detail. A y/n or a picker is drawn in a box, whole or not at all: while it does not fit, y sends
+// The panes: from tuiWide columns up, every view shows the list on the left and the selected item's
+// detail on the right; under it they show one pane, and in the flights, decisions and events views
+// enter opens the detail. A y/n or a picker is drawn in a box, whole or not at all: while it does not fit, y sends
 // nothing.
 
 // tuiBoxMin is the narrowest a box is drawn.
 const tuiBoxMin = 16
 
-// hasDetail is whether the current view has a detail pane. A run's detail is what enter opens.
+// hasDetail is whether enter opens the current view's detail in one pane. In the runs view it opens
+// the run instead.
 func (m *tuiModel) hasDetail() bool { return tuiTabs[m.tab] != "runs" }
 
-func (m *tuiModel) twoPanes() bool { return m.width >= tuiWide && m.hasDetail() }
+func (m *tuiModel) twoPanes() bool { return m.width >= tuiWide }
 
 // paneOpen is whether one pane shows the opened item's detail in place of the list.
 func (m *tuiModel) paneOpen() bool { return m.opened != "" && m.width < tuiWide && m.hasDetail() }

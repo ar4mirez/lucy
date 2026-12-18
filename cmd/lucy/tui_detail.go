@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	bkey "charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
@@ -17,7 +19,7 @@ import (
 // The detail view is what enter opens on a finished run. lucy attach ends as soon as it has printed
 // such a run, so handing the terminal to it only flashed the screen; the dashboard shows what the
 // run stored itself instead. The stream is finished, so it is read once and nothing refreshes while
-// the view is open.
+// the view is open. From tuiWide columns the run's facts are in a box beside its output.
 
 // tuiDetail is the open detail view of one finished run.
 type tuiDetail struct {
@@ -25,8 +27,8 @@ type tuiDetail struct {
 	loaded bool
 	events []api.EventInfo
 	err    error
-	lines  []string // events as shown, wrapped to the width
-	top    int      // the first line shown
+	view   viewport.Model // the events as shown, wrapped to the width
+	ready  bool           // whether view is made
 }
 
 // tuiEvents is one read of a finished run's events. gen is the load that read it.
@@ -67,21 +69,42 @@ func readRunEvents(c *client.Client, run string) ([]api.EventInfo, error) {
 	}
 }
 
-// detailRoom is how many lines of events fit between the title and the hint.
+// detailRoom is how many lines of events fit in their box, between the title and the hint.
 func (m *tuiModel) detailRoom() int { return max(m.height-4, 3) }
 
-func (m *tuiModel) scrollDetail(to int) {
-	m.detail.top = max(0, min(to, len(m.detail.lines)-m.detailRoom()))
+// detailSide is the columns of the box of the run's facts, or 0 where there is none.
+func (m *tuiModel) detailSide() int {
+	if m.width < tuiWide {
+		return 0
+	}
+	return min(m.width/3, 40)
 }
 
-// layoutDetail wraps the open run's events to the terminal's width.
+// detailWidth is the columns of the box of the run's output, its border included.
+func (m *tuiModel) detailWidth() int {
+	if side := m.detailSide(); side > 0 {
+		return m.width - side - 1
+	}
+	return m.width
+}
+
+// layoutDetail wraps the open run's events to their box and keeps the place in them.
 func (m *tuiModel) layoutDetail() {
-	m.detail.lines = eventLines(m.detail.events, max(m.width-2, 20))
-	m.scrollDetail(m.detail.top)
+	d := m.detail
+	if !d.ready {
+		d.view, d.ready = viewport.New(), true
+	}
+	k := m.keys
+	d.view.KeyMap = viewport.KeyMap{Up: k.Up, Down: k.Down, PageUp: k.PageUp, PageDown: k.PageDown}
+	width := max(m.detailWidth()-4, 20)
+	d.view.SetWidth(width)
+	d.view.SetHeight(m.detailRoom())
+	d.view.SetContentLines(eventLines(d.events, width))
+	d.view.SetYOffset(d.view.YOffset())
 }
 
 func (m *tuiModel) detailKey(k tea.KeyPressMsg) tea.Cmd {
-	page, keys := m.detailRoom(), m.keys
+	d, keys := m.detail, m.keys
 	switch {
 	case bkey.Matches(k, keys.Interrupt):
 		return tea.Quit
@@ -92,18 +115,14 @@ func (m *tuiModel) detailKey(k tea.KeyPressMsg) tea.Cmd {
 		m.help, m.helpTop = true, 0
 	case bkey.Matches(k, keys.Refresh):
 		return m.loadDetail()
-	case bkey.Matches(k, keys.Down):
-		m.scrollDetail(m.detail.top + 1)
-	case bkey.Matches(k, keys.Up):
-		m.scrollDetail(m.detail.top - 1)
-	case bkey.Matches(k, keys.PageDown):
-		m.scrollDetail(m.detail.top + page)
-	case bkey.Matches(k, keys.PageUp):
-		m.scrollDetail(m.detail.top - page)
 	case bkey.Matches(k, keys.Top):
-		m.scrollDetail(0)
+		d.view.GotoTop()
 	case bkey.Matches(k, keys.Bottom):
-		m.scrollDetail(len(m.detail.lines))
+		d.view.GotoBottom()
+	default:
+		var cmd tea.Cmd
+		d.view, cmd = d.view.Update(k)
+		return cmd
 	}
 	return nil
 }
@@ -172,26 +191,50 @@ func (m *tuiModel) renderDetail() string {
 	if d.run.PR > 0 {
 		title += m.theme.title.Render(fmt.Sprintf("  PR #%d", d.run.PR))
 	}
-	var b strings.Builder
-	b.WriteString(m.cut(title, m.width) + "\n\n")
+	var lines []string
 	switch {
 	case d.err != nil:
-		b.WriteString(m.theme.bad.Render("  cannot read the run's events: "+untrusted(d.err.Error())) + "\n")
+		lines = prose(m.theme.bad.Render("cannot read the run's events: "+untrusted(d.err.Error())), m.detailWidth()-4)
 	case !d.loaded:
-		b.WriteString(m.theme.dim.Render("  reading"+m.theme.ellipsis()) + "\n")
-	case len(d.lines) == 0:
-		b.WriteString(m.theme.dim.Render("  the run stored no events") + "\n")
+		lines = []string{m.theme.dim.Render("reading" + m.theme.ellipsis())}
+	case d.view.TotalLineCount() == 0:
+		lines = []string{m.theme.dim.Render("the run stored no events")}
+	default:
+		lines = strings.Split(d.view.View(), "\n")
 	}
-	end := min(d.top+m.detailRoom(), len(d.lines))
-	for _, l := range d.lines[d.top:end] {
-		b.WriteString("  " + l + "\n")
+	high := m.detailRoom() + 2
+	body := m.box("Stored output", lines, m.detailWidth(), high, m.theme.mark)
+	if side := m.detailSide(); side > 0 {
+		facts := m.box("Run", m.storedFacts(side-4), side, high, m.theme.dim)
+		for i := range body {
+			body[i] = facts[i] + " " + body[i]
+		}
 	}
 	k := m.keys
 	hint := m.theme.helpView(0).ShortHelpView([]bkey.Binding{k.Back, described(k.Down, "j/k pgup/pgdn g/G", "scroll"),
 		described(k.Refresh, "r", "reload"), k.Help})
-	if len(d.lines) > 0 {
-		hint += m.theme.dim.Render(fmt.Sprintf("  %d-%d of %d", d.top+1, end, len(d.lines)))
+	if total := d.view.TotalLineCount(); total > 0 {
+		top := d.view.YOffset()
+		hint += m.theme.dim.Render(fmt.Sprintf("  %d-%d of %d", top+1, min(top+m.detailRoom(), total), total))
 	}
-	b.WriteString("\n" + m.cut(hint, m.width))
-	return b.String()
+	return m.cut(title, m.width) + "\n" + strings.Join(body, "\n") + "\n" + m.cut(hint, m.width)
+}
+
+// storedFacts is what the last refresh read of the open run, and its flight's path.
+func (m *tuiModel) storedFacts(width int) []string {
+	run := m.detail.run
+	run.Asking = false
+	p := &tuiPaneText{m: m, width: max(width, 1)}
+	p.add(m.theme.title.Render(escaped(run.Run)) + "  " + m.theme.runChip(run))
+	p.gap()
+	p.field("on", untrusted(run.Placement))
+	m.runFields(p, run)
+	if m.detail.loaded {
+		p.field("events", strconv.Itoa(len(m.detail.events)))
+	}
+	if f, ok := m.findFlight(run.Org, run.Flight); ok {
+		p.gap()
+		p.lines = append(p.lines, m.track(f, p.width)...)
+	}
+	return p.lines
 }
