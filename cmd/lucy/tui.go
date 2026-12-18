@@ -211,39 +211,48 @@ func readSnapshot(ctx context.Context, c *client.Client) tuiSnapshot {
 	if s.err = c.Call(ctx, api.MethodFlights, api.NoParams{}, &s.flights); s.err != nil {
 		return s
 	}
-	var after int64
-	var older []api.RunInfo
-	for {
-		page, err := c.Runs(ctx, api.RunsParams{After: after, Limit: 500})
-		if err != nil {
-			s.err = err
-			return s
-		}
-		for _, r := range page.Runs {
-			if tuiLive(r) {
-				s.live[r.Org]++
-			}
-		}
-		s.runs = append(s.runs, page.Runs...)
-		if n := len(s.runs) - tuiMaxRuns; n > 0 {
-			for _, r := range s.runs[:n] {
-				if tuiLive(r) {
-					older = append(older, r)
-				}
-			}
-			s.runs = s.runs[n:]
-		}
-		if !page.More {
-			break
-		}
-		after = page.Next
+	if s.runs, s.err = tuiRuns(ctx, c, s.live); s.err != nil {
+		return s
 	}
-	s.runs = append(older, s.runs...)
 	if s.err = c.Call(ctx, api.MethodDecList, api.CatalogParams{}, &s.decisions); s.err != nil {
 		return s
 	}
 	s.events, s.err = c.Events(ctx, api.EventsParams{AfterSeq: max(s.status.EventHead-20, 0), Limit: 20})
 	return s
+}
+
+// tuiRuns reads the newest tuiMaxRuns runs, and before them every older run still live, counting
+// the live ones per org into live. Its calls grow with what is live, not with the run history.
+func tuiRuns(ctx context.Context, c *client.Client, live map[string]int) ([]api.RunInfo, error) {
+	newest, err := c.Runs(ctx, api.RunsParams{Latest: true, Limit: tuiMaxRuns})
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range newest.Runs {
+		if tuiLive(r) {
+			live[r.Org]++
+		}
+	}
+	var older []api.RunInfo
+	p := api.RunsParams{Live: true, Limit: 500}
+	for {
+		page, err := c.Runs(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range page.Runs {
+			// The newest are already counted; the rest of the pages are newer still.
+			if len(newest.Runs) > 0 && r.Position >= newest.Runs[0].Position {
+				return append(older, newest.Runs...), nil
+			}
+			live[r.Org]++
+			older = append(older, r)
+		}
+		if !page.More {
+			return append(older, newest.Runs...), nil
+		}
+		p.After = page.Next
+	}
 }
 
 // Update handles msg, then points the preview at whatever the cursor is now on and starts the

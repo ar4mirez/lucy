@@ -153,8 +153,28 @@ func ReadRun(ctx context.Context, q rowQuerier, run string) (RunInfo, error) {
 // Runs returns up to limit runs queued after the run whose queued sequence number is after,
 // oldest first.
 func (b *Broker) Runs(ctx context.Context, after int64, limit int) ([]RunInfo, error) {
-	rows, err := b.store.QueryContext(ctx, `SELECT `+runColumns+` FROM runner_runs WHERE queued_seq > ?
-		ORDER BY queued_seq LIMIT ?`, after, limit)
+	return b.SelectRuns(ctx, RunQuery{After: after, Limit: limit})
+}
+
+// RunQuery selects runs by their place in the queue.
+type RunQuery struct {
+	After  int64 // only runs whose queued sequence number is after this
+	Limit  int
+	Latest bool // the newest Limit of them rather than the oldest
+	Live   bool // only queued and leased runs
+}
+
+// SelectRuns returns the runs q selects, oldest first.
+func (b *Broker) SelectRuns(ctx context.Context, q RunQuery) ([]RunInfo, error) {
+	query, args := `SELECT `+runColumns+` FROM runner_runs WHERE queued_seq > ?`, []any{q.After}
+	if q.Live {
+		query, args = query+` AND state IN (?, ?)`, append(args, string(StateQueued), string(StateLeased))
+	}
+	query += ` ORDER BY queued_seq`
+	if q.Latest {
+		query += ` DESC`
+	}
+	rows, err := b.store.QueryContext(ctx, query+` LIMIT ?`, append(args, q.Limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -166,6 +186,9 @@ func (b *Broker) Runs(ctx context.Context, after int64, limit int) ([]RunInfo, e
 			return nil, err
 		}
 		out = append(out, ri)
+	}
+	if q.Latest {
+		slices.Reverse(out)
 	}
 	return out, rows.Err()
 }

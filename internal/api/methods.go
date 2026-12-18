@@ -566,6 +566,9 @@ type PermitResult struct {
 type RunsParams struct {
 	After int64 `json:"after,omitempty" lucy:"min=0" doc:"Return runs queued after this position; 0 starts at the beginning."`
 	Limit int   `json:"limit,omitempty" lucy:"min=0,max=500" doc:"At most this many runs; 0 means 100."`
+	// Latest and Live keep a dashboard's read bounded whatever the history.
+	Latest bool `json:"latest,omitempty" doc:"Return the newest limit runs after that position instead of the oldest, still in the order they were queued; more is then false."`
+	Live   bool `json:"live,omitempty" doc:"Return only queued and leased runs."`
 }
 
 // RunsPage is one page of runs.
