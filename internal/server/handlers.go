@@ -185,7 +185,7 @@ func (s *Server) events(ctx context.Context, p *api.EventsParams) (api.EventsPag
 		if !ok || org == "" || run == "" {
 			return api.EventsPage{}, api.FieldError(api.CodeInvalidParams, "run", "name a run as <org>/<run>, for example acme/f1#2")
 		}
-		evs, err = s.opts.Store.ReadStreamAfter(ctx, runner.Stream(org, run), p.AfterSeq, limit+1)
+		evs, err = s.opts.Store.ReadStreamAfter(ctx, runner.Stream(org, runner.NormalizeRunSeparator(run)), p.AfterSeq, limit+1)
 	} else {
 		evs, err = s.opts.Store.ReadAfter(ctx, p.AfterSeq, limit+1)
 	}

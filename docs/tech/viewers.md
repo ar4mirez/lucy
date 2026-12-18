@@ -2,7 +2,7 @@
 id: tech-viewers
 title: "lucy: viewers"
 status: active
-version: 12
+version: 13
 owner: ar4mirez
 requirements: [LUCY-VIEW-001, LUCY-VIEW-002, LUCY-VIEW-004, LUCY-VIEW-003, LUCY-VIEW-005, LUCY-VIEW-007]
 ---
@@ -21,6 +21,11 @@ what its Pilot streams (output, activity, questions, hooks, token use) and what 
 the run (an answer given, a stop requested, the lease expired, the run replaced or finished), one
 line per event, from the run's first event, as it happens. It needs no PTY: a session is a
 structured-protocol process, and what it streams is already in the run's stream on the event log.
+
+`<run>` is `<flight>#<n>`, or `<flight>@<n>`, which needs no shell quoting. `lucy flights` shows
+each flight's newest run and its state. `lucy attach <org>/<flight>` attaches to that flight's live
+run, else its latest; the daemon resolves it once and the viewer then follows that run. A run that
+does not exist is refused with the flight's runs and what its next one waits on.
 
 - **The read.** `attach.read` (scope `attach-view`, a query, never recorded as a command) returns
   the run's state, its open question, and the events on its stream after a sequence number, at most 100.

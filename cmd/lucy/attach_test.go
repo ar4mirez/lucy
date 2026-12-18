@@ -28,6 +28,7 @@ type fakeDaemon struct {
 	answered chan api.AnswerParams
 	answers  []api.AnswerParams
 	calls    []string
+	runs     []string      // the run each attach.read named
 	hold     chan struct{} // when set, the page after an answer waits for it to close
 }
 
@@ -50,6 +51,7 @@ func (d *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var p api.AttachParams
 		_ = json.Unmarshal(req.Params, &p)
 		d.mu.Lock()
+		d.runs = append(d.runs, p.Run)
 		page, ok := d.pages[p.AfterSeq]
 		d.mu.Unlock()
 		if !ok { // nothing new: wait for an answer, or the request to end
@@ -176,6 +178,28 @@ func TestAttachAnswersAnOpenQuestionAndEndsWithTheRun(t *testing.T) {
 	defer d.mu.Unlock()
 	if len(d.answers) != 1 || d.answers[0] != (api.AnswerParams{Flight: "f1", Answer: answer}) {
 		t.Fatalf("answers %+v", d.answers)
+	}
+}
+
+// A flight named alone is attached as the run the daemon says it stands for, and every later read
+// names that run, not the flight: the flight's live run may change while a viewer watches (#229).
+func TestAttachByFlightFollowsTheResolvedRun(t *testing.T) {
+	d := &fakeDaemon{answered: make(chan api.AnswerParams, 1), pages: map[int64]api.AttachPage{
+		0: {Run: "acme/f1#3", Flight: "f1", State: "leased", Next: 1, Events: []api.AttachEvent{{Seq: 1, Time: at, Kind: "output", Text: "working"}}},
+		1: {Run: "acme/f1#3", Flight: "f1", State: "done", Final: true, Next: 2, Events: []api.AttachEvent{{Seq: 2, Time: at, Kind: "lucy", Text: "the run finished: done"}}},
+	}}
+	sock := serveFake(t, d)
+	var out, errb lockedBuffer
+	if code := attach(context.Background(), []string{"--socket", sock, "acme/f1"}, strings.NewReader(""), &out, &errb); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "attached: acme/f1#3 (flight f1, leased)") {
+		t.Errorf("the resolved run is not shown:\n%s", out.String())
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.runs) != 2 || d.runs[0] != "acme/f1" || d.runs[1] != "acme/f1#3" {
+		t.Errorf("the runs asked for: %q", d.runs)
 	}
 }
 

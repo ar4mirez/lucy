@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -31,8 +32,13 @@ func (s *Server) attach(ctx context.Context, p *api.AttachParams) (api.AttachPag
 	}
 	org, run, ok := strings.Cut(p.Run, "/")
 	if !ok || org == "" || run == "" {
-		return api.AttachPage{}, api.FieldError(api.CodeInvalidParams, "run", "name a run as <org>/<run>, for example acme/f1#2")
+		return api.AttachPage{}, api.FieldError(api.CodeInvalidParams, "run", "name a run as <org>/<run>, for example acme/f1#2, or a flight as <org>/<flight> for its live or latest run")
 	}
+	run, err = s.resolveRun(ctx, b, org, runner.NormalizeRunSeparator(run))
+	if err != nil {
+		return api.AttachPage{}, err
+	}
+	full := org + "/" + run
 	deadline := time.Now().Add(time.Duration(p.WaitMS) * time.Millisecond)
 	if d, ok := ctx.Deadline(); ok && d.Add(-attachMargin).Before(deadline) {
 		deadline = d.Add(-attachMargin)
@@ -50,7 +56,7 @@ func (s *Server) attach(ctx context.Context, p *api.AttachParams) (api.AttachPag
 		if err != nil {
 			return api.AttachPage{}, err
 		}
-		page := attachPage(p.Run, after, ri, evs)
+		page := attachPage(full, after, ri, evs)
 		// Events a viewer is not shown (the run queued, leased, renewed) move the page on but do
 		// not end the wait.
 		if len(page.Events) > 0 || len(evs) == attachLimit || page.Final || !time.Now().Before(deadline) {
@@ -63,6 +69,85 @@ func (s *Server) attach(ctx context.Context, p *api.AttachParams) (api.AttachPag
 		case <-time.After(min(attachPoll, time.Until(deadline))):
 		}
 	}
+}
+
+// resolveRun returns the id of the run that name, the part of a run's id after the org, stands for:
+// a run id (flight#n) as it is; a flight's name as its live run, or its latest when none is live.
+// A run that does not exist is refused with the flight's runs and what its next one waits on.
+func (s *Server) resolveRun(ctx context.Context, b *runner.Broker, org, name string) (string, error) {
+	flight, _, hasRun := strings.Cut(name, "#")
+	if hasRun {
+		if _, err := b.Run(ctx, name); err == nil {
+			return name, nil
+		} else if !errors.Is(err, runner.ErrNoRun) {
+			return "", runnerError(err)
+		}
+	}
+	runs, err := b.FlightRuns(ctx, org, flight)
+	if err != nil {
+		return "", err
+	}
+	if !hasRun && len(runs) > 0 {
+		pick := runs[len(runs)-1]
+		for _, ri := range runs {
+			if !ri.State.Final() {
+				pick = ri
+			}
+		}
+		return pick.Run, nil
+	}
+	return "", api.FieldError(api.CodeInvalidParams, "run", s.noSuchRun(org, name, flight, runs))
+}
+
+// noSuchRun says why a run is not there: the runs its flight has, and what the next one waits on.
+func (s *Server) noSuchRun(org, name string, flight string, runs []runner.RunInfo) string {
+	var info *api.FlightInfo
+	if s.opts.Flights != nil {
+		for _, f := range s.opts.Flights() {
+			if f.Org == org && f.Name == flight {
+				info = &f
+				break
+			}
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "no such run %s/%s", org, name)
+	switch {
+	case info == nil && len(runs) == 0:
+		b.WriteString(": no Flight of that name has a run; `lucy flights` lists the Flights")
+		return b.String()
+	case len(runs) == 0:
+		fmt.Fprintf(&b, "; Flight %s/%s has no run yet", org, flight)
+	default:
+		ids := make([]string, len(runs))
+		for i, ri := range runs {
+			ids[i] = fmt.Sprintf("%s/%s (%s)", org, ri.Run, ri.State)
+		}
+		fmt.Fprintf(&b, "; the Flight's runs are %s", strings.Join(ids, ", "))
+	}
+	if info != nil {
+		fmt.Fprintf(&b, "; %s", nextRun(*info, len(runs)+1))
+	}
+	return b.String()
+}
+
+// nextRun says when a flight's next run, number n, will exist, from the flight's state.
+func nextRun(f api.FlightInfo, n int) string {
+	switch {
+	case f.Waiting != "":
+		return fmt.Sprintf("run %d is queued and waits on you to start a runner for the org", n)
+	case f.State == "asking":
+		return fmt.Sprintf("run %d starts once its Pilot's question is answered (`lucy questions`)", n)
+	case f.State == "holding":
+		return fmt.Sprintf("run %d may follow once you decide its hold (`lucy decisions`)", n)
+	case f.State == "dispatched":
+		return fmt.Sprintf("run %d is queued", n)
+	case f.State == "flying" || f.State == "review":
+		return fmt.Sprintf("run %d exists only if the current one ends and the Tower starts another", n)
+	case f.State != "":
+		return fmt.Sprintf("the Flight is %s: no further run starts", f.State)
+	}
+	return fmt.Sprintf("the Tower does not fly the Flight, so run %d is not queued", n)
 }
 
 func attachPage(run string, after int64, ri runner.RunInfo, evs []eventstore.Event) api.AttachPage {

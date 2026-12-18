@@ -21,12 +21,17 @@ import (
 
 const attachUsage = `Usage:
   lucy attach [--socket <path>] [--input | --quit-keys] <org>/<run>
+  lucy attach [--socket <path>] [--input | --quit-keys] <org>/<flight>
 
 Shows a run's live session (LUCY-VIEW-001): what its Pilot streams (output, activity, questions)
 and what lucy records about the run, as it happens, in any terminal. The session belongs to lucy,
 not to the viewer: Ctrl-C (or closing the terminal) detaches and the session keeps
 running; attach again at any time. Everything the run streams is untrusted and printed escaped, one
 line per event, from the run's first event. lucy attach ends when the run ends.
+
+A run is <flight>#<n>, as lucy flights shows the newest; <flight>@<n> names the same run and needs
+no quoting in a shell. With a flight alone, lucy attaches to its live run, or its latest when none
+is live. A run that does not exist is refused with the flight's runs and what its next run waits on.
 
 It only watches and reads no input, unless --input is given. With --input, when the run asks a
 question, a line typed and ended with Enter answers it, as ` + "`lucy answer`" + ` would: the owner's
@@ -65,7 +70,7 @@ func attach(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		return code
 	}
 	if fs.NArg() != 1 || !strings.Contains(fs.Arg(0), "/") {
-		fmt.Fprint(stderr, "error: lucy attach takes one run, as <org>/<run>, for example acme/f1#2\nhelp: run `lucy attach --help`; `lucy status` lists the runs\n")
+		fmt.Fprint(stderr, "error: lucy attach takes one run or flight, as <org>/<run> or <org>/<flight>, for example acme/f1#2, acme/f1@2 or acme/f1\nhelp: run `lucy attach --help`; `lucy flights` lists each flight's latest run\n")
 		return 2
 	}
 	if *input && *quitKeys {
@@ -100,11 +105,12 @@ func attach(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	}
 	reads := make(chan readResult, 1)
 	read := func(seq int64) {
+		target := run // read now: run is replaced, in the loop below, by the run the daemon resolved
 		go func() {
 			rctx, cancel := context.WithTimeout(ctx, attachWait+client.DefaultTimeout)
 			defer cancel()
 			var page api.AttachPage
-			err := c.Call(rctx, api.MethodAttach, api.AttachParams{Run: run, AfterSeq: seq, WaitMS: int(attachWait / time.Millisecond)}, &page)
+			err := c.Call(rctx, api.MethodAttach, api.AttachParams{Run: target, AfterSeq: seq, WaitMS: int(attachWait / time.Millisecond)}, &page)
 			reads <- readResult{page, err}
 		}()
 	}
@@ -135,6 +141,9 @@ func attach(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 				return callFailed(r.err, c, stderr)
 			}
 			cur = r.page
+			if cur.Run != "" {
+				run = cur.Run // a flight named alone is now the run it stood for, kept for every later read
+			}
 			if first {
 				fmt.Fprintf(stdout, "attached: %s (flight %s, %s); %s detaches, the session keeps running\n", run, csv(cur.Flight), cur.State, detachKeys)
 				first = false

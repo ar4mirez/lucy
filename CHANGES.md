@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 192
+version: 193
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -16,6 +16,13 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Added
 
+- Run ids are easy to find and type (#229). `lucy flights` shows each flight's newest run and its
+  state (`run`, `run_state`; `--json` adds `latestRun` and `runState`), and `flights.list` carries
+  `latest_run` and `run_state` (schema revision 60). `lucy attach <org>/<flight>` attaches to the
+  flight's live run, else its latest, and follows that run from then on. A run id may be typed
+  `<flight>@<n>`, which needs no shell quoting where `<flight>#<n>` does, in `lucy attach`,
+  `lucy cancel` and `lucy events --run`. A run that does not exist is refused with the flight's
+  runs and what its next run waits on, not a bare `invalid params`.
 - `lucy cancel <org>/<flight>[#<run>]` (#230) cancels a Flight as the owner: its live run is
   stopped (a queued run at once, a run a runner holds on that runner's next heartbeat, which
   kills the Pilot) and the Flight is grounded as `cancelled`, so no replacement Pilot starts. The
