@@ -77,6 +77,20 @@ func TestRunnerOverTheSocket(t *testing.T) {
 		got.Fence == 0 || !got.ExpiresAt.IsZero() || got.Position == 0 {
 		t.Fatalf("run %+v", got)
 	}
+	latest, err := f.client.Runs(ctx, api.RunsParams{Latest: true, Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(latest.Runs) != 1 || latest.More || latest.Runs[0].Run != got.Run || latest.Next != got.Position {
+		t.Fatalf("latest %+v", latest)
+	}
+	liveRuns, err := f.client.Runs(ctx, api.RunsParams{Live: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(liveRuns.Runs) != 0 || liveRuns.More {
+		t.Fatalf("live %+v", liveRuns)
+	}
 	// lease, heartbeat (the two lines), finish: each a recorded command; the polls of
 	// runner.queued and runs.list are reads and are not.
 	evs, err := f.store.ReadStream(ctx, CommandStream, 0, 100)

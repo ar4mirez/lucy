@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -252,6 +253,45 @@ func TestTUIKeepsEveryLiveRun(t *testing.T) {
 	}
 }
 
+// Live runs older than the newest are paged until none is left.
+func TestTUIPagesOlderLiveRuns(t *testing.T) {
+	d := &tuiDaemon{}
+	for i := 1; i <= 700+tuiMaxRuns; i++ {
+		state := "done"
+		if i <= 600 {
+			state = "queued"
+		}
+		d.runs = append(d.runs, api.RunInfo{Run: fmt.Sprintf("f1#%d", i), Org: "acme", State: state, Position: int64(i)})
+	}
+	s := readSnapshot(context.Background(), tuiClient(t, d))
+	if s.err != nil {
+		t.Fatal(s.err)
+	}
+	if len(s.runs) != 600+tuiMaxRuns || s.runs[599].Position != 600 || s.runs[600].Position != 701 || s.live["acme"] != 600 {
+		t.Fatalf("kept %d runs, live %v", len(s.runs), s.live)
+	}
+}
+
+// However long the history, a refresh reads it in two runs.list calls and keeps the newest runs.
+func TestTUIRefreshIsBoundedByHistory(t *testing.T) {
+	d := &tuiDaemon{}
+	for i := 1; i <= 5000; i++ {
+		d.runs = append(d.runs, api.RunInfo{Run: fmt.Sprintf("f1#%d", i), Org: "acme", State: "done", Position: int64(i)})
+	}
+	s := readSnapshot(context.Background(), tuiClient(t, d))
+	if s.err != nil {
+		t.Fatal(s.err)
+	}
+	if !reflect.DeepEqual(s.runs, d.runs[len(d.runs)-tuiMaxRuns:]) {
+		t.Fatalf("kept %d runs, not the last %d", len(s.runs), tuiMaxRuns)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !slices.Equal(d.returned, []int{tuiMaxRuns, 0}) {
+		t.Fatalf("runs.list answered %v runs", d.returned)
+	}
+}
+
 // A refresh reads only: status, flights, runs, decisions and events.
 func TestTUIRefreshOnlyReads(t *testing.T) {
 	d := &tuiDaemon{}
@@ -262,7 +302,7 @@ func TestTUIRefreshOnlyReads(t *testing.T) {
 	d.mu.Lock()
 	calls := slices.Clone(d.calls)
 	d.mu.Unlock()
-	want := []string{api.MethodStatus, api.MethodFlights, api.MethodRuns, api.MethodDecList, api.MethodEvents}
+	want := []string{api.MethodStatus, api.MethodFlights, api.MethodRuns, api.MethodRuns, api.MethodDecList, api.MethodEvents}
 	if !slices.Equal(calls, want) {
 		t.Fatalf("a refresh called %v", calls)
 	}
@@ -289,12 +329,39 @@ func tuiClient(t *testing.T, d *tuiDaemon) *client.Client {
 	return c
 }
 
-// tuiDaemon answers the TUI's reads with its runs, in one page, and otherwise empty results, and
-// records the methods called.
+// runsPage answers runs.list over d.runs, which are in queued order, as the daemon does.
+func (d *tuiDaemon) runsPage(p api.RunsParams) api.RunsPage {
+	var rs []api.RunInfo
+	for _, r := range d.runs {
+		if r.Position > p.After && (!p.Live || tuiLive(r)) {
+			rs = append(rs, r)
+		}
+	}
+	limit := p.Limit
+	if limit == 0 {
+		limit = api.DefaultEventsLimit
+	}
+	page := api.RunsPage{Runs: rs, Next: p.After}
+	if len(rs) > limit {
+		if p.Latest {
+			page.Runs = rs[len(rs)-limit:]
+		} else {
+			page.Runs, page.More = rs[:limit], true
+		}
+	}
+	if n := len(page.Runs); n > 0 {
+		page.Next = page.Runs[n-1].Position
+	}
+	return page
+}
+
+// tuiDaemon answers the TUI's reads with its runs, as runs.list pages them, and otherwise with empty
+// results, and records the methods called.
 type tuiDaemon struct {
 	mu        sync.Mutex
 	calls     []string
 	runs      []api.RunInfo
+	returned  []int              // how many runs each runs.list answered
 	events    []api.EventInfo    // answered one per page to events.list of a run
 	cancels   []api.CancelParams // the flights.cancel calls
 	cancelErr *api.Error         // when set, the answer to flights.cancel
@@ -344,12 +411,19 @@ func (d *tuiDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": api.NewError(api.CodeInvalidParams, d.refuseAttach)})
 		return
 	}
-	results := map[string]any{api.MethodStatus: api.Status{EventHead: 3}, api.MethodFlights: api.FlightList{}, api.MethodRuns: api.RunsPage{Runs: d.runs},
+	results := map[string]any{api.MethodStatus: api.Status{EventHead: 3}, api.MethodFlights: api.FlightList{},
 		api.MethodDecList: api.CatalogList{}, api.MethodEvents: api.EventsPage{}, api.MethodAttach: d.attach,
 		api.MethodApprove: api.ApproveResult{Flight: "f1", State: "review"}, api.MethodAnswer: api.AnswerResult{Flight: "f1", State: "flying"}}
 	if d.refuse != "" && (req.Method == api.MethodApprove || req.Method == api.MethodAnswer) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": api.NewError(api.CodeInvalidParams, d.refuse)})
 		return
+	}
+	if req.Method == api.MethodRuns {
+		var p api.RunsParams
+		_ = json.Unmarshal(req.Raw, &p)
+		page := d.runsPage(p)
+		d.returned = append(d.returned, len(page.Runs))
+		results[api.MethodRuns] = page
 	}
 	if req.Method == api.MethodEvents && req.Params.Run != "" {
 		page := api.EventsPage{Events: []api.EventInfo{}}

@@ -341,7 +341,11 @@ func (s *Server) runs(ctx context.Context, p *api.RunsParams) (api.RunsPage, err
 	if limit == 0 {
 		limit = api.DefaultEventsLimit
 	}
-	rs, err := b.Runs(ctx, p.After, limit+1)
+	q := runner.RunQuery{After: p.After, Limit: limit, Latest: p.Latest, Live: p.Live}
+	if !q.Latest {
+		q.Limit++ // one past the page says whether more follow
+	}
+	rs, err := b.SelectRuns(ctx, q)
 	if err != nil {
 		return api.RunsPage{}, err
 	}

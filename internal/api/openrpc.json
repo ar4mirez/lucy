@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.60.0"
+    "version": "1.61.0"
   },
   "servers": [
     {
@@ -3927,6 +3927,22 @@
             "maximum": 500,
             "minimum": 0,
             "type": "integer"
+          }
+        },
+        {
+          "name": "latest",
+          "description": "Return the newest limit runs after that position instead of the oldest, still in the order they were queued; more is then false.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "live",
+          "description": "Return only queued and leased runs.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
           }
         }
       ],

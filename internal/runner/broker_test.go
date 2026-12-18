@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/ar4mirez/lucy/internal/harness"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -278,6 +279,41 @@ func TestExpireAndStop(t *testing.T) {
 	}
 	if got := len(f.types("acme", lb.Run)); got != 5 { // queued, leased, stop_requested, renewed, finished
 		t.Fatalf("a second stop request was recorded: %v", f.types("acme", lb.Run))
+	}
+}
+
+// Latest takes the newest runs and Live only the unfinished ones; both answer in queued order.
+func TestSelectRuns(t *testing.T) {
+	ctx := context.Background()
+	f := open(t)
+	f.submit("a#1", "b#1", "c#1", "d#1")
+	if err := f.b.Stop(ctx, "b#1"); err != nil {
+		t.Fatal(err)
+	}
+	all, err := f.b.Runs(ctx, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		q    RunQuery
+		want []string
+	}{
+		{RunQuery{Limit: 2, Latest: true}, []string{"c#1", "d#1"}},
+		{RunQuery{Limit: 10, Latest: true, After: all[2].QueuedSeq}, []string{"d#1"}},
+		{RunQuery{Limit: 10, Live: true}, []string{"a#1", "c#1", "d#1"}},
+		{RunQuery{Limit: 1, Live: true, After: all[0].QueuedSeq}, []string{"c#1"}},
+	} {
+		runs, err := f.b.SelectRuns(ctx, c.q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, ri := range runs {
+			got = append(got, ri.Run)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Fatalf("%+v: %v, want %v", c.q, got, c.want)
+		}
 	}
 }
 
