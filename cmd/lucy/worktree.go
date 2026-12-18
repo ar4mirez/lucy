@@ -46,7 +46,7 @@ func runWorktree(args []string, stdout, stderr io.Writer) int {
 	sock := fs.String("socket", "", "")
 	org := fs.String("org", "", "")
 	confirm := fs.String("confirm", "", "")
-	if code, ok := parseFlagsAllowingArgs(fs, args[1:], worktreeUsage, "lucy worktree --help", stdout, stderr); !ok {
+	if code, ok := parseFlagSet(fs, args[1:], worktreeUsage, "lucy worktree --help", stdout, stderr); !ok {
 		return code
 	}
 	slot := ""

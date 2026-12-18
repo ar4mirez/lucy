@@ -126,8 +126,60 @@ func parseFlags(fs *flag.FlagSet, args []string, usage, helpCmd string, stdout, 
 }
 
 // parseFlagsAllowingArgs parses flags like parseFlags and leaves the arguments after them to the
-// caller.
+// caller. A flag the command defines that stands after the first argument is read too, as if it
+// stood before: the arguments are the same without it. It is never left among them, where it would
+// be taken as text or a name and its value lost (a --socket there once sent an answer to the
+// default daemon). A -- ends the flags: what follows is left as it is.
 func parseFlagsAllowingArgs(fs *flag.FlagSet, args []string, usage, helpCmd string, stdout, stderr io.Writer) (int, bool) {
+	if code, ok := parseFlagSet(fs, args, usage, helpCmd, stdout, stderr); !ok {
+		return code, false
+	}
+	rest := fs.Args()
+	if len(args) > len(rest) && args[len(args)-len(rest)-1] == "--" {
+		return 0, true
+	}
+	late, kept, missing := splitLateFlags(fs, rest)
+	if missing != "" {
+		fmt.Fprintf(stderr, "error: flag needs an argument: %s\nhelp: run `%s`\n", missing, helpCmd)
+		return 2, false
+	}
+	if len(late) == 0 {
+		return 0, true
+	}
+	// Read the late flags, then the arguments they were among, which "--" shields from a second read.
+	return parseFlagSet(fs, append(late, append([]string{"--"}, kept...)...), usage, helpCmd, stdout, stderr)
+}
+
+// splitLateFlags splits args (what is left after a command's flags) into the flags fs defines,
+// with the values they take, and the other arguments in their order. A "--" and what follows it
+// stay with the other arguments. missing names a flag that takes a value and has none.
+func splitLateFlags(fs *flag.FlagSet, args []string) (late, kept []string, missing string) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return late, append(kept, args[i:]...), ""
+		}
+		name, _, hasValue := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		f := fs.Lookup(name)
+		if !strings.HasPrefix(a, "-") || name == "" || f == nil {
+			kept = append(kept, a)
+			continue
+		}
+		late = append(late, a)
+		if b, ok := f.Value.(interface{ IsBoolFlag() bool }); !hasValue && !(ok && b.IsBoolFlag()) {
+			if i+1 >= len(args) {
+				return nil, nil, a
+			}
+			i++
+			late = append(late, args[i])
+		}
+	}
+	return late, kept, ""
+}
+
+// parseFlagSet parses flags and leaves the arguments after them, flags among them, to the caller,
+// which parses those again.
+func parseFlagSet(fs *flag.FlagSet, args []string, usage, helpCmd string, stdout, stderr io.Writer) (int, bool) {
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, usage)

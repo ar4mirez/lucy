@@ -35,6 +35,8 @@ the question with the proposal to name, for example p12.0123456789abcdef: it is 
 recorded as yours. It is refused when the question or its proposal changed since lucy questions
 showed it. A supervisor's proposal alone never reaches the Pilot.
 
+A --socket may also follow the flight. Every word after a -- is answer text, flag-like ones too.
+
 Only a flight that is asking can be answered.
 `
 
@@ -112,8 +114,26 @@ func runAnswer(args []string, stdout, stderr io.Writer) int {
 	sock := fs.String("socket", "", "")
 	accept, proposal := false, ""
 	var rest []string
-	for i := 0; i < len(args); i++ { // --accept-proposal may follow the flight
+	named := ""
+	for i := 0; i < len(args); i++ { // --accept-proposal and --socket may follow the flight
 		a := args[i]
+		if a == "--" { // the rest is the answer, flag-like words included
+			rest = append(rest, args[i:]...)
+			break
+		}
+		if name, v, ok := strings.Cut(strings.TrimLeft(a, "-"), "="); ok && name == "socket" && strings.HasPrefix(a, "-") {
+			named = v
+			continue
+		}
+		if a == "--socket" || a == "-socket" {
+			if i+1 >= len(args) {
+				fmt.Fprint(stderr, "error: flag needs an argument: -socket\nhelp: run `lucy answer --help`\n")
+				return 2
+			}
+			i++
+			named = args[i]
+			continue
+		}
 		if v, ok := strings.CutPrefix(a, "--accept-proposal="); ok {
 			accept, proposal = true, v
 			continue
@@ -135,6 +155,9 @@ func runAnswer(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stderr, "error: %v\nhelp: run `lucy answer --help`\n", err)
 		return 2
+	}
+	if named != "" {
+		*sock = named // a --socket after the flight names the daemon, as one before it does
 	}
 	if accept {
 		id, digest, ok := parseProposal(proposal)

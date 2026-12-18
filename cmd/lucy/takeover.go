@@ -56,7 +56,7 @@ func (r *repoFlag) Set(v string) error {
 func parseInterleaved(fs *flag.FlagSet, args []string, usage, helpCmd string, stdout, stderr io.Writer) ([]string, int, bool) {
 	var pos []string
 	for {
-		if code, ok := parseFlagsAllowingArgs(fs, args, usage, helpCmd, stdout, stderr); !ok {
+		if code, ok := parseFlagSet(fs, args, usage, helpCmd, stdout, stderr); !ok {
 			return nil, code, false
 		}
 		rest := fs.Args()

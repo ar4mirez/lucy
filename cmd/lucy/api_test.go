@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -54,6 +55,56 @@ func TestClientCommandsWithoutADaemon(t *testing.T) {
 			!strings.Contains(errOut, "help: start it with `lucy daemon`") {
 			t.Errorf("%v: code %d stdout %q stderr %q", cmd, code, out, errOut)
 		}
+	}
+}
+
+// A flag after the first argument is read, not taken as text or a name: --socket there names the
+// daemon, so an answer is never sent to one the user did not name (#159).
+func TestFlagsAfterArgumentsAreRead(t *testing.T) {
+	testenv.Isolate(t)
+	named := filepath.Join(shortTempDir(t), "named.sock")
+	other := filepath.Join(shortTempDir(t), "other.sock")
+	for _, cmd := range [][]string{
+		{"answer", "f1", "yes", "--socket", named},
+		{"answer", "f1", "yes", "--socket=" + named},
+		{"answer", "--socket", other, "f1", "yes", "--socket", named},
+		{"answer", "f1", "--accept-proposal", "p1.0123456789abcdef", "--socket", named},
+		{"cancel", "acme/f1", "--socket", named},
+		{"flights", "report", "acme/f1", "--socket", named},
+		{"capability", "revoke", "c1", "too", "broad", "--socket", named},
+		{"decisions", "--socket", named},
+	} {
+		code, out, errOut := lucy(cmd...)
+		if code != 1 || out != "" || !strings.Contains(errOut, "no daemon at "+named+")") {
+			t.Errorf("%v: code %d stdout %q stderr %q, want the named socket tried", cmd, code, out, errOut)
+		}
+	}
+	// After a --, every word is the answer, a flag-like one included: nothing is read from it.
+	code, _, errOut := lucy("answer", "--socket", named, "f1", "--", "--socket", other)
+	if code != 1 || !strings.Contains(errOut, "no daemon at "+named+")") {
+		t.Errorf("after --: code %d stderr %q", code, errOut)
+	}
+	// A late flag that needs a value and has none is refused, not sent.
+	if code, _, errOut := lucy("answer", "f1", "yes", "--socket"); code != 2 || !strings.Contains(errOut, "needs an argument") {
+		t.Errorf("--socket without a value: code %d stderr %q", code, errOut)
+	}
+	if code, _, errOut := lucy("flights", "report", "acme/f1", "--socket"); code != 2 || !strings.Contains(errOut, "needs an argument") {
+		t.Errorf("flights report --socket without a value: code %d stderr %q", code, errOut)
+	}
+}
+
+// A late flag moves out of the arguments and its value goes with it; an argument that only looks
+// like a flag, or follows a --, stays.
+func TestSplitLateFlags(t *testing.T) {
+	fs := flag.NewFlagSet("t", flag.ContinueOnError)
+	fs.String("socket", "", "")
+	fs.Bool("json", false, "")
+	late, kept, _ := splitLateFlags(fs, []string{"a", "--socket", "s", "b", "-json", "-x", "--socket=t", "--", "--json", "c"})
+	if want := []string{"--socket", "s", "-json", "--socket=t"}; !slices.Equal(late, want) {
+		t.Errorf("late %q, want %q", late, want)
+	}
+	if want := []string{"a", "b", "-x", "--", "--json", "c"}; !slices.Equal(kept, want) {
+		t.Errorf("kept %q, want %q", kept, want)
 	}
 }
 

@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 191
+version: 192
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -52,6 +52,12 @@ Changes since the last release. When a version is cut, its section moves to
 
 ### Fixed
 
+- A flag after a command's first argument is read, not taken as text or a name (#159). `lucy answer
+  <flight> <answer> --socket <path>` sent the answer to the default daemon with `--socket <path>`
+  as part of its text; the flag now names the daemon, as one before the flight does. The same holds
+  for every command that takes arguments (`cancel`, `attach`, `flights report`, `capability
+  revoke` and the rest): a flag the command defines is read wherever it stands, one that needs a
+  value and has none is refused, and a `--` still ends the flags.
 - The CLI finds a daemon started under a systemd user unit from a shell without `XDG_RUNTIME_DIR`
   (#221): on Linux it also looks at `/run/user/<uid>/lucy/lucy.sock`, in a directory it checks the
   way the daemon checks its own, and uses it when the temp-dir socket has none. When no daemon
