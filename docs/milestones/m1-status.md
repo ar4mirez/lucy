@@ -2,7 +2,7 @@
 id: m1-status
 title: "m1: requirement status"
 status: active
-version: 47
+version: 48
 owner: ar4mirez
 requirements: []
 ---
@@ -62,7 +62,7 @@ Slices 1 to 7a. "Built" means merged with its tests; "partial" names what is sti
 | LUCY-VAL-011 | Built: the public-text push gate ([public text](../tech/public-text.md)) |
 | LUCY-VAL-010 | Met by lucy's own pipeline; the no-mistakes import is m2: it pushes, which the push gate forbids |
 | LUCY-VIEW-001 | Built: `lucy attach <org>/<run>` follows a run's session live in any terminal, escaped, with Ctrl-C to detach, view-only by default, and with `--input` an open question answered as `lucy answer` would ([viewers](../tech/viewers.md)) |
-| LUCY-VIEW-002 | Built: `lucy tui`, a bubbletea dashboard of orgs, flights, runs, decisions and events that only reads and hands a run off to `lucy attach`, view-only ([viewers](../tech/viewers.md)) |
+| LUCY-VIEW-002 | Built: `lucy tui`, a bubbletea dashboard of orgs, flights, runs, decisions and events that refreshes by reading only, cancels a flight as `lucy cancel` does after a y/n, and hands a run off to `lucy attach`, view-only ([viewers](../tech/viewers.md)) |
 | LUCY-VIEW-003 | Built: herdr panes run `lucy attach` and `lucy tui`, view-only, with a documented layout; a viewer that dies mid-read leaves the run's session running, and the next viewer sees what it streamed meanwhile ([viewers](../tech/viewers.md)) |
 | LUCY-VIEW-004 | Built: `lucy mcp`, a stdio MCP server for Claude chat over the daemon's socket: nine tools in under 2k tokens of schema, read-mostly, answer and approve as the owner's recorded actions with the CLI's rules ([viewers](../tech/viewers.md)); `lucy --remote <name> mcp` over the HTTPS transport for Claude desktop on another machine ([remote](../tech/remote.md)) |
 | LUCY-VIEW-005 | Built: a phone-first page on the remote transport: decisions answered and approved, runs followed live, status; paired in the browser after checking the fingerprint ([viewers](../tech/viewers.md#the-phone-page)). The full dashboard is m3 |

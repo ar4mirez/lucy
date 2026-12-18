@@ -23,7 +23,8 @@ import (
 )
 
 // The oracle is LUCY-VIEW-002 and D5: the TUI shows orgs, flights, runs, decisions and events,
-// hands off to lucy attach, never owns a session, and only reads; what runs wrote is escaped.
+// hands off to lucy attach, never owns a session, and refreshes by reading only; its one write, the
+// cancel key, sends lucy cancel's call after a y; what runs wrote is escaped.
 
 func tuiSnap() tuiSnapshot {
 	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
@@ -287,21 +288,39 @@ func tuiClient(t *testing.T, d *tuiDaemon) *client.Client {
 // tuiDaemon answers the TUI's reads with its runs, in one page, and otherwise empty results, and
 // records the methods called.
 type tuiDaemon struct {
-	mu     sync.Mutex
-	calls  []string
-	runs   []api.RunInfo
-	events []api.EventInfo // answered one per page to events.list of a run
+	mu        sync.Mutex
+	calls     []string
+	runs      []api.RunInfo
+	events    []api.EventInfo    // answered one per page to events.list of a run
+	cancels   []api.CancelParams // the flights.cancel calls
+	cancelErr *api.Error         // when set, the answer to flights.cancel
 }
 
 func (d *tuiDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ID     json.RawMessage  `json:"id"`
 		Method string           `json:"method"`
-		Params api.EventsParams `json:"params"`
+		Raw    json.RawMessage  `json:"params"`
+		Params api.EventsParams `json:"-"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
+	_ = json.Unmarshal(req.Raw, &req.Params)
 	d.mu.Lock()
 	d.calls = append(d.calls, req.Method)
+	if req.Method == api.MethodCancel {
+		var p api.CancelParams
+		_ = json.Unmarshal(req.Raw, &p)
+		d.cancels = append(d.cancels, p)
+		if d.cancelErr != nil {
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": d.cancelErr})
+			d.mu.Unlock()
+			return
+		}
+		d.mu.Unlock()
+		res := api.CancelResult{Org: p.Org, Flight: p.Flight, State: "grounded", Reason: "cancelled", By: "owner", Stopped: true, Run: p.Org + "/" + p.Flight + "#2"}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": res})
+		return
+	}
 	d.mu.Unlock()
 	results := map[string]any{api.MethodStatus: api.Status{EventHead: 3}, api.MethodFlights: api.FlightList{}, api.MethodRuns: api.RunsPage{Runs: d.runs},
 		api.MethodDecList: api.CatalogList{}, api.MethodEvents: api.EventsPage{}}
