@@ -91,7 +91,8 @@ func (m *tuiModel) tuiTable(cols []tuiColumn, rows [][]string, width, avail int)
 	return head, lines
 }
 
-// table is the current view's column titles and one line per row.
+// table is the current view's column titles and one line per row, for the whole terminal or, in two
+// panes, the list's.
 func (m *tuiModel) table() (string, []string) {
 	var cols []tuiColumn
 	var rows [][]string
@@ -138,6 +139,9 @@ func (m *tuiModel) table() (string, []string) {
 			rows = append(rows, []string{fmt.Sprint(e.Seq), e.Time.Local().Format("15:04:05"), untrusted(e.Type),
 				untrusted(e.Stream), untrusted(e.Actor)})
 		}
+	}
+	if m.twoPanes() {
+		return m.tuiTable(cols, rows, m.listWidth(), m.listWidth()-6)
 	}
 	return m.tuiTable(cols, rows, m.width, m.width-2)
 }

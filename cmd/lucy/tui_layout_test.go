@@ -51,6 +51,30 @@ func fits(t *testing.T, m *tuiModel, out string) {
 	}
 }
 
+// boxed is what the box titled title says, its lines joined and its spaces folded.
+func boxed(t *testing.T, out, title string) string {
+	t.Helper()
+	lines := strings.Split(ansi.Strip(out), "\n")
+	for i, l := range lines {
+		at := strings.Index(l, "╭─ "+title+" ")
+		if at < 0 {
+			continue
+		}
+		x := lipgloss.Width(l[:at])
+		w := lipgloss.Width(l[at:strings.Index(l[at:], "╮")+at]) + 1
+		var words []string
+		for _, l := range lines[i+1:] {
+			cell := ansi.Cut(l, x, x+w)
+			if strings.HasPrefix(cell, "╰") {
+				return strings.Join(words, " ")
+			}
+			words = append(words, strings.Fields(strings.Trim(cell, "│"))...)
+		}
+	}
+	t.Fatalf("no box %q in:\n%s", title, ansi.Strip(out))
+	return ""
+}
+
 // columns is the table's column titles.
 func columns(m *tuiModel) []string {
 	head, _ := m.table()
@@ -59,13 +83,13 @@ func columns(m *tuiModel) []string {
 
 func TestTUIColumnsDropByWidth(t *testing.T) {
 	want := map[string]map[int]string{
-		"1": {100: "FLIGHT STATE READY RUNWAY POSTURE RUNS COST GOAL", 80: "FLIGHT STATE READY RUNS COST", 50: "FLIGHT STATE COST"},
-		"2": {100: "RUN STATE WHERE LAST RESULT", 80: "RUN STATE WHERE LAST RESULT", 50: "RUN STATE LAST"},
-		"3": {100: "ID STATE KIND SCOPE SUMMARY", 80: "ID STATE SCOPE SUMMARY", 50: "ID STATE SCOPE"},
-		"4": {100: "SEQ TIME TYPE STREAM ACTOR", 80: "SEQ TIME TYPE STREAM", 50: "TIME TYPE STREAM"},
+		"1": {140: "FLIGHT STATE READY RUNS COST", 100: "FLIGHT STATE COST", 80: "FLIGHT STATE READY RUNS COST", 50: "FLIGHT STATE COST"},
+		"2": {140: "RUN STATE WHERE LAST RESULT", 100: "RUN STATE WHERE LAST RESULT", 80: "RUN STATE WHERE LAST RESULT", 50: "RUN STATE LAST"},
+		"3": {140: "ID STATE SCOPE SUMMARY", 100: "ID STATE SCOPE", 80: "ID STATE SCOPE SUMMARY", 50: "ID STATE SCOPE"},
+		"4": {140: "SEQ TIME TYPE STREAM", 100: "SEQ TIME TYPE STREAM", 80: "SEQ TIME TYPE STREAM", 50: "TIME TYPE STREAM"},
 	}
 	for view, byWidth := range want {
-		for _, width := range []int{100, 80, 60, 50} {
+		for _, width := range []int{140, 100, 80, 60, 50} {
 			for _, mode := range []string{tuiThemeDark, tuiThemeMono} {
 				m := frameModel(t, mode, width, 30)
 				m.Update(key(view))
@@ -103,9 +127,13 @@ func TestTUIFlightRows(t *testing.T) {
 				t.Errorf("at %d, no %q:\n%s", width, s, out)
 			}
 		}
-		// Under the list, the selected flight's goal shows at every width.
-		if !strings.Contains(out, "acme/rate-limit  ‖ holding  \"Limit login") {
-			t.Errorf("at %d, no goal under the list:\n%s", width, out)
+		// The selected flight's goal shows at every width: under the list, or in the pane beside it.
+		want := "acme/rate-limit  ‖ holding  \"Limit login"
+		if width >= tuiWide {
+			want = "│ \"Limit login"
+		}
+		if !strings.Contains(out, want) {
+			t.Errorf("at %d, no goal:\n%s", width, out)
 		}
 	}
 }
@@ -136,7 +164,7 @@ func TestTUIConfirmationsShowWhole(t *testing.T) {
 		m.Update(key("c"))
 		out := m.render()
 		fits(t, m, out)
-		if flat := strings.Join(strings.Fields(ansi.Strip(out)), ""); !strings.Contains(flat, strings.ReplaceAll(m.confirm.prompt(), " ", "")) {
+		if got, want := boxed(t, out, "cancel"), strings.Join(strings.Fields(m.confirm.prompt()), " "); got != want {
 			t.Errorf("at %d the question is not whole:\n%s", width, ansi.Strip(out))
 		}
 		m.Update(key("n"))

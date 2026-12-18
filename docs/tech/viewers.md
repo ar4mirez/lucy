@@ -57,17 +57,25 @@ line, then four views, switched with tab or 1-4.
   owner; the latest 20 events. It reads the daemon every two seconds, with queries only (`status.get`, `flights.list`,
   `runs.list`, `decisions.list`, `events.list`). Besides what you confirm (below), it writes nothing.
 - **Layout.** A header (versions, decisions that need the owner, live runs), the orgs' counts and
-  warnings, a tab bar, and one table per view. A column names the narrowest terminal that shows it
+  warnings, a tab bar, and one table per view. A column names the narrowest list that shows it
   (all from 100 columns, fewer from 60, name, state and one more below); under 12 rows the tab bar
-  goes. The selected flight's path is drawn under the flights from its state only, so a grounded
-  flight shows no position. A confirmation is wrapped, never cut.
+  goes.
+- **Panes.** From 100 columns, flights, decisions and events are a list beside the selected item's
+  detail; under 100 they are one pane, and enter opens the detail (j/k scroll, q or Esc back). The
+  detail is built from the refresh's reads only. An opened detail follows its item across a
+  refresh and closes when the item is gone. A flight's path is drawn from its state only, so a
+  grounded flight shows no position; under 100 columns it also shows under the flights list.
+- **Confirmations.** A y/n or a picker is a box: an approval or an answer takes the detail pane
+  when it fits there, anything else is drawn over the dimmed screen. It is shown whole; only the
+  question or summary above the ask may be shortened, saying so. While the box does not fit the
+  terminal, y sends nothing.
 - **Acting on a decision.** In the decisions view, `a` approves a held merge (`flights.approve`,
   as `lucy approve`) or answers a question with one of the options the Pilot offered
   (`questions.answer`, as `lucy answer`), each only after `y`. The options are read from the
   question's text, one `question (a | b)` line per question; a prompt with several questions, or
   with none offered, is left to `lucy answer`. A decision that changes or closes first drops the
   confirmation.
-- **Cancel.** c on a flight in the flights view, or on a run in the runs view, asks y/n in the footer and on y cancels the flight with `flights.cancel`, the call `lucy cancel` makes, as the owner; n, q or Esc keep it. From the runs view the call names the run, so the daemon cancels nothing if that run is no longer the flight's current one. A flight the dashboard last read as finished, in review or holding, or not flown by the Tower is refused in the footer and nothing is sent. The daemon still decides: its refusal, for a flight that changed since the last refresh, is shown the same way, and the dashboard reads again after every answer. The footer lists the key wherever a flight is under the cursor.
+- **Cancel.** c on a flight in the flights view, or on a run in the runs view, asks y/n in a box and on y cancels the flight with `flights.cancel`, the call `lucy cancel` makes, as the owner; n, q or Esc keep it. From the runs view the call names the run, so the daemon cancels nothing if that run is no longer the flight's current one. A flight the dashboard last read as finished, in review or holding, or not flown by the Tower is refused in the footer and nothing is sent. The daemon still decides: its refusal, for a flight that changed since the last refresh, is shown the same way, and the dashboard reads again after every answer. The footer lists the key wherever a flight is under the cursor.
 - **Hand-off.** Enter on a live run (queued or leased) hands the terminal to `lucy attach` on that
   run, the same lucy on the same socket, view-only (no `--input`), and the dashboard comes back when
   it detaches (q, Esc or Ctrl-C) or the run ends. Quitting the dashboard, or the hand-off, touches
