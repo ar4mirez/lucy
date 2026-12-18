@@ -231,3 +231,43 @@ func TestTUIFlightTrack(t *testing.T) {
 		t.Errorf("ascii: %q", got)
 	}
 }
+
+// Tabs in a goal read as space: every line of the two panes keeps each border in its column, and the
+// ? page's descriptions start in one column in each group (issue 268).
+func TestTUITabsKeepTheLayout(t *testing.T) {
+	for _, width := range []int{140, 100} {
+		m := frameModel(t, tuiThemeDark, width, 30)
+		m.snap.flights.Flights[0].Goal = strings.Repeat("Limit\tlogin attempts\tper account\t", 6)
+		out := screen(m)
+		if strings.Contains(out, "\t") || strings.Contains(out, `\u0009`) {
+			t.Errorf("%d: a tab is shown:\n%s", width, out)
+		}
+		left := m.listWidth()
+		for _, l := range strings.Split(out, "\n") {
+			if !strings.ContainsAny(l, "│╭╰") {
+				continue
+			}
+			for _, x := range []int{0, left - 1, left + 1, width - 1} {
+				if c := ansi.Cut(l, x, x+1); !strings.Contains("│╭╮╰╯", c) || c == "" {
+					t.Errorf("%d: no border at column %d: %q", width, x, l)
+				}
+			}
+		}
+
+		m.height = 60
+		m.Update(key("?"))
+		help := ansi.Strip(m.renderHelp())
+		at := map[string]int{}
+		for _, l := range strings.Split(help, "\n") {
+			for _, desc := range []string{"a live run", "approve the merge", "cancel the flight (", "refresh"} {
+				if i := strings.Index(l, desc); i >= 0 {
+					at[desc] = lipgloss.Width(l[:i])
+				}
+			}
+		}
+		if strings.Contains(help, "\t") || len(at) != 4 || at["approve the merge"] != at["a live run"] ||
+			at["cancel the flight ("] != at["a live run"] || at["refresh"] != at["a live run"] {
+			t.Errorf("%d: the help rows do not align %v:\n%s", width, at, help)
+		}
+	}
+}

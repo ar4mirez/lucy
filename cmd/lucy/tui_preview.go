@@ -173,7 +173,7 @@ func (m *tuiModel) runFields(p *tuiPaneText, r api.RunInfo) {
 	if r.PR > 0 {
 		p.field("pull", fmt.Sprintf("PR #%d", r.PR))
 	}
-	p.field("why", untrusted(r.Reason))
+	p.field("why", tuiText(r.Reason))
 	if r.Tokens.Input > 0 || r.Tokens.Output > 0 {
 		p.field("tokens", fmt.Sprintf("%d in%s%d out", r.Tokens.Input, m.theme.separator(), r.Tokens.Output))
 	}
@@ -201,7 +201,7 @@ func (m *tuiModel) previewLines(run string, width, room int) []string {
 	}
 	var foot []string
 	if pv.page.Asking {
-		for _, l := range prose("asking: "+untrusted(pv.page.Question), width) {
+		for _, l := range prose("asking: "+tuiText(pv.page.Question), width) {
 			foot = append(foot, t.warn.Render(l))
 		}
 	}

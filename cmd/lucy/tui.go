@@ -103,6 +103,7 @@ func runTUI(args []string, stdout, stderr io.Writer) int {
 	if noColor != "" {
 		opts = append(opts, tea.WithColorProfile(tuiColorProfile(colorprofile.Detect(os.Stdout, os.Environ()))))
 	}
+	defer noHardTabs(os.Stdin.Fd())()
 	if _, err := tea.NewProgram(m, opts...).Run(); err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1

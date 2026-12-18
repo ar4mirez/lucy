@@ -103,7 +103,7 @@ func (m *tuiModel) table() (string, []string) {
 			{title: "POSTURE", width: 7, from: tuiWide}, {title: "RUNS", width: 4, from: tuiMedium},
 			{title: "COST", width: 7}, {title: "GOAL", from: tuiWide, flex: true}}
 		for _, f := range m.snap.flights.Flights {
-			goal := untrusted(f.Goal)
+			goal := tuiText(f.Goal)
 			if f.Waiting != "" {
 				goal = "[waiting: no runner] " + goal
 			}
@@ -119,7 +119,7 @@ func (m *tuiModel) table() (string, []string) {
 				extra = fmt.Sprintf("PR #%d", r.PR)
 			}
 			rows = append(rows, []string{untrusted(r.Org + "/" + r.Run), m.runChip(r), untrusted(r.Placement),
-				r.Activity.Local().Format("15:04:05"), untrusted(extra)})
+				r.Activity.Local().Format("15:04:05"), tuiText(extra)})
 		}
 	case "decisions":
 		cols = []tuiColumn{{title: "ID", width: 12, fit: true}, {title: "STATE", width: 12},
@@ -127,7 +127,7 @@ func (m *tuiModel) table() (string, []string) {
 			{title: "SUMMARY", from: tuiMedium, flex: true}}
 		for _, d := range m.snap.decisions.Decisions {
 			rows = append(rows, []string{untrusted(d.ID), m.theme.decisionChip(d.Lifecycle), untrusted(d.Kind),
-				untrusted(d.Scope), untrusted(d.Summary)})
+				untrusted(d.Scope), tuiText(d.Summary)})
 		}
 	default:
 		cols = []tuiColumn{{title: "SEQ", width: 6, from: tuiMedium}, {title: "TIME", width: 8},
