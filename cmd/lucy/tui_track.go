@@ -60,7 +60,7 @@ func trackNote(f api.FlightInfo, placed bool) string {
 		note = "waiting: no runner"
 	}
 	if f.Reason != "" && (f.State == "grounded" || f.State == "holding") {
-		note += " (" + untrusted(f.Reason) + ")"
+		note += " (" + tuiText(f.Reason) + ")"
 	}
 	return note
 }
@@ -139,7 +139,7 @@ func (m *tuiModel) trackStrip() []string {
 	width := m.width - 2
 	title := m.theme.title.Render(untrusted(f.Org+"/"+f.Name)) + "  " + m.theme.flightChip(f.State)
 	if f.Goal != "" {
-		title += "  " + untrusted(f.Goal)
+		title += "  " + tuiText(f.Goal)
 	}
 	out := []string{m.theme.rule(m.width), "  " + m.cut(title, width)}
 	for _, l := range m.track(f, width) {

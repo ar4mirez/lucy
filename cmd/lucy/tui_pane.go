@@ -63,6 +63,12 @@ func (m *tuiModel) box(title string, lines []string, width, height int, border l
 	return append(out, border.Render(bl+strings.Repeat(h, max(width-2, 0))+br))
 }
 
+// untab turns each tab into four spaces, before text is escaped, wrapped or measured.
+func untab(s string) string { return strings.ReplaceAll(s, "\t", "    ") }
+
+// tuiText is untrusted for the TUI's free text: a tab reads as space, not as an escape.
+func tuiText(s string) string { return untrusted(untab(s)) }
+
 // prose wraps s, already escaped, at spaces to n columns.
 func prose(s string, n int) []string {
 	return strings.Split(ansi.Wrap(s, max(n, 1), ""), "\n")

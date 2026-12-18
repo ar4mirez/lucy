@@ -126,7 +126,7 @@ func (p *tuiPaneText) field(name, value string) {
 // text appends untrusted text, line by line.
 func (p *tuiPaneText) text(s string) {
 	for _, l := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
-		p.add(untrusted(strings.ReplaceAll(strings.TrimSuffix(l, "\r"), "\t", "    ")))
+		p.add(tuiText(strings.TrimSuffix(l, "\r")))
 	}
 }
 
@@ -134,20 +134,20 @@ func (p *tuiPaneText) flight(f api.FlightInfo) {
 	t := p.m.theme
 	p.add(t.title.Render(untrusted(f.Org+"/"+f.Name)) + "  " + t.flightChip(f.State))
 	if f.Goal != "" {
-		p.add(untrusted(f.Goal))
+		p.add(tuiText(f.Goal))
 	}
 	p.gap()
 	p.lines = append(p.lines, p.m.track(f, p.width)...)
 	p.gap()
 	for _, w := range []string{f.Waiting, f.StepError} {
 		if w != "" {
-			p.add(t.warn.Render(untrusted(w)))
+			p.add(t.warn.Render(tuiText(w)))
 		}
 	}
 	if !f.RetryAt.IsZero() {
 		p.field("retry", f.RetryAt.Local().Format("15:04:05"))
 	}
-	p.field("reason", untrusted(f.Reason))
+	p.field("reason", tuiText(f.Reason))
 	p.field("runway", untrusted(f.Runway))
 	p.field("shape", untrusted(f.Shape))
 	p.field("class", untrusted(f.Class))
@@ -157,11 +157,11 @@ func (p *tuiPaneText) flight(f api.FlightInfo) {
 	}
 	ready := condText(f.Ready)
 	if f.Ready.Status != "True" && f.Ready.Message != "" {
-		ready += ": " + untrusted(f.Ready.Message)
+		ready += ": " + tuiText(f.Ready.Message)
 	}
 	p.field("ready", ready)
 	if f.Dispatched.Status == "False" && f.Dispatched.Message != "" {
-		p.field("dispatch", untrusted(f.Dispatched.Message))
+		p.field("dispatch", tuiText(f.Dispatched.Message))
 	}
 	p.field("runs", strconv.Itoa(f.Runs))
 	p.field("cost", tuiCost(f.CostMicros))
@@ -193,7 +193,7 @@ func (p *tuiPaneText) latestRun(f api.FlightInfo) {
 			if r.PR > 0 {
 				p.field("pull", fmt.Sprintf("PR #%d", r.PR))
 			}
-			p.field("why", untrusted(r.Reason))
+			p.field("why", tuiText(r.Reason))
 			return
 		}
 	}
@@ -208,7 +208,7 @@ func (p *tuiPaneText) decision(d api.CatalogDecision) {
 		p.field("opened", d.Opened.Local().Format("2006-01-02 15:04"))
 	}
 	p.gap()
-	p.add(untrusted(d.Summary))
+	p.add(tuiText(d.Summary))
 	if d.Body != "" {
 		p.gap()
 		p.text(d.Body)
@@ -278,19 +278,19 @@ func (m *tuiModel) decideBox(act tuiDecide, width int) (title string, context, a
 	if act.kind == decision.KindMerge {
 		for _, d := range m.snap.decisions.Decisions {
 			if d.ID == act.id && d.Summary != "" {
-				context = prose(untrusted(d.Summary), width)
+				context = prose(tuiText(d.Summary), width)
 			}
 		}
 		return "Merge", context, m.askLines("approve the merge of "+untrusted(act.name())+" ("+act.id+")?  y/n", width)
 	}
 	for _, line := range strings.Split(act.body, "\n") {
-		context = append(context, prose(untrusted(line), width)...)
+		context = append(context, prose(tuiText(line), width)...)
 	}
 	if act.answer != "" {
-		return "Question", context, m.askLines("answer "+untrusted(act.name())+" with "+untrusted(act.answer)+"?  y/n", width)
+		return "Question", context, m.askLines("answer "+untrusted(act.name())+" with "+tuiText(act.answer)+"?  y/n", width)
 	}
 	for i, c := range act.choices {
-		ask = append(ask, prose(fmt.Sprintf("[%d] %s", i+1, untrusted(c)), width)...)
+		ask = append(ask, prose(fmt.Sprintf("[%d] %s", i+1, tuiText(c)), width)...)
 	}
 	for _, k := range m.confirmKeys() {
 		ask = append(ask, m.cut(m.theme.key.Render(k.Help().Key)+" "+m.theme.dim.Render(k.Help().Desc), width))

@@ -186,7 +186,7 @@ func (m *tuiModel) renderDetail() string {
 	run.Asking = false // a finished run asks nothing
 	title := m.theme.title.Render(escaped(d.name())) + "  " + m.theme.runChip(run)
 	if d.run.Reason != "" {
-		title += m.theme.title.Render(escaped(": " + d.run.Reason))
+		title += m.theme.title.Render(escaped(untab(": " + d.run.Reason)))
 	}
 	if d.run.PR > 0 {
 		title += m.theme.title.Render(fmt.Sprintf("  PR #%d", d.run.PR))
