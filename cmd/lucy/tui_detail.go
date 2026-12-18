@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"strings"
 
+	bkey "charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/api/client"
@@ -78,27 +80,29 @@ func (m *tuiModel) layoutDetail() {
 	m.scrollDetail(m.detail.top)
 }
 
-func (m *tuiModel) detailKey(k string) tea.Cmd {
-	page := m.detailRoom()
-	switch k {
-	case "ctrl+c":
+func (m *tuiModel) detailKey(k tea.KeyPressMsg) tea.Cmd {
+	page, keys := m.detailRoom(), m.keys
+	switch {
+	case bkey.Matches(k, keys.Interrupt):
 		return tea.Quit
-	case "q", "esc":
+	case bkey.Matches(k, keys.Back):
 		m.detail = nil
 		return m.load()
-	case "r":
+	case bkey.Matches(k, keys.Help):
+		m.help, m.helpTop = true, 0
+	case bkey.Matches(k, keys.Refresh):
 		return m.loadDetail()
-	case "down", "j":
+	case bkey.Matches(k, keys.Down):
 		m.scrollDetail(m.detail.top + 1)
-	case "up", "k":
+	case bkey.Matches(k, keys.Up):
 		m.scrollDetail(m.detail.top - 1)
-	case "pgdown", "space":
+	case bkey.Matches(k, keys.PageDown):
 		m.scrollDetail(m.detail.top + page)
-	case "pgup":
+	case bkey.Matches(k, keys.PageUp):
 		m.scrollDetail(m.detail.top - page)
-	case "home", "g":
+	case bkey.Matches(k, keys.Top):
 		m.scrollDetail(0)
-	case "end", "G":
+	case bkey.Matches(k, keys.Bottom):
 		m.scrollDetail(len(m.detail.lines))
 	}
 	return nil
@@ -152,43 +156,42 @@ func eventLines(events []api.EventInfo, width int) []string {
 	return out
 }
 
-// wrap splits s into lines of at most n runes.
+// wrap splits s into lines of at most n columns.
 func wrap(s string, n int) []string {
-	r := []rune(s)
-	var out []string
-	for len(r) > n {
-		out, r = append(out, string(r[:n])), r[n:]
-	}
-	return append(out, string(r))
+	return strings.Split(ansi.Hardwrap(s, n, true), "\n")
 }
 
 func (m *tuiModel) renderDetail() string {
 	d := m.detail
-	title := d.name() + "  " + d.run.State
+	run := d.run
+	run.Asking = false // a finished run asks nothing
+	title := m.theme.title.Render(escaped(d.name())) + "  " + m.theme.runChip(run)
 	if d.run.Reason != "" {
-		title += ": " + d.run.Reason
+		title += m.theme.title.Render(escaped(": " + d.run.Reason))
 	}
 	if d.run.PR > 0 {
-		title += fmt.Sprintf("  PR #%d", d.run.PR)
+		title += m.theme.title.Render(fmt.Sprintf("  PR #%d", d.run.PR))
 	}
 	var b strings.Builder
-	b.WriteString(tuiTitle.Render(cut(escaped(title), m.width)) + "\n\n")
+	b.WriteString(m.cut(title, m.width) + "\n\n")
 	switch {
 	case d.err != nil:
-		fmt.Fprintf(&b, "  cannot read the run's events: %s\n", untrusted(d.err.Error()))
+		b.WriteString(m.theme.bad.Render("  cannot read the run's events: "+untrusted(d.err.Error())) + "\n")
 	case !d.loaded:
-		b.WriteString(tuiDim.Render("  reading…") + "\n")
+		b.WriteString(m.theme.dim.Render("  reading"+m.theme.ellipsis()) + "\n")
 	case len(d.lines) == 0:
-		b.WriteString(tuiDim.Render("  the run stored no events") + "\n")
+		b.WriteString(m.theme.dim.Render("  the run stored no events") + "\n")
 	}
 	end := min(d.top+m.detailRoom(), len(d.lines))
 	for _, l := range d.lines[d.top:end] {
 		b.WriteString("  " + l + "\n")
 	}
-	hint := "q/esc back  j/k pgup/pgdn g/G scroll  r reload"
+	k := m.keys
+	hint := m.theme.helpView(0).ShortHelpView([]bkey.Binding{k.Back, described(k.Down, "j/k pgup/pgdn g/G", "scroll"),
+		described(k.Refresh, "r", "reload"), k.Help})
 	if len(d.lines) > 0 {
-		hint += fmt.Sprintf("  %d-%d of %d", d.top+1, end, len(d.lines))
+		hint += m.theme.dim.Render(fmt.Sprintf("  %d-%d of %d", d.top+1, end, len(d.lines)))
 	}
-	b.WriteString("\n" + tuiDim.Render(cut(hint, m.width)))
+	b.WriteString("\n" + m.cut(hint, m.width))
 	return b.String()
 }

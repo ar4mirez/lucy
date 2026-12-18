@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 
+	bkey "charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/ar4mirez/lucy/internal/api"
@@ -131,16 +132,16 @@ func (m *tuiModel) askCancel() {
 
 // confirmKey answers the open y/n: y sends the cancel, n, q or esc drop it, ctrl+c quits; any other
 // key leaves the question open.
-func (m *tuiModel) confirmKey(k string) tea.Cmd {
+func (m *tuiModel) confirmKey(k tea.KeyPressMsg) tea.Cmd {
 	target := *m.confirm
-	switch k {
-	case "ctrl+c":
+	switch {
+	case bkey.Matches(k, m.keys.Interrupt):
 		return tea.Quit
-	case "y", "Y":
+	case bkey.Matches(k, m.keys.CancelYes):
 		m.confirm = nil
-		m.note = "cancelling " + target.name() + "…"
+		m.note = "cancelling " + target.name() + m.theme.ellipsis()
 		return m.sendCancel(target)
-	case "n", "N", "q", "esc":
+	case bkey.Matches(k, m.keys.CancelNo):
 		m.confirm = nil
 		m.note = "not cancelled: " + target.name()
 	}

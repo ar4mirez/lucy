@@ -42,7 +42,7 @@ func feed(m *tuiModel, cmd tea.Cmd) tea.Cmd {
 func TestTUICancelsAFlightAfterYes(t *testing.T) {
 	d := &tuiDaemon{}
 	m := tuiCancelModel(t, d, tuiSnap())
-	if out := m.render(); !strings.Contains(out, "c cancel flight") {
+	if out := screen(m); !strings.Contains(out, "c cancel flight") {
 		t.Fatalf("the footer does not list the cancel key:\n%s", out)
 	}
 	// n, q and esc leave it alone, and send nothing.
@@ -50,7 +50,7 @@ func TestTUICancelsAFlightAfterYes(t *testing.T) {
 		if _, cmd := m.Update(key("c")); cmd != nil || m.confirm == nil {
 			t.Fatalf("c did not ask: %v", cmd)
 		}
-		if out := m.render(); !strings.Contains(out, "cancel flight acme/f1?") || !strings.Contains(out, "y/n") {
+		if out := screen(m); !strings.Contains(out, "cancel flight acme/f1?") || !strings.Contains(out, "y/n") {
 			t.Fatalf("no y/n:\n%s", out)
 		}
 		if _, cmd := m.Update(key("j")); cmd != nil || m.confirm == nil {
@@ -59,7 +59,7 @@ func TestTUICancelsAFlightAfterYes(t *testing.T) {
 		if _, cmd := m.Update(key(no)); cmd != nil || m.confirm != nil {
 			t.Fatalf("%s: %v", no, cmd)
 		}
-		if out := m.render(); !strings.Contains(out, "not cancelled: acme/f1") {
+		if out := screen(m); !strings.Contains(out, "not cancelled: acme/f1") {
 			t.Fatalf("after %s:\n%s", no, out)
 		}
 	}
@@ -76,7 +76,7 @@ func TestTUICancelsAFlightAfterYes(t *testing.T) {
 	if got := d.cancelCalls(); !slices.Equal(got, []api.CancelParams{{Org: "acme", Flight: "f1"}}) {
 		t.Fatalf("cancel called with %v", got)
 	}
-	if out := m.render(); !strings.Contains(out, "cancelled acme/f1: grounded; run acme/f1#2 told to stop") {
+	if out := screen(m); !strings.Contains(out, "cancelled acme/f1: grounded; run acme/f1#2 told to stop") {
 		t.Fatalf("after the cancel:\n%s", out)
 	}
 	if next == nil {
@@ -94,17 +94,17 @@ func TestTUICancelsFromTheRunsView(t *testing.T) {
 	snap.flights.Flights[0].LatestRun = "acme/f1#2"
 	m := tuiCancelModel(t, d, snap)
 	m.Update(key("2"))
-	if out := m.render(); !strings.Contains(out, "c cancel flight") {
+	if out := screen(m); !strings.Contains(out, "c cancel flight") {
 		t.Fatalf("the runs footer does not list the cancel key:\n%s", out)
 	}
 	m.Update(key("j")) // the older run, f1#1
 	m.Update(key("c"))
-	if m.confirm != nil || !strings.Contains(m.render(), "not cancelled: run acme/f1#1 is not flight acme/f1's current run (run 2)") {
-		t.Fatalf("an older run:\n%s", m.render())
+	if m.confirm != nil || !strings.Contains(screen(m), "not cancelled: run acme/f1#1 is not flight acme/f1's current run (run 2)") {
+		t.Fatalf("an older run:\n%s", screen(m))
 	}
 	m.Update(key("k")) // the live run, f1#2
 	m.Update(key("c"))
-	if out := m.render(); !strings.Contains(out, "cancel flight acme/f1#2?") {
+	if out := screen(m); !strings.Contains(out, "cancel flight acme/f1#2?") {
 		t.Fatalf("no y/n:\n%s", out)
 	}
 	_, cmd := m.Update(key("y"))
@@ -133,7 +133,7 @@ func TestTUIRefusesToCancelAFinishedFlight(t *testing.T) {
 			if _, cmd := m.Update(key("c")); cmd != nil || m.confirm != nil {
 				t.Fatalf("%q, view %s: asked or sent", state, tab)
 			}
-			if out := m.render(); !strings.Contains(out, want) {
+			if out := screen(m); !strings.Contains(out, want) {
 				t.Errorf("%q, view %s: no %q in:\n%s", state, tab, want, out)
 			}
 			if m.Update(key("y")); m.confirm != nil {
@@ -154,7 +154,7 @@ func TestTUIShowsTheDaemonsRefusal(t *testing.T) {
 	m.Update(key("c"))
 	_, cmd := m.Update(key("y"))
 	feed(m, cmd)
-	if out := m.render(); !strings.Contains(out, "not cancelled: acme/f1: invalid params: flight acme/f1 has no run to cancel (it is grounded)") {
+	if out := screen(m); !strings.Contains(out, "not cancelled: acme/f1: invalid params: flight acme/f1 has no run to cancel (it is grounded)") {
 		t.Fatalf("the refusal:\n%s", out)
 	}
 }
@@ -165,11 +165,11 @@ func TestTUICancelKeyOnlyWhereFlightsAre(t *testing.T) {
 	m := tuiCancelModel(t, d, tuiSnap())
 	for _, tab := range []string{"3", "4"} {
 		m.Update(key(tab))
-		if out := m.render(); strings.Contains(out, "c cancel flight") {
+		if out := screen(m); strings.Contains(out, "c cancel flight") {
 			t.Fatalf("view %s lists the cancel key:\n%s", tab, out)
 		}
-		if m.Update(key("c")); m.confirm != nil || !strings.Contains(m.render(), "pick one in the flights or runs view") {
-			t.Fatalf("c in view %s:\n%s", tab, m.render())
+		if m.Update(key("c")); m.confirm != nil || !strings.Contains(screen(m), "pick one in the flights or runs view") {
+			t.Fatalf("c in view %s:\n%s", tab, screen(m))
 		}
 	}
 	if got := d.cancelCalls(); len(got) != 0 {
