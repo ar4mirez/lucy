@@ -98,7 +98,7 @@ func (ConfigReloadFailed) EventVersion() int { return 1 }
 
 // Registry returns the event registry the daemon opens the store with.
 func Registry() (*eventstore.Registry, error) {
-	payloads := append(spec.Payloads(), Started{}, Stopped{}, ConfigReloadFailed{}, server.CommandEvent{}, policy.DecisionRecord{})
+	payloads := append(spec.Payloads(), Started{}, Stopped{}, ConfigReloadFailed{}, FlightCreated{}, server.CommandEvent{}, policy.DecisionRecord{})
 	payloads = append(append(append(payloads, runner.Payloads()...), sandbox.Payloads()...), gateway.Payloads()...)
 	payloads = append(append(append(payloads, capability.Payloads()...), vault.Payloads()...), worktree.Payloads()...)
 	payloads = append(append(append(append(payloads, tower.Payloads()...), supervise.Payloads()...), shadow.Payloads()...), bench.Payloads()...)
@@ -521,6 +521,9 @@ func Run(ctx context.Context, opts Options) error {
 			return hosted.reload(context.WithoutCancel(ctx), store, opts.ResourcesDir, opts.Dispatch, gate, refresh)
 		},
 		LastReload: hosted.lastReloadOutcome,
+		NewFlight: func(ctx context.Context, p api.FlightNewParams, by string) (api.FlightNewResult, error) {
+			return hosted.newFlight(ctx, store, opts.ResourcesDir, p, by, forge.readIssue, opts.Dispatch, gate, refresh)
+		},
 		Supervisors: func(ctx context.Context) ([]api.SupervisorUsage, error) {
 			return hosted.supervisorUsage(ctx, store, opts.Supervise)
 		},

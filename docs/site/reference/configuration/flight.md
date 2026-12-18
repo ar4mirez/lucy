@@ -2,7 +2,7 @@
 id: site-config-flight
 title: Flight
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-SPEC-012, LUCY-POL-005, LUCY-RUN-012]
 ---
@@ -50,3 +50,12 @@ spec:
 ```
 
 See [Clearance and Holding](../../concepts.md#clearance-and-holding) for how postures affect approval.
+
+## Write one without YAML
+
+`lucy flight new` writes this file for you from flags, checked as `lucy config validate` checks it, and reloads: `--dry-run` prints the YAML, `--from-issue <n>` fills the goal, acceptance and closes from an issue, and with no `--autonomy` the Runway's posture applies. An invalid Flight, or a name in use, writes nothing and lists why. The MCP tool `flight_new` does the same. [Writing a Flight without YAML](https://github.com/ar4mirez/lucy/blob/main/docs/tech/flight-new.md)
+
+```sh
+lucy flight new --org acme --runway web --name fix-login --class web-fix \
+  --goal "fix the login page" --acceptance "the login test passes"
+```
