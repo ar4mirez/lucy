@@ -23,8 +23,8 @@ import (
 )
 
 // The oracle is LUCY-VIEW-002 and D5: the TUI shows orgs, flights, runs, decisions and events,
-// hands off to lucy attach, never owns a session, and refreshes by reading only; its one write, the
-// cancel key, sends lucy cancel's call after a y; what runs wrote is escaped.
+// hands off to lucy attach, never owns a session, and refreshes by reading only; it writes only on the
+// owner's y: the cancel key's call, an approval or an answer (issue 258); what runs wrote is escaped.
 
 func tuiSnap() tuiSnapshot {
 	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
@@ -294,6 +294,8 @@ type tuiDaemon struct {
 	events    []api.EventInfo    // answered one per page to events.list of a run
 	cancels   []api.CancelParams // the flights.cancel calls
 	cancelErr *api.Error         // when set, the answer to flights.cancel
+	sent      []string           // each approval or answer: the method and its params
+	refuse    string             // when set, approvals and answers are refused with it
 }
 
 func (d *tuiDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -321,9 +323,17 @@ func (d *tuiDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": res})
 		return
 	}
+	if req.Method == api.MethodApprove || req.Method == api.MethodAnswer {
+		d.sent = append(d.sent, req.Method+" "+string(req.Raw))
+	}
 	d.mu.Unlock()
 	results := map[string]any{api.MethodStatus: api.Status{EventHead: 3}, api.MethodFlights: api.FlightList{}, api.MethodRuns: api.RunsPage{Runs: d.runs},
-		api.MethodDecList: api.CatalogList{}, api.MethodEvents: api.EventsPage{}}
+		api.MethodDecList: api.CatalogList{}, api.MethodEvents: api.EventsPage{},
+		api.MethodApprove: api.ApproveResult{Flight: "f1", State: "review"}, api.MethodAnswer: api.AnswerResult{Flight: "f1", State: "flying"}}
+	if d.refuse != "" && (req.Method == api.MethodApprove || req.Method == api.MethodAnswer) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": api.NewError(api.CodeInvalidParams, d.refuse)})
+		return
+	}
 	if req.Method == api.MethodEvents && req.Params.Run != "" {
 		page := api.EventsPage{Events: []api.EventInfo{}}
 		for i, e := range d.events {
@@ -398,5 +408,146 @@ func TestTUIStoredViewSaysWhyARunEnded(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("lucy events --run lacks %q:\n%s", want, out.String())
 		}
+	}
+}
+
+// decisionsModel is a dashboard on d, on its decisions view, showing ds.
+func decisionsModel(t *testing.T, d *tuiDaemon, ds ...api.CatalogDecision) *tuiModel {
+	t.Helper()
+	m := newTUI(tuiClient(t, d), func(string) *exec.Cmd { return nil })
+	snap := tuiSnap()
+	snap.gen, snap.decisions.Decisions = m.gen, ds
+	m.Update(snap)
+	m.Update(key("3"))
+	return m
+}
+
+var (
+	tuiMerge    = api.CatalogDecision{ID: "DEC-0007", Kind: "merge", Org: "acme", Subject: "f1", Scope: "flight:acme/f1", Summary: "a merge holds"}
+	tuiQuestion = api.CatalogDecision{ID: "DEC-0008", Kind: "question", Org: "acme", Subject: "f2", Scope: "flight:acme/f2",
+		Summary: "the Pilot asks", Body: "Which\x1b[2K account? (staging (safe) | production)"}
+)
+
+// a on a held merge asks y/n; only y sends flights.approve, and the result is shown (issue 258).
+func TestTUIApprovesAMergeAfterYes(t *testing.T) {
+	d := &tuiDaemon{}
+	m := decisionsModel(t, d, tuiMerge)
+	if out := m.render(); !strings.Contains(out, "a approve merge") {
+		t.Fatalf("the footer lacks the key:\n%s", out)
+	}
+	for _, no := range []string{"n", "q", "esc"} {
+		m.Update(key("a"))
+		if out := m.render(); !strings.Contains(out, "approve the merge of acme/f1 (DEC-0007)?  y/n") {
+			t.Fatalf("no y/n:\n%s", out)
+		}
+		if _, cmd := m.Update(key("j")); cmd != nil || m.decide == nil {
+			t.Fatal("another key closed the y/n")
+		}
+		if _, cmd := m.Update(key(no)); cmd != nil || m.decide != nil {
+			t.Fatalf("%s did not cancel", no)
+		}
+	}
+	if len(d.sent) != 0 {
+		t.Fatalf("sent without a yes: %v", d.sent)
+	}
+	m.Update(key("a"))
+	_, send := m.Update(key("y"))
+	if send == nil {
+		t.Fatal("y sent nothing")
+	}
+	if _, reload := m.Update(send()); reload == nil {
+		t.Fatal("the dashboard did not read again")
+	}
+	if want := []string{`flights.approve {"flight":"f1"}`}; !slices.Equal(d.sent, want) {
+		t.Fatalf("sent %v", d.sent)
+	}
+	if out := m.render(); !strings.Contains(out, "approved acme/f1: review") {
+		t.Fatalf("no result:\n%s", out)
+	}
+	d.refuse = "flight f1 holds for no approval"
+	m.Update(key("a"))
+	_, send = m.Update(key("y"))
+	m.Update(send())
+	if out := m.render(); !strings.Contains(out, "not approved acme/f1: invalid params: flight f1 holds for no approval") {
+		t.Fatalf("no refusal:\n%s", out)
+	}
+}
+
+// a on a question lists its options; a number picks one and y sends it with questions.answer.
+func TestTUIAnswersAQuestionWithAnOfferedOption(t *testing.T) {
+	d := &tuiDaemon{}
+	m := decisionsModel(t, d, tuiQuestion)
+	if out := m.render(); !strings.Contains(out, "a answer") || strings.Contains(out, "a approve") {
+		t.Fatalf("the footer:\n%s", out)
+	}
+	m.Update(key("a"))
+	out := m.render()
+	for _, want := range []string{`Which\u001B[2K account?`, "[1] staging (safe)", "[2] production", "1-2 pick"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("no %q in:\n%q", want, out)
+		}
+	}
+	// Neither y nor a number out of range sends or picks anything.
+	for _, k := range []string{"y", "3"} {
+		if _, cmd := m.Update(key(k)); cmd != nil || m.decide == nil || m.decide.answer != "" {
+			t.Fatalf("%s: %v", k, m.decide)
+		}
+	}
+	m.Update(key("2"))
+	if out := m.render(); !strings.Contains(out, "answer acme/f2 with production?  y/n") || tuiTabs[m.tab] != "decisions" {
+		t.Fatalf("no y/n:\n%s", out)
+	}
+	_, send := m.Update(key("y"))
+	if send == nil {
+		t.Fatal("y sent nothing")
+	}
+	m.Update(send())
+	if want := []string{`questions.answer {"flight":"f2","answer":"production"}`}; !slices.Equal(d.sent, want) {
+		t.Fatalf("sent %v", d.sent)
+	}
+	if out := m.render(); !strings.Contains(out, "answered acme/f2: flying") {
+		t.Fatalf("no result:\n%s", out)
+	}
+}
+
+// A decision the dashboard cannot settle offers no key and opens nothing; one that closes or changes
+// under an open y/n is dropped; the key belongs to the decisions view only.
+func TestTUIDecisionKeyOnlyWhereItApplies(t *testing.T) {
+	d := &tuiDaemon{}
+	for _, c := range []struct{ kind, body, want string }{
+		{"question", "Which account?", "offers no options: answer with lucy answer f1 <answer>"},
+		{"question", "A? (a | b)\nB? (c | d)", "asks several questions"},
+		{"question", "Retry (optional)", "offers no options"},
+		{"container", "", "settled outside the dashboard: lucy sandbox confirm"},
+	} {
+		x := api.CatalogDecision{ID: "DEC-0009", Kind: c.kind, Org: "acme", Subject: "f1", Body: c.body,
+			Options: []api.CatalogOption{{ID: "confirm", Description: "lucy sandbox confirm acme down 1"}}}
+		m := decisionsModel(t, d, x)
+		if out := m.render(); strings.Contains(out, "a answer") || strings.Contains(out, "a approve") {
+			t.Errorf("%q: the footer offers a key:\n%s", c.body, out)
+		}
+		m.width = 200
+		if _, cmd := m.Update(key("a")); cmd != nil || m.decide != nil || !strings.Contains(m.render(), c.want) {
+			t.Errorf("%q:\n%s", c.body, m.render())
+		}
+	}
+	m := decisionsModel(t, d, tuiMerge)
+	m.Update(key("1"))
+	if m.Update(key("a")); m.decide != nil || strings.Contains(m.render(), "a approve") {
+		t.Fatal("the key acts outside the decisions view")
+	}
+	m.Update(key("3"))
+	m.Update(key("a"))
+	snap := tuiSnap()
+	snap.gen = m.gen
+	newer := tuiMerge
+	newer.ID = "DEC-0010"
+	snap.decisions.Decisions = []api.CatalogDecision{newer}
+	m.Update(snap)
+	if _, cmd := m.Update(key("y")); cmd != nil || m.decide != nil || !strings.Contains(m.render(), "DEC-0007 changed or closed: nothing sent") {
+		t.Fatalf("a superseded decision:\n%s", m.render())
+	}
+	if len(d.sent) != 0 {
+		t.Fatalf("sent %v", d.sent)
 	}
 }
