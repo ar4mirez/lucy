@@ -21,6 +21,11 @@ func (m *tuiModel) paneTitle() string {
 	switch tuiTabs[m.tab] {
 	case "flights":
 		return "Flight"
+	case "runs":
+		if r, ok := m.selectedRun(); ok && tuiLive(r) {
+			return "Live"
+		}
+		return "Run"
 	case "events":
 		return "Event"
 	}
@@ -40,6 +45,8 @@ func (m *tuiModel) listTitle() string {
 	switch tuiTabs[m.tab] {
 	case "flights":
 		return "Flights"
+	case "runs":
+		return "Runs"
 	case "decisions":
 		return "Waiting on you"
 	}

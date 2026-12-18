@@ -2,7 +2,7 @@
 id: tech-viewers
 title: "lucy: viewers"
 status: active
-version: 17
+version: 18
 owner: ar4mirez
 requirements: [LUCY-VIEW-001, LUCY-VIEW-002, LUCY-VIEW-004, LUCY-VIEW-003, LUCY-VIEW-005, LUCY-VIEW-007]
 ---
@@ -52,17 +52,19 @@ does not exist is refused with the flight's runs and what its next one waits on.
 emulator: each org's flights and live runs, and how many decisions wait on the owner, on one
 line, then four views, switched with tab or 1-4.
 
-- **Views.** Flights (state, readiness, runway, posture, runs, cost, goal); runs, newest first
-  (state, asking, placement, last activity, pull request or reason); the decisions that wait on the
+- **Views.** Flights (state, readiness, runway, posture, runs, cost, goal); runs, the live ones
+  then the finished, each newest first (state, asking, placement, last activity, pull request or reason); the decisions that wait on the
   owner; the latest 20 events. It reads the daemon every two seconds, with queries only (`status.get`, `flights.list`,
-  `runs.list`, `decisions.list`, `events.list`). Besides what you confirm (below), it writes nothing.
+  `runs.list`, `decisions.list`, `events.list`); only the preview (below) also calls `attach.read`, a
+  query. Besides what you confirm (below), it writes nothing.
 - **Layout.** A header (versions, decisions that need the owner, live runs), the orgs' counts and
   warnings, a tab bar, and one table per view. A column names the narrowest list that shows it
   (all from 100 columns, fewer from 60, name, state and one more below); under 12 rows the tab bar
   goes.
-- **Panes.** From 100 columns, flights, decisions and events are a list beside the selected item's
-  detail; under 100 they are one pane, and enter opens the detail (j/k scroll, q or Esc back). The
-  detail is built from the refresh's reads only. An opened detail follows its item across a
+- **Panes.** From 100 columns, every view is a list beside the selected item's detail; under 100
+  there is one pane, and in the flights, decisions and events views enter opens the detail (j/k
+  scroll, q or Esc back). Except for the live preview, the detail is built from the refresh's reads
+  only. An opened detail follows its item across a
   refresh and closes when the item is gone. A flight's path is drawn from its state only, so a
   grounded flight shows no position; under 100 columns it also shows under the flights list.
 - **Confirmations.** A y/n or a picker is a box: an approval or an answer takes the detail pane
@@ -80,8 +82,16 @@ line, then four views, switched with tab or 1-4.
   run, the same lucy on the same socket, view-only (no `--input`), and the dashboard comes back when
   it detaches (q, Esc or Ctrl-C) or the run ends. Quitting the dashboard, or the hand-off, touches
   no session.
+- **Live preview.** From 100 columns, the selected live run's pane previews its session, read-only:
+  `attach.read` for that one run, only once the cursor has rested on it (0.4 s), never for another
+  run and not from the two-second refresh. It reads the run's backlog, then waits for new events as
+  `lucy attach` does, keeps the latest 200, and shows the last lines that fit, with an open
+  question. It stops when the run ends, the cursor moves off, the pane leaves the screen, or enter
+  hands off; a failed read is shown and not retried until r. It sends nothing: answering stays with
+  `lucy attach --input` or `lucy answer`. Under 100 columns there is no preview.
 - **Finished runs.** Enter on any other run shows what it stored, the events
-  `lucy events --run <org>/<run>` lists, with their output and logs, scrollable. The dashboard reads
+  `lucy events --run <org>/<run>` lists, with their output and logs, in a scrollable viewport; from
+  100 columns the run's facts and its flight's path are in a box beside it. The dashboard reads
   them once and stops refreshing until q or Esc goes back to the list; r reads them again.
 - **Untrusted text.** Everything a run, forge or config wrote is escaped as the CLI escapes it,
   before it is styled.

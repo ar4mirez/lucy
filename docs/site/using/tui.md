@@ -2,7 +2,7 @@
 id: site-using-tui
 title: The dashboard
 status: active
-version: 5
+version: 6
 owner: ar4mirez
 requirements: []
 ---
@@ -33,7 +33,7 @@ question with one of its offered options, and cancel a flight; everything else y
 | `↑` `↓`, `j` `k` | Move the selection |
 | `c` | Flights and runs views: cancel the selected flight, after `y` |
 | `r` | Refresh now |
-| `Enter` | Runs view: open the selected run. Other views under 100 columns: open the detail |
+| `Enter` | Runs view: attach to a live run, or open a finished one. Other views under 100 columns: open the detail |
 | `a` | Decisions view: approve the selected merge, or answer the selected question |
 | `?` | Show every key; `?`, `q` or `Esc` closes it |
 | `q`, `Esc`, `Ctrl-C` | Back, or quit |
@@ -45,9 +45,10 @@ The footer lists the keys that act on what is selected.
 The header shows this binary's version and the daemon's, how many decisions need you and how many
 runs are live. Under it are each org's counts, any warning, and the tab bar.
 
-Each view is a table. From 100 columns, the Flights, Decisions and Events views also show the
-selected item's detail on the right. Under 100 columns there is one pane: `Enter` opens the detail,
-`j` `k` scroll it, and `q` or `Esc` go back. The Runs view is always one table.
+Each view is a table. From 100 columns, every view also shows the selected item's detail on the
+right. Under 100 columns there is one pane: in the Flights, Decisions and Events views `Enter` opens
+the detail, `j` `k` scroll it, and `q` or `Esc` go back. The Runs view lists the live runs first,
+then the finished ones.
 
 A narrower list shows fewer columns (with two panes, the list's width counts, and the detail shows
 the rest):
@@ -123,11 +124,18 @@ A question with no options, or with several questions at once, is answered with
 `lucy answer <flight> <answer>`. Other decisions are settled from the CLI; `lucy decisions` names
 the command. If the decision changes or closes before you confirm, nothing is sent.
 
+## Previewing a live run
+
+From 100 columns, rest the selection on a live run and the pane beside the list shows the latest of
+its session as it happens, with its question if it is asking. It is view only and reads only that
+run. `Enter` still hands the whole terminal to `lucy attach`. If the preview cannot be read it says
+why; `r` tries again.
+
 ## Opening a run
 
 - A **live** run (queued or running) opens `lucy attach`, view only. Leave with `q`, `Esc` or
   `Ctrl-C`. The run is not affected.
 - A **finished** run opens its stored output. Scroll with `j` `k`, `PgUp` `PgDn`, `g` and `G`;
-  `r` reloads.
+  `r` reloads. From 100 columns the run's tokens, cost and flight path are beside it.
 
 To type into a live run, use `lucy attach --input 'acme/greeting#1'`.
