@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -67,8 +68,10 @@ func TestForgeGatewayThroughTheDaemonAPI(t *testing.T) {
 	}
 	caps := f.srv.opts.Capabilities
 	runToken := leaseCapability(t, f)
+	// A run's token covers only the org's model route, which this org has none of: not the
+	// ordinary route, and never the forge's.
 	runCap, err := caps.Verify(ctx, runToken, "acme", "ordinary")
-	if err != nil || !slices.Equal(runCap.Routes, []string{"ordinary"}) {
+	if !errors.Is(err, capability.ErrScope) || runCap.Run == "" || len(runCap.Routes) != 0 {
 		t.Fatalf("run route scope: %+v, %v", runCap, err)
 	}
 	// A token already issued with that route is still refused when the daemon checks it.

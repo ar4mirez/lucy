@@ -1,0 +1,51 @@
+---
+id: tech-egress
+title: A Pilot run's egress
+status: active
+version: 1
+owner: ar4mirez
+requirements: [LUCY-CRED-001, LUCY-CRED-003, LUCY-SBX-001, LUCY-SBX-002]
+---
+
+# A Pilot run's egress
+
+What a Pilot's shell in its org's container can reach while its run lives, besides the run's git socket ([sandbox-pilots](sandbox-pilots.md)): the run's gateway socket, and the container's network. lucy narrows both to what the run needs. The gateway side is built and enforced. The network side is built in lucy behind `sandbox.Egress` and needs a berth feature that does not exist yet ([below](#the-berth-dependency)).
+
+## The run's gateway token
+
+A run's [capability](capability.md) covers only what a run needs, the org's [model route](gateway.md#the-model-route), and nothing else (`Server.issueRunCapability`):
+
+- **Its routes.** The token's routes are the org's route named `models`, when the org has one that is not marked `for: daemon` or `for: push`. No other ordinary route is on it, so a forge route an org keeps for its own tools (a token for `api.github.com`, say) is refused to a run with `capability refused: not for this org or route`, reads included. An org with no model route gives its runs a token with no route at all.
+- **Read-only, for every run.** Every run's token, a ship run's as much as a research run's, is read-only: on the model route it allows GET and HEAD, and POST only to the two model calls (`/v1/messages` and `/v1/messages/count_tokens`). Anything else the route's rules allow, such as the batches or files APIs, is refused as `read-only`. A ship run delivers its work through its git socket and the push gate, and the daemon opens its pull request through its own `for: daemon` route, so no run needs a write of its own.
+- **No forge write is reachable.** A Pilot's shell can call the run's gateway socket as its harness does. Through it, it reaches no forge write: no ordinary route but the model's, never a `for: daemon` or `for: push` route, which need capabilities lucy never gives a run, and never `git-receive-pack`.
+- **Model calls are metered against the run.** The gateway cannot tell the harness's model calls from a shell's in the same container: both come over the same socket with the same token. So a shell's model call is not refused, but it is recorded as the harness's are. Each forwarded call is a `gateway.forwarded` event on the org's `gateway/<org>` stream that names the run and the token's id, after a recorded policy decision that names the run, so every model call a run makes, whoever in the container made it, is counted against that run. The token dies with the run's lease, and never lives past four hours from its first ([capabilities](capability.md)).
+
+Every refusal is a `gateway.denied` event with the run, the token's id and the reason.
+
+## The run's network
+
+The org's berth container reaches the hosts of its firewall allowlist (`berth fw allow`), which serves the owner's own sessions as well as lucy's runs. A run should reach less: its Runway's package registries.
+
+- **The run's egress set** is its Runway's `spec.egress`: lowercase host names, optionally under `*.` for their subdomains, or provider presets such as `@go`, at most 64, none twice (`sandbox.CheckEgress`, and the Runway schema). Empty or absent, the run reaches no host at all; its sockets are mounted, not network, so its model, git and gateway still work.
+- **Narrowed while the run holds the container.** A runner placed in containers reads the set from its `--resources` at each run, as it reads the Runway's repository. Once a run claims its org's container, and before the Pilot or any check process starts there, the runner asks the provider to narrow the container's network to the set (`sandbox.Egress.NarrowEgress`, the run's process name as the holder). It lifts it (`LiftEgress`) when the run releases the container, after the run's processes are removed and before the container is free for the org's next run. This covers a Pilot run, a review-only continuation and a validation run alike: each runs the work's code in the container through its checks. The run's record says which set its container reaches.
+- **Never wider than the org.** The provider must refuse a host the org's allowlist does not hold, so a Runway cannot add a host the owner did not allow.
+- **Fails closed when it can.** A set that does not check refuses the run. A provider that can narrow and fails refuses the run too, after lifting what it may have narrowed. A lift that fails leaves the container narrowed, never wider, and is logged.
+- **When the provider cannot narrow.** A provider without `sandbox.Egress`, or one that answers `ErrUnsupported` or `ErrNotFound`, leaves the container on the org's whole allowlist. The run goes on, and its record says `org <org>'s container keeps its whole firewall allowlist during this run, not the run's egress set`. `lucy runner --require-egress` refuses such a run instead, before anything starts in the container.
+
+## The berth dependency
+
+berth (API v1, up to 0.17.0) has no way to narrow a container's network for a while: its firewall allowlist is per org, and changing it is the owner's `berth fw allow`. So lucy's berth client does not implement `sandbox.Egress`, and every run today keeps its org's whole allowlist, as its record says. What lucy needs from berth, as an API it can call with the writes scope:
+
+- `PUT /v1/orgs/{org}/egress/{holder}` with `{"hosts": [...]}`: narrow the running container's outbound network to those hosts and presets, as berth's own allowlist entries name them, until lifted. One narrowing per container: a new one replaces any held. A host or preset the org's allowlist does not hold is a 400, nothing changed. It answers once the firewall enforces it, and the narrowing holds across a restart of the container. A process already connected outside the set is cut off.
+- `DELETE /v1/orgs/{org}/egress/{holder}`: lift it, if `holder` holds it; otherwise nothing changes. Both answer 200, and berth's error documents otherwise.
+- `GET /v1/orgs/{org}/egress`: what the container reaches now, for `lucy preflight` and the owner.
+
+When berth ships it, its OpenAPI excerpt in `internal/sandbox/berth/testdata` takes the new operations, the client implements `sandbox.Egress` against them with a contract test, and the fake berth (`berthtest`) serves them.
+
+## What is left
+
+- **Until berth narrows it, the container's network is the org's.** A Pilot's shell reaches every host of the org's allowlist, and what it sends there is out of lucy's sight. Use `--require-egress` to run nothing until it can be narrowed, or keep the org's allowlist to what its runs need.
+- **The model is the shell's too.** A shell can spend the run's model calls for as long as the run lives, and send the model what it read. That is metered and recorded against the run, not refused.
+- **A host in the set is the shell's too.** A package registry in the set receives whatever a shell sends it, in a request's path, headers or body. The set bounds where a run's data can go, not what.
+- **DNS.** Whether a narrowed container still resolves names outside its set is berth's to decide. Name lookups can carry data out.
+- **Inside the container nothing separates the run's processes**, as before ([SECURITY.md](../../SECURITY.md#what-is-left)).
