@@ -2,7 +2,7 @@
 id: tech-viewers
 title: "lucy: viewers"
 status: active
-version: 14
+version: 15
 owner: ar4mirez
 requirements: [LUCY-VIEW-001, LUCY-VIEW-002, LUCY-VIEW-004, LUCY-VIEW-003, LUCY-VIEW-005, LUCY-VIEW-007]
 ---
@@ -55,8 +55,13 @@ line, then four views, switched with tab or 1-4.
 - **Views.** Flights (state, readiness, runs, goal); runs, newest first (state, asking, placement,
   last activity, pull request or reason); the decisions that wait on the owner; the latest 20
   events. It reads the daemon every two seconds, with queries only (`status.get`, `flights.list`,
-  `runs.list`, `decisions.list`, `events.list`): answering and approving stay with `lucy answer`
-  and `lucy approve`.
+  `runs.list`, `decisions.list`, `events.list`). Besides what you confirm (below), it writes nothing.
+- **Acting on a decision.** In the decisions view, `a` approves a held merge (`flights.approve`,
+  as `lucy approve`) or answers a question with one of the options the Pilot offered
+  (`questions.answer`, as `lucy answer`), each only after `y`. The options are read from the
+  question's text, one `question (a | b)` line per question; a prompt with several questions, or
+  with none offered, is left to `lucy answer`. A decision that changes or closes first drops the
+  confirmation.
 - **Cancel.** c on a flight in the flights view, or on a run in the runs view, asks y/n in the footer and on y cancels the flight with `flights.cancel`, the call `lucy cancel` makes, as the owner; n, q or Esc keep it. From the runs view the call names the run, so the daemon cancels nothing if that run is no longer the flight's current one. A flight the dashboard last read as finished, in review or holding, or not flown by the Tower is refused in the footer and nothing is sent. The daemon still decides: its refusal, for a flight that changed since the last refresh, is shown the same way, and the dashboard reads again after every answer. The footer lists the key wherever a flight is under the cursor.
 - **Hand-off.** Enter on a live run (queued or leased) hands the terminal to `lucy attach` on that
   run, the same lucy on the same socket, view-only (no `--input`), and the dashboard comes back when

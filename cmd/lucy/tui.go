@@ -22,16 +22,19 @@ const tuiUsage = `Usage:
   lucy tui [--socket <path>]
 
 A dashboard of lucy in the terminal (LUCY-VIEW-002): each org's flights, its runs and their
-sessions, the decisions that wait on you, and the latest events, refreshed every two seconds.
-Answering and approving stay with lucy answer and lucy approve. c on a flight, in the flights or
-runs view, cancels it as lucy cancel does, after you confirm with y (n or esc keeps it); a flight
-that already finished, or has no run to stop, is refused and nothing is sent. Enter on a live run
+sessions, the decisions that wait on you, and the latest events, refreshed every two seconds. In
+the decisions view, a settles the selected decision: it approves a held merge, as lucy approve does,
+or answers a question with one of the options the Pilot offered, as lucy answer does, and sends
+nothing until you confirm with y. Other decisions, and an answer in your own words, stay with the
+CLI. c on a flight, in the flights or runs view, cancels it as lucy cancel does, after you confirm
+with y (n or esc keeps it); a flight that already finished, or has no run to stop, is refused and
+nothing is sent. Enter on a live run
 hands the terminal to lucy attach, view-only, and comes back when you detach (q, Esc or Ctrl-C) or
 the run ends. Enter on a finished run shows what it stored, the events lucy events --run lists.
 Closing it touches no session.
 
-Keys: tab or 1-4 switch view, up/down or j/k move, enter open the run, c cancel the flight,
-r refresh, q or esc quit.
+Keys: tab or 1-4 switch view, up/down or j/k move, enter open the run, a approve or answer a
+decision, c cancel the flight, r refresh, q or esc quit.
 In a finished run: up/down or j/k, pgup/pgdn and g/G scroll, r reload, q or esc back.
 `
 
@@ -105,6 +108,8 @@ type tuiModel struct {
 	detail *tuiDetail // the open finished run, or nil for the dashboard
 	// confirm is the flight a cancel asks y/n for, or nil when none is asked.
 	confirm *tuiCancel
+	// decide is the approval or answer being picked or confirmed, or nil when none is.
+	decide *tuiDecide
 	// version is this binary's version, which the header shows beside the daemon's: a dashboard
 	// left running across an upgrade is an older program than the daemon it reads.
 	version string
@@ -186,6 +191,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.snap = msg
 		m.cursor = min(m.cursor, max(m.rows()-1, 0))
+		m.checkDecide()
 		gen := m.gen
 		return m, tea.Tick(tuiRefresh, func(time.Time) tea.Msg { return tuiTick{gen} })
 	case tuiTick:
@@ -201,6 +207,9 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.load()
 	case tuiCancelled:
 		m.note = cancelledNote(msg)
+		return m, m.load()
+	case tuiDecided:
+		m.note = decidedNote(msg)
 		return m, m.load()
 	case tuiEvents:
 		if msg.gen != m.gen || m.detail == nil {
@@ -220,6 +229,9 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.confirm != nil {
 			return m, m.confirmKey(msg.String())
 		}
+		if m.decide != nil {
+			return m, m.decideKey(msg.String())
+		}
 		switch k := msg.String(); k {
 		case "q", "ctrl+c", "esc":
 			return m, tea.Quit
@@ -237,6 +249,8 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.load()
 		case "c":
 			m.askCancel()
+		case "a":
+			m.startDecide()
 		case "enter":
 			if r, ok := m.selectedRun(); ok {
 				m.note = ""
@@ -334,6 +348,11 @@ func (m *tuiModel) render() string {
 	if daemon != "" && daemon != m.version {
 		room = max(room-1, 3)
 	}
+	var prompt []string
+	if m.decide != nil {
+		prompt = m.decidePrompt()
+		room = max(room-len(prompt)+1, 3)
+	}
 	start := max(0, min(m.cursor-room/2, len(lines)-room))
 	for i := start; i < len(lines) && i < start+room; i++ {
 		line := cut(lines[i], m.width-2)
@@ -350,6 +369,10 @@ func (m *tuiModel) render() string {
 		b.WriteString(tuiWarn.Render(cut(untrusted(m.confirm.prompt()), m.width-2)))
 		return b.String()
 	}
+	if prompt != nil {
+		b.WriteString(strings.Join(prompt, "\n"))
+		return b.String()
+	}
 	hint := "tab/1-4 view  j/k move  r refresh  q quit"
 	if _, _, ok := m.cancelTarget(); ok {
 		hint = "c cancel flight  " + hint
@@ -360,6 +383,9 @@ func (m *tuiModel) render() string {
 		} else {
 			hint = "enter view  " + hint
 		}
+	}
+	if h := m.decideHint(); h != "" {
+		hint = h + "  " + hint
 	}
 	b.WriteString(tuiDim.Render(hint))
 	return b.String()
