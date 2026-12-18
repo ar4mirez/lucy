@@ -2,7 +2,7 @@
 id: site-using-tui
 title: The dashboard
 status: active
-version: 6
+version: 7
 owner: ar4mirez
 requirements: []
 ---
@@ -15,6 +15,15 @@ lucy tui
 
 It needs the daemon running. In the decisions view you can approve a held merge and answer a
 question with one of its offered options, and cancel a flight; everything else you do from the CLI.
+
+## Options
+
+| Flag | Does |
+|---|---|
+| `--theme dark\|light\|mono` | Picks the colours ([below](#colours-and-characters)) |
+| `--ascii` | Draws every mark in plain characters |
+| `--no-motion` | No spinner and no changed-row highlight ([below](#motion)) |
+| `--socket <path>` | Talks to the daemon on another socket |
 
 ## Views
 
@@ -45,6 +54,56 @@ The footer lists the keys that act on what is selected.
 The header shows this binary's version and the daemon's, how many decisions need you and how many
 runs are live. Under it are each org's counts, any warning, and the tab bar.
 
+At 110 columns, on the flights view (invented names and numbers):
+
+```text
+▌lucy tui 1.2.3 (daemon 1.2.3)                                                          ● 1 need you  ▶ 1 live
+acme: 3 flights, 1 live runs
+ [1] flights (3)  [2] runs (3)  [3] decisions (1)  [4] events
+╭─ Flights ───────────────────────────────────────────╮ ╭─ Flight ───────────────────────────────────────────╮
+│   FLIGHT          STATE        COST                 │ │ acme/rate-limit  ‖ holding                         │
+│ ▌ acme/rate-limit ‖ holding    $0.91                │ │ Limit login attempts per account                   │
+│   acme/fix-login  ▶ flying     $0.42                │ │                                                    │
+│   acme/docs-tour  ✓ takeoff    $0.18                │ │ ●━━━━━━━━━●━━━━━━━━━●━━━━━━━━━‖┄┄┄┄┄┄┄┄┄○          │
+│                                                     │ │ dispatch  fly       review    hold      takeoff    │
+│                                                     │ │ holding: waits on your approval                    │
+│                                                     │ │                                                    │
+│                                                     │ │ runway   api                                       │
+│                                                     │ │ shape    ship                                      │
+│                                                     │ │ posture  owner                                     │
+│                                                     │ │ ready    -                                         │
+│                                                     │ │ runs     1                                         │
+│                                                     │ │ cost     $0.91                                     │
+│                                                     │ │                                                    │
+│                                                     │ │ latest run                                         │
+│                                                     │ │ rate-limit#1  ✓ done  container                    │
+│                                                     │ │ pull     PR #14                                    │
+│                                                     │ │                                                    │
+│                                                     │ │                                                    │
+╰─────────────────────────────────────────────────────╯ ╰────────────────────────────────────────────────────╯
+c cancel flight  ? help  tab/1-4 view  j/k move  r refresh  q quit
+```
+
+At 72 columns there is one pane, with the selected flight's path under the list:
+
+```text
+▌lucy tui 1.2.3 (daemon 1.2.3)                    ● 1 need you  ▶ 1 live
+acme: 3 flights, 1 live runs
+ [1] flights (3)  [2] runs (3)  [3] decisions (1)  [4] events
+────────────────────────────────────────────────────────────────────────
+  FLIGHT          STATE        READY   RUNS COST
+▌ acme/rate-limit ‖ holding    -       1    $0.91
+  acme/fix-login  ▶ flying     -       2    $0.42
+  acme/docs-tour  ✓ takeoff    -       1    $0.18
+────────────────────────────────────────────────────────────────────────
+  acme/rate-limit  ‖ holding  Limit login attempts per account
+  ●━━━━━━━━━━━━━●━━━━━━━━━━━━━●━━━━━━━━━━━━━‖┄┄┄┄┄┄┄┄┄┄┄┄┄○
+  dispatch      fly           review        hold          takeoff
+  holding: waits on your approval
+
+enter details  c cancel flight  ? help  tab/1-4 view  j/k move …
+```
+
 Each view is a table. From 100 columns, every view also shows the selected item's detail on the
 right. Under 100 columns there is one pane: in the Flights, Decisions and Events views `Enter` opens
 the detail, `j` `k` scroll it, and `q` or `Esc` go back. The Runs view lists the live runs first,
@@ -61,7 +120,8 @@ the rest):
 | Events | seq, time, type, stream, actor | seq, time, type, stream | time, type, stream |
 
 A tab bar that does not fit keeps the other views' numbers only. Under 12 rows there is no tab bar:
-the header names the view.
+the header names the view. Under 60 columns the header drops the versions. Text that does not fit is
+cut and marked with `…`, except a confirmation, which shows whole or not at all.
 
 ### Flight path
 
@@ -85,7 +145,7 @@ it stays dark if the terminal does not say.
 | Setting | Does |
 |---|---|
 | `--theme dark` or `--theme light` | Picks the version instead of asking the terminal |
-| `--theme mono` | No colour; bold and reverse video stay |
+| `--theme mono` | No colour; bold, underline and reverse video stay |
 | `NO_COLOR` set to any non-empty value | No colour, whatever `--theme` says |
 | `--ascii` | Plain characters for the state glyphs and the other marks |
 
@@ -106,8 +166,24 @@ Every state is a glyph and its word, so none is told by colour alone:
 | `needs_owner` | `!` | `!` |
 | `open` (a decision) | `●` | `*` |
 
-`lucy flights`, `lucy events` and `lucy decisions` print the same facts as plain text, for a screen
-reader.
+## Motion
+
+Two things move, and nothing else:
+
+- A run a Pilot is working has a spinner in place of its `▶`, wherever its state is shown. A queued
+  run, or one that is asking, stays still. The spinner ticks only while such a run is on the screen,
+  so otherwise the screen is redrawn only when it is read again or you press a key.
+- A flight, run or decision whose state changed at a refresh is highlighted for about a second.
+
+`--no-motion` turns both off. `--theme mono` and `NO_COLOR` keep them, the highlight in bold and
+underline.
+
+## Screen readers
+
+Use the CLI: it is the screen-reader path, since the dashboard redraws the whole screen and draws
+boxes. `lucy flights`, `lucy events`, `lucy decisions` and `lucy questions` print the same facts as
+plain text, `lucy attach` streams a run line by line, and `lucy approve`, `lucy answer` and
+`lucy cancel` do what the dashboard's keys do.
 
 ## Acting on a decision
 

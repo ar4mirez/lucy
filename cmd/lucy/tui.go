@@ -12,6 +12,7 @@ import (
 	"time"
 
 	bkey "charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
@@ -21,7 +22,7 @@ import (
 )
 
 const tuiUsage = `Usage:
-  lucy tui [--socket <path>] [--theme dark|light|mono] [--ascii]
+  lucy tui [--socket <path>] [--theme dark|light|mono] [--ascii] [--no-motion]
 
 A dashboard of lucy in the terminal (LUCY-VIEW-002): each org's flights, its runs and their
 sessions, the decisions that wait on you, and the latest events, refreshed every two seconds. In
@@ -48,6 +49,10 @@ Colours follow the terminal's background, dark until it says; --theme picks one,
 NO_COLOR set to any non-empty value turns colour off whatever --theme says. Every state is a glyph
 and its word; --ascii draws the glyphs and the rest of the screen's marks in plain characters.
 
+A run a Pilot is working has a spinner for its glyph, which moves only while such a run is on the
+screen, and a row whose state changed at a refresh is highlighted for a moment. --no-motion turns
+both off. A screen reader reads the CLI instead: lucy flights, lucy events, lucy decisions.
+
 Keys: tab or 1-4 switch view, up/down or j/k move, enter open the run or the detail, a approve or answer a
 decision, c cancel the flight, r refresh, ? every key, q or esc quit.
 In a finished run: up/down or j/k, pgup/pgdn and g/G scroll, r reload, q or esc back.
@@ -68,6 +73,7 @@ func runTUI(args []string, stdout, stderr io.Writer) int {
 	sock := fs.String("socket", "", "")
 	theme := fs.String("theme", "", "")
 	ascii := fs.Bool("ascii", false, "")
+	still := fs.Bool("no-motion", false, "")
 	if code, ok := parseFlags(fs, args, tuiUsage, "lucy tui --help", stdout, stderr); !ok {
 		return code
 	}
@@ -92,6 +98,7 @@ func runTUI(args []string, stdout, stderr io.Writer) int {
 	m := newTUI(c, func(run string) *exec.Cmd { return tuiAttachCmd(self, c.Socket(), remoteTarget, run) })
 	noColor := os.Getenv("NO_COLOR")
 	m.setTheme(*theme, noColor, *ascii)
+	m.motion = newTUIMotion(!*still, *ascii)
 	var opts []tea.ProgramOption
 	if noColor != "" {
 		opts = append(opts, tea.WithColorProfile(tuiColorProfile(colorprofile.Detect(os.Stdout, os.Environ()))))
@@ -155,10 +162,11 @@ type tuiModel struct {
 	keys      tuiKeys
 	help      bool // the ? page is open
 	helpTop   int  // its first line shown
+	motion    tuiMotion
 }
 
 func newTUI(c *client.Client, attach func(string) *exec.Cmd) *tuiModel {
-	m := &tuiModel{c: c, attach: attach, width: 100, height: 30, version: version}
+	m := &tuiModel{c: c, attach: attach, width: 100, height: 30, version: version, motion: newTUIMotion(true, false)}
 	m.setTheme(tuiThemeAuto, "", false)
 	return m
 }
@@ -237,11 +245,17 @@ func readSnapshot(ctx context.Context, c *client.Client) tuiSnapshot {
 	return s
 }
 
-// Update handles msg, then points the preview at whatever the cursor is now on.
+// Update handles msg, then points the preview at whatever the cursor is now on and starts the
+// spinner if the screen now needs it. A spinner tick changes only the frame, so it checks neither.
 func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if tick, ok := msg.(spinner.TickMsg); ok {
+		return m, m.tickSpinner(tick)
+	}
 	cmd := m.update(msg)
-	if rest := m.syncPreview(); rest != nil {
-		cmd = tea.Batch(cmd, rest)
+	for _, more := range []tea.Cmd{m.syncPreview(), m.syncSpinner()} {
+		if more != nil {
+			cmd = tea.Batch(cmd, more)
+		}
 	}
 	return m, cmd
 }
@@ -256,12 +270,21 @@ func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 		if msg.gen != m.gen {
 			return nil
 		}
+		lit := m.lightChanges(msg)
 		m.snap = msg
 		m.cursor = min(m.cursor, max(m.rows()-1, 0))
 		m.followOpened()
 		m.checkDecide()
 		gen := m.gen
-		return tea.Tick(tuiRefresh, func(time.Time) tea.Msg { return tuiTick{gen} })
+		next := tea.Tick(tuiRefresh, func(time.Time) tea.Msg { return tuiTick{gen} })
+		if lit != nil {
+			return tea.Batch(next, lit)
+		}
+		return next
+	case tuiUnlit:
+		if msg.seq == m.motion.seq {
+			m.motion.lit = nil
+		}
 	case tuiRested:
 		if msg.seq == m.preview.seq && m.preview.run != "" {
 			return m.readPreview()
@@ -560,16 +583,24 @@ func (m *tuiModel) list(width, height int) []string {
 	}
 	var rows []string
 	at := 0
-	group := m.runGroups()
+	group, keys := m.runGroups(), m.rowKeys()
 	for i, line := range lines {
 		lead := "  "
 		if group != nil && (i == 0 || group[i] != group[i-1]) {
 			rows = append(rows, "  "+m.theme.dim.Render(group[i]))
 		}
-		if i == m.cursor {
+		lit := i < len(keys) && m.motion.lit[keys[i]]
+		switch {
+		case i == m.cursor:
 			// The chips' own colours would end the selection's: draw the line plain.
-			line, lead = m.theme.selected.Render(pad(ansi.Strip(line), width-2)), m.theme.marker()
+			style := m.theme.selected
+			if lit {
+				style = style.Underline(true)
+			}
+			line, lead = style.Render(pad(ansi.Strip(line), width-2)), m.theme.marker()
 			at = len(rows)
+		case lit:
+			line = m.theme.lit.Render(pad(ansi.Strip(line), width-2))
 		}
 		rows = append(rows, lead+line)
 	}

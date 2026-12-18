@@ -123,6 +123,7 @@ func TestTUIPaletteIsReadable(t *testing.T) {
 		}
 	}
 	if contrast(tuiSelectFg.dark, tuiSelectBg.dark) < 4.5 || contrast(tuiSelectFg.light, tuiSelectBg.light) < 4.5 ||
+		contrast(tuiSelectFg.dark, tuiLitBg.dark) < 4.5 || contrast(tuiSelectFg.light, tuiLitBg.light) < 4.5 ||
 		contrast(tuiOnAccent.dark, tuiAccent.dark) < 4.5 || contrast(tuiOnAccent.light, tuiAccent.light) < 4.5 {
 		t.Error("the selection or the active tab is hard to read")
 	}

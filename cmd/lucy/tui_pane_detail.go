@@ -185,7 +185,7 @@ func (p *tuiPaneText) latestRun(f api.FlightInfo) {
 	p.add(p.m.theme.dim.Render("latest run"))
 	for _, r := range p.m.snap.runs {
 		if r.Org == f.Org && r.Org+"/"+r.Run == f.LatestRun {
-			line := untrusted(r.Run) + "  " + p.m.theme.runChip(r)
+			line := untrusted(r.Run) + "  " + p.m.runChip(r)
 			if r.Placement != "" {
 				line += "  " + untrusted(r.Placement)
 			}
