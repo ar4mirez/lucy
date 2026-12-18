@@ -2,7 +2,7 @@
 id: site-using-tui
 title: The dashboard
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: []
 ---
@@ -33,7 +33,7 @@ question with one of its offered options, and cancel a flight; everything else y
 | `↑` `↓`, `j` `k` | Move the selection |
 | `c` | Flights and runs views: cancel the selected flight, after `y` |
 | `r` | Refresh now |
-| `Enter` | Open the selected run |
+| `Enter` | Runs view: open the selected run. Other views under 100 columns: open the detail |
 | `a` | Decisions view: approve the selected merge, or answer the selected question |
 | `?` | Show every key; `?`, `q` or `Esc` closes it |
 | `q`, `Esc`, `Ctrl-C` | Back, or quit |
@@ -45,9 +45,14 @@ The footer lists the keys that act on what is selected.
 The header shows this binary's version and the daemon's, how many decisions need you and how many
 runs are live. Under it are each org's counts, any warning, and the tab bar.
 
-Each view is a table. A narrower terminal shows fewer columns:
+Each view is a table. From 100 columns, the Flights, Decisions and Events views also show the
+selected item's detail on the right. Under 100 columns there is one pane: `Enter` opens the detail,
+`j` `k` scroll it, and `q` or `Esc` go back. The Runs view is always one table.
 
-| View | 100 columns and up | 60 to 99 | Under 60 |
+A narrower list shows fewer columns (with two panes, the list's width counts, and the detail shows
+the rest):
+
+| View | List 100 columns and up | 60 to 99 | Under 60 |
 |---|---|---|---|
 | Flights | name, state, ready, runway, posture, runs, cost, goal | name, state, ready, runs, cost | name, state, cost |
 | Runs | run, state, where, last activity, result | the same | run, state, last activity |
@@ -59,7 +64,8 @@ the header names the view.
 
 ### Flight path
 
-Under the flights list are the selected flight's goal and its path, `dispatch`, `fly`, `review`,
+The flight's detail, and under 100 columns the space under the flights list, show the selected
+flight's goal and its path, `dispatch`, `fly`, `review`,
 `hold`, `takeoff` for a ship flight and `dispatch`, `fly`, `report` for a research flight, with the
 step its state puts it on. It is drawn from the state alone:
 
@@ -67,7 +73,8 @@ step its state puts it on. It is drawn from the state alone:
 - An `outside` flight was merged outside lucy, so no step is filled.
 - A `takeoff` flight leaves `hold` open, since it need not have held.
 
-The path is hidden when the terminal is too short for it and the list, and beside a confirmation.
+Under the list, the path is hidden when the terminal is too short for it and the list, and while a
+confirmation is open.
 
 ## Colours and characters
 
@@ -104,7 +111,9 @@ reader.
 ## Acting on a decision
 
 Select it in the decisions view and press `a`. The footer lists the key only when the selected
-decision can be settled here. Nothing is sent until you press `y`; `n`, `q` or `Esc` drops it.
+decision can be settled here. The question appears in a box. Nothing is sent until you press `y`;
+`n`, `q` or `Esc` drops it. While the terminal is too small to show the whole box, `y` does
+nothing. The same holds for cancelling a flight.
 
 - A **held merge** is approved, as `lucy approve` does.
 - A **question** shows its text and the options the Pilot offered. Press the option's number, then

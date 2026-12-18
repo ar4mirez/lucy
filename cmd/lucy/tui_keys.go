@@ -41,7 +41,7 @@ func newTUIKeys(ascii bool) tuiKeys {
 		Views:    bind("1-4", "flights, runs, decisions, events", "1", "2", "3", "4"),
 		Down:     bind(down+" j", "move down", "down", "j"),
 		Up:       bind(up+" k", "move up", "up", "k"),
-		Open:     bind("enter", "attach to a live run (view-only), or show a finished one", "enter"),
+		Open:     bind("enter", "a live run: attach; a finished one: show; else details", "enter"),
 		Act:      bind("a", "approve the merge or answer the question (decisions)", "a"),
 		Cancel:   bind("c", "cancel the flight (flights, runs)", "c"),
 		Refresh:  bind("r", "refresh", "r"),
@@ -72,7 +72,8 @@ type tuiKeyGroup struct {
 func (k tuiKeys) groups() []tuiKeyGroup {
 	return []tuiKeyGroup{
 		{"Views", []bkey.Binding{k.Views, k.NextView, k.PrevView}},
-		{"Lists", []bkey.Binding{k.Down, k.Up, k.Open, k.Act, k.Cancel, k.Refresh}},
+		{"Lists", []bkey.Binding{k.Down, k.Up, k.Open, k.Act, k.Cancel, k.Refresh,
+			described(k.Back, "q/esc", "back from an opened detail")}},
 		{"A finished run", []bkey.Binding{described(k.Down, k.Down.Help().Key, "scroll down"), described(k.Up, k.Up.Help().Key, "scroll up"),
 			k.PageDown, k.PageUp, k.Top, k.Bottom, described(k.Refresh, "r", "reload"), k.Back}},
 		{"Confirming (nothing is sent without y)", []bkey.Binding{k.Pick, described(k.SendYes, "y", "yes, send it"),

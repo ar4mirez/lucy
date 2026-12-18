@@ -156,6 +156,9 @@ func (m *tuiModel) decideKey(k tea.KeyPressMsg) tea.Cmd {
 		m.decide = nil
 		m.note = "nothing sent for " + act.id
 	case bkey.Matches(k, keys.SendYes) && act.confirming():
+		if _, fits := m.frame(); !fits {
+			return nil
+		}
 		m.decide = nil
 		m.note = "sending " + act.id + m.theme.ellipsis()
 		return m.sendDecide(act)
@@ -216,28 +219,4 @@ func decidedNote(msg tuiDecided) string {
 		}
 	}
 	return failed + " " + msg.act.name() + ": " + why
-}
-
-// decidePrompt is the lines the footer shows while a picker or a y/n is open. A question's text and
-// options are the Pilot's: escaped.
-func (m *tuiModel) decidePrompt() []string {
-	act, width := m.decide, m.width-2
-	if act.kind == decision.KindMerge {
-		return m.styled(m.theme.warn, "approve the merge of "+untrusted(act.name())+" ("+act.id+")?  y/n")
-	}
-	var out []string
-	for _, line := range strings.Split(act.body, "\n") {
-		out = append(out, wrap(untrusted(line), max(width, 20))...)
-	}
-	if room := max(m.height/3, 2); len(out) > room {
-		out = append(out[:room-1], m.theme.ellipsis()+" (lucy questions shows it all)")
-	}
-	if act.answer != "" {
-		return append(out, m.styled(m.theme.warn, "answer "+untrusted(act.name())+" with "+untrusted(act.answer)+"?  y/n")...)
-	}
-	for i, c := range act.choices {
-		out = append(out, m.cut(fmt.Sprintf("[%d] %s", i+1, untrusted(c)), width))
-	}
-	return append(out, m.theme.helpView(width).ShortHelpView([]bkey.Binding{
-		described(m.keys.Pick, fmt.Sprintf("1-%d", len(act.choices)), "pick"), m.keys.Drop}))
 }

@@ -138,6 +138,9 @@ func (m *tuiModel) confirmKey(k tea.KeyPressMsg) tea.Cmd {
 	case bkey.Matches(k, m.keys.Interrupt):
 		return tea.Quit
 	case bkey.Matches(k, m.keys.CancelYes):
+		if _, fits := m.frame(); !fits {
+			return nil
+		}
 		m.confirm = nil
 		m.note = "cancelling " + target.name() + m.theme.ellipsis()
 		return m.sendCancel(target)

@@ -37,13 +37,16 @@ Closing it touches no session.
 
 The header counts what needs you and what is live, over a tab bar; under 12 rows the tab bar is
 dropped. The lists are tables whose columns drop as the terminal narrows, under 100 and under 60
-columns. Under the flights, the selected flight's goal and its path to takeoff, drawn from its state.
+columns. From 100 columns, flights, decisions and events show the list on the left and the selected
+item's detail on the right; under 100 there is one pane, enter opens the detail (j/k scroll it, q or
+esc go back), and under the flights the selected flight's goal and path to takeoff stay shown.
+A confirmation is a box, shown whole: while the terminal is too small for it, y sends nothing.
 
 Colours follow the terminal's background, dark until it says; --theme picks one, mono none, and
 NO_COLOR set to any non-empty value turns colour off whatever --theme says. Every state is a glyph
 and its word; --ascii draws the glyphs and the rest of the screen's marks in plain characters.
 
-Keys: tab or 1-4 switch view, up/down or j/k move, enter open the run, a approve or answer a
+Keys: tab or 1-4 switch view, up/down or j/k move, enter open the run or the detail, a approve or answer a
 decision, c cancel the flight, r refresh, ? every key, q or esc quit.
 In a finished run: up/down or j/k, pgup/pgdn and g/G scroll, r reload, q or esc back.
 `
@@ -136,6 +139,10 @@ type tuiModel struct {
 	confirm *tuiCancel
 	// decide is the approval or answer being picked or confirmed, or nil when none is.
 	decide *tuiDecide
+	// opened is the item whose detail one pane shows, under tuiWide columns, and paneTop its first
+	// line shown.
+	opened  string
+	paneTop int
 	// version is this binary's version, which the header shows beside the daemon's: a dashboard
 	// left running across an upgrade is an older program than the daemon it reads.
 	version string
@@ -239,6 +246,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.snap = msg
 		m.cursor = min(m.cursor, max(m.rows()-1, 0))
+		m.followOpened()
 		m.checkDecide()
 		gen := m.gen
 		return m, tea.Tick(tuiRefresh, func(time.Time) tea.Msg { return tuiTick{gen} })
@@ -267,6 +275,9 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.layoutDetail()
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		if m.width >= tuiWide {
+			m.opened = ""
+		}
 		if m.detail != nil {
 			m.layoutDetail()
 		}
@@ -290,6 +301,22 @@ func (m *tuiModel) keyPress(msg tea.KeyPressMsg) tea.Cmd {
 	case m.decide != nil:
 		return m.decideKey(msg)
 	}
+	if m.paneOpen() {
+		switch {
+		case bkey.Matches(msg, k.Back):
+			m.opened = ""
+			return nil
+		case bkey.Matches(msg, k.Down):
+			m.scrollPane(m.paneTop + 1)
+			return nil
+		case bkey.Matches(msg, k.Up):
+			m.scrollPane(m.paneTop - 1)
+			return nil
+		}
+	}
+	if bkey.Matches(msg, k.NextView, k.PrevView, k.Views) {
+		m.opened = ""
+	}
 	switch {
 	case bkey.Matches(msg, k.Quit):
 		return tea.Quit
@@ -312,6 +339,12 @@ func (m *tuiModel) keyPress(msg tea.KeyPressMsg) tea.Cmd {
 	case bkey.Matches(msg, k.Act):
 		m.startDecide()
 	case bkey.Matches(msg, k.Open):
+		if m.hasDetail() {
+			if m.width < tuiWide {
+				m.opened, m.paneTop, m.note = m.itemKey(m.cursor), 0, ""
+			}
+			return nil
+		}
 		if r, ok := m.selectedRun(); ok {
 			m.note = ""
 			if !tuiLive(r) {
@@ -322,6 +355,26 @@ func (m *tuiModel) keyPress(msg tea.KeyPressMsg) tea.Cmd {
 		}
 	}
 	return nil
+}
+
+// followOpened keeps the cursor on the opened item across a refresh, so a key never acts on another
+// one than the screen shows, and closes the detail of one that is gone.
+func (m *tuiModel) followOpened() {
+	if m.opened == "" || m.snap.err != nil {
+		return
+	}
+	for i := range m.rows() {
+		if m.itemKey(i) == m.opened {
+			m.cursor = i
+			return
+		}
+	}
+	m.note, m.opened = untrusted(m.opened)+" is no longer listed", ""
+}
+
+// scrollPane scrolls the opened detail.
+func (m *tuiModel) scrollPane(to int) {
+	m.paneTop = max(0, min(to, len(m.detailPane(m.width-4))-1))
 }
 
 // runsNewestFirst are the runs as the runs view lists them.
@@ -372,11 +425,17 @@ func (m *tuiModel) View() tea.View {
 // tuiShort is the terminal height under which the dashboard drops its tab bar and spacing.
 const tuiShort = 12
 
-// render draws the dashboard: the header and tab bar, the view's table, the selected flight's path,
-// and the footer or the open confirmation. The list takes the rows the rest leaves. Everything a
-// run, forge or config wrote is escaped with untrusted.
+// render draws the dashboard, with the open confirmation in its box.
 func (m *tuiModel) render() string {
-	short := m.height < tuiShort
+	out, _ := m.frame()
+	return out
+}
+
+// frame draws the dashboard: the header and tab bar, the view's list and, where there is room, the
+// selected item's detail beside it, then the footer. ok is false when a confirmation is open and the
+// terminal cannot show it whole. Everything a run, forge or config wrote is escaped with untrusted.
+func (m *tuiModel) frame() (out string, ok bool) {
+	short, two, open := m.height < tuiShort, m.twoPanes(), m.paneOpen()
 	var top []string
 	if short {
 		top = append(top, m.header(tuiTabs[m.tab]+m.tabCount(tuiTabs[m.tab])))
@@ -388,49 +447,90 @@ func (m *tuiModel) render() string {
 	}
 	top = append(top, m.warnings()...)
 	if !short {
-		top = append(top, m.tabBar(), m.theme.rule(m.width))
-	}
-	head, lines := m.table()
-	if len(lines) > 0 {
-		top = append(top, "  "+m.theme.dim.Render(head))
+		top = append(top, m.tabBar())
+		if !two && !open {
+			top = append(top, m.theme.rule(m.width))
+		}
 	}
 
 	var bottom []string
-	if !short {
+	if !short && !two && !open {
 		bottom = append(bottom, "")
 	}
 	if m.note != "" {
 		bottom = append(bottom, wrap(untrusted(m.note), max(m.width, 20))...)
 	}
-	switch {
-	case m.confirm != nil:
-		bottom = append(bottom, m.styled(m.theme.warn, untrusted(m.confirm.prompt()))...)
-	case m.decide != nil:
-		bottom = append(bottom, m.decidePrompt()...)
-	default:
-		bottom = append(bottom, m.theme.helpView(m.width).ShortHelpView(m.footer()))
+	keys := m.footer()
+	if m.confirming() {
+		keys = m.confirmKeys()
 	}
-
+	bottom = append(bottom, m.theme.helpView(m.width).ShortHelpView(keys))
 	room := m.height - len(top) - len(bottom)
+
+	var body []string
+	placed := false
+	switch {
+	case two:
+		room = max(room, 3)
+		left := m.listWidth()
+		right := m.width - left - 1
+		list := m.box(m.listTitle(), m.list(left-4, room-2), left, room, m.theme.mark)
+		var detail []string
+		// An approval or an answer takes the detail's place when it fits there.
+		if m.decide != nil {
+			detail, placed = m.confirmBox(right, room, true)
+		}
+		if detail == nil {
+			detail = m.box(m.paneTitle(), m.detailPane(right-4), right, room, m.theme.dim)
+		}
+		for i := range list {
+			body = append(body, list[i]+" "+detail[i])
+		}
+	case open:
+		lines := m.detailPane(m.width - 4)
+		lines = lines[max(0, min(m.paneTop, len(lines)-1)):]
+		body = m.box(m.paneTitle(), lines, m.width, max(room, 3), m.theme.mark)
+	default:
+		// The path shows only where the list keeps a few rows, and never beside a confirmation.
+		rows := max(m.rows(), 1) + 1
+		if strip := m.trackStrip(); !short && !m.confirming() && room-len(strip) >= min(rows, 4) {
+			bottom = append(strip, bottom...)
+			room -= len(strip)
+		}
+		body = m.list(m.width, max(room, 2))
+	}
+	lines := append(append(top, body...), bottom...)
+	if m.confirming() && !placed {
+		box, fits := m.confirmBox(min(m.width, 72), m.height, false)
+		if !fits {
+			return m.tooSmall(), false
+		}
+		lines = m.overlay(lines[:min(len(lines), m.height)], box)
+	} else if placed && len(lines) > m.height {
+		return m.tooSmall(), false
+	}
+	return strings.Join(lines, "\n"), true
+}
+
+// list is the table's column titles and the rows around the cursor, at most height lines, width
+// columns wide.
+func (m *tuiModel) list(width, height int) []string {
+	head, lines := m.table()
 	if len(lines) == 0 {
-		lines = []string{m.theme.dim.Render("nothing here")}
+		return []string{"  " + m.theme.dim.Render("nothing here")}
 	}
-	// The path shows only where the list keeps a few rows, and never beside a confirmation.
-	if strip := m.trackStrip(); !short && m.confirm == nil && m.decide == nil && room-len(strip) >= min(len(lines), 3) {
-		bottom = append(strip, bottom...)
-		room -= len(strip)
-	}
-	room = max(room, 1)
+	out := []string{"  " + m.theme.dim.Render(head)}
+	room := max(height-1, 1)
 	start := max(0, min(m.cursor-room/2, len(lines)-room))
 	for i := start; i < len(lines) && i < start+room; i++ {
 		line, lead := lines[i], "  "
-		if i == m.cursor && m.rows() > 0 {
+		if i == m.cursor {
 			// The chips' own colours would end the selection's: draw the line plain.
-			line, lead = m.theme.selected.Render(pad(ansi.Strip(line), m.width-2)), m.theme.marker()
+			line, lead = m.theme.selected.Render(pad(ansi.Strip(line), width-2)), m.theme.marker()
 		}
-		top = append(top, lead+line)
+		out = append(out, lead+line)
 	}
-	return strings.Join(append(top, bottom...), "\n")
+	return out
 }
 
 // footer is the keys that act on what is under the cursor, then the ones that always do.
@@ -447,8 +547,14 @@ func (m *tuiModel) footer() []bkey.Binding {
 		}
 		out = append(out, described(k.Open, "enter", desc))
 	}
+	if m.hasDetail() && m.width < tuiWide && m.rows() > 0 && !m.paneOpen() {
+		out = append(out, described(k.Open, "enter", "details"))
+	}
 	if _, _, ok := m.cancelTarget(); ok {
 		out = append(out, described(k.Cancel, "c", "cancel flight"))
+	}
+	if m.paneOpen() {
+		return append(out, k.Back, described(k.Down, "j/k", "scroll"), k.Help, described(k.NextView, "tab/1-4", "view"), k.Refresh)
 	}
 	return append(out, k.Help, described(k.NextView, "tab/1-4", "view"), described(k.Down, "j/k", "move"), k.Refresh, k.Quit)
 }

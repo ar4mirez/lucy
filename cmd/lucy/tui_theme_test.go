@@ -205,7 +205,7 @@ func TestTUIFooterAndHelpPageComeFromTheKeymap(t *testing.T) {
 	if want := "c cancel flight  ? help  tab/1-4 view  j/k move  r refresh  q quit"; !strings.Contains(screen(m), want) {
 		t.Fatalf("no footer %q:\n%s", want, screen(m))
 	}
-	m.width = 40
+	m.width = 44
 	if out := screen(m); !strings.Contains(out, "? help") || !strings.HasSuffix(out, "…") {
 		t.Fatalf("a narrow footer:\n%s", out)
 	}
