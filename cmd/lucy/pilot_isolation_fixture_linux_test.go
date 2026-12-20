@@ -345,7 +345,7 @@ spec:
         upstream: "https://example.com:%s"
         credential: synthetic-key
         header: X-Fixture-Key
-        allow: [{methods: [GET], path: /%s}]
+        allow: [{methods: [GET, POST], path: /%s}]
 %s`, org, port, item.route, f.modelRouteYAML(org, port))
 	}
 	var stages strings.Builder

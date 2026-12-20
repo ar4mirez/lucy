@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 45
+version: 46
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -68,8 +68,8 @@ Each org's vault is sealed under its own key, and the keys under the owner's pas
 A run proves to its org's gateway that it may use a route with a capability token
 ([capabilities](docs/tech/capability.md), LUCY-CRED-003): 32 random bytes, issued by the daemon on
 the run's lease and given only to its runner, scoped to the org, the run under that lease, the
-org's routes, and five minutes; a research run's token uses those routes only to read (GET,
-HEAD), so a scout's credential use stays read-only. Each heartbeat of the live lease renews it with a fresh token and
+org's ordinary routes, and five minutes; every run's token uses it only to read (GET, HEAD)
+and call the model, so no run reaches a forge write ([egress](docs/tech/egress.md)). Each heartbeat of the live lease renews it with a fresh token and
 revokes the one before, never past four hours from the lease's start; finishing or stopping the
 run, or its lease running out, revokes its tokens. The daemon stores only the token's SHA-256 and
 compares it in constant time; a token is refused once revoked, past its expiry, for another org or
@@ -253,10 +253,12 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
   or only after the Pilot's processes have ended, before an autonomous posture or a second class
   ([D17](docs/decisions/D17-takeover-by-task-class.md)).
 - **A Pilot's shell reaches more than git.** A commit is delivered only through the git socket and
-  the push gate. The shell can also use what any process of the run can: the run's gateway socket,
-  on every ordinary route of its org under the run's token (never a push-only or daemon route, so
-  never a push or a merge), and whatever network the org's container itself allows, which lucy does
-  not restrict: denying the fetch tools does not stop a command such as `curl`. Nor does
+  the push gate. The shell can also use what any process of the run can. The run's gateway socket
+  carries a token for the org's ordinary routes, read-only but for model calls, so no forge write
+  is reachable, though what those routes allow a run to read the shell reads too; the shell's model calls are not refused but metered against the run. The network is
+  the run's egress set (its Runway's `spec.egress`) only where the provider narrows it, which berth
+  does not yet: until then it is the org's whole allowlist, as the run's record says, and denying
+  the fetch tools does not stop a command such as `curl` ([egress](docs/tech/egress.md)). Nor does
   `role.blocked-paths` check what a command writes; the push gate checks the final diff.
 - **Host placement is no boundary.** Socket modes keep out other users only. The fixture rule and
   the one host org are what limit it. A host Pilot holds every scope, `sandbox.request` and

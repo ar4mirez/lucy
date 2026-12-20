@@ -2,7 +2,7 @@
 id: tech
 title: "lucy: technical specification"
 status: active
-version: 55
+version: 56
 owner: ar4mirez
 requirements: [LUCY-EVT-001, LUCY-EVT-002, LUCY-EVT-003, LUCY-EVT-004, LUCY-EVT-005, LUCY-EVT-006, LUCY-API-001, LUCY-API-002, LUCY-API-003, LUCY-API-004, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-001, LUCY-POL-002, LUCY-POL-003, LUCY-POL-004, LUCY-POL-005, LUCY-POL-006, LUCY-POL-007, LUCY-SPEC-004, LUCY-SPEC-009, LUCY-SIM-001, LUCY-SIM-002, LUCY-RUN-001, LUCY-RUN-002, LUCY-RUN-003, LUCY-RUN-013, LUCY-CRED-001, LUCY-OPS-001, LUCY-REPO-007, LUCY-SEC-002]
 ---
@@ -176,6 +176,8 @@ before returning it. The request model, facts, rule order, decision record and p
   ([gateway](docs/tech/gateway.md)), from the org's encrypted [vault](docs/tech/vault.md);
   [capability tokens](docs/tech/capability.md). The host runner delivers cleared GitHub pushes
   through the org gateway with one-shot capabilities. See [cleared Git pushes](docs/tech/gateway.md#cleared-git-pushes).
+  A run's token covers its org's ordinary routes read-only (reads and model calls), and its container's network is narrowed
+  to its egress set where the provider can ([egress](docs/tech/egress.md)).
 
 ## 7. External dependencies
 

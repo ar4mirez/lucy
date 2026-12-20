@@ -63,11 +63,21 @@ type ContainerPlacement struct {
 	// makes a directory in the container (sandbox.Checkouts); nil registers nothing (local fixtures
 	// and tests).
 	Repository func(org, project string) (string, error)
+	// Egress gives the egress set of org's Runway project, its spec.egress: the hosts a run may
+	// reach while it holds the org's container. With it, a provider that narrows a container's
+	// network for a run (sandbox.Egress) narrows it to that set for every run, a Pilot's, a
+	// validation's or a review alone, until the run releases the container; nil narrows nothing
+	// (local fixtures and tests).
+	Egress func(org, project string) ([]string, error)
+	// RequireEgress refuses to start a run whose container cannot be narrowed to its egress set,
+	// instead of running it on the org's whole firewall allowlist and saying so.
+	RequireEgress bool
 
 	maxBlob, maxTree int64 // a pushed commit's bounds: gitsock's MaxBlob and MaxTree when zero; tests set others
 
-	mu   sync.Mutex
-	live map[string]string // org -> the run living in its container
+	mu       sync.Mutex
+	live     map[string]string // org -> the run living in its container
+	narrowed map[string]string // org -> the run whose egress set its container is narrowed to
 }
 
 // valid reports whether the placement names its provider, its runs directory and where that is
@@ -95,6 +105,16 @@ func (c *ContainerPlacement) claim(org, run string) error {
 }
 
 func (c *ContainerPlacement) release(org, run string) {
+	c.mu.Lock()
+	narrowed := c.narrowed[org] == run
+	if narrowed {
+		delete(c.narrowed, org)
+	}
+	c.mu.Unlock()
+	// Lifted before the container is free, so the org's next run never starts on this run's set.
+	if narrowed {
+		c.lift(org, ProcessName(run))
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.live[org] == run {
@@ -206,6 +226,14 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, goal, wo
 	if err := c.claim(l.Org, l.Run); err != nil {
 		pe.cleanup()
 		return nil, err
+	}
+	// Before the Pilot or anything of the run starts there: the run's egress set, not the org's.
+	if note, err := c.narrow(context.Background(), l); err != nil {
+		c.release(l.Org, l.Run)
+		pe.cleanup()
+		return nil, err
+	} else if note != "" {
+		pe.note(note)
 	}
 	name := ProcessName(l.Run)
 	cwd := c.Work
