@@ -64,6 +64,7 @@ nav:
       - Phone and remote machines: using/remote.md
       - Declare an org: how-to/declare-org.md
       - Questions and approvals: how-to/decisions.md
+      - Use lucy from Claude chat: how-to/mcp.md
       - Flight log, backups and proofs: how-to/flight-log.md
       - Store secrets in the vault: how-to/vault.md
       - Run an org gateway: how-to/gateway.md

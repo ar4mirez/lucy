@@ -2,7 +2,7 @@
 id: tech-layout
 title: "lucy: repository layout"
 status: active
-version: 10
+version: 11
 owner: ar4mirez
 requirements: []
 ---
@@ -38,6 +38,7 @@ size cap: what each directory of the repository holds.
 | `internal/runner/` | The runner protocol: broker and its projection, the Tower's Runtime over it, the runner loop, the process executor (section 6) |
 | `internal/gateway/` | The credential gateway (section 6) |
 | `internal/forge/github/` | The GitHub client behind the Tower's forge interface ([forge](forge.md)) |
+| `internal/flightnew/` | Builds, checks and writes the Flight `lucy flight new` asks for ([writing a Flight](flight-new.md)) |
 | `internal/vault/`, `internal/capability/` | The vault and capability tokens (section 6) |
 | `internal/sandbox/` | The runtime seam: providers, the guard, berth's client, a fake berth (section 6) |
 | `internal/harness/` | The harness adapter seam; `claudecode/` is the Claude Code adapter and its recorded transcripts, `harnesstest/` replays them (section 6) |

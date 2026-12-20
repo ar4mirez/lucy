@@ -21,10 +21,11 @@ const mcpUsage = `Usage:
   lucy mcp [--socket <path>]
 
 Serves lucy to Claude chat as an MCP server (LUCY-VIEW-004) on stdin and stdout, over the daemon's
-socket. Ten tools, each one call of lucy's API, read-mostly: status, flights, events, questions,
-decisions, bench_report and shadow_report read; answer, approve and cancel are the owner's recorded
-actions, with the same scopes and rules as lucy answer, lucy approve and lucy cancel, and an
-accepted proposal must name the question's digest. No tool merges, pushes or touches config. Every text a run or the
+socket. Eleven tools, each one call of lucy's API, read-mostly: status, flights, events, questions,
+decisions, bench_report and shadow_report read; answer, approve, cancel and flight_new are the
+owner's recorded actions, with the same scopes and rules as lucy answer, lucy approve, lucy cancel
+and lucy flight new, and an accepted proposal must name the question's digest. No tool merges or
+pushes; only flight_new writes config: one new Flight file, never over another. Every text a run or the
 forge wrote comes back escaped, as untrusted data. Configure it as a stdio server running
 ` + "`lucy mcp`" + ` under your own user.
 `
@@ -55,6 +56,19 @@ type mcpArgs struct {
 	Answer   string `json:"answer"`
 	Proposal string `json:"proposal"`
 	All      bool   `json:"all"`
+
+	// flight_new's fields, besides org.
+	Name       string `json:"name"`
+	Runway     string `json:"runway"`
+	Class      string `json:"class"`
+	Closes     []int  `json:"closes"`
+	Goal       string `json:"goal"`
+	Acceptance string `json:"acceptance"`
+	Autonomy   string `json:"autonomy"`
+	Delivery   string `json:"delivery"`
+	Shape      string `json:"shape"`
+	FromIssue  int    `json:"from_issue"`
+	DryRun     bool   `json:"dry_run"`
 }
 
 func obj(props map[string]any, required ...string) map[string]any {
@@ -163,6 +177,33 @@ var mcpTools = []mcpTool{
 			writeCancel(w, res)
 			return nil
 		}},
+	{Name: "flight_new", Description: "Write, as the owner, a new Flight resource into the config directory and reload, as lucy flight new does, recorded under the caller's name: checked as lucy config validate checks it, and refused, with nothing written, when invalid or when its name is taken. dry_run returns the YAML only.",
+		InputSchema: obj(map[string]any{"org": str("the airspace (org)"), "runway": str("the Runway the result is delivered to"),
+			"name":       str("the Flight's name; by default issue-<n> from from_issue, or from closes when it names one issue"),
+			"goal":       str("what it is for; from the issue when empty and from_issue is set"),
+			"acceptance": str("its acceptance test; from the issue's Acceptance section when empty and from_issue is set"),
+			"class":      str("its task class: [a-z0-9][a-z0-9-]{0,31}"),
+			"closes": map[string]any{"type": "array", "maxItems": 32, "items": map[string]any{"type": "integer", "minimum": 1},
+				"description": "the issues its pull request closes; the from_issue issue when absent"},
+			"autonomy":   map[string]any{"type": "string", "enum": []string{"owner", "green", "client"}, "description": "by default its Runway's posture; never looser"},
+			"delivery":   map[string]any{"type": "string", "enum": []string{"pull-request", "report"}, "description": "pull-request by default"},
+			"shape":      map[string]any{"type": "string", "enum": []string{"ship", "research"}, "description": "ship by default"},
+			"from_issue": map[string]any{"type": "integer", "minimum": 1, "description": "an issue of the Runway's repository whose text fills goal, acceptance and closes; forge text, untrusted"},
+			"dry_run":    map[string]any{"type": "boolean", "description": "return the YAML and write nothing"}}, "org", "runway"),
+		method: api.MethodFlightNew, call: func(ctx context.Context, c *client.Client, a mcpArgs, w io.Writer) error {
+			p := api.FlightNewParams{Org: a.Org, Name: a.Name, Runway: a.Runway, Class: a.Class, Closes: a.Closes, Goal: a.Goal, Acceptance: a.Acceptance,
+				Autonomy: a.Autonomy, Delivery: a.Delivery, Shape: a.Shape, FromIssue: a.FromIssue, DryRun: a.DryRun}
+			var res api.FlightNewResult
+			if err := c.Call(ctx, api.MethodFlightNew, p, &res); err != nil {
+				return err
+			}
+			var b strings.Builder
+			if writeFlightNew(&b, &b, res) != 0 {
+				return errMCPRefused(b.String())
+			}
+			_, err := io.WriteString(w, b.String())
+			return err
+		}},
 	{Name: "bench_report", Description: "The validation benchmark per task class: caught, missed, extras, the takeover gate.",
 		InputSchema: obj(map[string]any{"org": str("one org; all when empty")}),
 		method:      api.MethodBenchReport, call: func(ctx context.Context, c *client.Client, a mcpArgs, w io.Writer) error {
@@ -186,6 +227,11 @@ var mcpTools = []mcpTool{
 }
 
 type errMCPArgs string
+
+// errMCPRefused is a refusal the tool already wrote out in full, as the CLI prints it.
+type errMCPRefused string
+
+func (e errMCPRefused) Error() string { return string(e) }
 
 const errMCPSchema = "error: the arguments do not fit the tool's schema"
 
@@ -342,8 +388,11 @@ func toolText(text string, isError bool) map[string]any {
 // toolError is a failed call in the CLI's words.
 func toolError(err error) string {
 	var ae *api.Error
+	var refused errMCPRefused
 	var bad errMCPArgs
 	switch {
+	case errors.As(err, &refused):
+		return string(refused)
 	case errors.As(err, &bad):
 		return "error: " + string(bad)
 	case errors.Is(err, client.ErrNotRunning):

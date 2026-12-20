@@ -2,7 +2,7 @@
 id: site-cli-flights
 title: Flights and decisions
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: []
 generated: true
@@ -53,6 +53,50 @@ Shows the same help as [`lucy flights`](#lucy-flights).
 ## lucy flights adopt
 
 Shows the same help as [`lucy flights`](#lucy-flights).
+
+## lucy flight new
+
+```text
+Usage:
+  lucy flight new --org <org> --runway <runway> [--name <name>] [--goal <text>] [--acceptance <text>]
+                  [--class <class>] [--closes <n>[,<n>...]] [--autonomy owner|green|client]
+                  [--delivery pull-request|report] [--shape ship|research] [--from-issue <n>]
+                  [--dry-run] [--socket <path>]
+
+new writes a Flight resource into the daemon's config directory, as
+<org>/flights/<name>.yaml, and reloads the config: no hand-written YAML. The daemon builds the
+YAML from the flags and checks the directory with the new file in it as lucy config validate does.
+It writes the file only when nothing in the directory is refused, the Flight is Ready, and its
+name is free: no other Flight, in any org, has it, the Tower flies or flew no flight of that name,
+and no file is at its path. Otherwise it writes nothing, lists why and exits 1. The write is
+recorded as config.flight_created under your name, and the reload follows it at once.
+
+  --org         the airspace (org): the Flight's namespace
+  --runway      the Runway, in the org, the result is delivered to
+  --name        the Flight's name; by default issue-<n>, from --from-issue, or from --closes when
+                it names one issue
+  --goal        what it is for, up to 4096 characters
+  --acceptance  its acceptance test, up to 4096 characters
+  --class       its task class: a lower-case letter or digit, then up to 31 lower-case letters,
+                digits or '-'
+  --closes      the issues its pull request closes; repeat it or give a comma-separated list
+  --autonomy    owner, green or client. By default the Runway's posture applies: the file states
+                none of its own. It may only tighten the Runway's posture, never loosen it; a
+                Runway that sets no posture needs one here.
+  --delivery    pull-request (the default) or report: the one the shape needs
+  --shape       ship (the default) or research; research delivers a report
+  --from-issue  an issue of the Runway's repository, read through the org's forge: its title and
+                body (without its acceptance section) fill --goal, the text under its first
+                heading that starts with Acceptance fills --acceptance, and the issue fills
+                --closes, each only when not given. Issue text is the forge's, untrusted, and
+                becomes the Pilot's goal: read it with --dry-run first.
+  --dry-run     print the YAML on stdout and write nothing; problems go to stderr (exit 1)
+
+Exits 0 when the Flight is written and the reload applied, or a dry run found nothing wrong; 1 when
+it was refused (nothing written) or the reload that followed did not apply; 2 on a usage error.
+
+Requires decide scope, as lucy answer, lucy approve and lucy cancel do.
+```
 
 ## lucy questions
 

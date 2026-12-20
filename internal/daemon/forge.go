@@ -33,10 +33,11 @@ type hostedForge struct {
 	now      func() time.Time
 	mu       sync.Mutex
 	orgs     map[string]*forgeOrg
+	reads    map[forgePR]*forgeRead // the open pull requests' last reads (forgepoll.go)
 }
 
 // forgeOrg is an org's verification: an org whose startup probe failed only on a gateway
-// connection is probed again on use, at most once per interval.
+// connection or a rate limit is probed again on use, at most once per interval.
 type forgeOrg struct {
 	verified bool
 	retry    bool
@@ -46,7 +47,7 @@ type forgeOrg struct {
 func newHostedForge(bindings map[string]gateway.Binding, source *worktree.Source, gate func(org, project, remote string) error, issuer *capability.Issuer,
 	transport func(string) http.RoundTripper, interval time.Duration, log *slog.Logger) *hostedForge {
 	f := &hostedForge{bindings: make(map[string]github.Binding), log: log, interval: interval, now: time.Now,
-		orgs: make(map[string]*forgeOrg)}
+		orgs: make(map[string]*forgeOrg), reads: make(map[forgePR]*forgeRead)}
 	for org, b := range bindings {
 		if b.Forge != "" {
 			f.bindings[org] = github.Binding{Route: b.Forge, Identity: b.Identity}
@@ -92,13 +93,14 @@ func (f *hostedForge) verify(ctx context.Context) {
 	checks.Wait()
 }
 
-// settle records a probe's result: verified, retried on use after a gateway connection failure,
-// or refused until restart.
+// settle records a probe's result: verified, retried on use after a gateway connection failure or
+// a rate limit, or refused until restart.
 func (f *hostedForge) settle(org string, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	state := f.orgs[org]
-	state.verified, state.retry = err == nil, errors.Is(err, github.ErrGatewayConnection)
+	_, limited := errors.AsType[*github.RateLimitError](err)
+	state.verified, state.retry = err == nil, limited || errors.Is(err, github.ErrGatewayConnection)
 	state.probeAt = f.now().Add(f.interval)
 }
 
@@ -176,11 +178,8 @@ func (f *hostedForge) Identity(repo string) string {
 	return f.client.Identity(repo)
 }
 
-func (f *hostedForge) PullRequest(ctx context.Context, repo string, pr int) (tower.PullRequest, error) {
-	return f.forRepo(ctx, repo).PullRequest(ctx, repo, pr)
-}
-
 func (f *hostedForge) Merge(ctx context.Context, order tower.MergeOrder) (string, error) {
+	defer f.Refresh(order.Repo(), order.Number()) // whatever it answered, the facts may have moved
 	return f.forRepo(ctx, order.Repo()).Merge(ctx, order)
 }
 
@@ -201,6 +200,7 @@ func (f *hostedForge) ReopenIssue(ctx context.Context, repo string, issue int, d
 }
 
 func (f *hostedForge) UpdateBranch(ctx context.Context, repo string, pr int, head string, decision int64) (string, error) {
+	defer f.Refresh(repo, pr)
 	return f.forRepo(ctx, repo).UpdateBranch(ctx, repo, pr, head, decision)
 }
 

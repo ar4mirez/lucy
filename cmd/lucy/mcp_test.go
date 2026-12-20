@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -128,7 +129,7 @@ func text(t *testing.T, m map[string]any) (string, bool) {
 	return c["text"].(string), r["isError"].(bool)
 }
 
-func TestMCPListsTenSmallTools(t *testing.T) {
+func TestMCPListsElevenSmallTools(t *testing.T) {
 	_, c := mcpFixture(t)
 	out := session(t, c,
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`,
@@ -144,7 +145,7 @@ func TestMCPListsTenSmallTools(t *testing.T) {
 	for _, x := range tools {
 		names = append(names, x.(map[string]any)["name"].(string))
 	}
-	want := []string{"status", "flights", "events", "questions", "answer", "decisions", "approve", "cancel", "bench_report", "shadow_report"}
+	want := []string{"status", "flights", "events", "questions", "answer", "decisions", "approve", "cancel", "flight_new", "bench_report", "shadow_report"}
 	if !slices.Equal(names, want) {
 		t.Fatalf("tools %v", names)
 	}
@@ -235,5 +236,40 @@ func TestMCPAnswerKeepsTheCLIsRules(t *testing.T) {
 	defer d.mu.Unlock()
 	if n := strings.Count(strings.Join(d.calls, " "), api.MethodAnswer); n != 1 {
 		t.Fatalf("questions.answer called %d times", n)
+	}
+}
+
+// flight_new calls flights.new with the CLI's fields, prints what lucy flight new prints, and is
+// an error when the daemon refused the Flight.
+func TestMCPFlightNewWritesAsTheCLIDoes(t *testing.T) {
+	d, c := mcpFixture(t)
+	d.mu.Lock()
+	d.results[api.MethodFlightNew] = api.FlightNewResult{Org: "acme", Flight: "issue-7", File: "acme/flights/issue-7.yaml", Posture: "green", Inherits: true,
+		Written: true, By: "local/uid/1000", Reload: &api.ReloadResult{Applied: true}}
+	d.mu.Unlock()
+	out := session(t, c,
+		call(1, "flight_new", `{"org":"acme","runway":"web","from_issue":7,"closes":[7,9],"class":"web-fix","autonomy":"owner","shape":"ship","delivery":"pull-request","goal":"g","acceptance":"a","name":"n","dry_run":false}`),
+		call(2, "flight_new", `{"org":"acme","runway":"web","force":true}`))
+	txt, isErr := text(t, out["1"])
+	if isErr || !strings.Contains(txt, "flight: acme/issue-7") || !strings.Contains(txt, "written: yes") || !strings.Contains(txt, "by: local/uid/1000") ||
+		!strings.Contains(txt, "posture: green (its Runway's)") || !strings.Contains(txt, "reload: applied") {
+		t.Fatalf("flight_new: %q", txt)
+	}
+	var p api.FlightNewParams
+	_ = json.Unmarshal(d.params[api.MethodFlightNew], &p)
+	want := api.FlightNewParams{Org: "acme", Runway: "web", FromIssue: 7, Closes: []int{7, 9}, Class: "web-fix", Autonomy: "owner", Shape: "ship",
+		Delivery: "pull-request", Goal: "g", Acceptance: "a", Name: "n"}
+	if !reflect.DeepEqual(p, want) {
+		t.Fatalf("params %+v", p)
+	}
+	if txt, isErr := text(t, out["2"]); !isErr || !strings.Contains(txt, "schema") {
+		t.Fatalf("an argument the tool does not take: %q", txt)
+	}
+	d.mu.Lock()
+	d.results[api.MethodFlightNew] = api.FlightNewResult{Org: "acme", Flight: "n", Refused: []string{"name \"n\": taken\x1b[2K"}}
+	d.mu.Unlock()
+	out = session(t, c, call(3, "flight_new", `{"org":"acme","runway":"web","name":"n","dry_run":true}`))
+	if txt, isErr := text(t, out["3"]); !isErr || !strings.Contains(txt, "refused[1]:") || !strings.Contains(txt, `taken\u001B[2K`) || !strings.Contains(txt, "nothing was written") {
+		t.Fatalf("a refusal: %q", txt)
 	}
 }

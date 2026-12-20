@@ -60,6 +60,15 @@ How a worker reaches a service without ever holding its credential (TECH.md sect
   length is recorded and its hash covers all of it. A method other than GET, HEAD, POST, PUT,
   PATCH, DELETE or OPTIONS is refused before anything else, recorded with the method clipped to 16
   bytes. No event holds a credential, a query string or a body. Every event is in the audit chain.
+- **The daemon's repeated polls are recorded on change.** The forge watcher reads the same few
+  paths of each open pull request (the pull, its commits, the comparison, check runs, status and
+  branch rules). The first read of each path is recorded as above. A repeat records nothing, not
+  even its `api.command`, while it ends as the last one did; a different end (an error, a rate
+  limit, a recovery, a scrubbed echo) adds one `gateway.completed` naming the first decision. A
+  restart or a new config records each path again. This holds only for a `GET` under the daemon's
+  own `forge/<org>` capability on those paths: everything a run sends, every other daemon read,
+  every write and every refusal is recorded each time. What the watcher observes is recorded on
+  the flight when it changes. The capability itself is still recorded each time it is issued.
 - **No redirect is followed.** The gateway uses one transport round trip per request; a redirect
   goes back to the worker as it came, so the credential is never sent to a host the route does not
   name.

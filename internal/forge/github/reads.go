@@ -34,6 +34,7 @@ type pull struct {
 	Body           string `json:"body"`
 	Commits        *int   `json:"commits"`
 	ChangedFiles   *int   `json:"changed_files"`
+	State          string `json:"state"`
 	Merged         bool   `json:"merged"`
 	MergeSHA       string `json:"merge_commit_sha"`
 	Mergeable      *bool  `json:"mergeable"`
@@ -84,6 +85,7 @@ func (c *Client) PullRequest(ctx context.Context, name string, number int) (towe
 	out := tower.PullRequest{
 		Number: number, HeadSHA: p.Head.SHA, HeadRef: p.Head.Ref, BaseRef: p.Base.Ref, Conflict: p.conflict(),
 		Author: p.User.Login, Merged: p.Merged,
+		Closed: p.State == "closed" && !p.Merged,
 	}
 	if p.Merged {
 		out.MergeSHA, out.MergedBy = p.MergeSHA, p.MergedBy.Login

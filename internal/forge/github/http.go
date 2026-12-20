@@ -23,6 +23,7 @@ const (
 	maxCachedBytes   = 256 << 10
 	maxCachedReads   = 128
 	readAttempts     = 3
+	maxRetryWait     = 5 * time.Second // a longer limit is the caller's to wait out
 )
 
 // RateLimitError is a transient refusal until the org's rate limit resets.
@@ -99,7 +100,7 @@ func decode(body []byte, out any) error {
 func (r repository) read(ctx context.Context, c call) (response, error) {
 	for i := 1; ; i++ {
 		reply, retryAt, err := r.request(ctx, c)
-		if err == nil || retryAt.IsZero() || i == readAttempts {
+		if err == nil || retryAt.IsZero() || i == readAttempts || time.Until(retryAt) > maxRetryWait {
 			return reply, err
 		}
 		if err := wait(ctx, max(time.Until(retryAt), (250*time.Millisecond)<<(i-1))); err != nil {
@@ -180,6 +181,7 @@ func (r repository) request(ctx context.Context, c call) (response, time.Time, e
 		return response{}, time.Time{}, ErrGatewayConnection
 	}
 	defer res.Body.Close()
+	r.state.recordQuota(res.Header)
 	reset := r.state.recordLimit(res.Header)
 	if !reset.IsZero() && (res.StatusCode == http.StatusForbidden || res.StatusCode == http.StatusTooManyRequests) {
 		return response{}, time.Time{}, &RateLimitError{RetryAt: reset}
@@ -305,6 +307,59 @@ func (s *orgState) limited() time.Time {
 		return s.until
 	}
 	return time.Time{}
+}
+
+// quota is the primary rate limit the org's last REST answer reported.
+type quota struct {
+	limit, remaining int64
+	reset            time.Time
+}
+
+// readsPerPoll spreads what is left of a limit near zero: a poll of one pull request takes about
+// four reads, and other users of the installation need room too.
+const readsPerPoll = 10
+
+// PollDelay is how long to leave repo's forge alone before polling it again: while the org's limit
+// is open, until it resets; with less than a tenth of the primary limit left, the time to its
+// reset shared over the polls that are left; otherwise zero.
+func (c *Client) PollDelay(repo string) time.Duration {
+	org, _, _ := strings.Cut(repo, "/")
+	c.mu.Lock()
+	s := c.org[org]
+	c.mu.Unlock()
+	if s == nil {
+		return 0
+	}
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now.Before(s.until) {
+		return s.until.Sub(now)
+	}
+	q := s.quota
+	left := q.reset.Sub(now)
+	if q.limit <= 0 || q.remaining >= q.limit/10 || left <= 0 {
+		return 0
+	}
+	if q.remaining <= readsPerPoll {
+		return left
+	}
+	return left / time.Duration(q.remaining) * readsPerPoll
+}
+
+func (s *orgState) recordQuota(h http.Header) {
+	if resource := h.Get("X-RateLimit-Resource"); resource != "" && resource != "core" {
+		return
+	}
+	limit, errLimit := strconv.ParseInt(h.Get("X-RateLimit-Limit"), 10, 64)
+	remaining, errRemaining := strconv.ParseInt(h.Get("X-RateLimit-Remaining"), 10, 64)
+	reset, errReset := strconv.ParseInt(h.Get("X-RateLimit-Reset"), 10, 64)
+	if errLimit != nil || errRemaining != nil || errReset != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.quota = quota{limit: limit, remaining: remaining, reset: time.Unix(reset, 0)}
 }
 
 func (s *orgState) recordLimit(h http.Header) time.Time {

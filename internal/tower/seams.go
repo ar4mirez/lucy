@@ -107,11 +107,19 @@ type PullRequest struct {
 	RequiredUnreported bool              `json:"required_unreported,omitempty"` // a required check has not reported
 	Conflict           bool              `json:"conflict,omitempty"`            // the head does not merge cleanly into the base
 	Merged             bool              `json:"merged,omitempty"`
+	Closed             bool              `json:"closed,omitempty"`           // closed without a merge
 	MergeSHA           string            `json:"merge_sha,omitempty"`        // when merged
 	MergedBy           string            `json:"merged_by,omitempty"`        // when merged: the forge account that merged it; empty when the forge cannot say
 	Author             string            `json:"author,omitempty"`           // the forge account that opened it; empty when the forge cannot say
 	Behind             bool              `json:"behind,omitempty"`           // the base has moved on since the head was made: the head lacks the base's head
 	WorkflowChanged    bool              `json:"workflow_changed,omitempty"` // the diff changes a path under .github/workflows
+}
+
+// Refresher is a Forge that may answer PullRequest from an earlier read, to spare the host's
+// rate limit. Refresh makes the next read of that pull request ask the host: the Tower calls it
+// before it decides a merge.
+type Refresher interface {
+	Refresh(repo string, number int)
 }
 
 // Errors returned by a Forge.

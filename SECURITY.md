@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 46
+version: 48
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -43,7 +43,8 @@ The controls that answer most of those threats:
   method and path on an `https://` upstream, refuses private, link-local and metadata addresses,
   never follows a redirect, scrubs an echoed token from the answer (asking only for unencoded,
   whole answers and refusing an encoded one) and fails closed. It runs as its own process and
-  records every request through the daemon, which decides each credential use from its own routes
+  records every request through the daemon, which decides each credential use from its own routes.
+  The one exception is the daemon's own unchanged pull request polls, recorded on change
   ([gateway](docs/tech/gateway.md)).
 - **A container per org** for real work ([Pilot isolation](#pilot-isolation)), delete guards, a
   synthetic HOME per org on the host.
@@ -293,6 +294,18 @@ org's home), or a vault file through the vault's own `os.Root`. Otherwise the wo
 deletes nothing itself: resetting a free slot, whose work has landed or never started, lets git
 remove that slot's changes and untracked files, and `git worktree prune` removes only base.git's
 stale registrations.
+
+## Config writes
+
+lucy only reads the config directory, with one exception: `flights.new` (`lucy flight new`, the MCP tool `flight_new`) adds one new Flight file to it and reloads.
+
+- **Scope.** It needs `decide` scope, so a `read`-only device or MCP client is refused before anything runs.
+- **Confinement.** It writes only `<org>/flights/<name>.yaml`, through an `os.Root` on the directory, linked into place and never over an existing file.
+- **Checks.** It writes only after the directory, with the file added, loads with nothing refused. The Flight must also be Ready, its name unused, and its autonomy not looser than its Runway's.
+- **Record.** It records `config.flight_created` under the caller.
+- **Untrusted input.** With `from_issue`, the issue's text, which is untrusted, becomes the Pilot's goal; the owner reviews it with a dry run.
+
+[Config writes from the API](docs/security/config-writes.md) has the details.
 
 ## Audit and log data
 
