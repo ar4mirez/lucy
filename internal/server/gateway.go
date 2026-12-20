@@ -51,6 +51,23 @@ func gatewayError(err error) error {
 	return err
 }
 
+// repeatedPoll reports whether a call only repeats, or ends the same way as, a poll of the
+// daemon's own forge watcher that is already on record: it gets no api.command, as it gets no
+// event of its own (gateway.StoreRecorder, LUCY-CRED-004). The daemon's forge capability is checked
+// on the call that carries it; every other command is recorded.
+func (s *Server) repeatedPoll(ctx context.Context, method string, params any) bool {
+	if s.opts.Gateways == nil {
+		return false
+	}
+	switch p := params.(type) {
+	case *api.GatewayUseParams:
+		return (method == api.MethodGwVerify || method == api.MethodGwUse) && s.opts.Gateways.Repeat(ctx, p.Org, gatewayUse(p))
+	case *api.GatewayCompleteParams:
+		return s.opts.Gateways.Unchanged(p.Org, gateway.Completed{DecisionSeq: p.Decision, Status: p.Status, Scrubbed: p.Scrubbed, Error: p.Error})
+	}
+	return false
+}
+
 func (s *Server) gatewayVerify(ctx context.Context, p *api.GatewayUseParams) (api.GatewayVerified, error) {
 	if s.opts.Gateways == nil {
 		return api.GatewayVerified{}, s.noGateway()

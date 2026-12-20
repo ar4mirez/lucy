@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 46
+version: 47
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -43,7 +43,8 @@ The controls that answer most of those threats:
   method and path on an `https://` upstream, refuses private, link-local and metadata addresses,
   never follows a redirect, scrubs an echoed token from the answer (asking only for unencoded,
   whole answers and refusing an encoded one) and fails closed. It runs as its own process and
-  records every request through the daemon, which decides each credential use from its own routes
+  records every request through the daemon, which decides each credential use from its own routes.
+  The one exception is the daemon's own unchanged pull request polls, recorded on change
   ([gateway](docs/tech/gateway.md)).
 - **A container per org** for real work ([Pilot isolation](#pilot-isolation)), delete guards, a
   synthetic HOME per org on the host.
