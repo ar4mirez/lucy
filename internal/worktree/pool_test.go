@@ -972,6 +972,43 @@ func TestValidationSlotIsAtThePullRequestsHead(t *testing.T) {
 	}
 }
 
+// A refresh run works from the pull request's head and merges the base's tip into it (issues 283
+// and 284): the slot's base is that tip, not the merge-base, so the gates see only the pull
+// request's own changes once it is merged.
+func TestRefreshSlotIsAtTheHeadOverTheBasesTip(t *testing.T) {
+	f := open(t)
+	f.must(f.g.run(ctx, f.work, "checkout", "--quiet", "-b", "pr"))
+	head := f.commitAs(f.work, "feature.go", "package main\n", "add a feature")
+	f.must(f.g.run(ctx, f.work, "push", "--quiet", "origin", "HEAD:refs/pull/7/head"))
+	f.must(f.g.run(ctx, f.work, "checkout", "--quiet", "main"))
+	tip := f.commit(f.work, "main.go", "package main\n")
+	f.must(f.g.run(ctx, f.work, "push", "--quiet", "origin", "HEAD:main")) // the base moved on
+
+	if _, err := f.pool.ReserveRefresh(ctx, f.repo, "f#2", "main", head, 0); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("no pull request: %v", err)
+	}
+	l, err := f.pool.ReserveRefresh(ctx, f.repo, "f#2", "main", head, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l, err = f.pool.Prepare(ctx, f.repo, "f#2", l.Slot); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.head(l.Path); got != head || l.BaseSHA != tip || l.Refresh != head || l.Validate != "" {
+		t.Fatalf("the slot is at %s with base %s (lease %+v); want the head %s over %s", got, l.BaseSHA, l, head, tip)
+	}
+	if got, err := f.g.run(ctx, l.Path, "rev-parse", "--verify", BaseRef(l.Branch)); err != nil || got != tip {
+		t.Fatalf("the run's base ref is %q, %v; want %s", got, err, tip)
+	}
+	f.reopen()
+	again, err := f.pool.ReserveRefresh(ctx, f.repo, "f#2", "main", head, 7)
+	if err != nil || again.Slot != l.Slot || again.Refresh != head {
+		t.Fatalf("reserving the run's slot again after a restart: %+v, %v", again, err)
+	}
+	// The merge commit the run is told to make is a fast-forward of the head.
+	f.must(f.g.run(ctx, l.Path, "merge", "--quiet", "--no-ff", "-m", "merge main", tip))
+}
+
 func TestHandbackQuarantineNeedsOwnerDiscardAfterWorkLands(t *testing.T) {
 	f := open(t)
 	l, err := f.pool.Acquire(ctx, f.repo, "handed-back", "main")

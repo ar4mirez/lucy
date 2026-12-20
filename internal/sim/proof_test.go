@@ -21,8 +21,9 @@ func TestAnUnprovenHeadNeverMerges(t *testing.T) {
 	dispatch(t, w, spec("f1", policy.PostureGreen))
 	run(t, w, RunOptions{})
 	wantState(t, w, "f1", tower.StateHolding, "")
-	if err := w.Tower.Approve(context.Background(), "f1", policy.ByOwner); err != nil {
-		t.Fatal(err)
+	// No approval clears the hold, so none is taken (issue 284).
+	if err := w.Tower.Approve(context.Background(), "f1", policy.ByOwner); !errors.Is(err, tower.ErrProofOnly) {
+		t.Fatalf("approve: %v, want the proof-only refusal", err)
 	}
 	run(t, w, RunOptions{})
 	wantState(t, w, "f1", tower.StateHolding, "")

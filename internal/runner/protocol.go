@@ -187,9 +187,13 @@ type Task struct {
 	// tower.DeliveryPullRequest for a ship worker's run.
 	Delivery string `json:"delivery,omitempty"`
 	// Head and PR, for a validation run (delivery tower.DeliveryValidate, D15): the pull request's
-	// head it checks, reviews and proves, with no Pilot and no push, and that pull request.
+	// head it checks, reviews and proves, with no Pilot and no push, and that pull request. For a
+	// refresh run, the head it starts at and its pull request.
 	Head        string `json:"head,omitempty"`
 	PullRequest int    `json:"pull_request,omitempty"`
+	// Refresh, for a refresh run, is the pull request's branch, one lucy made: the run's Pilot
+	// merges the base into its head, and the push gate pushes its commit to that branch.
+	Refresh string `json:"refresh,omitempty"`
 	// Continues says how the flight's previous Pilot run ended, when this run follows one: the
 	// need it ended needs_owner with (NeedChecks, NeedReviewUnavailable, ...), or ContinuesLost
 	// for a run that was lost. Empty for the flight's first run, and for a restart after a run
@@ -413,10 +417,12 @@ func checkTask(t Task) error {
 		return bad("an org may not contain '/' or '#', a run may not contain '/'")
 	case t.Delivery != "" && t.Delivery != tower.DeliveryPullRequest && t.Delivery != tower.DeliveryReport && t.Delivery != tower.DeliveryValidate:
 		return bad(fmt.Sprintf("a task's delivery is %s, %s or %s, not %q", tower.DeliveryPullRequest, tower.DeliveryReport, tower.DeliveryValidate, t.Delivery))
-	case t.Validation() != (t.Head != "") || t.Validation() != (t.PullRequest != 0):
-		return bad("a validation run, and only one, names the head and the pull request it validates")
-	case t.Validation() && (!fullCommit.MatchString(t.Head) || t.PullRequest < 0):
-		return bad("a validation run names a full commit id and a pull request number")
+	case t.Refresh != "" && (!t.Ship() || !strings.HasPrefix(t.Refresh, "lucy/") || len(t.Refresh) > maxIDBytes+maxIDBytes):
+		return bad("a refresh run is a ship run that names a branch lucy made")
+	case (t.Validation() || t.Refresh != "") != (t.Head != "") || (t.Validation() || t.Refresh != "") != (t.PullRequest != 0):
+		return bad("a validation or a refresh run, and no other, names a head and its pull request")
+	case t.Head != "" && (!fullCommit.MatchString(t.Head) || t.PullRequest < 0):
+		return bad("a validation or a refresh run names a full commit id and a pull request number")
 	}
 	return nil
 }

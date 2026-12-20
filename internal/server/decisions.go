@@ -18,6 +18,9 @@ type Approvals interface {
 	// Approve records the owner's approval of the merge the flight holds for, or fails with
 	// ErrNotHolding when the flight holds for none.
 	Approve(ctx context.Context, flight string) (tower.Status, error)
+	// Refresh recovers the flight's open pull request with a new run (tower.Refresh), and says
+	// which: tower.RefreshStarted or tower.ReproveStarted.
+	Refresh(ctx context.Context, flight string) (tower.Status, string, error)
 	// AcknowledgeReopen records the owner's acknowledgement of the report of issue, which flight's
 	// merge closed and lucy reopened (LUCY-VAL-009).
 	AcknowledgeReopen(ctx context.Context, flight string, issue int) error
@@ -31,6 +34,13 @@ type Approvals interface {
 
 // ErrNotHolding refuses an approval of a flight that holds for no merge.
 var ErrNotHolding = errors.New("server: the flight holds for no approval")
+
+// Refresh implements Approvals.
+func (q TowerQuestions) Refresh(ctx context.Context, flight string) (tower.Status, string, error) {
+	q.Lock.Lock()
+	defer q.Lock.Unlock()
+	return q.Tower.Refresh(ctx, flight)
+}
 
 // Approve implements Approvals: the owner's approval, recorded as the owner's.
 func (q TowerQuestions) Approve(ctx context.Context, flight string) (tower.Status, error) {
@@ -54,12 +64,12 @@ func (s *Server) catalog(ctx context.Context, p *api.CatalogParams) (api.Catalog
 	out := api.CatalogList{Decisions: []api.CatalogDecision{}}
 	for _, r := range rows {
 		d := api.CatalogDecision{ID: r.ID(), Kind: r.Kind, Org: r.Org, Subject: r.Subject, Scope: r.Scope(), Lifecycle: r.Lifecycle,
-			Summary: r.Summary, Body: r.Body, Ref: r.Ref, Opened: r.Opened, Updated: r.Updated, AnsweredBy: r.AnsweredBy,
+			Summary: r.Summary, Body: r.Body, Ref: r.Ref, Waiting: r.Waiting, Opened: r.Opened, Updated: r.Updated, AnsweredBy: r.AnsweredBy,
 			AnsweredAt: r.AnsweredAt, ProposalID: r.ProposalID, ProposedBy: r.ProposedBy, Proposed: r.Proposed, ProposalTruncated: r.ProposalTruncated}
 		if r.SupersededBy > 0 {
 			d.SupersededBy = decision.Row{Seq: r.SupersededBy}.ID()
 		}
-		for _, o := range decision.Options(r.Kind, r.Org, r.Subject) {
+		for _, o := range r.Options() {
 			d.Options = append(d.Options, api.CatalogOption{ID: o.ID, Description: o.Description})
 		}
 		out.Decisions = append(out.Decisions, d)
@@ -74,6 +84,9 @@ func (s *Server) approve(ctx context.Context, p *api.ApproveParams) (api.Approve
 	st, err := s.opts.Approvals.Approve(ctx, p.Flight)
 	if errors.Is(err, ErrNotHolding) {
 		return api.ApproveResult{}, api.NewError(api.CodeInvalidParams, "flight "+p.Flight+" holds for no approval; lucy decisions lists what does")
+	}
+	if errors.Is(err, tower.ErrProofOnly) {
+		return api.ApproveResult{}, api.NewError(api.CodeInvalidParams, strings.TrimPrefix(err.Error(), "tower: "))
 	}
 	if err != nil {
 		return api.ApproveResult{}, err
@@ -150,6 +163,23 @@ func (s *Server) flightsMerge(ctx context.Context, p *api.MergeParams) (api.Merg
 		return api.MergeResult{}, err
 	}
 	return api.MergeResult{Flight: st.ID, State: string(st.State), Outcome: string(st.Outcome), Rule: st.Rule, Reason: st.Why}, nil
+}
+
+// flightsRefresh recovers, as the owner, a flight's open pull request (issue 284).
+func (s *Server) flightsRefresh(ctx context.Context, p *api.RefreshParams) (api.RefreshResult, error) {
+	if s.opts.Approvals == nil {
+		return api.RefreshResult{}, api.NewError(api.CodeUnavailable, "this daemon hosts no Tower")
+	}
+	st, action, err := s.opts.Approvals.Refresh(ctx, p.Flight)
+	switch {
+	case errors.Is(err, tower.ErrNoFlight):
+		return api.RefreshResult{}, api.NewError(api.CodeInvalidParams, "no flight "+p.Flight+"; lucy flights lists them")
+	case errors.Is(err, tower.ErrNoRefresh):
+		return api.RefreshResult{}, api.NewError(api.CodeInvalidParams, strings.TrimPrefix(err.Error(), "tower: "))
+	case err != nil:
+		return api.RefreshResult{}, err
+	}
+	return api.RefreshResult{Flight: st.ID, State: string(st.State), Action: action}, nil
 }
 
 // Cancel implements Approvals.

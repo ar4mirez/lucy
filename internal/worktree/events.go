@@ -31,7 +31,9 @@ type Leased struct {
 	// Validate and PR, for a validation run (D15): the pull request's head the slot is checked out
 	// at, which the remote's refs/pull/<PR>/head must name, and that pull request's number.
 	Validate string `json:"validate,omitempty"`
-	PR       int    `json:"pr,omitempty"`
+	// Refresh, for a refresh run: the pull request's head the slot is checked out at, on Base's tip.
+	Refresh string `json:"refresh,omitempty"`
+	PR      int    `json:"pr,omitempty"`
 }
 
 // Prepared records a leased slot made ready for its run: its worktree is at BaseSHA, on the run's

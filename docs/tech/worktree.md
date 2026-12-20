@@ -2,7 +2,7 @@
 id: tech-worktree
 title: The worktree pool
 status: active
-version: 11
+version: 12
 owner: ar4mirez
 requirements: [LUCY-RUN-007, LUCY-SPEC-017]
 ---
@@ -53,6 +53,10 @@ Where a run's checkout of its repository comes from (TECH.md section 6). The cod
   is checked out at the head, on the run's branch, which is never pushed, and its base commit is
   the head's merge-base with the base as fetched, so a diff from the base holds every change the
   pull request makes.
+- **A refresh run's slot.** A [refresh run](refresh.md) (`Pool.ReserveRefresh`) verifies the pull
+  request's head the same way and checks the slot out there, but its base commit is the base's tip,
+  which `refs/lucy/base/<branch>` names for the run to merge. An earlier refresh run's unpushed
+  commits that descend from that head are carried on from.
 - **A retry's slot (resume).** A fresh lease of a run that follows earlier runs of its flight
   (`f#2` follows `f#1`: the pool is given them newest first, at most 50) does not start at the
   base when one of them left work. The daemon takes the newest earlier run whose own branch

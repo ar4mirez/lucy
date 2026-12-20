@@ -270,7 +270,13 @@ type flight struct {
 	answers    []ownerAnswer
 	report     string // when reported: the research Pilot's report, untrusted
 	updatedFor string // a holder flight's last branch update: the head and base it was asked for
-	// validating is a holder flight's live validation-only run, of validatingHead; validatedFor the
+	// refreshHead is set while a refresh run of the open pull request is due or live: the head it
+	// starts at. refreshedFor is the head and base the last one was recorded for, so each pair is
+	// refreshed once. ownHeads are the heads lucy pushed or proved for the flight.
+	refreshHead, refreshedFor string
+	refreshConflict           bool
+	ownHeads                  map[string]bool
+	// validating is the flight's live validation-only run, of validatingHead; validatedFor the
 	// last head one ended for, which is never validated again.
 	validating, validatingHead, validatedFor string
 	validatingSince                          time.Time
@@ -630,8 +636,11 @@ func (t *Tower) step(ctx context.Context, f *flight) error {
 	case StateDispatched:
 		return t.startPilot(ctx, f)
 	case StateFlying, StateAsking:
-		if f.need != "" {
-			return nil // the Tower's own question: no session to watch until the owner answers
+		if f.need != "" { // the Tower's own question: no session to watch until the owner answers
+			if f.refreshHead != "" {
+				return t.watchRefreshAsk(ctx, f)
+			}
+			return nil
 		}
 		return t.watchPilot(ctx, f)
 	case StateReview, StateHolding:
@@ -661,10 +670,20 @@ func (t *Tower) startPilot(ctx context.Context, f *flight) error {
 		return nil // backing off after a failed start
 	}
 	gen := f.generation + 1
-	session, err := t.cfg.Runtime.Start(ctx, PilotRequest{Flight: f.spec.ID, Org: f.spec.Org, Project: f.spec.Project,
+	req := PilotRequest{Flight: f.spec.ID, Org: f.spec.Org, Project: f.spec.Project,
 		Goal: f.spec.Goal, Base: f.spec.Base, Generation: gen, Delivery: f.spec.Delivery,
-		Continues: f.prevEnd, Guidance: f.guidance()})
+		Continues: f.prevEnd, Guidance: f.guidance()}
+	if f.refreshHead != "" {
+		if moot, err := t.refreshMoot(ctx, f); moot || err != nil {
+			return err
+		}
+		req.Head, req.PR, req.Refresh = f.refreshHead, f.pr, f.branch
+	}
+	session, err := t.cfg.Runtime.Start(ctx, req)
 	if errors.Is(err, ErrStartRefused) {
+		if f.refreshHead != "" { // the pull request stands: the owner decides, nothing is grounded
+			return t.record(ctx, f, ActorDaemon, f.askRefresh("The run could not start: "+capText(err.Error())))
+		}
 		return t.record(ctx, f, ActorDaemon, Grounded{Reason: GroundStartFailed, Detail: capText(err.Error())})
 	}
 	if err != nil {
@@ -696,7 +715,11 @@ func (t *Tower) watchPilot(ctx context.Context, f *flight) error {
 			if err := t.cfg.Runtime.Stop(ctx, f.session); err != nil {
 				return err
 			}
-			return t.record(ctx, f, ActorDaemon, exited(ExitStopped, 0, "no progress within the Pilot timeout"),
+			stopped := exited(ExitStopped, 0, "no progress within the Pilot timeout")
+			if f.refreshHead != "" {
+				return t.record(ctx, f, ActorDaemon, stopped, f.askRefresh("The Pilot made no progress for "+t.cfg.PilotTimeout.String()+"."))
+			}
+			return t.record(ctx, f, ActorDaemon, stopped,
 				Grounded{Reason: GroundTimeout, Detail: "the Pilot made no progress for " + t.cfg.PilotTimeout.String()})
 		}
 	case PilotAsking:
@@ -707,6 +730,17 @@ func (t *Tower) watchPilot(ctx context.Context, f *flight) error {
 		}
 		return t.supervise(ctx, f) // in the same step, so the owner sees the proposal with the question
 	case PilotDone:
+		if f.refreshHead != "" {
+			// The push gate pushed the merge to the pull request's own branch: no pull request is
+			// opened.
+			if rep.Branch != f.branch || rep.Commit == "" || rep.Commit == f.refreshHead {
+				const reason = "finished without pushing a new commit to the pull request's branch"
+				return t.record(ctx, f, ActorDaemon, exited(ExitFailed, 0, reason), f.askRefresh("The run "+reason+"."))
+			}
+			ev := exited(ExitDone, f.pr, "")
+			ev.Branch, ev.Commit = rep.Branch, rep.Commit
+			return t.record(ctx, f, ActorDaemon, ev)
+		}
 		if f.spec.Delivery == DeliveryReport {
 			return t.reported(ctx, f, rep)
 		}
@@ -740,13 +774,30 @@ func (t *Tower) watchPilot(ctx context.Context, f *flight) error {
 		}
 		return t.record(ctx, f, ActorDaemon, exited(ExitDone, rep.PR, ""))
 	case PilotFailed:
+		if f.refreshHead != "" {
+			return t.record(ctx, f, ActorDaemon, exited(ExitFailed, 0, rep.Reason),
+				f.askRefresh("The run failed. Why is in its events: lucy events --run "+f.spec.Org+"/"+f.session+"."))
+		}
 		return t.record(ctx, f, ActorDaemon, exited(ExitFailed, 0, rep.Reason), Grounded{Reason: GroundPilotFailed})
 	case PilotNeedsOwner:
+		if f.refreshHead != "" {
+			what := "The run ended needing the owner (" + rep.Need + "). Why is in its events: lucy events --run " + f.spec.Org + "/" + f.session + "."
+			if rep.Need == harnessNeed {
+				what = ownerNeedQuestion(f.spec.Org, rep.Runner, f.session, rep.Need)
+			}
+			q := f.askRefresh(what)
+			q.Need = rep.Need
+			return t.record(ctx, f, ActorDaemon, exited(ExitNeedsOwner, 0, rep.Need), q)
+		}
 		return t.record(ctx, f, ActorDaemon, exited(ExitNeedsOwner, 0, rep.Need),
 			PilotAsked{Session: f.session, Question: ownerNeedQuestion(f.spec.Org, rep.Runner, f.session, rep.Need), Need: rep.Need})
 	case PilotLost:
 		if f.lost < t.maxRestarts(f) {
 			return t.record(ctx, f, ActorDaemon, exited(ExitLost, 0, ""))
+		}
+		if f.refreshHead != "" {
+			return t.record(ctx, f, ActorDaemon, exited(ExitLost, 0, ""),
+				f.askRefresh(fmt.Sprintf("%d Pilot sessions were lost.", f.lost+1)))
 		}
 		return t.record(ctx, f, ActorDaemon, exited(ExitLost, 0, ""),
 			Grounded{Reason: GroundPilotLost, Detail: fmt.Sprintf("%d Pilot sessions lost", f.lost+1)})
@@ -804,6 +855,11 @@ func (t *Tower) watchPR(ctx context.Context, f *flight) error {
 	if f.spec.Adopted != nil && pr.Behind && !pr.Conflict && f.updatedFor != pr.HeadSHA+" "+pr.BaseSHA {
 		return t.updateBranch(ctx, f, pr)
 	}
+	// A Pilot flight's pull request that fell behind its base, or conflicts with it, is brought up
+	// to date by a new run of the flight (issues 283 and 284).
+	if done, err := t.refreshStale(ctx, f, pr); done || err != nil {
+		return err
+	}
 	if pr.Checks != policy.ChecksPending && pr.Checks != "" && !pr.Closed {
 		// A merge the takeover gate refused is decided again once the gate lets it through: the
 		// class was taken over again (D17).
@@ -829,11 +885,12 @@ func (t *Tower) watchPR(ctx context.Context, f *flight) error {
 			Detail: "the merge held for the owner's approval for " + p.ApprovalTimeout.String() + "; a timeout never approves a merge"})
 	}
 	// A holder flight's head held only for want of lucy's proof is validated, once per head: lucy
-	// check and the review on it, then lucy's proof of it when they pass (D15).
+	// check and the review on it, then lucy's proof of it when they pass (D15). lucy refresh starts
+	// the same run for a Pilot flight's head.
+	if f.validating != "" {
+		return t.watchValidation(ctx, f)
+	}
 	if f.spec.Adopted != nil {
-		if f.validating != "" {
-			return t.watchValidation(ctx, f)
-		}
 		if err := t.validateHeld(ctx, f, pr); err != nil || f.validating != "" {
 			return err
 		}
@@ -892,7 +949,7 @@ func (t *Tower) validateHeld(ctx context.Context, f *flight, pr PullRequest) err
 	return nil
 }
 
-// startValidation starts a validation-only run of head for the holder flight (D15): no Pilot, no
+// startValidation starts a validation-only run of head for the flight (D15): no Pilot, no
 // push. A refused start ends it at once, recorded; any other start error is retried.
 func (t *Tower) startValidation(ctx context.Context, f *flight, head string) error {
 	gen := f.generation + 1
@@ -908,7 +965,7 @@ func (t *Tower) startValidation(ctx context.Context, f *flight, head string) err
 	return t.record(ctx, f, ActorDaemon, ValidationStarted{Session: session, Generation: gen, Head: head})
 }
 
-// watchValidation follows the holder flight's validation-only run: proven, lucy decides the merge
+// watchValidation follows the flight's validation-only run: proven, lucy decides the merge
 // again, its proof now on record; failed, lost, or silent past the Pilot timeout, the merge keeps
 // holding for the owner, and that head is not validated again.
 func (t *Tower) watchValidation(ctx context.Context, f *flight) error {
@@ -1244,6 +1301,9 @@ func (t *Tower) Approve(ctx context.Context, id string, by policy.ApprovalBy) er
 	if f.state != StateHolding && f.state != StateReview || f.observed.HeadSHA == "" {
 		return fmt.Errorf("tower: flight %s has no pull request to approve", id)
 	}
+	if f.state == StateHolding && ProofOnlyHold(f.decision.Rule, f.decision.Reason) {
+		return f.proofOnly()
+	}
 	req, facts := f.mergeRequest()
 	a := policy.Approval{
 		Decision:     fmt.Sprintf("%s#%d", f.stream, f.version+1), // this event's own id
@@ -1345,6 +1405,8 @@ func (f *flight) apply(e eventstore.Event, p eventstore.Payload) {
 	case PilotExited:
 		switch p.Exit {
 		case ExitDone:
+			f.refreshHead = ""
+			f.own(p.Commit)
 			f.branch, f.pushedHead = p.Branch, p.Commit
 			f.pr, f.observedAt = p.PR, e.Time
 			if f.spec.Delivery == DeliveryReport {
@@ -1367,7 +1429,8 @@ func (f *flight) apply(e eventstore.Event, p eventstore.Payload) {
 	case PRObserved:
 		f.observed, f.observedAt = p.PullRequest, e.Time
 		f.mergeErrs, f.gateErrs, f.reason = 0, 0, ""
-		enter(StateReview) // a holding clearance was for the old facts
+		f.refreshHead, f.question, f.need = "", "", "" // a refresh run not yet started is decided again
+		enter(StateReview)                             // a holding clearance was for the old facts
 	case Approved:
 		f.approvals = append(f.approvals, p.Approval)
 	case PostureTightened:
@@ -1433,11 +1496,16 @@ func (f *flight) apply(e eventstore.Event, p eventstore.Payload) {
 		enter(StateReported)
 	case BranchUpdated:
 		f.updatedFor = p.Head + " " + p.BaseSHA
+	case RefreshRequested:
+		f.refreshHead, f.refreshedFor, f.refreshConflict = p.Head, p.Head+" "+p.BaseSHA, p.Conflict
+		f.decision, f.cleared, f.question, f.need, f.prevEnd = Cleared{}, "", "", "", ""
+		enter(StateDispatched)
 	case ValidationStarted:
 		f.validating, f.validatingHead, f.validatingSince, f.generation = p.Session, p.Head, e.Time, p.Generation
 	case Validated:
 		f.validating, f.validatingHead, f.validatedFor = "", "", p.Head
 		if p.OK {
+			f.own(p.Head)
 			f.cleared = "" // the head's proof is on record now: decide the merge again
 		}
 	}

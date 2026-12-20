@@ -83,7 +83,7 @@ type Projector struct{}
 func (Projector) Name() string { return "runner_runs" }
 
 // Version implements eventstore.Projector.
-func (Projector) Version() int { return 18 }
+func (Projector) Version() int { return 19 }
 
 // Reset implements eventstore.Projector.
 func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
@@ -103,6 +103,7 @@ func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
 			head        TEXT NOT NULL DEFAULT '',
 			adopted_pr  INTEGER NOT NULL DEFAULT 0,
 			continues   TEXT NOT NULL DEFAULT '',
+			refresh     TEXT NOT NULL DEFAULT '',
 			state       TEXT NOT NULL,
 			runner      TEXT NOT NULL DEFAULT '',
 			placement   TEXT NOT NULL DEFAULT '',
@@ -207,9 +208,9 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		if err := decode(&p); err != nil {
 			return err
 		}
-		q = `INSERT INTO runner_runs (run, version, queued_seq, org, project, flight, generation, goal, base, delivery, head, adopted_pr, continues, state, activity_ns)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-		args = []any{run, e.StreamVersion, e.Seq, p.Org, p.Project, p.Flight, p.Generation, p.Goal, p.Base, p.Delivery, p.Head, p.PR, p.Continues, string(StateQueued), at}
+		q = `INSERT INTO runner_runs (run, version, queued_seq, org, project, flight, generation, goal, base, delivery, head, adopted_pr, continues, refresh, state, activity_ns)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		args = []any{run, e.StreamVersion, e.Seq, p.Org, p.Project, p.Flight, p.Generation, p.Goal, p.Base, p.Delivery, p.Head, p.PR, p.Continues, p.Refresh, string(StateQueued), at}
 	case Leased{}.EventType():
 		var p Leased
 		if err := decode(&p); err != nil {
@@ -335,7 +336,7 @@ func finalState(o Outcome) State {
 	return StateFailed
 }
 
-const runColumns = `run, version, queued_seq, org, project, flight, generation, goal, base, delivery, head, adopted_pr, continues, state, runner, placement,
+const runColumns = `run, version, queued_seq, org, project, flight, generation, goal, base, delivery, head, adopted_pr, continues, refresh, state, runner, placement,
 	fence, expires_ns, earned_ns, accepted, activity_ns, asking, question, question_id, given, answered, stop, pr, reason,
 	input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_micros, push_commit, push_branch, push_decision_seq, push_withdrawn, pushed, report, proven, placed, probed`
 
@@ -347,7 +348,7 @@ func scanRun(r rowScanner) (RunInfo, error) {
 	var expires, earned, activity int64
 	var asking, stop, pushed int
 	err := r.Scan(&ri.Run, &ri.Version, &ri.QueuedSeq, &ri.Org, &ri.Project, &ri.Flight, &ri.Generation, &ri.Goal,
-		&ri.Base, &ri.Delivery, &ri.Head, &ri.PullRequest, &ri.Continues, &state, &ri.Runner, &placement, &ri.Fence, &expires, &earned, &ri.Accepted, &activity, &asking,
+		&ri.Base, &ri.Delivery, &ri.Head, &ri.PullRequest, &ri.Continues, &ri.Refresh, &state, &ri.Runner, &placement, &ri.Fence, &expires, &earned, &ri.Accepted, &activity, &asking,
 		&ri.Question, &ri.QuestionID, &ri.Given, &ri.Answered, &stop, &ri.PR, &ri.Reason,
 		&ri.Tokens.Input, &ri.Tokens.Output, &ri.Tokens.CacheRead, &ri.Tokens.CacheWrite, &ri.CostMicros,
 		&ri.PushCommit, &ri.PushBranch, &ri.PushDecisionSeq, &ri.PushWithdrawn, &pushed, &ri.Report, &ri.Proven, &ri.Placed, &ri.Probed)

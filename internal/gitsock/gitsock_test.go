@@ -715,3 +715,28 @@ func TestAnExportOnlySocketRefusesPushes(t *testing.T) {
 		t.Fatalf("refusals %q", refused)
 	}
 }
+
+// A refresh run's export holds, beside the run's branch, the base commit the run merges (issues 283
+// and 284), and nothing else of the repository.
+func TestExportAlsoServesTheCommitARefreshRunMerges(t *testing.T) {
+	ctx := context.Background()
+	base, src, _, r := newRun(t)
+	onto := commit(t, src, "b.txt", "a later commit on main")
+	for _, bad := range []string{r.Branch, "a..b", "-x"} {
+		if err := r.ExportAlso(ctx, src, onto, bad); err == nil {
+			t.Errorf("branch %q was accepted", bad)
+		}
+	}
+	if err := r.ExportAlso(ctx, src, "main", "lucy/base"); err == nil {
+		t.Error("a ref name was accepted for a commit")
+	}
+	if err := r.ExportAlso(ctx, src, onto, "lucy/base"); err != nil {
+		t.Fatal(err)
+	}
+	s := serve(t, r, limits{})
+	work := filepath.Join(base, "work")
+	must(t, base, append(ext, "clone", "--quiet", s.url, work)...)
+	if got := must(t, work, "rev-parse", "origin/lucy/base"); got != onto {
+		t.Fatalf("the clone's base to merge is %s, want %s", got, onto)
+	}
+}

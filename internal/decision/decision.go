@@ -70,6 +70,17 @@ type Row struct {
 	ProposedBy        string
 	Proposed          string
 	ProposalTruncated bool
+	// Waiting is set on a merge decision no approval can clear (tower.ProofOnlyHold): why it
+	// waits on lucy. Such a decision is not approvable.
+	Waiting string
+}
+
+// Options are the ways to settle the decision.
+func (r Row) Options() []Option {
+	if r.Kind == KindMerge && r.Waiting != "" {
+		return []Option{{ID: "refresh", Description: "no approval clears it; have lucy bring the pull request up to date or prove its head: lucy refresh " + r.Subject}}
+	}
+	return Options(r.Kind, r.Org, r.Subject)
 }
 
 // ID is the decision's id in the spec's form, DEC-NNNN.
@@ -176,7 +187,7 @@ func (r Row) Resource() Resource {
 		APIVersion: "ai-sdlc.io/v1alpha1",
 		Kind:       "Decision",
 		Metadata:   Metadata{ID: r.ID(), Source: src, Scope: r.Scope(), Created: ts(r.Opened), Updated: ts(r.Updated)},
-		Spec:       Spec{Summary: r.Summary, Body: r.Body, Options: Options(r.Kind, r.Org, r.Subject)},
+		Spec:       Spec{Summary: r.Summary, Body: r.Body, Options: r.Options()},
 		Status: Status{Lifecycle: r.Lifecycle, Routing: Routing{AssignedActor: "owner", LLMEligible: false,
 			ActorRationale: "only the owner's own recorded word closes a decision"}},
 	}

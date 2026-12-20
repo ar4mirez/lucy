@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/ar4mirez/lucy/internal/policy"
+	"github.com/ar4mirez/lucy/internal/tower"
 )
 
 // Proofs is the simulation's proof checker (LUCY-VAL-007): a head has a verified lucy proof and a
@@ -51,7 +52,7 @@ func (p *Proofs) MergeGates(_ context.Context, _, _, head string) ([]policy.Gate
 		case !p.proven[head] && name == policy.GateProofVerified:
 			g = policy.Gate{Name: name, Why: "no lucy proof of the head commit: only a commit lucy's push gate cleared merges through lucy"}
 		case !p.proven[head]:
-			g = policy.Gate{Name: name, Why: "no verified proof names the diff to check"}
+			g = policy.Gate{Name: name, Why: tower.WhyNoProvenDiff}
 		case p.all != nil && p.all.Name == name:
 			g = *p.all
 		}

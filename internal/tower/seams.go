@@ -50,10 +50,14 @@ type PilotRequest struct {
 	// is never cleared to push; DeliveryValidate a validation-only run of Head; anything else a
 	// ship worker.
 	Delivery string
-	// Head, for a validation-only run: the commit, a holder flight's pull request's head, that lucy
-	// checks, reviews and, when they pass, proves, with no Pilot and no push (D15).
+	// Head, for a validation-only run: the commit, the pull request's head, that lucy checks,
+	// reviews and, when they pass, proves, with no Pilot and no push (D15). For a refresh run, the
+	// head it starts at.
 	Head string
-	PR   int // for a validation-only run: the pull request whose head it is
+	PR   int // for a validation-only or a refresh run: the pull request whose head it is
+	// Refresh, for a refresh run: the pull request's branch. The run's Pilot starts at Head,
+	// merges the base into it, and lucy's push gate pushes its commit to that branch.
+	Refresh string
 	// Continues says how the flight's previous Pilot run ended, when this run follows one: the
 	// need it ended needs_owner with, or ContinuesLost when its session was lost. The new run's
 	// checkout starts at that run's last commit, and a run that follows a review that could not

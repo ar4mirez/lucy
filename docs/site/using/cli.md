@@ -2,7 +2,7 @@
 id: site-using-cli
 title: Everyday commands
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: []
 ---
@@ -63,6 +63,7 @@ lucy waits for you. Nothing is approved by silence.
 | Open questions | `lucy questions` |
 | Answer one | `lucy answer greeting "yes, use the second option"` |
 | Approve a merge lucy holds | `lucy approve <flight>` |
+| Bring a pull request up to date, or prove its head | `lucy refresh <flight>` |
 | Stop a Flight and its run | `lucy cancel <org>/<flight>` |
 
 [Decisions and questions](../how-to/decisions.md) explains what gets held.

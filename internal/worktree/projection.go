@@ -44,6 +44,7 @@ type SlotInfo struct {
 	// Validate and ValidatePR, when leased for a validation run (D15): the pull request's head the
 	// slot is checked out at, and its number; BaseSHA is then that head's merge-base with the base.
 	Validate   string
+	Refresh    string // when leased for a refresh run: the pull request's head it started at
 	ValidatePR int
 	Version    int64 // the stream's version at this slot's last event
 }
@@ -56,7 +57,7 @@ type Projector struct{}
 func (Projector) Name() string { return "worktree_slots" }
 
 // Version implements eventstore.Projector.
-func (Projector) Version() int { return 4 }
+func (Projector) Version() int { return 5 }
 
 // Reset implements eventstore.Projector.
 func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
@@ -77,6 +78,7 @@ func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
 			reason   TEXT NOT NULL DEFAULT '',
 			handback INTEGER NOT NULL DEFAULT 0,
 			validate TEXT NOT NULL DEFAULT '',
+			refresh  TEXT NOT NULL DEFAULT '',
 			validate_pr INTEGER NOT NULL DEFAULT 0,
 			version  INTEGER NOT NULL,
 			PRIMARY KEY (org, repo, slot)
@@ -114,8 +116,8 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE worktree_slots SET state = ?, run = ?, branch = ?, base = ?, base_sha = ?, prep = ?, head = '', reason = '',
-			validate = ?, validate_pr = ?, version = ? WHERE org = ? AND repo = ? AND slot = ?`,
-			StateLeased, p.Run, p.Branch, p.Base, p.BaseSHA, PrepPreparing, p.Validate, p.PR, e.StreamVersion, org, repo, p.Slot)
+			validate = ?, refresh = ?, validate_pr = ?, version = ? WHERE org = ? AND repo = ? AND slot = ?`,
+			StateLeased, p.Run, p.Branch, p.Base, p.BaseSHA, PrepPreparing, p.Validate, p.Refresh, p.PR, e.StreamVersion, org, repo, p.Slot)
 	case Prepared{}.EventType():
 		var p Prepared
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
@@ -169,14 +171,14 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 	return err
 }
 
-const slotColumns = `org, repo, slot, path, state, run, branch, base, base_sha, prep, head, reason, handback, validate, validate_pr, version`
+const slotColumns = `org, repo, slot, path, state, run, branch, base, base_sha, prep, head, reason, handback, validate, refresh, validate_pr, version`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
 func scanSlot(r rowScanner) (SlotInfo, error) {
 	var s SlotInfo
 	err := r.Scan(&s.Org, &s.Repo, &s.Slot, &s.Path, &s.State, &s.Run, &s.Branch, &s.Base, &s.BaseSHA, &s.Prep, &s.Head, &s.Reason, &s.Handback,
-		&s.Validate, &s.ValidatePR, &s.Version)
+		&s.Validate, &s.Refresh, &s.ValidatePR, &s.Version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SlotInfo{}, ErrNotHeld
 	}

@@ -33,7 +33,7 @@ func (r Runtime) Start(ctx context.Context, req tower.PilotRequest) (string, err
 	r.Broker.Guide(run, req.Guidance)
 	err := r.Broker.Submit(ctx, Task{Run: run, Org: req.Org, Project: req.Project, Flight: req.Flight,
 		Generation: req.Generation, Goal: req.Goal, Base: req.Base, Delivery: req.Delivery, Head: req.Head, PullRequest: req.PR,
-		Continues: continues})
+		Continues: continues, Refresh: req.Refresh})
 	if errors.Is(err, ErrExists) {
 		ri, rerr := r.Broker.Run(ctx, run)
 		if rerr != nil {
