@@ -64,13 +64,16 @@ type ContainerPlacement struct {
 	// and tests).
 	Repository func(org, project string) (string, error)
 	// Egress gives the egress set of org's Runway project, its spec.egress: the hosts a run may
-	// reach while it holds the org's container. With it, a provider that narrows a container's
-	// network for a run (sandbox.Egress) narrows it to that set for every run, a Pilot's, a
-	// validation's or a review alone, until the run releases the container; nil narrows nothing
-	// (local fixtures and tests).
-	Egress func(org, project string) ([]string, error)
+	// reach while it holds the org's container, and whether the Runway names one at all. With it, a
+	// provider that narrows a container's network for a run (sandbox.Egress) narrows it to that set
+	// for every run, a Pilot's, a validation's or a review alone, until the run releases the
+	// container. A Runway that names no egress set is not narrowed: its runs keep the org's whole
+	// allowlist, so a Runway that predates spec.egress keeps its package downloads; an empty set it
+	// names allows no outbound network. nil narrows nothing (local fixtures and tests).
+	Egress func(org, project string) (hosts []string, declared bool, err error)
 	// RequireEgress refuses to start a run whose container cannot be narrowed to its egress set,
-	// instead of running it on the org's whole firewall allowlist and saying so.
+	// or whose Runway names none, instead of running it on the org's whole firewall allowlist and
+	// saying so.
 	RequireEgress bool
 
 	maxBlob, maxTree int64 // a pushed commit's bounds: gitsock's MaxBlob and MaxTree when zero; tests set others

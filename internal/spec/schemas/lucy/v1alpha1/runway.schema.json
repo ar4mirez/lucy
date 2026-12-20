@@ -71,7 +71,7 @@
         },
         "egress": {
           "type": "array",
-          "description": "The run's egress set: the hosts (its package registries) a run of this Runway in its org's container may reach while it lives, instead of the org's whole firewall allowlist, and never more than it. A lowercase host name, optionally under *. for its subdomains, or a provider preset such as @go. Empty or absent: no outbound network but the run's own sockets. Applied only where the org's Sandbox provider can narrow a container's network for a run. lucy's own.",
+          "description": "The run's egress set: the hosts (its package registries) a run of this Runway in its org's container may reach while it lives, instead of the org's whole firewall allowlist, and never more than it. A lowercase host name, optionally under *. for its subdomains, or a provider preset such as @go. Empty: no outbound network but the run's own sockets. Absent: the run is not narrowed and keeps the org's whole allowlist (lucy runner --require-egress refuses it instead). Applied only where the org's Sandbox provider can narrow a container's network for a run. lucy's own.",
           "items": { "type": "string", "minLength": 1, "maxLength": 253, "pattern": "^(\\*\\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$|^@[a-z][a-z0-9-]{0,31}$" },
           "maxItems": 64,
           "uniqueItems": true

@@ -17,10 +17,16 @@ const egressTimeout = 30 * time.Second
 // provider cannot narrow a container's network for a run.
 var ErrEgressUnavailable = errors.New("runner: the org's Sandbox provider cannot narrow its container's network to the run's egress set")
 
+// ErrNoEgressSet refuses a run in a container the runner must narrow (RequireEgress) when its
+// Runway names no egress set (spec.egress) to narrow the container to.
+var ErrNoEgressSet = errors.New("runner: the run's Runway names no egress set (spec.egress) to narrow its container to")
+
 // narrow narrows the network of the run's org container to the run's egress set, the Runway's
 // spec.egress, for as long as the run holds the container (release lifts it). It returns what the
 // run's record says of it, "" when the placement narrows nothing (no Egress source: local fixtures
-// and tests).
+// and tests). A Runway that names no spec.egress is not narrowed, so one written before the field
+// keeps the package registries its checks download from; one that names an empty set reaches no
+// host.
 //
 // A provider that cannot narrow (berth does not yet: sandbox.Egress) leaves the container on the
 // org's whole allowlist: the run goes on and its record says so, unless RequireEgress, which
@@ -33,12 +39,21 @@ func (c *ContainerPlacement) narrow(ctx context.Context, l Lease) (string, error
 		}
 		return "", nil
 	}
-	set, err := c.Egress(l.Org, l.Project)
-	if err == nil {
+	set, declared, err := c.Egress(l.Org, l.Project)
+	if err == nil && declared {
 		set, err = sandbox.CheckEgress(set)
 	}
 	if err != nil {
 		return "", fmt.Errorf("runner: the egress set of Runway %s/%s: %w", l.Org, l.Project, err)
+	}
+	if !declared {
+		// Not narrowed, not even to nothing: a Runway written before spec.egress needs the package
+		// registries its checks download from, and lucy does not guess them.
+		if c.RequireEgress {
+			return "", fmt.Errorf("%w: Runway %s/%s", ErrNoEgressSet, l.Org, l.Project)
+		}
+		return fmt.Sprintf("lucy: org %s's container keeps its whole firewall allowlist during this run: Runway %s/%s names no spec.egress",
+			l.Org, l.Org, l.Project), nil
 	}
 	unnarrowed := func(why string) (string, error) {
 		if c.RequireEgress {

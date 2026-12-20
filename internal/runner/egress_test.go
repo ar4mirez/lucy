@@ -62,16 +62,18 @@ func (e *egressContainer) record() ([]string, map[string][]string) {
 	return slices.Clone(e.calls), e.narrowed
 }
 
+// egressFixture runs acme/web in a container whose provider narrows, its Runway naming hosts as
+// its spec.egress; nil hosts is a Runway that names no spec.egress at all.
 func egressFixture(t *testing.T, hosts []string) (procFixture, *egressContainer) {
 	t.Helper()
 	pf, fc := containerFixture(t, nil)
 	ec := &egressContainer{fakeContainer: fc}
 	pf.ex.Container.Provider = ec
-	pf.ex.Container.Egress = func(org, project string) ([]string, error) {
+	pf.ex.Container.Egress = func(org, project string) ([]string, bool, error) {
 		if org != "acme" || project != "web" {
-			return nil, errors.New("no such Runway")
+			return nil, false, errors.New("no such Runway")
 		}
-		return hosts, nil
+		return hosts, hosts != nil, nil
 	}
 	return pf, ec
 }
@@ -105,9 +107,39 @@ func TestAContainerRunReachesOnlyItsEgressSet(t *testing.T) {
 	}
 }
 
-// A Runway that names no egress set leaves its runs no outbound network at all: an empty set.
-func TestARunwayWithoutAnEgressSetReachesNoHost(t *testing.T) {
+// A Runway that names no egress set, as every Runway written before spec.egress, is not narrowed:
+// its runs keep the org's whole allowlist, so the package downloads its checks need still work, and
+// the run's record says so. With RequireEgress the run is refused instead, before anything starts.
+func TestARunwayWithoutAnEgressSetIsNotNarrowed(t *testing.T) {
 	pf, ec := egressFixture(t, nil)
+	x, err := pf.ex.Start(context.Background(), procLease("harness - "+transcript(t, "done")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, res := drain(t, x)
+	calls, narrowed := ec.record()
+	if res.Outcome != OutcomeDone || slices.ContainsFunc(calls, func(c string) bool { return strings.HasPrefix(c, "narrow ") }) || len(narrowed) != 0 ||
+		!slices.ContainsFunc(lines, func(l string) bool {
+			return strings.Contains(l, "keeps its whole firewall allowlist during this run: Runway acme/web names no spec.egress")
+		}) {
+		t.Fatalf("result %+v; calls %q; events %q", res, calls, lines)
+	}
+
+	pf.ex.Container.RequireEgress = true
+	before := len(calls)
+	next := procLease("harness - " + transcript(t, "done"))
+	next.Run = "f2#1"
+	if _, err := pf.ex.Start(context.Background(), next); !errors.Is(err, ErrNoEgressSet) {
+		t.Fatalf("a run that must be narrowed: %v, want ErrNoEgressSet", err)
+	}
+	if calls, _ := ec.record(); len(calls) != before {
+		t.Fatalf("a refused run reached the provider: %q", calls[before:])
+	}
+}
+
+// A Runway that names an empty egress set (`egress: []`) leaves its runs no outbound network.
+func TestAnEmptyEgressSetReachesNoHost(t *testing.T) {
+	pf, ec := egressFixture(t, []string{})
 	x, err := pf.ex.Start(context.Background(), procLease("harness - "+transcript(t, "done")))
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +157,7 @@ func TestARunwayWithoutAnEgressSetReachesNoHost(t *testing.T) {
 // before anything starts in the container, which stays free for the org's next run.
 func TestAContainerThatCannotBeNarrowed(t *testing.T) {
 	pf, fc := containerFixture(t, nil)
-	pf.ex.Container.Egress = func(string, string) ([]string, error) { return []string{"proxy.golang.org"}, nil }
+	pf.ex.Container.Egress = func(string, string) ([]string, bool, error) { return []string{"proxy.golang.org"}, true, nil }
 	x, err := pf.ex.Start(context.Background(), procLease("harness - "+transcript(t, "done")))
 	if err != nil {
 		t.Fatal(err)

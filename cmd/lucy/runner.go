@@ -70,7 +70,8 @@ gateway route named models, so the container needs no model key or login.
 While a run holds the org's container, the runner narrows the container's network to the run's
 egress set, its Runway's spec.egress (its package registries), where the org's Sandbox provider
 can: berth cannot yet, so the container keeps the org's whole firewall allowlist and the run's
-record says so. --require-egress refuses such a run instead.
+record says so. A Runway without spec.egress is not narrowed either; egress: [] allows no
+outbound network. --require-egress refuses a run its container cannot be narrowed for instead.
 The Pilot there gets the run's LUCY_RUN_* variables (below) over the run's I/O socket, not from
 berth, so a mediated org's berth never reads a flight's name or goal as a credential. The runner
 itself refuses a run whose goal or names have the shape of a token or private key.
@@ -567,30 +568,31 @@ func runwayRepository(resources string) func(org, project string) (string, error
 }
 
 // runwayEgress gives the egress set of org's Runway project, its spec.egress, read from resources
-// at each run as runwayRepository reads its repository: none when the Runway names none.
-func runwayEgress(resources string) func(org, project string) ([]string, error) {
-	return func(org, project string) ([]string, error) {
+// at each run as runwayRepository reads its repository, and whether the Runway names one: a Runway
+// without spec.egress is not narrowed, and `egress: []` reaches no host.
+func runwayEgress(resources string) func(org, project string) ([]string, bool, error) {
+	return func(org, project string) ([]string, bool, error) {
 		r, err := admittedRunway(resources, org, project)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		raw, ok := r.Spec["egress"]
 		if !ok {
-			return nil, nil
+			return nil, false, nil
 		}
 		items, ok := raw.([]any)
 		if !ok {
-			return nil, fmt.Errorf("Runway %s/%s: spec.egress is not a list", org, project)
+			return nil, false, fmt.Errorf("Runway %s/%s: spec.egress is not a list", org, project)
 		}
 		hosts := make([]string, 0, len(items))
 		for _, it := range items {
 			h, ok := it.(string)
 			if !ok {
-				return nil, fmt.Errorf("Runway %s/%s: spec.egress holds a value that is not a host", org, project)
+				return nil, false, fmt.Errorf("Runway %s/%s: spec.egress holds a value that is not a host", org, project)
 			}
 			hosts = append(hosts, h)
 		}
-		return hosts, nil
+		return hosts, true, nil
 	}
 }
 

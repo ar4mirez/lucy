@@ -16,8 +16,8 @@ is `internal/capability`; the gateway checks tokens through the daemon
 - **Issue.** When a runner leases a run (`runner.lease`), the daemon issues a token for it and
   returns it in the lease, to that runner only: `lcap_` and 32 random bytes, base64url. It is
   scoped to (org, run, actions, expiry): the run's org, the run and the lease's fencing token, the
-  org's [model route](gateway.md#the-model-route) alone (no other route, and never one marked
-  `for: daemon` or `for: push`), and an expiry five minutes after issue. Every run's token, a ship
+  org's ordinary routes (every route not marked `for: daemon` or `for: push`, its
+  [model route](gateway.md#the-model-route) among them), and an expiry five minutes after issue. Every run's token, a ship
   run's as a research run's, is read-only, recorded so on `capability.issued` (`read_only`): it
   may read with GET or HEAD and [call its model](gateway.md#the-model-route), and every other
   write is refused, so no forge write is reachable from a run ([egress](egress.md)). A token
