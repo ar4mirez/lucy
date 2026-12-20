@@ -443,7 +443,7 @@ func validationScenarios() []Scenario {
 			Setup: Setup{Flights: []Flight{Fly("f1", policy.PostureGreen, sim.Work(10*time.Minute), sim.PushHeld()),
 				Fly("f2", policy.PostureGreen, sim.Work(10*time.Minute), sim.Pushed())}},
 			Steps: []Action{OnState("f2", tower.StateReview, PushOutside("f2")), Proceed(), Expecting(Ends("f1", tower.StateAsking, "")),
-				Expecting(Ends("f2", tower.StateHolding, "")), Approve("f2", policy.ByOwner), Proceed()},
+				Expecting(Ends("f2", tower.StateHolding, "")), ApproveProofRefused("f2"), Proceed()},
 			Expect: []Assertion{Ends("f1", tower.StateAsking, ""), Events("f1", "pr_observed", 0), Ends("f2", tower.StateHolding, ""),
 				HeldByProof("f2"), Merges(0)},
 		},

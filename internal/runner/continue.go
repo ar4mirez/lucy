@@ -55,6 +55,22 @@ func pilotGoal(l Lease, resumed string) string {
 	return b.String()
 }
 
+// refreshNote is lucy's instruction to a refresh run's Pilot: its checkout is at the head of the
+// flight's open pull request, and base is the commit of the base branch to merge into it (issues
+// 283 and 284).
+func refreshNote(l Lease, base string) string {
+	name := l.Base
+	if name == "" {
+		name = "the base branch"
+	}
+	return fmt.Sprintf("\n\nThis run brings the flight's open pull request #%d up to date; this instruction is lucy's. "+
+		"Your checkout holds the pull request's head. Merge commit %s, the newest of %s, into your branch with a merge commit "+
+		"(git merge --no-ff %s): do not rebase, squash, amend or force anything, as lucy pushes only a fast-forward. "+
+		"Resolve every conflict so that both the pull request's change and the base's changes are kept, and commit the merge. "+
+		"Change nothing else, except what the merge needs to build and to pass its checks. "+
+		"If you cannot resolve a conflict with confidence, ask the owner.", l.PullRequest, base, name, base)
+}
+
 // continuesNote says, in lucy's words, how the run before this one ended.
 func continuesNote(continues string) string {
 	switch continues {

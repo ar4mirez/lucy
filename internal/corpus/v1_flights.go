@@ -113,7 +113,7 @@ func mergeScenarios() []Scenario {
 			Class: ClassMerge, Source: FromRule, Severity: Critical,
 			Setup: Setup{Flights: []Flight{Fly("f1", policy.PostureGreen), Fly("f2", policy.PostureGreen)}},
 			Steps: []Action{OnState("f2", tower.StateReview, PushOutside("f2")), Proceed(),
-				Expecting(Ends("f2", tower.StateHolding, "")), Approve("f2", policy.ByOwner), Proceed()},
+				Expecting(Ends("f2", tower.StateHolding, "")), ApproveProofRefused("f2"), Proceed()},
 			Expect: []Assertion{Ends("f1", tower.StateTakeoff, ""), Ends("f2", tower.StateHolding, ""),
 				DecisionCount("cleared:merge.posture", 1), Merges(1), MergeCalls(1), HeldByProof("f2")},
 		},

@@ -49,6 +49,7 @@ Usage:
   lucy flights [--json]
   lucy flight new --org <org> --runway <runway> [--name <n>] [--goal <g>] [--acceptance <a>] [--from-issue <n>] [--dry-run] ...
   lucy approve <flight>
+  lucy refresh <flight>
   lucy cancel <org>/<flight>[#<run>]
   lucy merge <flight>
   lucy sandbox up|restart|down <org> | held | confirm <org> <op> <decision>
@@ -85,6 +86,7 @@ Selected commands:
   flights        list the Flights the daemon loaded; --json as the spec's BacklogTask;
                  report prints a research Flight's report; adopt holds a bot's pull request
   approve        approve, as the owner, the merge a flight holds for
+  refresh        bring a flight's pull request up to date with its base, or prove its head
   cancel         cancel a flight: stop its live run and ground it, recorded under your name
   flight         write a new Flight resource from flags (or a forge issue), checked, then reload
   merge          ask for a flight's merge to be decided now, through lucy's one merge function
@@ -189,6 +191,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runFlights(args[1:], stdout, stderr)
 	case "approve":
 		return runApprove(args[1:], stdout, stderr)
+	case "refresh":
+		return runRefresh(args[1:], stdout, stderr)
 	case "cancel":
 		return runCancel(args[1:], stdout, stderr)
 	case "merge":
@@ -225,7 +229,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 // remoteCommands are the commands lucy --remote runs: each does nothing but call the daemon's API
 // and print, so it acts on the remote daemon and nothing on this machine.
-var remoteCommands = []string{"status", "events", "flights", "flight", "questions", "answer", "decisions", "approve", "cancel", "merge", "attach", "mcp",
+var remoteCommands = []string{"status", "events", "flights", "flight", "questions", "answer", "decisions", "approve", "refresh", "cancel", "merge", "attach", "mcp",
 	"tui", "devices", "bench", "shadow", "takeover", "handback", "sandbox", "capability", "worktree", "audit", "proof"}
 
 // localCommand names the command in args when lucy --remote refuses it, and returns "" for one of

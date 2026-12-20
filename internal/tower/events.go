@@ -197,7 +197,8 @@ type BranchUpdated struct {
 	Error       string `json:"error,omitempty"`
 }
 
-// ValidationStarted records a validation-only run started for a holder flight's head (D15): lucy
+// ValidationStarted records a validation-only run started for a head of the flight's pull request (a
+// holder flight's, D15, or one lucy refresh asked for): lucy
 // check and the review on it, then lucy's proof of it when they pass; no Pilot, no push.
 type ValidationStarted struct {
 	Session    string `json:"session"`
@@ -213,6 +214,23 @@ type Validated struct {
 	OK      bool   `json:"ok,omitempty"`
 	Reason  string `json:"reason,omitempty"`
 }
+
+// RefreshRequested records that a Pilot flight's open pull request needs a new run on its branch
+// (issues 283 and 284): its head is behind its base or conflicts with it, so the next Pilot
+// generation merges the base into it. The Tower records it itself, once per head and base, for a
+// head lucy pushed or proved, and before it asks about one pushed outside lucy; the owner records it
+// with lucy refresh. It voids the flight's last clearance.
+type RefreshRequested struct {
+	PR       int    `json:"pr"`
+	Head     string `json:"head"`
+	BaseSHA  string `json:"base_sha"`
+	Behind   bool   `json:"behind,omitempty"`
+	Conflict bool   `json:"conflict,omitempty"`
+}
+
+// NeedRefresh is the need of the Tower's own question after a refresh run did not bring the pull
+// request up to date, or before the first one when its head was pushed outside lucy.
+const NeedRefresh = "refresh_failed"
 
 // Grounding reasons.
 const (
@@ -288,6 +306,7 @@ func (Reported) EventType() string          { return "task.reported" }
 func (BranchUpdated) EventType() string     { return "task.branch_updated" }
 func (ValidationStarted) EventType() string { return "task.validation_started" }
 func (Validated) EventType() string         { return "task.validated" }
+func (RefreshRequested) EventType() string  { return "task.refresh_requested" }
 
 func (Dispatched) EventVersion() int        { return 1 }
 func (PilotStarted) EventVersion() int      { return 1 }
@@ -311,6 +330,7 @@ func (Reported) EventVersion() int          { return 1 }
 func (BranchUpdated) EventVersion() int     { return 1 }
 func (ValidationStarted) EventVersion() int { return 1 }
 func (Validated) EventVersion() int         { return 1 }
+func (RefreshRequested) EventVersion() int  { return 1 }
 
 // Payloads returns a sample of every event the Tower appends, for an eventstore.Registry. The
 // Tower also appends policy.DecisionRecord.
@@ -318,7 +338,7 @@ func Payloads() []eventstore.Payload {
 	return []eventstore.Payload{
 		Dispatched{}, PilotStarted{}, PilotAsked{}, PilotAnswered{}, PilotExited{}, PRObserved{},
 		Approved{}, Cleared{}, MergeFailed{}, Takeoff{}, Grounded{}, MergeWithdrawn{}, FinalFlightHandedBack{}, MergedOutside{}, PilotStartFailed{}, PostureTightened{}, AnswerProposed{},
-		IssueReopened{}, IssuesChecked{}, ReopenAcknowledged{}, Reported{}, BranchUpdated{}, ValidationStarted{}, Validated{},
+		IssueReopened{}, IssuesChecked{}, ReopenAcknowledged{}, Reported{}, BranchUpdated{}, ValidationStarted{}, Validated{}, RefreshRequested{},
 	}
 }
 

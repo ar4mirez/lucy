@@ -2,7 +2,7 @@
 id: site-using-tui
 title: The dashboard
 status: active
-version: 7
+version: 8
 owner: ar4mirez
 requirements: []
 ---
@@ -192,7 +192,8 @@ decision can be settled here. The question appears in a box. Nothing is sent unt
 `n`, `q` or `Esc` drops it. While the terminal is too small to show the whole box, `y` does
 nothing. The same holds for cancelling a flight.
 
-- A **held merge** is approved, as `lucy approve` does.
+- A **held merge** is approved, as `lucy approve` does. One that is waiting on lucy, because its
+  head has no proof, cannot be approved: the pane says why and names `lucy refresh`.
 - A **question** shows its text and the options the Pilot offered. Press the option's number, then
   `y`; the option is sent as your answer, as `lucy answer` does.
 

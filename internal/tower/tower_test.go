@@ -364,7 +364,8 @@ func TestAdoptKeysHolderFlightsByOrg(t *testing.T) {
 
 // A holder flight's pull request that falls behind its base is updated with it, by a cleared
 // update_branch decision, at the head the Tower observed, once per head and base; the new head is
-// not lucy's, so it still holds on merge.proof. A ship flight's pull request is never updated (D15).
+// not lucy's, so it still holds on merge.proof. A ship flight's pull request is never updated
+// through the forge (D15): a new run of the flight merges the base into it instead (issue 283).
 func TestAdoptedBranchIsUpdatedWithItsBase(t *testing.T) {
 	ctx := context.Background()
 	w := world(t)
@@ -417,8 +418,8 @@ func TestAdoptedBranchIsUpdatedWithItsBase(t *testing.T) {
 	if updates != 1 {
 		t.Fatalf("%d update_branch decisions, want 1", updates)
 	}
-	if ship, _ := w.Tower.Flight("ship"); ship.Observed.Behind != true {
-		t.Fatalf("the ship flight's pull request: %+v; want it behind, and left so", ship.Observed)
+	if ship, _ := w.Tower.Flight("ship"); ship.Observed.Behind || ship.Generation != 2 {
+		t.Fatalf("the ship flight's pull request after %d runs: %+v; want its second run to have merged the base", ship.Generation, ship.Observed)
 	}
 }
 

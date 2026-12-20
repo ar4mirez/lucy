@@ -115,7 +115,9 @@ const Version = 1
 // Revision 60 added flights.list's latest_run and run_state: a flight's newest run and its state.
 // Revision 61 added runs.list's latest and live: the newest runs, and only the queued and leased ones.
 // Revision 62 added flights.new: the owner writes a new Flight resource, checked, and reloads.
-const SchemaRevision = 62
+// Revision 63 added flights.refresh, the refusal by flights.approve of a hold only lucy's proof
+// clears, decisions.list's waiting, and a run lease's refresh.
+const SchemaRevision = 63
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

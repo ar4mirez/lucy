@@ -2,7 +2,7 @@
 id: tech-merge
 title: The merge function
 status: active
-version: 9
+version: 10
 owner: ar4mirez
 requirements: [LUCY-VAL-009]
 ---
@@ -49,6 +49,13 @@ transient step errors without spending a merge attempt. Permanent forge refusals
 three. If the forge merged and the reply
 was lost, the Tower records takeoff on its next watch when the merged head matches the cleared
 head and the merger matches the account returned by `Forge.Identity(repo)` for that org.
+
+## A hold no approval clears
+
+A `merge.proof` hold that fails only for want of lucy's verified proof of the head
+(`proof-verified`, and `blocked-paths` when it fails only because no proof names the diff) is
+cleared by a proof and by nothing else. `lucy approve` and the dashboard refuse it, naming the
+gates, and `lucy decisions` shows it as waiting on lucy. [`lucy refresh`](refresh.md) recovers it.
 
 ## Holder flights
 

@@ -23,6 +23,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/proof"
 	"github.com/ar4mirez/lucy/internal/review"
 	"github.com/ar4mirez/lucy/internal/runner"
+	"github.com/ar4mirez/lucy/internal/tower"
 	"github.com/ar4mirez/lucy/internal/worktree"
 )
 
@@ -263,7 +264,7 @@ func (p *proofs) predicate(ctx context.Context, ri runner.RunInfo, commit, branc
 // has no proof (one a Pilot or a person opened outside the push gate) never merges through lucy.
 func (p *proofs) MergeGates(ctx context.Context, org, project, head string) ([]policy.Gate, error) {
 	verified := policy.Gate{Name: policy.GateProofVerified}
-	blocked := policy.Gate{Name: policy.GateBlockedPaths, Why: "no verified proof names the diff to check"}
+	blocked := policy.Gate{Name: policy.GateBlockedPaths, Why: tower.WhyNoProvenDiff}
 	gates := func() []policy.Gate { return []policy.Gate{verified, blocked} }
 	if !fullSHA.MatchString(head) {
 		verified.Why = "the pull request's head is not a full commit id"

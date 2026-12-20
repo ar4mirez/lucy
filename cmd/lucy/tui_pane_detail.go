@@ -229,6 +229,11 @@ func (p *tuiPaneText) decision(d api.CatalogDecision) {
 		p.field("cost", tuiCost(f.CostMicros))
 		p.latestRun(f)
 	}
+	if d.Waiting != "" {
+		p.gap()
+		p.add(t.dim.Render("waiting on lucy"))
+		p.text(d.Waiting)
+	}
 	p.gap()
 	if _, refusal := decideTarget(d); refusal != "" {
 		p.add(t.dim.Render(untrusted(refusal)))

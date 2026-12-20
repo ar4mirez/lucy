@@ -21,6 +21,7 @@ type Queued struct {
 	Head       string `json:"head,omitempty"`      // a validation run's head
 	PR         int    `json:"pr,omitempty"`        // a validation run's pull request
 	Continues  string `json:"continues,omitempty"` // how the flight's previous run ended (Task.Continues)
+	Refresh    string `json:"refresh,omitempty"`   // a refresh run's pull request branch (Task.Refresh)
 }
 
 // Leased records a runner taking the run. The event's sequence number is the lease's fence.

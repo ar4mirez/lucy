@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 47
+version: 48
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -123,6 +123,10 @@ value held by the runner and its Git process. The gateway checks the update comm
 pack validation and the atomic old-tip check to GitHub. Revocation cannot recall an already
 authorized transfer, and a lost response can leave the runner uncertain whether GitHub updated
 the branch. The spent token cannot repeat the request.
+
+A [refresh run](docs/tech/refresh.md) pushes to its Flight's pull request branch, a `lucy/` branch
+the daemon recorded, through the same gates. lucy starts one on its own only for a head it pushed
+or proved; an outside head needs the owner's word. No approval clears a missing proof.
 
 ## Pilot isolation
 

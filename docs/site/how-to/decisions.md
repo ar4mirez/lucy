@@ -2,7 +2,7 @@
 id: site-how-to-decisions
 title: Answer questions and handle approvals
 status: active
-version: 6
+version: 7
 owner: ar4mirez
 requirements: []
 ---
@@ -65,3 +65,18 @@ Use the Flight name shown for the [held](../concepts.md#clearance-and-holding) m
 prints `approved:` and the Flight's state. Approval is bound to the current pull request head
 and base. If either changes, inspect the new state before approving again. To keep a decision on
 hold, leave it open. A timeout never approves it.
+
+## Recover a pull request lucy cannot merge
+
+`lucy decisions` shows a merge as `waiting on lucy` when its head has no lucy proof, for example
+after someone pushed to the branch. No approval clears that, so `lucy approve` refuses it. Run:
+
+```sh
+lucy refresh example-flight
+```
+
+If the branch is behind its base or conflicts with it, lucy starts a run that merges the base in,
+resolves the conflicts and pushes through its push gate. Otherwise it checks and reviews the head
+as it is and, when both pass, signs its proof. lucy also starts the first kind of run on its own
+when the base moves past a head it pushed or proved. If a run cannot bring the branch up to date,
+lucy asks you; answer to try again, or cancel the Flight.

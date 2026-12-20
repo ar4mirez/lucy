@@ -133,6 +133,19 @@ func PrepareExport(ctx context.Context, dir, src, commit, branch string) (Repos,
 	return r, nil
 }
 
+// ExportAlso adds commit, with its history, to the export as refs/heads/<branch>, so a checkout
+// cloned from it holds that commit too.
+func (r Repos) ExportAlso(ctx context.Context, src, commit, branch string) error {
+	if !branchName.MatchString(branch) || strings.Contains(branch, "..") || branch == r.Branch {
+		return fmt.Errorf("gitsock: %q is not another branch name", branch)
+	}
+	if !fullCommit(commit) {
+		return fmt.Errorf("gitsock: %q is not a full commit id", commit)
+	}
+	_, err := git(ctx, r.Export, "fetch", "--quiet", "--no-tags", "--", src, commit+":refs/heads/"+branch)
+	return err
+}
+
 // Pushed is the commit the Pilot last pushed to the run's branch in the quarantine, or "" when it
 // pushed none.
 func (r Repos) Pushed(ctx context.Context) (string, error) {

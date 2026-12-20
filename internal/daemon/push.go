@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -165,7 +166,10 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 		}
 	}
 
-	own := slot.Branch != "" && !strings.EqualFold(slot.Branch, f.BaseRef) && !strings.EqualFold(slot.Branch, defaultBranch)
+	// A refresh run pushes to its pull request's branch, one an earlier run of the flight was
+	// cleared to push (the daemon's record of the task, never a runner's word).
+	branch := cmp.Or(ri.Refresh, slot.Branch)
+	own := branch != "" && !strings.EqualFold(branch, f.BaseRef) && !strings.EqualFold(branch, defaultBranch)
 	set(policy.GateOwnBranch, own, "the run's branch is the base or the default branch")
 
 	// The takeover gate (D17): a push, or a validation run's proof, of a flight in flight.
@@ -189,7 +193,7 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 		why := g.proofs.signable(ctx, ri.Org)
 		set(policy.GateProofSignable, why == "", why)
 	}
-	target := server.PushTarget{Branch: slot.Branch}
+	target := server.PushTarget{Branch: branch}
 	switch {
 	case fixture:
 		target.FixtureRemote = remote
@@ -207,7 +211,7 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 			break
 		}
 		target.Repository = repo
-		ref := "refs/remotes/origin/" + slot.Branch
+		ref := "refs/remotes/origin/" + branch
 		old, err := git("for-each-ref", "--format=%(objectname) %(refname)", "--", ref)
 		switch {
 		case err != nil:
@@ -216,7 +220,7 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 			target.OldSHA = strings.Repeat("0", len(full))
 		default:
 			sha, matched := strings.CutSuffix(old, " "+ref)
-			if !matched || !gitpush.ValidUpdate("refs/heads/"+slot.Branch, sha, full) {
+			if !matched || !gitpush.ValidUpdate("refs/heads/"+branch, sha, full) {
 				set(policy.GateFastForward, false, "the last fetched tip does not identify a branch update")
 				break
 			}

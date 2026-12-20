@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.62.0"
+    "version": "1.63.0"
   },
   "servers": [
     {
@@ -1182,7 +1182,7 @@
                   "type": "string"
                 },
                 "head": {
-                  "description": "For a validation run: the pull request's head it validates, at which its slot is checked out.",
+                  "description": "For a validation run: the pull request's head it validates, at which its slot is checked out. For a refresh run: the head it starts at.",
                   "type": "string"
                 },
                 "org": {
@@ -1194,8 +1194,12 @@
                   "type": "string"
                 },
                 "pull_request": {
-                  "description": "For a validation run: the pull request whose head it validates.",
+                  "description": "For a validation or a refresh run: the pull request whose head it names.",
                   "type": "integer"
+                },
+                "refresh": {
+                  "description": "For a refresh run: the pull request's branch. The slot starts at head, the Pilot merges the base into it, and the push gate pushes the commit to this branch.",
+                  "type": "string"
                 },
                 "run": {
                   "description": "The run's id; a Pilot run is \u003cflight\u003e#\u003cgeneration\u003e.",
@@ -1880,7 +1884,7 @@
                           "type": "string"
                         },
                         "id": {
-                          "description": "answer, approve or confirm.",
+                          "description": "answer, approve, confirm or refresh.",
                           "type": "string"
                         }
                       },
@@ -1935,6 +1939,10 @@
                   "updated": {
                     "description": "When it last changed, UTC.",
                     "format": "date-time",
+                    "type": "string"
+                  },
+                  "waiting": {
+                    "description": "For a merge decision no approval can clear: why it waits on lucy. Such a decision is not approvable; its option is lucy refresh.",
                     "type": "string"
                   }
                 },
@@ -2595,7 +2603,7 @@
     },
     {
       "name": "flights.approve",
-      "summary": "Approve, as the owner, the merge a flight holds for: the Tower then asks the policy engine again with the approval, bound to the facts it holds now.",
+      "summary": "Approve, as the owner, the merge a flight holds for: the Tower then asks the policy engine again with the approval, bound to the facts it holds now. A merge that holds only for want of lucy's proof of the head (proof-verified, and blocked-paths when it fails only for that) is refused, as no approval clears it: flights.refresh recovers it.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -2626,6 +2634,52 @@
           "required": [
             "flight",
             "state"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "decide",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
+    },
+    {
+      "name": "flights.refresh",
+      "summary": "Recover, as the owner, a flight's open pull request (lucy refresh). One that is behind its base or conflicts with it gets a new run of the flight that merges the base into the branch, resolves the conflicts and pushes through the push gate. One that is up to date but whose head has no verified proof gets a run that checks and reviews that head and, when they pass, signs lucy's proof of it. No gate is loosened: the merge is then decided as any other. A holder flight is only re-proved; lucy updates its branch itself.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "flight",
+          "description": "The flight.",
+          "required": true,
+          "schema": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "action": {
+              "description": "refresh: a run that merges the base into the pull request's branch is due. reprove: a run that checks, reviews and proves the head was started.",
+              "type": "string"
+            },
+            "flight": {
+              "description": "The flight.",
+              "type": "string"
+            },
+            "state": {
+              "description": "Its state after the call.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "flight",
+            "state",
+            "action"
           ],
           "type": "object"
         }
