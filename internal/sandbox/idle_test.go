@@ -169,10 +169,13 @@ func TestALucyStartedContainerStaysLucysAfterARestart(t *testing.T) {
 func TestAContainerLucyRestartedIsIdleFromTheRestart(t *testing.T) {
 	f := open(t)
 	f.up("acme")
+	// The container restarts before lucy records the restart as done. Taken after the request, the
+	// start time, in whole seconds, could fall in a later second than that record.
+	restarted := time.Now()
 	if r := f.request("acme", sandbox.OpRestart); !r.Acted {
 		t.Fatalf("restart: %+v", r)
 	}
-	f.berth.SetStartedAt("acme", time.Now().UTC().Format(time.RFC3339))
+	f.berth.SetStartedAt("acme", restarted.UTC().Format(time.RFC3339))
 	if r := f.stopIdle("acme", time.Now().Add(after/3)); r.NotStartedByLucy || r.Idle {
 		t.Fatalf("soon after the restart: %+v", r)
 	}
