@@ -685,6 +685,12 @@ func (h *hostedTower) reload(ctx context.Context, store *eventstore.Store, dir s
 	refresh func(set spec.Set) error) (api.ReloadResult, error) {
 	h.reloadMu.Lock()
 	defer h.reloadMu.Unlock()
+	return h.reloadLocked(ctx, store, dir, enabled, gate, refresh)
+}
+
+// reloadLocked is reload, under reloadMu, which the caller holds.
+func (h *hostedTower) reloadLocked(ctx context.Context, store *eventstore.Store, dir string, enabled bool, gate func(ctx context.Context, a takeover.Ask) error,
+	refresh func(set spec.Set) error) (api.ReloadResult, error) {
 	next, dir, err := readResources(dir)
 	if err != nil {
 		return h.reloadFailed(ctx, store, dir, err)

@@ -357,3 +357,34 @@ func TestRequiredChecks(t *testing.T) {
 		t.Fatalf("a refused read reached the gateway: %d reads", n)
 	}
 }
+
+// Issue reads an issue's title, body and state through the gateway, and refuses a number that
+// names a pull request or a reply for another issue.
+func TestIssueReadsItsText(t *testing.T) {
+	f := startGatewayFixture(t, nil, org)
+	ctx := t.Context()
+	iss, err := f.client.Issue(ctx, runway, 7)
+	if err != nil || iss.Number != 7 || iss.Title != "Fix login" || iss.Body != "It fails.\n\n## Acceptance\n\nIt works." || !iss.Open {
+		t.Fatalf("issue = %+v, %v", iss, err)
+	}
+	f.fake.edit(func(f *fakeGitHub) { f.closed = true })
+	if iss, err := f.client.Issue(ctx, runway, 7); err != nil || iss.Open {
+		t.Fatalf("a closed issue = %+v, %v", iss, err)
+	}
+	for name, reply := range map[string]string{
+		"a pull request":   `{"number":7,"state":"open","title":"t","pull_request":{}}`,
+		"another issue":    `{"number":8,"state":"open","title":"t"}`,
+		"no title":         `{"number":7,"state":"open"}`,
+		"an unknown state": `{"number":7,"state":"locked","title":"t"}`,
+	} {
+		f.fake.edit(func(f *fakeGitHub) {
+			f.fault["GET "+repoPath+"/issues/7"] = []fakeReply{{status: 200, body: []byte(reply)}}
+		})
+		if _, err := f.client.Issue(ctx, runway, 7); err == nil {
+			t.Errorf("%s was read as an issue", name)
+		}
+	}
+	if _, err := f.client.Issue(ctx, runway, 0); err == nil {
+		t.Fatal("issue 0 was read")
+	}
+}

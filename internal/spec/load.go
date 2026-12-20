@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -69,6 +70,22 @@ func IsConfigFile(name string) bool {
 //
 // Duplicate resources (the same namespace, kind and name) are all refused but the first.
 func LoadDir(dir string) (Set, error) {
+	return loadDir(dir, "", nil)
+}
+
+// LoadDirWith loads dir as LoadDir does, as if it also held a file at rel (a slash-separated path
+// below dir) with data: the checks lucy config validate runs, on the directory a new file would
+// join, with nothing written. The file's results carry rel as their source and come after every
+// file on disk, so a resource it repeats is the one refused as a duplicate. rel must be a clean
+// relative path to a config file; the caller checks that dir does not hold it yet.
+func LoadDirWith(dir, rel string, data []byte) (Set, error) {
+	if rel == "" || path.Clean(rel) != rel || !filepath.IsLocal(filepath.FromSlash(rel)) || !IsConfigFile(path.Base(rel)) {
+		return Set{Dir: dir}, fmt.Errorf("%w: %q is not a config file below the directory", ErrLoad, rel)
+	}
+	return loadDir(dir, rel, data)
+}
+
+func loadDir(dir, extraRel string, extra []byte) (Set, error) {
 	set := Set{Dir: dir}
 	fi, err := os.Stat(dir)
 	if err != nil {
@@ -148,6 +165,15 @@ func LoadDir(dir string) (Set, error) {
 			err = fmt.Errorf("%w: %w", ErrLoad, err)
 		}
 		return set, err
+	}
+	if extraRel != "" {
+		if files+1 > MaxFiles {
+			return set, fmt.Errorf("%w: more than %d config files under %s", ErrLoad, MaxFiles, dir)
+		}
+		if total+int64(len(extra)) > MaxTotalBytes {
+			return set, fmt.Errorf("%w: config files under %s exceed %d bytes in total", ErrLoad, dir, MaxTotalBytes)
+		}
+		set.Results = append(set.Results, LoadFile(extraRel, extra)...)
 	}
 	markDuplicates(set.Results)
 	markReadiness(set.Results)

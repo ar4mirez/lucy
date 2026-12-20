@@ -85,6 +85,7 @@ const (
 	MethodDecAck      = "decisions.ack"
 	MethodMerge       = "flights.merge"
 	MethodAdopt       = "flights.adopt"
+	MethodFlightNew   = "flights.new"
 	MethodFlights     = "flights.list"
 	MethodReload      = "config.reload"
 	MethodAttach      = "attach.read"
@@ -131,6 +132,7 @@ var methods = []Method{
 	{MethodReload, "Load the config directory again and re-run admission, without a restart. A load with no refused resource replaces the config: its statuses are recorded, its Ready Flights dispatched (when the daemon dispatches) and its flights in flight tightened to a stricter posture their config now asks for. A load with refused resources changes nothing but that tightening, which then also moves to owner every flight in flight whose Runway or AutonomyPolicy became invalid or vanished; the last good config stays. A config directory that cannot be read, or no longer exists, fails the reload (failed says why): the last good config stays whole and no flight changes. A loosening never applies to a flight in flight.", "command", ScopeAdmin, true, typeOf[NoParams](), typeOf[ReloadResult]()},
 	{MethodFlights, "Every Flight the daemon loaded, with its goal, its readiness, whether the Tower flies it and the Tower's state of it: lucy's backlog, which lucy flights --json writes as the spec's BacklogTask documents (LUCY-SPEC-017).", "query", ScopeRead, false, typeOf[NoParams](), typeOf[FlightList]()},
 	{MethodMerge, "Ask, as the owner, for a flight's merge to be decided now (LUCY-VAL-009): the Tower reads the pull request's facts afresh and decides through its one merge function, every gate and rule applying, so it never merges what it would otherwise refuse. The forge merges only on the Tower's order from a recorded cleared decision.", "command", ScopeDecide, true, typeOf[MergeParams](), typeOf[MergeResult]()},
+	{MethodFlightNew, "Write, as the owner, a new Flight resource into the config directory and reload it, without hand-written YAML (docs/tech/flight-new.md): the daemon builds the YAML from the fields, fills goal, acceptance and closes from a forge issue when from_issue names one, and checks the directory with the new file as lucy config validate does. It writes the file (<org>/flights/<name>.yaml, never over an existing one) only when nothing in the directory is refused, the Flight is Ready, its name is used by no other Flight and no flight the Tower flies or flew, and its autonomy is not looser than its Runway's posture; then it records config.flight_created under the caller's name and reloads. Otherwise it writes nothing and lists why. dry_run returns the YAML and the problems without writing. Needs decide, as answering, approving and cancelling do.", "command", ScopeDecide, true, typeOf[FlightNewParams](), typeOf[FlightNewResult]()},
 	{MethodAdopt, "Adopt, as the owner, a pull request lucy did not open as a holder flight: only one a bot its Runway names under spec.bots opened onto the Runway's base, and only when the daemon dispatches (--dispatch) and its takeover gate lets the Runway through: on a real repository, a holder flight is never flown under a takeover, which is of a ship class (D17). The flight has no Pilot; the Tower watches the pull request as its own and merges it only on a cleared decision of its exact head, lucy's proof included. Never automatic.", "command", ScopeDecide, true, typeOf[AdoptParams](), typeOf[AdoptResult]()},
 	{MethodDecAck, "Acknowledge, as the owner, the report of an issue lucy reopened after a flight's merge closed it though the flight did not name it (LUCY-VAL-009): the owner's recorded word on the flight, which closes the decision and changes nothing else.", "command", ScopeDecide, true, typeOf[AckParams](), typeOf[AckResult]()},
 	{MethodApprove, "Approve, as the owner, the merge a flight holds for: the Tower then asks the policy engine again with the approval, bound to the facts it holds now.", "command", ScopeDecide, true, typeOf[ApproveParams](), typeOf[ApproveResult]()},
@@ -926,6 +928,38 @@ type AdoptResult struct {
 	PR     int    `json:"pr" doc:"The pull request it holds."`
 	Author string `json:"author" doc:"The forge account that opened it, one the Runway's bots names. Forge text: show it escaped."`
 	Head   string `json:"head" doc:"Its head when it was adopted."`
+}
+
+// FlightNewParams asks for a new Flight resource (docs/tech/flight-new.md). Empty fields take their
+// defaults.
+type FlightNewParams struct {
+	Org        string `json:"org" lucy:"maxlen=63" doc:"The airspace (org): the Flight's namespace."`
+	Name       string `json:"name,omitempty" lucy:"maxlen=63" doc:"The Flight's name: a lower-case letter, then up to 62 lower-case letters, digits or '-'. When empty, issue-<n> for from_issue, or for closes when it names one issue."`
+	Runway     string `json:"runway" lucy:"maxlen=63" doc:"The Runway, in the org, that the result is delivered to."`
+	Class      string `json:"class,omitempty" lucy:"maxlen=32" doc:"Its task class, [a-z0-9][a-z0-9-]{0,31}; none when empty."`
+	Closes     []int  `json:"closes,omitempty" lucy:"maxitems=32,itemmin=1,itemmax=999999999" doc:"The issues its pull request closes. When absent and from_issue is set, that issue."`
+	Goal       string `json:"goal,omitempty" lucy:"maxlen=16384" doc:"What it is for, up to 4096 characters. When empty and from_issue is set, the issue's title and body without its acceptance section."`
+	Acceptance string `json:"acceptance,omitempty" lucy:"maxlen=16384" doc:"Its acceptance test, up to 4096 characters. When empty and from_issue is set, the issue's acceptance section: the text under its first heading that starts with Acceptance."`
+	Autonomy   string `json:"autonomy,omitempty" lucy:"maxlen=16" doc:"owner, green or client; it may only tighten its Runway's posture. When empty, the Runway's posture applies (the file states none), and a Runway that sets none is refused."`
+	Delivery   string `json:"delivery,omitempty" lucy:"maxlen=16" doc:"pull-request or report; when empty, the one its shape needs: pull-request for ship."`
+	Shape      string `json:"shape,omitempty" lucy:"maxlen=16" doc:"ship or research; ship when empty."`
+	FromIssue  int    `json:"from_issue,omitempty" lucy:"min=0,max=999999999" doc:"An issue of the Runway's repository, read through the org's forge, whose text fills goal, acceptance and closes when they are empty. Forge text: untrusted, and it becomes the Pilot's goal; read the YAML (dry_run) first."`
+	DryRun     bool   `json:"dry_run,omitempty" doc:"Build and check the Flight, and return its YAML, without writing it."`
+}
+
+// FlightNewResult answers flights.new.
+type FlightNewResult struct {
+	Org      string        `json:"org" doc:"The Flight's org."`
+	Flight   string        `json:"flight,omitempty" doc:"The Flight's name, given or derived."`
+	File     string        `json:"file,omitempty" doc:"Its file, relative to the config directory."`
+	YAML     string        `json:"yaml,omitempty" doc:"The Flight as written, or as it would be. It may hold forge text (from_issue): show it escaped."`
+	Posture  string        `json:"posture,omitempty" doc:"The posture it is flown under: owner, green or client."`
+	Inherits bool          `json:"inherits,omitempty" doc:"True when that posture is its Runway's: the file states no autonomy, so the Runway's applies, which the Flight may only tighten."`
+	Refused  []string      `json:"refused,omitempty" doc:"Why the Flight was not written; empty when it was, or would be on a dry run. May quote forge text: show it escaped."`
+	Written  bool          `json:"written" doc:"True when the file was written and config.flight_created recorded."`
+	DryRun   bool          `json:"dry_run,omitempty" doc:"True when nothing was written because dry_run asked for none."`
+	By       string        `json:"by,omitempty" doc:"Who wrote it, as the audit log records it."`
+	Reload   *ReloadResult `json:"reload,omitempty" doc:"The reload that followed the write: applied, unless the directory changed under it."`
 }
 
 // ApproveParams approves a flight's merge.
