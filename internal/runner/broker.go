@@ -127,7 +127,7 @@ func (b *Broker) Submit(ctx context.Context, t Task) error {
 		}
 		_, err = tx.Append(ctx, Stream(t.Org, t.Run), eventstore.NoStream, ActorDaemon, Queued{
 			Org: t.Org, Project: t.Project, Flight: t.Flight, Generation: t.Generation, Goal: capText(t.Goal), Base: t.Base,
-			Delivery: t.Delivery, Head: t.Head, PR: t.PullRequest, Continues: t.Continues,
+			Delivery: t.Delivery, Head: t.Head, PR: t.PullRequest, Continues: t.Continues, Refresh: t.Refresh,
 		})
 		return err
 	})

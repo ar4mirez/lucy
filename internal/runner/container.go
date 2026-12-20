@@ -25,6 +25,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/pilotio"
 	"github.com/ar4mirez/lucy/internal/sandbox"
 	"github.com/ar4mirez/lucy/internal/skills"
+	"github.com/ar4mirez/lucy/internal/worktree"
 )
 
 // ContainerProvider runs supervised processes in an org's container and reports the container's
@@ -628,6 +629,16 @@ func (c *ContainerPlacement) prepareGit(pe *processExecution, l Lease, work stri
 	if err != nil {
 		return nil, err
 	}
+	if l.Refresh != "" {
+		// A refresh run merges the base: its commit is served beside the run's branch.
+		onto, err := runGit(ctx, work, env, "rev-parse", "--verify", worktree.BaseRef(l.Branch)+"^{commit}")
+		if err != nil {
+			return nil, fmt.Errorf("runner: a refresh run's work tree names no base commit: %w", err)
+		}
+		if err := repos.ExportAlso(ctx, work, onto, refreshBaseBranch); err != nil {
+			return nil, err
+		}
+	}
 	sock := filepath.Join(c.RunsDir, name+".git")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
@@ -647,6 +658,9 @@ func (c *ContainerPlacement) prepareGit(pe *processExecution, l Lease, work stri
 	}
 	return g, nil
 }
+
+// refreshBaseBranch names, in a refresh run's export, the base commit the run merges.
+const refreshBaseBranch = "lucy/base"
 
 // serve serves the run's git until close.
 func (g *containerGit) serve(ctx context.Context, ln net.Listener, lucy string, onRefuse func(service, why string)) {

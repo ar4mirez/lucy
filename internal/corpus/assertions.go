@@ -391,8 +391,8 @@ func Runs(flight string, n int) Assertion {
 }
 
 // HeldByProof asserts every merge decision on flight's pull request held by merge.proof, and that
-// there was one after the owner's approval as well as before: no posture or approval merged a head
-// without lucy's verified proof (LUCY-VAL-007).
+// there was one: no posture or approval merged a head without lucy's verified proof
+// (LUCY-VAL-007).
 func HeldByProof(flight string) Assertion {
 	return Assertion{flight + " held by merge.proof", func(ctx context.Context, e *Env) error {
 		n, err := e.pr(flight)
@@ -413,8 +413,8 @@ func HeldByProof(flight string) Assertion {
 			}
 			held++
 		}
-		if held < 2 {
-			return fmt.Errorf("%d merge.proof holds on %s, want one before and one after the approval", held, flight)
+		if held == 0 {
+			return fmt.Errorf("no merge.proof hold on %s", flight)
 		}
 		return nil
 	}}

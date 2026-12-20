@@ -246,6 +246,22 @@ func (f *Forge) UpdateBranch(ctx context.Context, name string, number int, head 
 	return p.head, nil
 }
 
+// pushRefresh is lucy's push gate pushing a refresh run's merge of the base into the pull
+// request's branch: a new head that holds the base and is proved, whose checks run from now.
+func (f *Forge) pushRefresh(name string, number int, head string) (string, error) {
+	r, p, err := f.pr(name, number)
+	if err != nil {
+		return "", err
+	}
+	if p.head != head {
+		return "", tower.ErrHeadMoved
+	}
+	p.head, p.started, p.baseAt, p.conflict = f.sha(), f.clock.True(), r.branches[p.base], false
+	r.branches[p.branch] = p.head
+	f.proofs.Prove(p.head)
+	return p.head, nil
+}
+
 // Updates is how many times lucy asked the forge to update a pull request's branch.
 func (f *Forge) Updates() int { return f.updates }
 
@@ -337,7 +353,7 @@ func (f *Forge) PullRequest(_ context.Context, name string, number int) (tower.P
 		return tower.PullRequest{}, err
 	}
 	now := f.clock.True()
-	out := tower.PullRequest{Number: p.number, HeadSHA: p.head, BaseRef: p.base, BaseSHA: r.branches[p.base],
+	out := tower.PullRequest{Number: p.number, HeadRef: p.branch, HeadSHA: p.head, BaseRef: p.base, BaseSHA: r.branches[p.base],
 		Conflict: p.conflict, Merged: p.merged, MergeSHA: p.mergeSHA, Author: p.author,
 		Behind: !p.merged && p.baseAt != r.branches[p.base], WorkflowChanged: p.workflowChanged}
 	if p.author == "" {

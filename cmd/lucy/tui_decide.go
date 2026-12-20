@@ -96,6 +96,9 @@ func decideTarget(d api.CatalogDecision) (act tuiDecide, refusal string) {
 	act = tuiDecide{id: d.ID, kind: d.Kind, org: d.Org, flight: d.Subject, body: d.Body}
 	switch d.Kind {
 	case decision.KindMerge:
+		if d.Waiting != "" {
+			return act, d.ID + " is waiting on lucy, and no approval clears it: run lucy refresh " + d.Subject
+		}
 		return act, ""
 	case decision.KindQuestion:
 		choices, several := questionChoices(d.Body)

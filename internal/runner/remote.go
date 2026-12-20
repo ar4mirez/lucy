@@ -83,7 +83,8 @@ func (r Remote) Lease(ctx context.Context, runner string, placement Placement, o
 	l := res.Run
 	return Lease{
 		Task: Task{Run: l.Run, Org: l.Org, Project: l.Project, Flight: l.Flight, Generation: l.Generation,
-			Goal: l.Goal, Base: l.Base, Delivery: l.Delivery, Head: l.Head, PullRequest: l.PullRequest, Continues: l.Continues},
+			Goal: l.Goal, Base: l.Base, Delivery: l.Delivery, Head: l.Head, PullRequest: l.PullRequest, Continues: l.Continues,
+			Refresh: l.Refresh},
 		Runner: runner, Fence: l.Fence, Expires: l.ExpiresAt, Capability: l.Capability, Guidance: l.Guidance, Deferred: l.Deferred,
 		Worktree: l.Worktree, Fixture: l.Fixture, Branch: l.Branch, WorktreeState: l.WorktreeState, WorktreeError: l.WorktreeError,
 		WorktreeDeadline: l.WorktreeDeadline,

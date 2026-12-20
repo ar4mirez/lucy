@@ -143,6 +143,13 @@ func newPushFixture(t *testing.T, withChecks bool) pushFixture {
 
 func startPushFixture(t *testing.T, withChecks, fixtureFlight bool) pushFixture {
 	t.Helper()
+	return startPushFixtureFor(t, withChecks, fixtureFlight, nil)
+}
+
+// startPushFixtureFor is startPushFixture with task, when set, preparing the remote and returning
+// the run to seed in place of the flight's first one.
+func startPushFixtureFor(t *testing.T, withChecks, fixtureFlight bool, task func(src, remote string) runner.Task) pushFixture {
+	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
@@ -208,7 +215,12 @@ func startPushFixture(t *testing.T, withChecks, fixtureFlight bool) pushFixture 
 	o.onBenches = func(b *benches) { benchRuns = b }
 	ctx := context.Background()
 	if !fixtureFlight {
-		seedPushRun(t, ctx, o)
+		seed := runner.Task{Run: run, Org: "acme", Project: "web", Flight: "f1", Generation: 1, Goal: "g", Base: "main"}
+		if task != nil {
+			seed = task(src, remote)
+			run = seed.Run
+		}
+		seedPushRun(t, ctx, o, seed)
 	}
 	c := clientFor(t, startDaemon(t, o))
 	if fixtureFlight && queued(t, c, 1) != 1 {
@@ -235,7 +247,7 @@ func startPushFixture(t *testing.T, withChecks, fixtureFlight bool) pushFixture 
 		wt: l.Worktree, remote: remote, fence: l.Fence, branch: l.Branch, lease: l, dir: dir}
 }
 
-func seedPushRun(t *testing.T, ctx context.Context, o Options) {
+func seedPushRun(t *testing.T, ctx context.Context, o Options, task runner.Task) {
 	t.Helper()
 	reg, err := Registry()
 	if err != nil {
@@ -245,7 +257,7 @@ func seedPushRun(t *testing.T, ctx context.Context, o Options) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := runner.NewBroker(store, nil).Submit(ctx, runner.Task{Run: "f1#1", Org: "acme", Project: "web", Flight: "f1", Generation: 1, Goal: "g", Base: "main"}); err != nil {
+	if err := runner.NewBroker(store, nil).Submit(ctx, task); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {
@@ -347,6 +359,44 @@ func TestThePushGate(t *testing.T) {
 	}
 	if code, out, _ := runEvents(t, f.c); code != 0 || !strings.Contains(out, "run.push_cleared") {
 		t.Fatalf("events: %s", out)
+	}
+}
+
+// A refresh run (issues 283 and 284) starts at its pull request's head over the base's tip: the
+// push gate clears only a commit that holds both, and pushes it to the pull request's branch.
+func TestThePushGatePushesARefreshRunToThePullRequestsBranch(t *testing.T) {
+	const branch = "lucy/f1-earlier"
+	var head, tip string
+	f := startPushFixtureFor(t, true, false, func(src, remote string) runner.Task {
+		gitRun(t, src, "checkout", "--quiet", "-b", "pr")
+		add := func(name, msg string) string {
+			if err := os.WriteFile(filepath.Join(src, name), []byte("ok\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			gitRun(t, src, "add", name)
+			gitRun(t, src, "commit", "--quiet", "-m", msg)
+			return gitRun(t, src, "rev-parse", "HEAD")
+		}
+		head = add("ok.txt", "the flight's work")
+		gitRun(t, src, "push", "--quiet", remote, "HEAD:refs/heads/"+branch, "HEAD:refs/pull/7/head")
+		gitRun(t, src, "checkout", "--quiet", "main")
+		tip = add("other.txt", "someone else's change")
+		gitRun(t, src, "push", "--quiet", remote, "HEAD:main")
+		return runner.Task{Run: "f1#1", Org: "acme", Project: "web", Flight: "f1", Generation: 1, Goal: "g", Base: "main",
+			Head: head, PullRequest: 7, Refresh: branch}
+	})
+	if got := f.git("rev-parse", "HEAD"); got != head {
+		t.Fatalf("the slot is at %s, want the pull request's head %s", got, head)
+	}
+	f.write("more.txt", "more\n")
+	if d := f.clear(f.commit("work on the old base")); d.Cleared || strings.Join(failed(d), ",") != "fast-forward" {
+		t.Fatalf("a commit that does not hold the base's tip: %+v", d)
+	}
+	f.git("reset", "--quiet", "--hard", head)
+	f.git("merge", "--quiet", "--no-ff", "-m", "merge main", tip)
+	d := f.clear(f.git("rev-parse", "HEAD"))
+	if !d.Cleared || d.Branch != branch {
+		t.Fatalf("the merge of the base: %+v", d)
 	}
 }
 

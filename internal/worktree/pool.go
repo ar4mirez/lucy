@@ -19,6 +19,7 @@
 package worktree
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -120,6 +121,9 @@ type Lease struct {
 	// run's branch, and its pull request; BaseSHA is that head's merge-base with the base then.
 	Validate string
 	PR       int
+	// Refresh, for a refresh run: the head of pull request PR the worktree is checked out at, on the
+	// run's branch; BaseSHA is the base's tip then, which the run merges (BaseRef).
+	Refresh string
 	// Resume and ResumeRun, when a fresh lease continued earlier work: the commit the slot's branch
 	// was started at, which is ahead of BaseSHA, and the earlier run whose branch held it. The
 	// pool also keeps the commit as refs/lucy/resume/<Branch> in its base.git (ResumeRef).
@@ -132,6 +136,10 @@ type Lease struct {
 // started at when the run continued an earlier run's work. It is absent for a run that started at
 // the base, and is never pushed.
 func ResumeRef(branch string) string { return "refs/lucy/resume/" + branch }
+
+// BaseRef is the ref in a repository's base.git that names the base commit a refresh run's branch
+// merges. It is written only for a refresh run, and is never pushed.
+func BaseRef(branch string) string { return "refs/lucy/base/" + branch }
 
 // Acquire leases run a slot of repo and prepares it: Reserve, then Prepare.
 func (p *Pool) Acquire(ctx context.Context, repo Repo, run, base string) (Lease, error) {
@@ -155,6 +163,21 @@ func (p *Pool) Reserve(ctx context.Context, repo Repo, run, base string) (Lease,
 // head, the head of pull request pr, which the remote's refs/pull/<pr>/head must name when the slot
 // is prepared.
 func (p *Pool) ReserveAt(ctx context.Context, repo Repo, run, base, head string, pr int) (Lease, error) {
+	return p.reserve(ctx, repo, run, base, head, "", pr)
+}
+
+// ReserveRefresh is Reserve, for a refresh run of pull request pr at head: its slot is checked out
+// at head, which the remote's refs/pull/<pr>/head must name when the slot is prepared, while its
+// base commit is the base's tip, so the gates see only what the pull request changes once the run
+// has merged that tip.
+func (p *Pool) ReserveRefresh(ctx context.Context, repo Repo, run, base, head string, pr int) (Lease, error) {
+	if !objectID(head) || pr <= 0 {
+		return Lease{}, fmt.Errorf("%w: a refresh run names a full commit and a pull request, not %q and %d", ErrInvalid, head, pr)
+	}
+	return p.reserve(ctx, repo, run, base, "", head, pr)
+}
+
+func (p *Pool) reserve(ctx context.Context, repo Repo, run, base, head, refresh string, pr int) (Lease, error) {
 	if err := p.check(repo); err != nil {
 		return Lease{}, err
 	}
@@ -177,13 +200,13 @@ func (p *Pool) ReserveAt(ctx context.Context, repo Repo, run, base, head string,
 			ORDER BY slot LIMIT 1`, repo.Org, repo.Name, StateLeased, run))
 		switch {
 		case err == nil:
-			if held.Base != base || held.Validate != head || held.ValidatePR != pr {
+			if held.Base != base || held.Validate != head || held.Refresh != refresh || held.ValidatePR != pr {
 				return fmt.Errorf("%w: run %q holds slot %d of %s/%s on base %q (head %q), not %q (head %q)", ErrInvalid, run, held.Slot,
-					repo.Org, repo.Name, held.Base, held.Validate, base, head)
+					repo.Org, repo.Name, held.Base, held.Validate+held.Refresh, base, head+refresh)
 			}
-			l = Lease{Slot: held.Slot, Path: held.Path, Branch: held.Branch, BaseSHA: held.BaseSHA, Validate: head, PR: pr}
+			l = Lease{Slot: held.Slot, Path: held.Path, Branch: held.Branch, BaseSHA: held.BaseSHA, Validate: head, Refresh: refresh, PR: pr}
 			_, err = tx.Append(ctx, Stream(repo.Org, repo.Name), eventstore.AnyVersion, "daemon",
-				Leased{Slot: held.Slot, Run: run, Branch: held.Branch, Base: base, BaseSHA: held.BaseSHA, Validate: head, PR: pr})
+				Leased{Slot: held.Slot, Run: run, Branch: held.Branch, Base: base, BaseSHA: held.BaseSHA, Validate: head, Refresh: refresh, PR: pr})
 			return err
 		case !errors.Is(err, ErrNotHeld):
 			return err
@@ -207,9 +230,9 @@ func (p *Pool) ReserveAt(ctx context.Context, repo Repo, run, base, head string,
 		} else if err != nil {
 			return err
 		}
-		l = Lease{Slot: s.Slot, Path: s.Path, Branch: branch, Validate: head, PR: pr}
+		l = Lease{Slot: s.Slot, Path: s.Path, Branch: branch, Validate: head, Refresh: refresh, PR: pr}
 		_, err = tx.Append(ctx, Stream(repo.Org, repo.Name), eventstore.AnyVersion, "daemon",
-			Leased{Slot: s.Slot, Run: run, Branch: branch, Base: base, Validate: head, PR: pr})
+			Leased{Slot: s.Slot, Run: run, Branch: branch, Base: base, Validate: head, Refresh: refresh, PR: pr})
 		return err
 	})
 	if err != nil {
@@ -292,7 +315,7 @@ func (p *Pool) prepare(ctx context.Context, repo Repo, run string, slot int) (Le
 	if s.State != StateLeased || s.Run != run {
 		return Lease{}, fmt.Errorf("%w: slot %d of %s/%s", ErrNotHeld, slot, repo.Org, repo.Name)
 	}
-	l := Lease{Slot: s.Slot, Path: s.Path, Branch: s.Branch, BaseSHA: s.BaseSHA, Validate: s.Validate, PR: s.ValidatePR}
+	l := Lease{Slot: s.Slot, Path: s.Path, Branch: s.Branch, BaseSHA: s.BaseSHA, Validate: s.Validate, Refresh: s.Refresh, PR: s.ValidatePR}
 	if s.Prep == PrepReady {
 		return l, errReady
 	}
@@ -356,18 +379,21 @@ func (p *Pool) plan(ctx context.Context, repo Repo, l *Lease, base, run string) 
 			return "", 0, fmt.Errorf("%w: the run's branch %s holds commits that have not landed on %q", ErrUnlanded, l.Branch, base)
 		}
 	}
-	if l.Validate != "" {
-		// A validation run's slot is at the pull request's head as the remote names it now, which
-		// must be the head lucy recorded; its base is that head's merge-base with the base, so the
-		// diff it is checked on holds every change the pull request makes (D15).
+	if head := cmp.Or(l.Validate, l.Refresh); head != "" {
+		// A validation or refresh run's slot is at the pull request's head as the remote names it
+		// now, which must be the head lucy recorded.
 		ref := "refs/pull/" + strconv.Itoa(l.PR) + "/head"
 		if err := p.fetch(ctx, repo, baseDir, "--quiet", "--no-tags", "origin", "+"+ref+":refs/lucy/validate/"+strconv.Itoa(l.PR)); err != nil {
 			return "", 0, fmt.Errorf("%w: the remote's %s could not be fetched: %v", ErrInvalid, ref, err)
 		}
 		got, err := g.run(ctx, baseDir, "rev-parse", "--verify", "--quiet", "refs/lucy/validate/"+strconv.Itoa(l.PR)+"^{commit}")
-		if err != nil || got != l.Validate {
-			return "", 0, fmt.Errorf("%w: the remote's %s is %q, not the head lucy recorded, %s", ErrInvalid, ref, got, l.Validate)
+		if err != nil || got != head {
+			return "", 0, fmt.Errorf("%w: the remote's %s is %q, not the head lucy recorded, %s", ErrInvalid, ref, got, head)
 		}
+	}
+	if l.Validate != "" {
+		// A validation run's base is that head's merge-base with the base, so the diff it is
+		// checked on holds every change the pull request makes (D15).
 		if baseSHA, err = g.run(ctx, baseDir, "merge-base", "--end-of-options", l.Validate, baseSHA); err != nil {
 			return "", 0, fmt.Errorf("%w: the head %s shares no history with base %q", ErrInvalid, l.Validate, base)
 		}
@@ -376,7 +402,23 @@ func (p *Pool) plan(ctx context.Context, repo Repo, l *Lease, base, run string) 
 		return "", 0, err
 	}
 	l.BaseSHA = baseSHA
-	if l.Validate == "" {
+	switch {
+	case l.Refresh != "":
+		// An earlier refresh run's merge that was not pushed is carried on from.
+		from, tip, _, err := p.resumeFrom(ctx, g, baseDir, base, run)
+		if err != nil {
+			return "", 0, err
+		}
+		if tip != "" && tip != l.Refresh {
+			ahead, err := g.isAncestor(ctx, baseDir, l.Refresh, tip)
+			if err != nil {
+				return "", 0, err
+			}
+			if ahead {
+				l.Resume, l.ResumeRun = tip, from
+			}
+		}
+	case l.Validate == "":
 		from, tip, mergeBase, err := p.resumeFrom(ctx, g, baseDir, base, run)
 		if err != nil {
 			return "", 0, err
@@ -605,9 +647,16 @@ func (p *Pool) reset(ctx context.Context, baseDir string, l Lease, how int) erro
 		at = l.Validate // a validation run works at the pull request's head
 	case l.Resume != "":
 		at = l.Resume // a run that continues earlier work starts where that work ended
+	case l.Refresh != "":
+		at = l.Refresh // a refresh run works from the pull request's head
 	}
 	if _, err := g.run(ctx, l.Path, "checkout", "--quiet", "-B", l.Branch, at); err != nil {
 		return err
+	}
+	if l.Refresh != "" {
+		if _, err := g.run(ctx, baseDir, "update-ref", "--", BaseRef(l.Branch), l.BaseSHA); err != nil {
+			return err
+		}
 	}
 	if l.Resume != "" {
 		_, err := g.run(ctx, baseDir, "update-ref", "--", ResumeRef(l.Branch), l.Resume)

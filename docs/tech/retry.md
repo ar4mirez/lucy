@@ -2,7 +2,7 @@
 id: tech-retry
 title: A retry continues the work
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-VAL-002, LUCY-VAL-003, LUCY-RUN-007]
 ---
@@ -36,3 +36,6 @@ and that run continues the work instead of rebuilding it (issue 235):
 
 A run the refusal breaker ended (`tools_refused`) is continued the same way; see
 [cancelling a flight and the refusal breaker](cancel.md), which also covers `lucy cancel`.
+
+A run that brings an open pull request up to date with its base is a different thing: see
+[refreshing a pull request](refresh.md).

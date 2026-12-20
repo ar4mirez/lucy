@@ -254,6 +254,10 @@ func (r *Runtime) advance(s *session) {
 			s.report, s.final = tower.PilotReport{State: tower.PilotNeedsOwner, Need: "harness_login", Runner: "sim-runner"}, true
 			return
 		case stepPushed:
+			if s.req.Refresh != "" {
+				r.refresh(s)
+				return
+			}
 			branch := fmt.Sprintf("lucy/%s-%d", s.req.Flight, s.req.Generation)
 			s.report, s.final = tower.PilotReport{State: tower.PilotDone, Branch: branch, Commit: r.forge.sha()}, true
 			return
@@ -282,6 +286,10 @@ func (r *Runtime) advance(s *session) {
 			s.report, s.final = tower.PilotReport{State: tower.PilotLost}, true
 			return
 		case stepOpenPR:
+			if s.req.Refresh != "" { // the Pilot's merge, pushed through lucy's push gate
+				r.refresh(s)
+				return
+			}
 			branch := fmt.Sprintf("lucy/%s-%d", s.req.Flight, s.req.Generation)
 			name := s.req.Org + "/" + s.req.Project
 			n := r.forge.OpenPR(name, branch, s.req.Base, st.checks, r.clock.ToTrue(s.at))
@@ -294,6 +302,17 @@ func (r *Runtime) advance(s *session) {
 	if !s.final { // the script ran out without a pull request
 		s.report, s.final = tower.PilotReport{State: tower.PilotDone}, true
 	}
+}
+
+// refresh ends a refresh run whose work passed: its commit is pushed to the pull request's branch.
+// A head that moved while it ran is not pushed over: the run is held, as the push gate holds it.
+func (r *Runtime) refresh(s *session) {
+	commit, err := r.forge.pushRefresh(s.req.Org+"/"+s.req.Project, s.req.PR, s.req.Head)
+	if err != nil {
+		s.report, s.final = tower.PilotReport{State: tower.PilotNeedsOwner, Need: "push_held", Runner: "sim-runner"}, true
+		return
+	}
+	s.report, s.final = tower.PilotReport{State: tower.PilotDone, Branch: s.req.Refresh, Commit: commit}, true
 }
 
 // Answer implements tower.Runtime.

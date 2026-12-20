@@ -25,6 +25,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/skills"
 	"github.com/ar4mirez/lucy/internal/tower"
+	"github.com/ar4mirez/lucy/internal/worktree"
 )
 
 // ProcessExecutor runs one program per leased run, directly on this machine. With a Harness it
@@ -214,6 +215,16 @@ func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error)
 		resumed := resumedAt(gctx, work, env, l.Branch)
 		cancel()
 		goal = pilotGoal(l, resumed)
+		if l.Refresh != "" {
+			gctx, cancel := context.WithTimeout(ctx, versionTimeout)
+			base, err := runGit(gctx, work, env, "rev-parse", "--verify", worktree.BaseRef(l.Branch)+"^{commit}")
+			cancel()
+			if err != nil {
+				pe.cleanup()
+				return nil, fmt.Errorf("runner: a refresh run's worktree names no base commit: %w", err)
+			}
+			goal += refreshNote(l, base)
+		}
 		if resumed != "" {
 			pe.lines = append(pe.lines, Event{Kind: KindOutput, Text: "lucy: this run continues an earlier run's work: its checkout starts at " + resumed})
 		}

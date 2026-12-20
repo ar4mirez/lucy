@@ -26,7 +26,7 @@ type Projector struct{}
 func (Projector) Name() string { return "decision_catalog" }
 
 // Version implements eventstore.Projector.
-func (Projector) Version() int { return 7 }
+func (Projector) Version() int { return 8 }
 
 // Reset implements eventstore.Projector.
 func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
@@ -50,7 +50,8 @@ func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
 			proposed_by   TEXT NOT NULL DEFAULT '',
 			proposed      TEXT NOT NULL DEFAULT '',
 			proposal_cut  INTEGER NOT NULL DEFAULT 0,
-			answered_option TEXT NOT NULL DEFAULT ''
+			answered_option TEXT NOT NULL DEFAULT '',
+			waiting       TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE INDEX decision_catalog_open ON decision_catalog (lifecycle, kind, org, subject)`,
 		`DROP TABLE IF EXISTS decision_merge_errors`,
@@ -184,8 +185,18 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 	case tower.PilotExited{}.EventType():
 		return archive(org, flight, KindQuestion)
 	case tower.PRObserved{}.EventType():
-		// The Tower returns to review on new facts: a holding clearance was for the old ones.
+		// The Tower returns to review on new facts: a holding clearance was for the old ones, and
+		// so was a question about bringing the pull request up to date.
 		if err := mergeErrs(0); err != nil {
+			return err
+		}
+		if err := supersede(KindQuestion, org, flight); err != nil {
+			return err
+		}
+		return supersede(KindMerge, org, flight)
+	case tower.RefreshRequested{}.EventType():
+		// A new run brings the pull request up to date: what waited on its old head no longer does.
+		if err := supersede(KindQuestion, org, flight); err != nil {
 			return err
 		}
 		return supersede(KindMerge, org, flight)
@@ -204,8 +215,29 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		if len(head) > 12 {
 			head = head[:12]
 		}
+		if tower.ProofOnlyHold(p.Rule, p.Reason) {
+			// No approval clears it: it is listed as waiting on lucy, not as approvable.
+			if err := open(KindMerge, org, flight, p.DecisionSeq,
+				fmt.Sprintf("The merge of flight %s at head %s waits on lucy, not on an approval: the head has no verified lucy proof (lucy refresh %s)", flight, head, flight), ""); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, `UPDATE decision_catalog SET waiting = ? WHERE seq = ?`, p.Reason, e.Seq)
+			return err
+		}
 		return open(KindMerge, org, flight, p.DecisionSeq,
 			fmt.Sprintf("The merge of flight %s at head %s waits for the owner's approval (rule %s)", flight, head, p.Rule), "")
+	case tower.Validated{}.EventType():
+		var p tower.Validated
+		if err := decode(&p); err != nil {
+			return err
+		}
+		if p.OK {
+			return nil // the merge is decided again, on the proof
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE decision_catalog SET waiting = waiting || ?, updated_ns = ?
+			WHERE lifecycle = ? AND kind = ? AND org = ? AND subject = ? AND waiting <> ''`,
+			"; the run that would prove the head did not: "+p.Reason, at, Open, KindMerge, org, flight)
+		return err
 	case tower.MergeFailed{}.EventType():
 		var p tower.MergeFailed
 		if err := decode(&p); err != nil {
@@ -255,7 +287,7 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 }
 
 const rowColumns = `seq, kind, org, subject, ref, summary, body, lifecycle, answered_by, answered_ns, superseded_by, opened_ns, updated_ns,
-	proposal_id, proposed_by, proposed, proposal_cut, answered_option`
+	proposal_id, proposed_by, proposed, proposal_cut, answered_option, waiting`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -263,7 +295,7 @@ func scan(r rowScanner) (Row, error) {
 	var d Row
 	var answered, opened, updated int64
 	err := r.Scan(&d.Seq, &d.Kind, &d.Org, &d.Subject, &d.Ref, &d.Summary, &d.Body, &d.Lifecycle, &d.AnsweredBy, &answered,
-		&d.SupersededBy, &opened, &updated, &d.ProposalID, &d.ProposedBy, &d.Proposed, &d.ProposalTruncated, &d.AnsweredOption)
+		&d.SupersededBy, &opened, &updated, &d.ProposalID, &d.ProposedBy, &d.Proposed, &d.ProposalTruncated, &d.AnsweredOption, &d.Waiting)
 	if err != nil {
 		return Row{}, err
 	}

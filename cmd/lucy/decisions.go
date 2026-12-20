@@ -11,6 +11,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/api/client"
 	"github.com/ar4mirez/lucy/internal/decision"
+	"github.com/ar4mirez/lucy/internal/tower"
 )
 
 const decisionsUsage = `Usage:
@@ -18,7 +19,8 @@ const decisionsUsage = `Usage:
   lucy decisions ack [--socket <path>] <id>
 
 Lists the decisions that wait on you, oldest first: a Pilot's question (settle it with lucy
-answer), a merge that holds for your approval (lucy approve) and an operation on an org's
+answer), a merge that holds for your approval (lucy approve), a merge no approval clears because
+its head has no lucy proof, shown as waiting on lucy (lucy refresh), and an operation on an org's
 container that holds until you confirm the sessions it stops (lucy sandbox confirm). Each is
 projected from the event log; only your recorded word closes one, nothing expires it and no agent
 can answer it. --all lists the answered, superseded and archived ones too. --json prints each as
@@ -35,6 +37,20 @@ const approveUsage = `Usage:
 Approves, as you, the merge a flight holds for. The Tower asks the policy engine again with your
 approval, bound to the facts it holds now, so an approval lapses when the pull request's head or
 base moves. lucy decisions lists the merges that wait on you.
+
+A merge that holds only because lucy has no verified proof of its head is refused: no approval
+clears it, and lucy refresh <flight> recovers it.
+`
+
+const refreshUsage = `Usage:
+  lucy refresh [--socket <path>] <flight>
+
+Recovers, as you, a flight's open pull request. One that is behind its base or conflicts with it
+gets a new run of the flight that merges the base into the branch, resolves the conflicts and
+pushes through lucy's push gate, so the new head is proved and signed. One that is up to date but
+whose head has no verified lucy proof (someone pushed it outside lucy) gets a run that runs lucy
+check and the review on that head and, when they pass, signs lucy's proof of it. No gate is
+loosened. A holder flight's head is only proved; lucy updates its branch itself.
 `
 
 func runDecisions(args []string, stdout, stderr io.Writer) int {
@@ -84,7 +100,7 @@ func resourceOf(d api.CatalogDecision) decision.Resource {
 	}
 	return decision.Row{Seq: seq, Kind: d.Kind, Org: d.Org, Subject: d.Subject, Ref: d.Ref, Summary: d.Summary, Body: d.Body,
 		Lifecycle: d.Lifecycle, AnsweredBy: d.AnsweredBy, AnsweredAt: d.AnsweredAt, SupersededBy: sup, Opened: d.Opened,
-		Updated: d.Updated}.Resource()
+		Updated: d.Updated, Waiting: d.Waiting}.Resource()
 }
 
 func runApprove(args []string, stdout, stderr io.Writer) int {
@@ -110,6 +126,37 @@ func runApprove(args []string, stdout, stderr io.Writer) int {
 		return callFailed(err, c, stderr)
 	}
 	fmt.Fprintf(stdout, "approved: %s\nstate: %s\n", res.Flight, res.State)
+	return 0
+}
+
+// runRefresh has lucy recover, as the owner, a flight's open pull request.
+func runRefresh(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("refresh", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	sock := fs.String("socket", "", "")
+	if code, ok := parseFlagsAllowingArgs(fs, args, refreshUsage, "lucy refresh --help", stdout, stderr); !ok {
+		return code
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprint(stderr, "error: lucy refresh needs one flight\nhelp: run `lucy refresh --help`; `lucy flights` lists them\n")
+		return 2
+	}
+	c, code := dial(*sock, stderr)
+	if c == nil {
+		return code
+	}
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), client.DefaultTimeout)
+	defer cancel()
+	var res api.RefreshResult
+	if err := c.Call(ctx, api.MethodRefresh, api.RefreshParams{Flight: fs.Arg(0)}, &res); err != nil {
+		return callFailed(err, c, stderr)
+	}
+	what := "a run that merges the base into the pull request's branch is due"
+	if res.Action == tower.ReproveStarted {
+		what = "a run that checks, reviews and proves the pull request's head started"
+	}
+	fmt.Fprintf(stdout, "refresh: %s\nstate: %s\naction: %s\n", res.Flight, res.State, what)
 	return 0
 }
 
@@ -189,6 +236,9 @@ func writeDecisions(stdout io.Writer, list api.CatalogList) {
 			settle = d.Options[0].Description
 		}
 		fmt.Fprintf(stdout, "  %s,%s,%s,%s,%s,%s\n", d.ID, d.Lifecycle, untrusted(d.Scope), d.Opened.Format(time.RFC3339), untrusted(d.Summary), untrusted(settle))
+		if d.Waiting != "" {
+			fmt.Fprintf(stdout, "    waiting on lucy: %s\n", untrusted(d.Waiting))
+		}
 		if d.Body != "" {
 			fmt.Fprintf(stdout, "    asks: %s\n", untrusted(d.Body))
 		}

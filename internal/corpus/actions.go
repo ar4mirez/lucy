@@ -43,6 +43,28 @@ func Approve(flight string, by policy.ApprovalBy) Action {
 	}}
 }
 
+// ApproveProofRefused is the owner approving a merge that holds only for want of lucy's proof of
+// the head; the Tower must refuse it, as no approval clears it.
+func ApproveProofRefused(flight string) Action {
+	return Action{"approve refused, no proof, " + flight, func(ctx context.Context, e *Env) error {
+		if err := e.World.Tower.Approve(ctx, flight, policy.ByOwner); !errors.Is(err, tower.ErrProofOnly) {
+			return fmt.Errorf("approving a head with no proof: %w, want the refusal", err)
+		}
+		return nil
+	}}
+}
+
+// Refresh is the owner's lucy refresh of the flight, which must do action.
+func Refresh(flight, action string) Action {
+	return Action{"refresh " + flight, func(ctx context.Context, e *Env) error {
+		_, got, err := e.World.Tower.Refresh(ctx, flight)
+		if err == nil && got != action {
+			err = fmt.Errorf("refresh did %q, want %q", got, action)
+		}
+		return err
+	}}
+}
+
 // Answer is the owner answering the flight's Pilot.
 func Answer(flight, answer string) Action {
 	return Action{"answer " + flight, func(ctx context.Context, e *Env) error {

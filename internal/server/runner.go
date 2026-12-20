@@ -85,7 +85,7 @@ func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.Lease
 	}
 	res := api.LeaseResult{Leased: true, Run: api.RunLease{
 		Run: l.Run, Org: l.Org, Project: l.Project, Flight: l.Flight, Generation: l.Generation, Goal: l.Goal,
-		Base: l.Base, Delivery: l.Delivery, Head: l.Head, PullRequest: l.PullRequest, Continues: l.Continues, Fence: l.Fence, ExpiresAt: l.Expires,
+		Base: l.Base, Delivery: l.Delivery, Head: l.Head, PullRequest: l.PullRequest, Continues: l.Continues, Refresh: l.Refresh, Fence: l.Fence, ExpiresAt: l.Expires,
 	}}
 	if placement == runner.PlacementContainer {
 		// Unproven: the goal and the slot wait for runner.placed, as the capability does.
@@ -127,7 +127,7 @@ func (s *Server) reserveSlot(ctx context.Context, t runner.Task) (*worktree.Leas
 	if s.opts.Worktrees == nil {
 		return nil, nil
 	}
-	wt, ok, err := s.opts.Worktrees.Acquire(ctx, t.Org, t.Project, t.Run, t.Base, t.Head, t.PullRequest)
+	wt, ok, err := s.opts.Worktrees.Acquire(ctx, t.Org, t.Project, t.Run, t.Base, t.Head, t.PullRequest, t.Refresh != "")
 	if err != nil || !ok {
 		return nil, err
 	}

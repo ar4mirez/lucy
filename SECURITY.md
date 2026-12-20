@@ -124,6 +124,10 @@ pack validation and the atomic old-tip check to GitHub. Revocation cannot recall
 authorized transfer, and a lost response can leave the runner uncertain whether GitHub updated
 the branch. The spent token cannot repeat the request.
 
+A [refresh run](docs/tech/refresh.md) pushes to its Flight's pull request branch, a `lucy/` branch
+the daemon recorded, through the same gates. lucy starts one on its own only for a head it pushed
+or proved; an outside head needs the owner's word. No approval clears a missing proof.
+
 ## Pilot isolation
 
 A Pilot on the host runs as the daemon's uid, which the daemon's socket grants every scope. It can
