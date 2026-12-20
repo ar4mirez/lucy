@@ -259,7 +259,7 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
   ([D17](docs/decisions/D17-takeover-by-task-class.md)).
 - **A Pilot's shell reaches more than git.** A commit is delivered only through the git socket and
   the push gate. The shell can also use what any process of the run can. The run's gateway socket
-  carries a token for the org's ordinary routes, read-only but for model calls, so no forge write
+  carries a token for the org's ordinary routes, read-only bar model calls, so no forge write
   is reachable, though what those routes allow a run to read the shell reads too; the shell's model calls are not refused but metered against the run. The network is
   the run's egress set (its Runway's `spec.egress`) only where the provider narrows it, which berth
   does not yet: until then it is the org's whole allowlist, as the run's record says, and denying
