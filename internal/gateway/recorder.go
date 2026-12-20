@@ -77,6 +77,7 @@ type StoreRecorder struct {
 
 	mu     sync.RWMutex
 	routes map[string]map[string]Route // org -> name -> route
+	polls  polls                       // the daemon's recorded poll reads (quiet.go)
 }
 
 // SetRoutes replaces the routes the recorder knows, by org: the daemon's loaded config.
@@ -98,7 +99,7 @@ func (s *StoreRecorder) SetRoutes(byOrg map[string][]Route) error {
 		}
 	}
 	s.mu.Lock()
-	s.routes = m
+	s.routes, s.polls = m, polls{} // a changed route's reads are recorded afresh
 	s.mu.Unlock()
 	return nil
 }
@@ -241,6 +242,7 @@ func (s *StoreRecorder) Decide(ctx context.Context, org string, u Use) (Decision
 	if rt.GitHubApp != nil {
 		credential = rt.GitHubApp.PrivateKeyEntry
 	}
+	repeat := s.poll(ctx, org, u)
 	req := policy.Request{Actor: a, Kind: policy.KindCredentialUse,
 		Target: policy.Target{Org: org, Resource: credential},
 		Inputs: []policy.Input{{Source: policy.SourceConfig, Ref: "route/" + rt.Name}, whom,
@@ -248,6 +250,10 @@ func (s *StoreRecorder) Decide(ctx context.Context, org string, u Use) (Decision
 	facts := policy.Facts{CredentialScope: rt.Scope}
 	d := policy.Evaluate(req, facts)
 	out := Decision{Cleared: d.Outcome == policy.Cleared, Rule: d.Rule, Reason: d.Reason}
+	if repeat != nil && out.Cleared {
+		out.Seq = repeat.seq // the record that already covers this read
+		return out, nil
+	}
 	err = s.Store.Update(ctx, func(tx *eventstore.Tx) error {
 		if out.Cleared && c.IsPush() {
 			if err := s.Capabilities.(pushConsumer).ConsumePush(ctx, tx, c); err != nil {
@@ -283,6 +289,9 @@ func (s *StoreRecorder) Decide(ctx context.Context, org string, u Use) (Decision
 	if err != nil {
 		return Decision{}, err // unrecorded, so it authorizes nothing
 	}
+	if out.Cleared && c.IsForge() && isPoll(u) {
+		s.remember(org, u, out.Seq)
+	}
 	return out, nil
 }
 
@@ -302,8 +311,14 @@ func (s *StoreRecorder) Complete(ctx context.Context, org string, c Completed) e
 		return fmt.Errorf("gateway: org %q %s", org, e)
 	}
 	c.Error = capText(c.Error)
-	_, err := s.Store.Append(ctx, Stream(org), eventstore.AnyVersion, actor(org).ID, c)
-	return err
+	if s.Unchanged(org, c) {
+		return nil
+	}
+	if _, err := s.Store.Append(ctx, Stream(org), eventstore.AnyVersion, actor(org).ID, c); err != nil {
+		return err
+	}
+	s.ended(org, c)
+	return nil
 }
 
 // capText caps text a gateway sends for the log.

@@ -343,7 +343,7 @@ func (s *Server) dispatch(ctx context.Context, req *api.Request) *api.Response {
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if m.Mutating {
+	if m.Mutating && !s.repeatedPoll(ctx, m.Name, params) {
 		if err := s.record(ctx, caller, m, req); err != nil {
 			return fail(s.internal(m, err))
 		}

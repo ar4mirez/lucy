@@ -2,7 +2,7 @@
 id: tech-forge
 title: The GitHub forge client
 status: active
-version: 5
+version: 6
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-003, LUCY-VAL-009]
 ---
@@ -48,10 +48,33 @@ the takeover gate: it only reads, and it is the evidence for opening the gate.
   commit as the closer.
 
 REST reads with cached ETags are revalidated. Eligible read failures get at most three attempts
-with backoff. The client respects `Retry-After`, including for GraphQL rate-limit responses.
-It pauses requests for the affected org through a secondary cooldown or a primary quota reset.
+with backoff. The client respects `Retry-After`, including for GraphQL rate-limit responses: it
+waits up to five seconds in place and returns a longer limit to the caller. It pauses requests for
+the affected org through a secondary cooldown or a primary quota reset.
 A rate-limit refusal on the merge path retries through the Tower's step backoff without spending
 a merge attempt.
+
+## Polling
+
+The Tower asks for an open pull request on every step; the daemon answers from its last read until
+the next one is due (`internal/daemon/forgepoll.go`). With the default one-minute Tower poll
+interval:
+
+The Tower also steps at least once a minute, so these are the soonest reads, not exact times.
+
+| Pull request | Next read no sooner than |
+|---|---|
+| Just changed | 30s, then doubling while nothing changes |
+| Checks unreported or running | at most 60s |
+| Checks settled, including one held for the owner | at most 5m |
+| Closed without a merge | 5m |
+| Merged | none: the flight is final |
+
+A read is delayed up to a tenth more as jitter. A failed read is backed off the same way, from 30s
+to 5m. No read is due before the org's rate limit allows it: a `Retry-After`, secondary limit or
+exhausted quota is waited out, and with less than a tenth of the primary quota left the time to
+its reset is shared over the reads that remain. The Tower reads afresh before it decides a merge,
+and a merge or branch update makes the next read due.
 
 ## Writes
 

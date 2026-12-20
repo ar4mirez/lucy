@@ -42,6 +42,7 @@ type orgState struct {
 	transport http.RoundTripper
 	mu        sync.Mutex
 	until     time.Time
+	quota     quota
 	etags     map[string]cachedResponse
 	rules     map[string]cachedRules
 }
@@ -85,6 +86,10 @@ var (
 	// ErrGatewayConnection can clear while the org's gateway is coming up.
 	ErrGatewayConnection = errors.New("github forge: the gateway connection failed")
 )
+
+// Local reports an error found before anything was sent: the Runway's remote, the takeover gate
+// or the org's binding. It costs the host nothing and can clear at any moment.
+func Local(err error) bool { return errors.Is(err, errConfig) }
 
 // Refusal reports an error that retrying the same operation cannot repair.
 func Refusal(err error) bool {

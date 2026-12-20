@@ -479,6 +479,9 @@ func (t *Tower) Adopt(ctx context.Context, s Spec, pr int, authors []string) err
 			return fmt.Errorf("%w: flight %s holds %s#%d", ErrNotAdoptable, f.spec.ID, repo, pr)
 		}
 	}
+	if r, ok := t.cfg.Forge.(Refresher); ok {
+		r.Refresh(repo, pr) // the owner asks now: not an earlier read, nor its error
+	}
 	facts, err := t.cfg.Forge.PullRequest(ctx, repo, pr)
 	if err != nil {
 		return fmt.Errorf("%w: the forge did not show %s#%d: %w", ErrNotAdoptable, repo, pr, err)
@@ -801,7 +804,7 @@ func (t *Tower) watchPR(ctx context.Context, f *flight) error {
 	if f.spec.Adopted != nil && pr.Behind && !pr.Conflict && f.updatedFor != pr.HeadSHA+" "+pr.BaseSHA {
 		return t.updateBranch(ctx, f, pr)
 	}
-	if pr.Checks != policy.ChecksPending && pr.Checks != "" {
+	if pr.Checks != policy.ChecksPending && pr.Checks != "" && !pr.Closed {
 		// A merge the takeover gate refused is decided again once the gate lets it through: the
 		// class was taken over again (D17).
 		retake := f.decision.Rule == ruleMergeTakeover && f.decision.Outcome == policy.Denied && !t.takeoverRefuses(ctx, f)
@@ -842,7 +845,7 @@ func (t *Tower) watchPR(ctx context.Context, f *flight) error {
 	// A clearance whose merge never reached the forge (the daemon stopped in between) or failed
 	// with an error is merged again: the facts are unchanged, and Merge names the cleared head.
 	// Each errored merge doubles the wait before the next; after MaxMergeErrors the flight holds.
-	if f.unmerged && f.decision.HeadSHA == pr.HeadSHA && !t.cfg.Clock.Now().Before(backoffAt(f.mergeAt, f.mergeErrs, t.cfg.PollInterval)) {
+	if f.unmerged && !pr.Closed && f.decision.HeadSHA == pr.HeadSHA && !t.cfg.Clock.Now().Before(backoffAt(f.mergeAt, f.mergeErrs, t.cfg.PollInterval)) {
 		if t.takeoverRefuses(ctx, f) {
 			return t.clearMerge(ctx, f) // decided again: the takeover gate's refusal is recorded
 		}
@@ -1007,7 +1010,26 @@ func (f *flight) mergeRequest() (policy.Request, policy.Facts) {
 	return req, facts
 }
 
+// refresh has a Forge that keeps reads ask its host on the next one of f's pull request.
+func (t *Tower) refresh(f *flight) {
+	if r, ok := t.cfg.Forge.(Refresher); ok {
+		r.Refresh(f.repo(), f.pr)
+	}
+}
+
 func (t *Tower) clearMerge(ctx context.Context, f *flight) error {
+	// A merge is decided on what the forge says now, never on a kept read. Facts that moved are
+	// recorded and decided on the next step.
+	if _, ok := t.cfg.Forge.(Refresher); ok {
+		t.refresh(f)
+		pr, err := t.cfg.Forge.PullRequest(ctx, f.repo(), f.pr)
+		if err != nil {
+			return err
+		}
+		if pr != f.observed {
+			return t.record(ctx, f, ActorDaemon, PRObserved{pr})
+		}
+	}
 	req, facts := f.mergeRequest()
 	// Closing references (LUCY-VAL-009): every closing keyword in the body and every commit; an
 	// issue the flight does not name denies the merge. Unread, nothing is decided.
@@ -1640,6 +1662,7 @@ func (t *Tower) MergeNow(ctx context.Context, id string) (Status, error) {
 	if f.state != StateReview && f.state != StateHolding || f.pr == 0 {
 		return Status{}, ErrNotInReview
 	}
+	t.refresh(f)
 	pr, err := t.cfg.Forge.PullRequest(ctx, f.repo(), f.pr)
 	if err != nil {
 		return Status{}, err
@@ -1654,6 +1677,9 @@ func (t *Tower) MergeNow(ctx context.Context, id string) (Status, error) {
 			return Status{}, err
 		}
 		return f.status(t.cfg.Backoff), nil
+	}
+	if pr.Closed {
+		return f.status(t.cfg.Backoff), nil // nothing to decide: it was closed without a merge
 	}
 	if err := t.clearMerge(ctx, f); err != nil {
 		return Status{}, err
