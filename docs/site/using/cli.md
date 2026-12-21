@@ -69,7 +69,7 @@ lucy waits for you. Nothing is approved by silence.
 
 [Decisions and questions](../how-to/decisions.md) explains what gets held. `lucy respec` takes from the
 reloaded file only the goal and acceptance, from the next run, recorded under your name, and refuses
-any other difference; see [re-specifying a flight](../../tech/respec.md).
+any other difference; see [re-specifying a flight](https://github.com/ar4mirez/lucy/blob/main/docs/tech/respec.md).
 
 ## Check the record
 
