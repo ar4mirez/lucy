@@ -2,7 +2,7 @@
 id: site-using-cli
 title: Everyday commands
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: []
 ---
@@ -65,8 +65,11 @@ lucy waits for you. Nothing is approved by silence.
 | Approve a merge lucy holds | `lucy approve <flight>` |
 | Bring a pull request up to date, or prove its head | `lucy refresh <flight>` |
 | Stop a Flight and its run | `lucy cancel <org>/<flight>` |
+| Change a Flight's goal and acceptance while it flies | edit its file, `lucy config reload`, then `lucy respec <org>/<flight>` |
 
-[Decisions and questions](../how-to/decisions.md) explains what gets held.
+[Decisions and questions](../how-to/decisions.md) explains what gets held. `lucy respec` takes from the
+reloaded file only the goal and acceptance, from the next run, recorded under your name, and refuses
+any other difference; see [re-specifying a flight](../../tech/respec.md).
 
 ## Check the record
 
