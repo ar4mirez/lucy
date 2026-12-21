@@ -21,6 +21,12 @@ var ErrEgressUnavailable = errors.New("runner: the org's Sandbox provider cannot
 // Runway names no egress set (spec.egress) to narrow the container to.
 var ErrNoEgressSet = errors.New("runner: the run's Runway names no egress set (spec.egress) to narrow its container to")
 
+// ErrNoRunway is what a ContainerPlacement.Egress source wraps when it holds no admitted Runway for
+// the run, as for a runner started with --berth-socket and without the daemon's --resources. Such a
+// run is not narrowed, as one whose Runway names no spec.egress is not, unless RequireEgress
+// refuses it.
+var ErrNoRunway = errors.New("runner: no admitted Runway for the run")
+
 // narrow narrows the network of the run's org container to the run's egress set, the Runway's
 // spec.egress, for as long as the run holds the container (release lifts it). It returns what the
 // run's record says of it, "" when the placement narrows nothing (no Egress source: local fixtures
@@ -40,6 +46,15 @@ func (c *ContainerPlacement) narrow(ctx context.Context, l Lease) (string, error
 		return "", nil
 	}
 	set, declared, err := c.Egress(l.Org, l.Project)
+	if errors.Is(err, ErrNoRunway) {
+		// No Runway to read a set from: not narrowed, as before spec.egress, and a run that has no
+		// repository and so needed no Runway still starts.
+		if c.RequireEgress {
+			return "", fmt.Errorf("%w: %w", ErrNoEgressSet, err)
+		}
+		return fmt.Sprintf("lucy: org %s's container keeps its whole firewall allowlist during this run: the runner reads no Runway %s/%s to take its egress set from",
+			l.Org, l.Org, l.Project), nil
+	}
 	if err == nil && declared {
 		set, err = sandbox.CheckEgress(set)
 	}

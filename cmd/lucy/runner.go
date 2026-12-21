@@ -607,7 +607,7 @@ func admittedRunway(resources, org, project string) (spec.Resource, error) {
 			return r, nil
 		}
 	}
-	return spec.Resource{}, fmt.Errorf("%s holds no admitted Runway %s/%s; name the daemon's resources with --resources", set.Dir, org, project)
+	return spec.Resource{}, fmt.Errorf("%w: %s holds no admitted Runway %s/%s; name the daemon's resources with --resources", runner.ErrNoRunway, set.Dir, org, project)
 }
 
 // openContainerProvider opens berth for a runner placed in org's container: from socket when it

@@ -326,7 +326,13 @@ func (f *isolationFixture) resources(t *testing.T, dir, port string) {
 			isolationWrite(t, filepath.Join(dir, org+"-"+name+".yaml"), fmt.Sprintf(format, args...))
 		}
 		write("airspace", "apiVersion: lucy/v1alpha1\nkind: Airspace\nmetadata: {name: %s, namespace: %s}\nspec: {}\n", org, org)
-		write("runway", "apiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: {name: "+isolationProject+", namespace: %s}\nspec: {repository: %s/fixture, defaultBranch: main}\n", org, org)
+		// The Pilot's org names an egress set; the foreign org's Runway, as one written before
+		// spec.egress, names none.
+		egress := ""
+		if org == f.org {
+			egress = ", egress: [" + isolationEgress + "]"
+		}
+		write("runway", "apiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: {name: "+isolationProject+", namespace: %s}\nspec: {repository: %s/fixture, defaultBranch: main%s}\n", org, org, egress)
 		write("sandbox", `apiVersion: ai-sdlc.io/v1alpha1
 kind: AdapterBinding
 metadata: {name: berth, namespace: %s}

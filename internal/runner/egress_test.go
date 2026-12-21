@@ -5,6 +5,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -251,5 +252,44 @@ func TestAValidationRunIsNarrowedToItsEgressSet(t *testing.T) {
 	pf.ex.Container.release(l.Org, l.Run)
 	if calls, narrowed := ec.record(); calls[len(calls)-1] != "lift "+name || len(narrowed) != 0 {
 		t.Fatalf("calls %q, narrowed %v", calls, narrowed)
+	}
+}
+
+// A runner that reads no Runway for the run, as one started with --berth-socket and without the
+// daemon's --resources, does not narrow it and does not refuse it either: the run starts on the
+// org's whole allowlist and its record says so. With RequireEgress it is refused, before anything
+// starts. Any other failure to read the set still refuses the run.
+func TestARunWithoutARunwayIsNotNarrowed(t *testing.T) {
+	pf, fc := containerFixture(t, nil)
+	pf.ex.Container.Egress = func(org, project string) ([]string, bool, error) {
+		return nil, false, fmt.Errorf("%w: no Runway %s/%s", ErrNoRunway, org, project)
+	}
+	x, err := pf.ex.Start(context.Background(), procLease("harness - "+transcript(t, "done")))
+	if err != nil {
+		t.Fatalf("a run without a Runway was refused: %v", err)
+	}
+	lines, res := drain(t, x)
+	if res.Outcome != OutcomeDone || !slices.ContainsFunc(lines, func(l string) bool {
+		return strings.Contains(l, "keeps its whole firewall allowlist during this run: the runner reads no Runway acme/web")
+	}) {
+		t.Fatalf("result %+v; events %q", res, lines)
+	}
+
+	pf.ex.Container.RequireEgress = true
+	started := len(fc.started)
+	next := procLease("harness - " + transcript(t, "done"))
+	next.Run = "f2#1"
+	if _, err := pf.ex.Start(context.Background(), next); !errors.Is(err, ErrNoEgressSet) || !errors.Is(err, ErrNoRunway) {
+		t.Fatalf("a run that must be narrowed: %v, want ErrNoEgressSet", err)
+	}
+	if len(fc.started) != started {
+		t.Fatalf("a refused run started %d processes", len(fc.started)-started)
+	}
+
+	pf.ex.Container.RequireEgress = false
+	pf.ex.Container.Egress = func(string, string) ([]string, bool, error) { return nil, false, errors.New("unreadable resources") }
+	next.Run = "f3#1"
+	if _, err := pf.ex.Start(context.Background(), next); err == nil || !strings.Contains(err.Error(), "unreadable resources") {
+		t.Fatalf("a set that cannot be read: %v, want the run refused", err)
 	}
 }
