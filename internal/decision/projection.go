@@ -224,8 +224,12 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 			_, err := tx.ExecContext(ctx, `UPDATE decision_catalog SET waiting = ? WHERE seq = ?`, p.Reason, e.Seq)
 			return err
 		}
-		return open(KindMerge, org, flight, p.DecisionSeq,
-			fmt.Sprintf("The merge of flight %s at head %s waits for the owner's approval (rule %s)", flight, head, p.Rule), "")
+		summary := fmt.Sprintf("The merge of flight %s at head %s waits for the owner's approval (rule %s)", flight, head, p.Rule)
+		if policy.StaleHold(p.Reason) {
+			// Say why it waits again: an earlier approval was for an older head or base.
+			summary += ": " + strings.ReplaceAll(p.Reason, "{owner}", "owner")
+		}
+		return open(KindMerge, org, flight, p.DecisionSeq, summary, "")
 	case tower.Validated{}.EventType():
 		var p tower.Validated
 		if err := decode(&p); err != nil {

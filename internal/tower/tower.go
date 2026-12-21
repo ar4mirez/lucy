@@ -864,7 +864,10 @@ func (t *Tower) watchPR(ctx context.Context, f *flight) error {
 		// A merge the takeover gate refused is decided again once the gate lets it through: the
 		// class was taken over again (D17).
 		retake := f.decision.Rule == ruleMergeTakeover && f.decision.Outcome == policy.Denied && !t.takeoverRefuses(ctx, f)
-		if f.clearanceKey() != f.cleared || retake {
+		// A merge an earlier lucy denied only because its approvals were for an older head or base
+		// is decided again: it now holds for the owner, with a decision to approve (issue 287).
+		stale := f.decision.Outcome == policy.Denied && policy.StaleDenial(f.decision.Rule, f.decision.Reason)
+		if f.clearanceKey() != f.cleared || retake || stale {
 			if err := t.clearMerge(ctx, f); err != nil || f.spec.Adopted == nil {
 				return err
 			}
