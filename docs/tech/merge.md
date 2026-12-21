@@ -2,7 +2,7 @@
 id: tech-merge
 title: The merge function
 status: active
-version: 10
+version: 11
 owner: ar4mirez
 requirements: [LUCY-VAL-009]
 ---
@@ -56,6 +56,19 @@ A `merge.proof` hold that fails only for want of lucy's verified proof of the he
 (`proof-verified`, and `blocked-paths` when it fails only because no proof names the diff) is
 cleared by a proof and by nothing else. `lucy approve` and the dashboard refuse it, naming the
 gates, and `lucy decisions` shows it as waiting on lucy. [`lucy refresh`](refresh.md) recovers it.
+
+## An approval for an older head or base
+
+An approval binds to the digest of the facts it was given on: the pull request's head and base. A
+push or a base move (a `lucy refresh` run, say) makes it stale. A stale approval is not a refusal
+by the owner, and it never clears anything by itself. When the only approvals of a merge are stale,
+`merge.posture` (or `merge.fixed-list`) holds for the owner with a reason that names the older head
+or base, and one open decision appears in `lucy decisions` and the TUI. A single `lucy approve`
+binds to the current facts and clears it. The other gates are unchanged: `merge.proof`,
+`merge.checks-green` and the blocked paths still deny or hold as before. Approvals of other
+actions (a delete, a force push, a credential use, a container stop) are still denied when their
+facts changed. A flight an earlier lucy left in review on a stale-only denial is decided again on
+its next step, after the upgrade, and ends with that one decision.
 
 ## Holder flights
 

@@ -67,15 +67,17 @@ func (c *evalCtx) match(by ApprovalBy) (id string, stale bool) {
 	return "", stale
 }
 
-// approved allows when a matching approval exists, denies when the only ones for this action were
-// made under different facts, else holds for the owner.
+// approved allows when a matching approval exists, else holds for the owner. When the only
+// approvals for this action were made under different facts, a merge holds for the owner with a
+// reason that names the older head or base: a stale approval is not a refusal, and it never clears
+// anything by itself. Any other action is denied, as the facts it was bound to changed under it.
 func (c *evalCtx) approved(by ApprovalBy, allowWhy, holdWhy string) (verdict, bool) {
 	id, stale := c.match(by)
 	switch {
 	case id != "":
 		return verdict{outcome: Cleared, reason: allowWhy, approvals: c.use(id)}, true
 	case stale:
-		return deny(c.staleReason())
+		return c.stale()
 	}
 	return hold(holdWhy)
 }
@@ -90,6 +92,14 @@ func (c *evalCtx) use(id string) []string {
 	return append(c.used, id)
 }
 
+// stale is the verdict when the only approvals for this action were for different facts.
+func (c *evalCtx) stale() (verdict, bool) {
+	if c.req.Kind == KindMerge {
+		return hold(c.staleReason())
+	}
+	return deny(c.staleReason())
+}
+
 // staleReason says which bound facts an approval for this action no longer matches.
 func (c *evalCtx) staleReason() string {
 	changed := map[Kind]string{ // #nosec G101 -- reasons keyed by action kind; no credential
@@ -101,7 +111,24 @@ func (c *evalCtx) staleReason() string {
 	if changed == "" {
 		changed = "the project's default branch changed"
 	}
+	if c.req.Kind == KindMerge {
+		return staleHoldPrefix + "an older head or base: " + changed + "; it needs the {owner}'s approval again"
+	}
 	return "the approval was for different facts: " + changed
+}
+
+// StaleHold reports whether a recorded reason is a hold for the owner because the only approvals of
+// the action were for older facts.
+func StaleHold(reason string) bool { return strings.HasPrefix(reason, staleHoldPrefix) }
+
+const staleHoldPrefix = "the earlier approval was for "
+
+// StaleDenial reports whether a recorded denial is the one earlier versions of lucy gave when the
+// only approvals of a merge were for an older head or base, before that case became a hold for the
+// owner. The Tower decides such a merge again.
+func StaleDenial(rule, reason string) bool {
+	return (rule == "merge.posture" || rule == "merge.fixed-list") &&
+		strings.HasPrefix(reason, "the approval was for different facts: ")
 }
 
 // actorName names a role in a reason: "a worker", or "the {owner}" for the owner, whose display
@@ -303,7 +330,7 @@ var rules = []Rule{
 			c.used = c.use(id)
 			return pass()
 		case stale:
-			return deny(c.staleReason())
+			return c.stale()
 		}
 		return hold(fmt.Sprintf("the change touches the fixed list (%s)", joinExceptions(c.facts.Exceptions)))
 	}},
