@@ -83,6 +83,7 @@ const (
 	MethodApprove     = "flights.approve"
 	MethodRefresh     = "flights.refresh"
 	MethodCancel      = "flights.cancel"
+	MethodRespec      = "flights.respec"
 	MethodDecAck      = "decisions.ack"
 	MethodMerge       = "flights.merge"
 	MethodAdopt       = "flights.adopt"
@@ -140,6 +141,7 @@ var methods = []Method{
 	{MethodRefresh, "Recover, as the owner, a flight's open pull request (lucy refresh). One that is behind its base or conflicts with it gets a new run of the flight that merges the base into the branch, resolves the conflicts and pushes through the push gate. One that is up to date but whose head has no verified proof gets a run that checks and reviews that head and, when they pass, signs lucy's proof of it. No gate is loosened: the merge is then decided as any other. A holder flight is only re-proved; lucy updates its branch itself.", "command", ScopeDecide, true, typeOf[RefreshParams](), typeOf[RefreshResult]()},
 	{MethodCancel, "Cancel, as the owner, a flight that has a Pilot running, queued, asking or about to start (issue 230): the live run is stopped (a queued one at once, a leased one on its runner's next heartbeat, which kills its Pilot) and the flight is grounded as cancelled, recorded as task.grounded with the caller's name and the time, so no replacement Pilot starts. The run's worktree slot lands or is quarantined as for any stopped run. A flight with a pull request in review or holding, or one that ended, has no run to cancel and is refused. Needs decide, as answering and approving do.", "command", ScopeDecide, true, typeOf[CancelParams](), typeOf[CancelResult]()},
 	{MethodQuestions, "The Pilots' open questions, as the Tower records them: each flight that is asking, oldest first.", "query", ScopeRead, false, typeOf[NoParams](), typeOf[QuestionsList]()},
+	{MethodRespec, "Re-specify, as the owner, a flight in flight (lucy respec, issue 290): its goal and acceptance test are replaced by those its Flight resource states in the config the daemon runs on now (edit the file, then lucy config reload), recorded as task.respecified with the caller's name and the time. It applies from the next run: a live Pilot keeps the goal it started with, and the next run, the review of what it pushes and the pull request's text use the new spec. Only the goal and the acceptance change: the call is refused, naming what differs, when the Flight resource's runway, class, closes, delivery, autonomy or shape is not the flight's, and for a flight that ended, a holder flight or a Flight resource not admitted and Ready. No gate is loosened. A goal and acceptance the flight already has record nothing. Needs decide, as answering, approving and cancelling do.", "command", ScopeDecide, true, typeOf[RespecParams](), typeOf[RespecResult]()},
 	{MethodAnswer, "Answer a flight's open question; the Tower relays the answer to its Pilot and records only its digest.", "command", ScopeDecide, true, typeOf[AnswerParams](), typeOf[AnswerResult]()},
 	{MethodDevices, "The devices paired with the remote transport (LUCY-VIEW-006), revoked ones too: each one's id, name and scopes. A device's credential is recorded only as its SHA-256 and never shown again.", "query", ScopeAdmin, false, typeOf[NoParams](), typeOf[DeviceList]()},
 	{MethodDevRevoke, "Revoke, as the owner, a paired device: its credential stops working at once, on every call. Recorded; revoking a revoked device changes nothing.", "command", ScopeAdmin, true, typeOf[DeviceRevokeParams](), typeOf[DeviceRevokeResult]()},
@@ -1007,6 +1009,23 @@ type CancelResult struct {
 	Stopped bool   `json:"stopped" doc:"True when a live run was told to stop; false when the flight had none."`
 }
 
+// RespecParams names the flight to re-specify.
+type RespecParams struct {
+	Org    string `json:"org" lucy:"required,maxlen=200" doc:"The flight's org."`
+	Flight string `json:"flight" lucy:"required,maxlen=200" doc:"The flight to re-specify: its Flight resource's name."`
+}
+
+// RespecResult answers flights.respec.
+type RespecResult struct {
+	Flight     string `json:"flight" doc:"The flight re-specified."`
+	Org        string `json:"org" doc:"The flight's org."`
+	State      string `json:"state" doc:"The flight's state; a re-specification does not change it."`
+	Changed    bool   `json:"changed" doc:"False when the flight already had the Flight resource's goal and acceptance: nothing was recorded."`
+	Goal       string `json:"goal" doc:"The flight's goal now. Owner-written."`
+	Acceptance string `json:"acceptance" doc:"The flight's acceptance test now, as the next run and its review see it. Owner-written."`
+	By         string `json:"by" doc:"Who re-specified it, as the audit log records it; empty when nothing changed."`
+}
+
 // FlightList answers flights.list.
 type FlightList struct {
 	Flights []FlightInfo `json:"flights" doc:"Every Flight the daemon loaded and admitted, sorted by org and name."`
@@ -1016,7 +1035,10 @@ type FlightList struct {
 type FlightInfo struct {
 	Org        string        `json:"org" doc:"The airspace (org): the Flight's namespace."`
 	Name       string        `json:"name" doc:"The Flight's name."`
-	Goal       string        `json:"goal,omitempty" doc:"What the Flight is for, as its config says. Owner-written."`
+	Goal       string        `json:"goal,omitempty" doc:"What the Flight is for. For a Flight the Tower flies, the goal it flies on now: its dispatch's, or the owner's latest re-specification's (lucy respec); otherwise its config's. Owner-written."`
+	Acceptance string        `json:"acceptance,omitempty" doc:"Its acceptance test, which a review checks it against (LUCY-VAL-003). For a Flight the Tower flies, the one it flies on now: its dispatch's, or the owner's latest re-specification's; otherwise its config's. Owner-written."`
+	RespecBy   string        `json:"respecified_by,omitempty" doc:"Who last re-specified the flight's goal and acceptance with lucy respec, as the audit log records it; empty when nobody did."`
+	RespecAt   time.Time     `json:"respecified_at,omitempty,omitzero" doc:"When it was last re-specified, UTC; absent when never."`
 	Shape      string        `json:"shape" doc:"ship or research."`
 	Runway     string        `json:"runway,omitempty" doc:"The project it lands on."`
 	Class      string        `json:"class,omitempty" doc:"Its task class. For a Flight the Tower flies, the class its dispatch recorded; otherwise its config's spec.class. Empty when it has none."`

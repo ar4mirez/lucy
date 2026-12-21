@@ -228,6 +228,17 @@ type RefreshRequested struct {
 	Conflict bool   `json:"conflict,omitempty"`
 }
 
+// Respecified records the owner re-specifying a flight in flight (issue 290): its goal and its
+// acceptance test are replaced by those its Flight resource states now, from the next run. Nothing
+// else of the flight changes through it: not its autonomy, posture, exceptions, delivery, closes,
+// class or pipeline, so no merge gate, proof gate or posture is loosened by it. Acceptance is capped
+// as a dispatch caps it; the event's actor, and By, are the caller.
+type Respecified struct {
+	Goal       string `json:"goal"`
+	Acceptance string `json:"acceptance"`
+	By         string `json:"by"`
+}
+
 // NeedRefresh is the need of the Tower's own question after a refresh run did not bring the pull
 // request up to date, or before the first one when its head was pushed outside lucy.
 const NeedRefresh = "refresh_failed"
@@ -307,6 +318,7 @@ func (BranchUpdated) EventType() string     { return "task.branch_updated" }
 func (ValidationStarted) EventType() string { return "task.validation_started" }
 func (Validated) EventType() string         { return "task.validated" }
 func (RefreshRequested) EventType() string  { return "task.refresh_requested" }
+func (Respecified) EventType() string       { return "task.respecified" }
 
 func (Dispatched) EventVersion() int        { return 1 }
 func (PilotStarted) EventVersion() int      { return 1 }
@@ -331,6 +343,7 @@ func (BranchUpdated) EventVersion() int     { return 1 }
 func (ValidationStarted) EventVersion() int { return 1 }
 func (Validated) EventVersion() int         { return 1 }
 func (RefreshRequested) EventVersion() int  { return 1 }
+func (Respecified) EventVersion() int       { return 1 }
 
 // Payloads returns a sample of every event the Tower appends, for an eventstore.Registry. The
 // Tower also appends policy.DecisionRecord.
@@ -338,7 +351,7 @@ func Payloads() []eventstore.Payload {
 	return []eventstore.Payload{
 		Dispatched{}, PilotStarted{}, PilotAsked{}, PilotAnswered{}, PilotExited{}, PRObserved{},
 		Approved{}, Cleared{}, MergeFailed{}, Takeoff{}, Grounded{}, MergeWithdrawn{}, FinalFlightHandedBack{}, MergedOutside{}, PilotStartFailed{}, PostureTightened{}, AnswerProposed{},
-		IssueReopened{}, IssuesChecked{}, ReopenAcknowledged{}, Reported{}, BranchUpdated{}, ValidationStarted{}, Validated{}, RefreshRequested{},
+		IssueReopened{}, IssuesChecked{}, ReopenAcknowledged{}, Reported{}, BranchUpdated{}, ValidationStarted{}, Validated{}, RefreshRequested{}, Respecified{},
 	}
 }
 

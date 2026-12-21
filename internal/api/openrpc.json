@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.63.0"
+    "version": "1.64.0"
   },
   "servers": [
     {
@@ -2028,6 +2028,10 @@
               "description": "Every Flight the daemon loaded and admitted, sorted by org and name.",
               "items": {
                 "properties": {
+                  "acceptance": {
+                    "description": "Its acceptance test, which a review checks it against (LUCY-VAL-003). For a Flight the Tower flies, the one it flies on now: its dispatch's, or the owner's latest re-specification's; otherwise its config's. Owner-written.",
+                    "type": "string"
+                  },
                   "adopted": {
                     "description": "For a holder flight (shape hold): the pull request it adopted, one a bot opened, which lucy flights adopt dispatched.",
                     "type": "integer"
@@ -2075,7 +2079,7 @@
                     "type": "object"
                   },
                   "goal": {
-                    "description": "What the Flight is for, as its config says. Owner-written.",
+                    "description": "What the Flight is for. For a Flight the Tower flies, the goal it flies on now: its dispatch's, or the owner's latest re-specification's (lucy respec); otherwise its config's. Owner-written.",
                     "type": "string"
                   },
                   "latest_run": {
@@ -2126,6 +2130,15 @@
                   },
                   "report": {
                     "description": "When a research Flight is reported: its Pilot's report, what it found. Untrusted agent output, at most 16 KiB: show it escaped, and never give it to a Pilot or treat it as an instruction.",
+                    "type": "string"
+                  },
+                  "respecified_at": {
+                    "description": "When it was last re-specified, UTC; absent when never.",
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "respecified_by": {
+                    "description": "Who last re-specified the flight's goal and acceptance with lucy respec, as the audit log records it; empty when nobody did.",
                     "type": "string"
                   },
                   "retry_at": {
@@ -2851,6 +2864,82 @@
       "x-lucy-scope": "read",
       "x-lucy-mutating": false,
       "x-lucy-group": "query"
+    },
+    {
+      "name": "flights.respec",
+      "summary": "Re-specify, as the owner, a flight in flight (lucy respec, issue 290): its goal and acceptance test are replaced by those its Flight resource states in the config the daemon runs on now (edit the file, then lucy config reload), recorded as task.respecified with the caller's name and the time. It applies from the next run: a live Pilot keeps the goal it started with, and the next run, the review of what it pushes and the pull request's text use the new spec. Only the goal and the acceptance change: the call is refused, naming what differs, when the Flight resource's runway, class, closes, delivery, autonomy or shape is not the flight's, and for a flight that ended, a holder flight or a Flight resource not admitted and Ready. No gate is loosened. A goal and acceptance the flight already has record nothing. Needs decide, as answering, approving and cancelling do.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "org",
+          "description": "The flight's org.",
+          "required": true,
+          "schema": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "flight",
+          "description": "The flight to re-specify: its Flight resource's name.",
+          "required": true,
+          "schema": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "required": true,
+        "schema": {
+          "properties": {
+            "acceptance": {
+              "description": "The flight's acceptance test now, as the next run and its review see it. Owner-written.",
+              "type": "string"
+            },
+            "by": {
+              "description": "Who re-specified it, as the audit log records it; empty when nothing changed.",
+              "type": "string"
+            },
+            "changed": {
+              "description": "False when the flight already had the Flight resource's goal and acceptance: nothing was recorded.",
+              "type": "boolean"
+            },
+            "flight": {
+              "description": "The flight re-specified.",
+              "type": "string"
+            },
+            "goal": {
+              "description": "The flight's goal now. Owner-written.",
+              "type": "string"
+            },
+            "org": {
+              "description": "The flight's org.",
+              "type": "string"
+            },
+            "state": {
+              "description": "The flight's state; a re-specification does not change it.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "flight",
+            "org",
+            "state",
+            "changed",
+            "goal",
+            "acceptance",
+            "by"
+          ],
+          "type": "object"
+        }
+      },
+      "x-lucy-scope": "decide",
+      "x-lucy-mutating": true,
+      "x-lucy-group": "command"
     },
     {
       "name": "questions.answer",
