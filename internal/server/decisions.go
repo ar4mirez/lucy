@@ -215,6 +215,16 @@ func (s *Server) flightsCancel(ctx context.Context, p *api.CancelParams) (api.Ca
 	return out, nil
 }
 
+// flightsRespec re-specifies, as the owner, a flight in flight from its reloaded Flight resource,
+// recorded under the caller's name (issue 290).
+func (s *Server) flightsRespec(ctx context.Context, p *api.RespecParams) (api.RespecResult, error) {
+	if s.opts.Respec == nil {
+		return api.RespecResult{}, api.NewError(api.CodeUnavailable, "this daemon hosts no Tower")
+	}
+	caller, _ := api.CallerFrom(ctx)
+	return s.opts.Respec(ctx, *p, caller.Actor())
+}
+
 // flightsAdopt adopts, as the owner, a pull request lucy did not open as a holder flight (D15).
 func (s *Server) flightsAdopt(ctx context.Context, p *api.AdoptParams) (api.AdoptResult, error) {
 	if s.opts.Adopt == nil {

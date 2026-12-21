@@ -210,8 +210,13 @@ func Readiness(s Spec) []string {
 
 // Status is a flight as the Tower sees it.
 type Status struct {
-	Acceptance string // the flight's acceptance test, for a review's context (LUCY-VAL-003)
-	Closes     []int  // the issues its pull request closes (LUCY-VAL-009)
+	Goal       string // what the flight is for: its dispatch's, or the owner's latest re-specification's
+	Acceptance string // the flight's acceptance test, for a review's context (LUCY-VAL-003); the owner's latest re-specification's when there is one
+	// RespecifiedBy and RespecifiedAt are who last re-specified the flight's goal and acceptance
+	// (task.respecified), and when; empty and zero when none did.
+	RespecifiedBy string
+	RespecifiedAt time.Time
+	Closes        []int // the issues its pull request closes (LUCY-VAL-009)
 	// IssuesPending is set after its takeoff until the issues its merge closed are checked.
 	IssuesPending bool
 	// Outcome, Rule and Why are its last merge decision's (LUCY-VAL-009): empty before one.
@@ -255,9 +260,12 @@ type Status struct {
 }
 
 type flight struct {
-	spec    Spec
-	stream  string
-	version int64
+	spec Spec
+	// respecBy and respecAt are the last task.respecified's caller and time.
+	respecBy string
+	respecAt time.Time
+	stream   string
+	version  int64
 
 	state      State
 	session    string
@@ -540,7 +548,7 @@ func (t *Tower) Flights() []Status {
 }
 
 func (f *flight) status(b converge.Options) Status {
-	s := Status{Acceptance: f.spec.Acceptance, Closes: f.spec.Closes, ID: f.spec.ID, Org: f.spec.Org, Project: f.spec.Project, Posture: f.spec.Posture, State: f.state, Session: f.session, Generation: f.generation, Question: f.question,
+	s := Status{Goal: f.spec.Goal, Acceptance: f.spec.Acceptance, RespecifiedBy: f.respecBy, RespecifiedAt: f.respecAt, Closes: f.spec.Closes, ID: f.spec.ID, Org: f.spec.Org, Project: f.spec.Project, Posture: f.spec.Posture, State: f.state, Session: f.session, Generation: f.generation, Question: f.question,
 		PR: f.pr, Observed: f.observed, Reason: f.reason, Since: f.since, Failures: f.failures, RetryAt: f.stepAt, IssuesPending: f.issuesPending(),
 		Outcome: f.decision.Outcome, Rule: f.decision.Rule, Why: f.decision.Reason, Report: f.report, Adopted: f.spec.Adopted, Class: f.spec.Class, Validating: f.validatingHead, Branch: f.branch, PushedHead: f.pushedHead}
 	if f.stepErr != nil {
@@ -1499,6 +1507,8 @@ func (f *flight) apply(e eventstore.Event, p eventstore.Payload) {
 		enter(StateReported)
 	case BranchUpdated:
 		f.updatedFor = p.Head + " " + p.BaseSHA
+	case Respecified:
+		f.spec.Goal, f.spec.Acceptance, f.respecBy, f.respecAt = p.Goal, p.Acceptance, p.By, e.Time
 	case RefreshRequested:
 		f.refreshHead, f.refreshedFor, f.refreshConflict = p.Head, p.Head+" "+p.BaseSHA, p.Conflict
 		f.decision, f.cleared, f.question, f.need, f.prevEnd = Cleared{}, "", "", "", ""
@@ -1717,6 +1727,58 @@ var ErrNoRun = errors.New("tower: the flight's current run is not that one")
 // ErrNotCancellable refuses a cancel of a flight that has ended, or whose work is a pull request in
 // review: no run of it is live to stop.
 var ErrNotCancellable = errors.New("tower: the flight has no run to cancel")
+
+// ErrNotRespecifiable refuses to re-specify a flight that has ended, or a holder flight, which has
+// no Flight resource to take a goal and an acceptance from.
+var ErrNotRespecifiable = errors.New("tower: the flight cannot be re-specified")
+
+// ErrBadRespec refuses a re-specification with no goal or no acceptance test: a flight is never
+// left without either (LUCY-SPEC-012).
+var ErrBadRespec = errors.New("tower: a re-specification needs a goal and an acceptance test")
+
+// Spec returns a copy of what a flight was dispatched with, as the owner's re-specifications since
+// have changed it.
+func (t *Tower) Spec(id string) (Spec, bool) {
+	f, ok := t.flights[id]
+	if !ok {
+		return Spec{}, false
+	}
+	s := f.spec
+	s.Exceptions = slices.Clone(s.Exceptions)
+	s.Closes = slices.Clone(s.Closes)
+	return s, true
+}
+
+// Respecify is the owner re-specifying a flight in flight (issue 290): its goal and acceptance test
+// are replaced, recorded as task.respecified under by, the caller, so the log says who and when.
+// Only the goal and the acceptance change: the flight's posture, delivery, closes, class and
+// Pipeline are as dispatched, so no gate is loosened. It applies from the next run: a live Pilot
+// keeps the goal it started with, while the next run, the review of what it pushes and the pull
+// request's text use the new spec. A flight that is not final may be re-specified, in any state; org
+// must be the flight's. It reports whether anything changed: a goal and an acceptance the flight
+// already has record nothing.
+func (t *Tower) Respecify(ctx context.Context, id, org, goal, acceptance, by string) (st Status, changed bool, err error) {
+	f, ok := t.flights[id]
+	if !ok || f.spec.Org != org {
+		return Status{}, false, fmt.Errorf("%w: %q", ErrNoFlight, org+"/"+id)
+	}
+	switch {
+	case f.state.Final():
+		return Status{}, false, fmt.Errorf("%w: it is %s", ErrNotRespecifiable, f.state)
+	case f.spec.Adopted != nil:
+		return Status{}, false, fmt.Errorf("%w: a holder flight has no goal or acceptance of its own", ErrNotRespecifiable)
+	case strings.TrimSpace(goal) == "" || strings.TrimSpace(acceptance) == "":
+		return Status{}, false, ErrBadRespec
+	}
+	acceptance = capText(acceptance)
+	if goal == f.spec.Goal && acceptance == f.spec.Acceptance {
+		return f.status(t.cfg.Backoff), false, nil
+	}
+	if err := t.record(ctx, f, by, Respecified{Goal: goal, Acceptance: acceptance, By: capText(by)}); err != nil {
+		return Status{}, false, err
+	}
+	return f.status(t.cfg.Backoff), true, nil
+}
 
 // ErrNotInReview refuses a merge of a flight with no pull request in review or holding.
 var ErrNotInReview = errors.New("tower: the flight has no pull request in review or holding")

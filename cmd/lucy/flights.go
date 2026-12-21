@@ -10,6 +10,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/api/client"
@@ -33,6 +34,10 @@ BacklogTask document (the front matter of a backlog task), one JSON object per l
 against the vendored schema: id is org/name, title its goal, status the Tower's state or ready or
 not ready, dispatchable whether it is ready, blocked why a ready one is not dispatched, class its
 task class ("" when none), latestRun and runState the newest run and its state (absent before the first).
+
+A Flight the owner re-specified with lucy respec shows, under its row, who did and when, and the
+acceptance it is flown on now. The goal listed (the --json title) is the one in force: an edit of
+the Flight file changes it only through lucy respec.
 
 report prints a reported research Flight's report: what its Pilot found. It is untrusted text an
 agent wrote, at most 16 KiB, printed line by line with every control or invisible character
@@ -122,6 +127,9 @@ func writeFlights(stdout io.Writer, list api.FlightList) {
 		if f.Waiting != "" {
 			fmt.Fprintf(stdout, "    %s\n", untrusted(f.Waiting))
 		}
+		if f.RespecBy != "" { // its acceptance is not the one it was dispatched with
+			fmt.Fprintf(stdout, "    respecified by %s at %s; acceptance: %s\n", untrusted(f.RespecBy), f.RespecAt.UTC().Format(time.RFC3339), oneLine(f.Acceptance))
+		}
 	}
 }
 
@@ -170,6 +178,9 @@ func runFlightsReport(args []string, stdout, stderr io.Writer) int {
 // whose text it is.
 func writeReport(stdout io.Writer, f api.FlightInfo) {
 	fmt.Fprintf(stdout, "report: %s/%s (%s)\nby: its research Pilot; untrusted text, escaped\n", untrusted(f.Org), untrusted(f.Name), untrusted(f.State))
+	if f.Acceptance != "" {
+		fmt.Fprintf(stdout, "acceptance: %s\n", oneLine(f.Acceptance)) // the one it is flown on now (lucy respec)
+	}
 	for _, line := range strings.Split(strings.TrimRight(f.Report, "\n"), "\n") {
 		fmt.Fprintf(stdout, "  %s\n", escaped(line))
 	}

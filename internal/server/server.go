@@ -110,6 +110,10 @@ type Options struct {
 	// by, which flights.new serves (docs/tech/flight-new.md). Nil means this daemon writes no config:
 	// the method answers unavailable.
 	NewFlight func(ctx context.Context, p api.FlightNewParams, by string) (api.FlightNewResult, error)
+	// Respec re-specifies a flight in flight from its Flight resource in the config the daemon runs on,
+	// recorded under by, which flights.respec serves (issue 290): the hosted Tower. Nil means none:
+	// the method answers unavailable.
+	Respec func(ctx context.Context, p api.RespecParams, by string) (api.RespecResult, error)
 	// Containers is the guarded view of the org containers, which sandbox.request, sandbox.held and
 	// sandbox.confirm serve: the daemon's, in front of each org's Sandbox binding. Nil means this
 	// daemon has no Sandbox binding open: nothing is held, and a request or a confirmation is

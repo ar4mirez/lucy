@@ -539,7 +539,7 @@ func (h *hostedTower) flights() []api.FlightInfo {
 			continue
 		}
 		str := func(k string) string { s, _ := r.Spec[k].(string); return s }
-		f := api.FlightInfo{Org: r.Metadata.Namespace, Name: r.Metadata.Name, Goal: str("goal"), Shape: str("shape"),
+		f := api.FlightInfo{Org: r.Metadata.Namespace, Name: r.Metadata.Name, Goal: str("goal"), Acceptance: str("acceptance"), Shape: str("shape"),
 			Runway: str("runway"), Ready: cond(res, spec.ConditionReady), Dispatched: cond(res, ConditionDispatched)}
 		if f.Shape == "" {
 			f.Shape = pipeline.Ship
@@ -547,6 +547,11 @@ func (h *hostedTower) flights() []api.FlightInfo {
 		if st, ok := h.tw.Flight(r.Metadata.Name); ok && st.Org == f.Org && st.Project == f.Runway {
 			f.Autonomy, f.State, f.Reason, f.StepError, f.RetryAt = string(st.Posture), string(st.State), st.Reason, st.StepError, st.RetryAt.UTC()
 			f.Report, f.Class, f.Waiting = st.Report, st.Class, st.Waiting
+			// What the flight flies on, which an edit of its file changes only through lucy respec.
+			f.Goal, f.Acceptance, f.RespecBy, f.RespecAt = st.Goal, st.Acceptance, st.RespecifiedBy, st.RespecifiedAt.UTC()
+			if st.RespecifiedAt.IsZero() {
+				f.RespecAt = time.Time{}
+			}
 		} else {
 			f.Class = str("class")
 			if p, err := flightPosture(set, *r); err == nil {
