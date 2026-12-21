@@ -230,12 +230,12 @@ func TestApprovalInvalidatedByPush(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.Proofs.Prove(head)
-	run(t, w, RunOptions{})
-	wantState(t, w, "f1", tower.StateGrounded, tower.GroundStalled)
-	wantOutcomes(t, w, "holding:merge.posture", "denied:merge.posture")
+	run(t, w, RunOptions{})                       // holding: nothing clears it but the owner
+	wantState(t, w, "f1", tower.StateHolding, "") // a stale approval holds for the owner (issue 287)
+	wantOutcomes(t, w, "holding:merge.posture", "holding:merge.posture")
 	ds, _ := w.Decisions(ctx)
 	last := ds[len(ds)-1].Record
-	if !strings.Contains(last.Reason, "head or base changed") || last.Facts.HeadSHA == approved {
+	if !strings.Contains(last.Reason, "older head or base") || last.Facts.HeadSHA == approved || len(last.ApprovalsUsed) != 0 {
 		t.Fatalf("last decision %+v", last)
 	}
 	if len(w.Forge.Merges()) != 0 {
@@ -255,16 +255,14 @@ func TestApprovalInvalidatedByBaseMove(t *testing.T) {
 	if _, err := w.Forge.MoveBase("acme/web", "main"); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.Run(ctx, RunOptions{For: time.Hour}); !errors.Is(err, ErrTimeout) { // denied: no clearance in sight
-		t.Fatalf("err %v", err)
-	}
-	wantState(t, w, "f1", tower.StateReview, "") // the owner approves the new facts
+	run(t, w, RunOptions{})                       // holding: no clearance in sight
+	wantState(t, w, "f1", tower.StateHolding, "") // the owner approves the new facts
 	if err := w.Tower.Approve(ctx, "f1", policy.ByOwner); err != nil {
 		t.Fatal(err)
 	}
 	run(t, w, RunOptions{})
 	wantState(t, w, "f1", tower.StateTakeoff, "")
-	wantOutcomes(t, w, "holding:merge.posture", "denied:merge.posture", "cleared:merge.posture")
+	wantOutcomes(t, w, "holding:merge.posture", "holding:merge.posture", "cleared:merge.posture")
 	checkInvariants(t, w)
 }
 

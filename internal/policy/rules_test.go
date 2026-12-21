@@ -196,12 +196,12 @@ func TestMerge(t *testing.T) {
 		{"fixed list, client posture: both", r, Facts{Posture: PostureClient, Checks: ChecksGreen, HeadSHA: head,
 			Exceptions: []Exception{ExceptionSecurity}, Approvals: []Approval{ok, relay}}, Cleared, "merge.posture"},
 		{"head commit unknown", r, Facts{Posture: PostureGreen, Checks: ChecksGreen}, Denied, "merge.head-known"},
-		{"a new push invalidates the owner's approval", r, Facts{Posture: PostureOwner, Checks: ChecksGreen,
-			HeadSHA: "2222222222222222222222222222222222222222", Approvals: []Approval{ok}}, Denied, "merge.posture"},
-		{"a new push invalidates a fixed-list approval", r, Facts{Posture: PostureGreen, Checks: ChecksGreen,
-			HeadSHA: "2222222222222222222222222222222222222222", Exceptions: []Exception{ExceptionSecurity}, Approvals: []Approval{ok}}, Denied, "merge.fixed-list"},
-		{"a moved base invalidates the relay", r, Facts{Posture: PostureClient, Checks: ChecksGreen, HeadSHA: head, BaseSHA: "3333",
-			Approvals: []Approval{relay}}, Denied, "merge.posture"},
+		{"a new push holds for the owner's fresh approval", r, Facts{Posture: PostureOwner, Checks: ChecksGreen,
+			HeadSHA: "2222222222222222222222222222222222222222", Approvals: []Approval{ok}}, Holding, "merge.posture"},
+		{"a new push holds for a fresh fixed-list approval", r, Facts{Posture: PostureGreen, Checks: ChecksGreen,
+			HeadSHA: "2222222222222222222222222222222222222222", Exceptions: []Exception{ExceptionSecurity}, Approvals: []Approval{ok}}, Holding, "merge.fixed-list"},
+		{"a moved base holds for a fresh relay", r, Facts{Posture: PostureClient, Checks: ChecksGreen, HeadSHA: head, BaseSHA: "3333",
+			Approvals: []Approval{relay}}, Holding, "merge.posture"},
 		{"fixed list: a client relay is not enough", r, with(greenFacts(), func(f *Facts) {
 			f.Exceptions, f.Approvals = []Exception{ExceptionBilling}, []Approval{relay}
 		}), Holding, "merge.fixed-list"},
@@ -229,10 +229,35 @@ func TestMerge(t *testing.T) {
 			Takeover: &Gate{Name: GateTakeover, Passed: true}}, Holding, "merge.proof"},
 		{"takeover fact misnamed", r, with(greenFacts(), func(f *Facts) { f.Takeover = &Gate{Name: GateProofVerified, Passed: true} }), Denied, "facts.valid"},
 	})
-	// A stale approval is denied with the reason, not silently held.
+	// A stale approval is not a refusal (issue 287): the merge holds for the owner, the reason names
+	// the older head or base, and the stale approval clears nothing.
 	moved := Facts{Posture: PostureOwner, Checks: ChecksGreen, HeadSHA: "2222222222222222222222222222222222222222", Approvals: []Approval{ok}}
-	if d := Evaluate(r, proven(moved)); !strings.Contains(d.Reason, "the approval was for different facts") || len(d.ApprovalsUsed) != 0 {
+	if d := Evaluate(r, proven(moved)); d.Outcome != Holding || d.Rule != "merge.posture" || !strings.Contains(d.Reason, "older head or base") ||
+		!StaleHold(d.Reason) || len(d.ApprovalsUsed) != 0 {
 		t.Errorf("stale approval: %+v", d)
+	}
+	// A real refusal stays a denial, stale approval or not: red checks, an unproven head.
+	red := moved
+	red.Checks = ChecksRed
+	if d := Evaluate(r, proven(red)); d.Outcome != Denied {
+		t.Errorf("stale approval on red checks: %+v", d)
+	}
+	if d := Evaluate(r, moved); d.Outcome == Cleared {
+		t.Errorf("stale approval on an unproven head cleared: %+v", d)
+	}
+	// A fresh approval beside the stale ones clears.
+	fresh := moved
+	fresh.Approvals = []Approval{ok, {Decision: "d/9", By: ByOwner, ActionSHA256: ok.ActionSHA256, FactsSHA256: FactsDigest(KindMerge, moved)}}
+	if d := Evaluate(r, proven(fresh)); d.Outcome != Cleared || !reflect.DeepEqual(d.ApprovalsUsed, []string{"d/9"}) {
+		t.Errorf("fresh approval: %+v", d)
+	}
+	// The same on the fixed list.
+	fixedStale := with(moved, func(f *Facts) { f.Exceptions = []Exception{ExceptionSecurity} })
+	if d := Evaluate(r, proven(fixedStale)); d.Outcome != Holding || d.Rule != "merge.fixed-list" || !StaleHold(d.Reason) {
+		t.Errorf("stale fixed-list approval: %+v", d)
+	}
+	if !StaleDenial("merge.posture", "the approval was for different facts: x") || StaleDenial("merge.checks-green", "the approval was for different facts: x") {
+		t.Error("StaleDenial does not tell lucy's old stale denial from other denials")
 	}
 	// The fixed-list approval is recorded when the green posture then allows.
 	fixed := with(greenFacts(), func(f *Facts) { f.Exceptions, f.Approvals = []Exception{ExceptionSecurity}, []Approval{ok} })
