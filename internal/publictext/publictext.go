@@ -45,6 +45,9 @@ func (f Finding) String() string {
 type Org struct {
 	Others []string // the other orgs' names (their namespaces and display names)
 	Deny   []string // the org's spec.public.deny
+	// Commit, when set, reports whether a full object ID names a commit in the repository the text
+	// is about; such an ID is not a secret.
+	Commit func(id string) bool
 }
 
 var (
@@ -79,7 +82,7 @@ func Lint(where, text string, org Org) []Finding {
 		if !fence && !inFence && handle.MatchString(codeSpan.ReplaceAllString(line, "")) {
 			add(RuleBareHandle, n, "an @handle outside code: write it in backticks unless it should notify someone")
 		}
-		if policy.Redact(line) != line {
+		if masked := maskObjectIDs(line, org); policy.Redact(masked) != masked {
 			add(RuleSecret, n, "something that looks like a secret")
 		}
 		low := strings.ToLower(line)
@@ -107,6 +110,30 @@ func Lint(where, text string, org Org) []Finding {
 		}
 	}
 	return out
+}
+
+// tokenRun is a run of the characters a token is made of, as policy.Redact sees one.
+var tokenRun = regexp.MustCompile(`[A-Za-z0-9+/=_\-]{32,}`)
+
+// The lengths of a full git object ID: SHA-1 and SHA-256.
+const objectIDsha1, objectIDsha256 = 40, 64
+
+// maskObjectIDs replaces each token of line that is exactly a lowercase 40- or 64-hex object ID
+// and is not a secret: it names a commit in the repository (org.Commit), or the line is in git's
+// merge-message form ("Merge commit '<id>'", "Merge branch 'x' of <url> into y"). Every other token
+// is left as it is, so the secret rules keep their reach; a credential-named assignment or query
+// parameter holding an ID is still found, since only the ID itself is replaced.
+func maskObjectIDs(line string, org Org) string {
+	merge := strings.HasPrefix(line, "Merge ")
+	return tokenRun.ReplaceAllStringFunc(line, func(tok string) string {
+		if len(tok) != objectIDsha1 && len(tok) != objectIDsha256 || strings.Trim(tok, "0123456789abcdef") != "" {
+			return tok
+		}
+		if merge || org.Commit != nil && org.Commit(tok) {
+			return "commit"
+		}
+		return tok
+	})
 }
 
 // word matches s as a whole word, ignoring case.
