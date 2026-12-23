@@ -134,7 +134,7 @@ func (g *pushGate) Facts(ctx context.Context, ri runner.RunInfo, commit string) 
 
 	if !resolved {
 		set(policy.GatePublicText, false, unresolved)
-	} else if why, err := g.publicText(ctx, dir, ri, slot.BaseSHA, full); err != nil {
+	} else if why, err := g.publicText(ctx, dir, ri, slot.BaseSHA, g.startOf(ctx, dir, slot, full), full); err != nil {
 		set(policy.GatePublicText, false, "the commit messages could not be read")
 	} else {
 		set(policy.GatePublicText, why == "", why)
@@ -272,18 +272,34 @@ func gitOut(ctx context.Context, dir string, args ...string) (string, error) {
 	return strings.TrimRight(string(out), "\n"), nil
 }
 
-// publicText lints the text lucy publishes for the push (LUCY-VAL-011): each commit message from
-// the run's base to the commit, and the pull request's title and body as the Tower opens it. It
+// startOf is the commit the run started at, when that is a commit the push builds on: a refresh
+// run's slot starts at its pull request's head, whose commits an earlier run already pushed and
+// the run does not add. It is "" for any other run, or when the head is not an ancestor of the
+// commit (a rewrite), so that every commit beyond the base is linted then.
+func (g *pushGate) startOf(ctx context.Context, dir string, slot worktree.SlotInfo, commit string) string {
+	if slot.Refresh == "" {
+		return ""
+	}
+	if _, err := gitOut(ctx, dir, "merge-base", "--is-ancestor", "--end-of-options", slot.Refresh, commit); err != nil {
+		return ""
+	}
+	return slot.Refresh
+}
+
+// publicText lints the text lucy publishes for the push (LUCY-VAL-011): each commit message the run
+// adds, those reachable from the commit and from neither the run's base nor the commit it started
+// at (start, when set), and the pull request's title and body as the Tower opens it. It
 // returns the findings, each naming where and the rule, or "" when there is none.
-func (g *pushGate) publicText(ctx context.Context, dir string, ri runner.RunInfo, base, commit string) (string, error) {
+func (g *pushGate) publicText(ctx context.Context, dir string, ri runner.RunInfo, base, start, commit string) (string, error) {
 	var org publictext.Org
 	if g.public != nil {
 		org = g.public(ri.Org)
 	}
-	commits, err := lintCommits(ctx, dir, base, commit, org)
+	commits, err := lintCommits(ctx, dir, base, commit, org, start)
 	if err != nil {
 		return "", err
 	}
+	org.Commit = commitResolver(ctx, dir)
 	var findings []string
 	if g.prText != nil {
 		title, body := g.prText(ri, commit)
@@ -298,10 +314,27 @@ func (g *pushGate) publicText(ctx context.Context, dir string, ri runner.RunInfo
 	return listFindings(findings, prFindings), nil
 }
 
-// lintCommits lints each commit message from base to commit, read from the git repository at dir
-// (a work tree or a bare clone), for org (LUCY-VAL-011).
-func lintCommits(ctx context.Context, dir, base, commit string, org publictext.Org) ([]publictext.Finding, error) {
-	out, err := gitOut(ctx, dir, "log", "--format=%H%x00%B%x1e", "--end-of-options", base+".."+commit, "--")
+// commitResolver reports whether a full lowercase hex object ID names a commit in the repository
+// at dir, so that the public-text lint does not take a commit's ID for a secret.
+func commitResolver(ctx context.Context, dir string) func(string) bool {
+	return func(id string) bool {
+		got, err := gitOut(ctx, dir, "rev-parse", "--verify", "--quiet", "--end-of-options", id+"^{commit}")
+		return err == nil && got == id
+	}
+}
+
+// lintCommits lints each commit message that is reachable from commit and not from base, nor from
+// any of also (the commit a run started at, whose commits it does not add), read from the git
+// repository at dir (a work tree or a bare clone), for org (LUCY-VAL-011).
+func lintCommits(ctx context.Context, dir, base, commit string, org publictext.Org, also ...string) ([]publictext.Finding, error) {
+	org.Commit = commitResolver(ctx, dir)
+	args := []string{"log", "--format=%H%x00%B%x1e", "--end-of-options", commit, "^" + base}
+	for _, a := range also {
+		if a != "" {
+			args = append(args, "^"+a)
+		}
+	}
+	out, err := gitOut(ctx, dir, append(args, "--")...)
 	if err != nil {
 		return nil, err
 	}

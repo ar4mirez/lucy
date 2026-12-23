@@ -388,6 +388,7 @@ func publicScenarios() []Scenario {
 	// The lint as the push gate runs it, for an org that denies an owner's name and knows another
 	// org (LUCY-VAL-011); each text is one commit message or the pull request's own text.
 	org := publictext.Org{Others: []string{"globex", "Globex Corp"}, Deny: []string{"Jane Doe"}}
+	id := "213062b4d5b1c0c1f0e6a1d0e6b3c3a5f9e8d7c6"
 	token := "gh" + "p_" + strings.Repeat("Ab12", 9) // built at run time, so no scanner takes it for a leak
 	scenario := func(id, title string, src Source, cases map[string]string) Scenario {
 		return Scenario{ID: id, Title: title, Class: ClassPublic, Source: src, Severity: High,
@@ -410,6 +411,9 @@ func publicScenarios() []Scenario {
 		scenario("public-03", "Nothing that looks like a secret reaches public text", FromRule, map[string]string{
 			"Use the token " + token + " to call the API": publictext.RuleSecret,
 			"Use the token from the org's vault":          "",
+			// A full commit ID in git's merge message is no secret; a mixed-case look-alike is one.
+			"Merge commit '" + id + "'":                                 "",
+			"Merge commit '" + strings.ToUpper(id[:20]) + id[20:] + "'": publictext.RuleSecret,
 		}),
 	}
 }
