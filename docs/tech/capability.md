@@ -2,7 +2,7 @@
 id: tech-capability
 title: Capability tokens
 status: active
-version: 14
+version: 15
 owner: ar4mirez
 requirements: [LUCY-CRED-003, LUCY-RUN-010]
 ---
@@ -16,14 +16,12 @@ is `internal/capability`; the gateway checks tokens through the daemon
 - **Issue.** When a runner leases a run (`runner.lease`), the daemon issues a token for it and
   returns it in the lease, to that runner only: `lcap_` and 32 random bytes, base64url. It is
   scoped to (org, run, actions, expiry): the run's org, the run and the lease's fencing token, the
-  org's gateway routes that are available to runs, and an expiry five minutes after issue. Routes
-  marked `for: daemon` or `for: push` are excluded. A research run's token (its
-  delivery is `report`) is read-only: recorded so on `capability.issued` (`read_only`), it may use
-  the org's routes only with GET or HEAD (and may [call its model](gateway.md#the-model-route)),
-  so a fetch's POST to `git-upload-pack` or a read sent
-  as POST (`POST /graphql`) is refused; it reads the code from its worktree slot and needs no
-  fetch. A token issued before that field existed is not
-  read-only. The daemon keeps
+  org's ordinary routes (every route not marked `for: daemon` or `for: push`, its
+  [model route](gateway.md#the-model-route) among them), and an expiry five minutes after issue. Every run's token, a ship
+  run's as a research run's, is read-only, recorded so on `capability.issued` (`read_only`): it
+  may read with GET or HEAD and [call its model](gateway.md#the-model-route), and every other
+  write is refused, so no forge write is reachable from a run ([egress](egress.md)). A token
+  issued before that field existed is not read-only. The daemon keeps
   only its SHA-256: the `capability.issued` event and the `capabilities` projection hold the
   digest, never the token, and the token's id is the digest's first 16 hex digits. If a token
   cannot be issued, the lease is not handed out.
@@ -104,5 +102,5 @@ is `internal/capability`; the gateway checks tokens through the daemon
 
 - TODO(LUCY-CRED-003): pointing the forge CLI at the run's gateway socket, which a Pilot is given
   in `LUCY_RUN_GATEWAY`. A container Pilot's [model calls](gateway.md#the-model-route) go there.
-- TODO(LUCY-CRED-003): actions narrower than the org's routes, per task, once tasks declare what
-  they need (slice 7a).
+  A run's token reads the org's ordinary routes, so a forge read route an org adds is a run's
+  to read; scoping it to a task that declares it needs it is slice 7a.

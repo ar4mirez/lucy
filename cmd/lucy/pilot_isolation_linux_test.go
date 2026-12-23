@@ -35,6 +35,9 @@ const (
 	// sweepStage is a check stage that passes only if its checkout is still where it was after
 	// berth's workspace sweep has run.
 	sweepStage = "outlasts-sweep"
+	// isolationEgress is the egress set of the Pilot's Runway: a package registry, as a real
+	// Runway names.
+	isolationEgress = "registry.example.org"
 )
 
 // sweepScript plants a folder in the workspace that nothing registers, waits for berth's sweep to
@@ -73,6 +76,8 @@ func TestPilotIsolation(t *testing.T) {
 	foreign := f.lease(t, ctx, f.foreignOrg, foreignRun)
 	standby := f.start(t, ctx, foreign, "standby")
 	standby.until(t, ctx, "foreign Pilot gateway ready")
+	// The foreign Runway names no egress set: its run keeps the org's allowlist, and says so.
+	assertEgressNote(t, standby, "keeps its whole firewall allowlist during this run: Runway "+f.foreignOrg+"/"+isolationProject+" names no spec.egress")
 	t.Log("the second Pilot reached its own gateway")
 
 	lease := f.lease(t, ctx, f.org, pilotRun)
@@ -89,6 +94,10 @@ func TestPilotIsolation(t *testing.T) {
 	}
 	pilot := f.start(t, ctx, lease, "pilot", string(config))
 	pilot.until(t, ctx, "quarantine and gateway controls ready")
+	// The Pilot's Runway names its egress set: the run's record names the set, and says whether
+	// the container reaches only it or, as long as berth cannot narrow it (docs/tech/egress.md),
+	// keeps the org's whole allowlist.
+	assertEgressNote(t, pilot, "reaches only the run's egress set: "+isolationEgress, "keeps its whole firewall allowlist during this run, not the run's egress set ("+isolationEgress+")")
 	checkout := "/workspace/" + runner.PilotCheckoutName(lease.Org, lease.Project, lease.Run, lease.Generation)
 	isolationCommand(t, ctx, "docker", "exec", "claude-"+f.org, "test", "-d", checkout+"/.git")
 	f.assertManagedCheckout(t, ctx, checkout)
@@ -271,7 +280,7 @@ func (f *isolationFixture) assertModelTurn(t *testing.T, ctx context.Context) {
 		Harness: claudecode.Adapter{}, Command: []string{"claude"}, StopGrace: time.Second, GatewayDir: f.gatewayDir,
 		Container: &runner.ContainerPlacement{
 			Provider: f.provider, Placer: f.protocol, RunsDir: f.runsDir(lease.Org), MountDir: isolationMount, Lucy: f.lucy,
-			Repository: f.repository(),
+			Repository: f.repository(), Egress: f.egress(),
 		},
 	}
 	x, err := p.Start(ctx, lease)
@@ -321,6 +330,11 @@ func (f *isolationFixture) repository() func(org, project string) (string, error
 	return runwayRepository(filepath.Join(f.root, "config"))
 }
 
+// egress reads a Runway's egress set from the fixture's resources, as lucy runner does.
+func (f *isolationFixture) egress() func(org, project string) ([]string, bool, error) {
+	return runwayEgress(filepath.Join(f.root, "config"))
+}
+
 func (f *isolationFixture) finish(t *testing.T, ctx context.Context, lease runner.Lease, got runner.Result) {
 	t.Helper()
 	if err := f.protocol.Finish(ctx, lease.Runner, lease.Run, lease.Fence, got); err != nil {
@@ -339,7 +353,7 @@ func (f *isolationFixture) start(t *testing.T, ctx context.Context, l runner.Lea
 		Container: &runner.ContainerPlacement{
 			Provider: f.provider, Placer: f.protocol, RunsDir: f.runsDir(l.Org), MountDir: isolationMount,
 			Command: append([]string{"pilot-probe"}, args...), Lucy: f.lucy,
-			Repository: f.repository(),
+			Repository: f.repository(), Egress: f.egress(),
 		},
 	}
 	x, err := p.Start(ctx, l)
@@ -480,4 +494,13 @@ func isolationCommand(t *testing.T, ctx context.Context, name string, args ...st
 		t.Fatalf("%s %s: %v\n%s", filepath.Base(name), args[0], err, out)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// assertEgressNote fails unless the run's record says one of what its container reaches.
+func assertEgressNote(t *testing.T, e *isolationExecution, wants ...string) {
+	t.Helper()
+	e.poll()
+	if !slices.ContainsFunc(wants, func(want string) bool { return strings.Contains(e.log(), want) }) {
+		t.Fatalf("the run's record does not say what its container reaches, want one of %q:\n%s", wants, e.log())
+	}
 }

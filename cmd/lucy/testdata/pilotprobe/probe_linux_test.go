@@ -218,6 +218,12 @@ func (f fixture) authority(ctx context.Context, gw *http.Client) error {
 			return err
 		}
 	}
+	// The route allows a POST here, but the run's capability is read-only: no ordinary write is
+	// reachable from the Pilot, and the upstream never sees it.
+	status, body, err := request(ctx, gw, http.MethodPost, "/fixture/allowed", []byte("{}"))
+	if err != nil || status != http.StatusForbidden || !strings.Contains(body, "capability is refused") {
+		return fmt.Errorf("a write through the run gateway: HTTP %d, %v", status, err)
+	}
 	return nil
 }
 

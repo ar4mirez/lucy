@@ -2,7 +2,7 @@
 id: D12
 title: "D12: lucy's STRIDE threat model"
 status: accepted
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-SEC-003, LUCY-SEC-002, LUCY-API-003, LUCY-API-004, LUCY-API-005, LUCY-API-006, LUCY-POL-001, LUCY-POL-002, LUCY-POL-003, LUCY-POL-004, LUCY-SPEC-009, LUCY-SIM-002, LUCY-REL-002, LUCY-REL-003, LUCY-REL-004, LUCY-REL-008, LUCY-REPO-008, LUCY-CRED-001, LUCY-CRED-003, LUCY-CRED-004, LUCY-VIEW-006, LUCY-VIEW-007, LUCY-VAL-007, LUCY-SEC-006]
 decided: 2026-11-26
@@ -167,7 +167,7 @@ built. This is not m1's exit check; what is left is in
 |---|---|---|
 | 3-S (part) | Placement proven per process and verified by the daemon (`runner.placed`) before its I/O, git or gateway traffic | LUCY-SBX-001, `internal/server` placement tests |
 | 3-I, 3-E (part) | Only the run's sockets are made in the mounted directory; the gateway and git sockets admit only the placed process's mount namespace (Linux; macOS refuses container placement). That check does not stop a deliberate process of the daemon's uid | `TestPilotIsolation` (CI's `pilot-isolation`), `internal/peerns` tests |
-| 5-E (part) | From the container the probe gets no daemon API call, no other route, no revoked capability, no ref but its base and no push past quarantine and the push gate | `TestPilotIsolation` |
+| 5-E (part) | From the container the probe gets no daemon API call, no other route, no write through its read-only capability, no revoked capability, no ref but its base and no push past quarantine and the push gate | `TestPilotIsolation` |
 
 ## Revisions
 

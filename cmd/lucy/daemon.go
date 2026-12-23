@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/ar4mirez/lucy/internal/api"
@@ -196,18 +197,27 @@ func parseFlagSet(fs *flag.FlagSet, args []string, usage, helpCmd string, stdout
 var remoteTarget string
 
 // socketsTried is every socket path the last dial looked at for the daemon when --socket named
-// none; callFailed lists them when no daemon answers.
-var socketsTried []string
+// none; callFailed lists them when no daemon answers. socketsMu guards it: tests run the CLI from
+// more than one goroutine at once.
+var (
+	socketsMu    sync.Mutex
+	socketsTried []string
+)
 
 // dial returns a client for the socket (the default when empty), or nil and an exit code.
 func dial(sock string, stderr io.Writer) (*client.Client, int) {
 	if remoteTarget != "" {
 		return dialRemote(remoteTarget, stderr)
 	}
-	socketsTried = nil
+	var tried []string
+	defer func() {
+		socketsMu.Lock()
+		socketsTried = tried
+		socketsMu.Unlock()
+	}()
 	if sock == "" {
 		var err error
-		if sock, socketsTried, err = daemon.ClientSocket(); err != nil {
+		if sock, tried, err = daemon.ClientSocket(); err != nil {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return nil, 1
 		}
@@ -220,9 +230,12 @@ func callFailed(err error, c *client.Client, stderr io.Writer) int {
 	var ae *api.Error
 	switch {
 	case errors.Is(err, client.ErrNotRunning):
-		if len(socketsTried) > 1 {
+		socketsMu.Lock()
+		tried := socketsTried
+		socketsMu.Unlock()
+		if len(tried) > 1 {
 			fmt.Fprintf(stderr, "error: lucy daemon is not running (no daemon at %s)\nhelp: start it with `lucy daemon`; to reach one started in another environment, set XDG_RUNTIME_DIR to its runtime directory or pass --socket\n",
-				strings.Join(socketsTried, " or "))
+				strings.Join(tried, " or "))
 			return 1
 		}
 		fmt.Fprintf(stderr, "error: lucy daemon is not running (no daemon at %s)\nhelp: start it with `lucy daemon`\n", c.Socket())

@@ -111,6 +111,23 @@ func TestFixtureRemoteIsSeparateFromRepository(t *testing.T) {
 	}
 }
 
+// A Runway's egress set names host names, optionally under *., or provider presets, and nothing
+// else: not a URL, an address, a port or a host twice.
+func TestARunwaysEgressSet(t *testing.T) {
+	const runway = "apiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: { name: web, namespace: acme }\n"
+	wantReason(t, admitYAML(t, runway+"spec: { repository: acme/web, egress: [proxy.golang.org, '*.npmjs.org', '@python'] }\n"), ReasonAdmitted)
+	wantReason(t, admitYAML(t, runway+"spec: { repository: acme/web, egress: [] }\n"), ReasonAdmitted)
+	for _, bad := range []string{"'https://proxy.golang.org'", "10.0.0.1", "'proxy.golang.org:443'", "Proxy.golang.org", "localhost", "[proxy.golang.org, proxy.golang.org]", "'*'", "'@'"} {
+		set := "[" + bad + "]"
+		if strings.HasPrefix(bad, "[") {
+			set = bad
+		}
+		if admitYAML(t, runway+"spec: { repository: acme/web, egress: "+set+" }\n").Valid() {
+			t.Errorf("a Runway with egress %s was admitted", set)
+		}
+	}
+}
+
 func TestAdmitRefusals(t *testing.T) {
 	cases := []struct {
 		name, doc, reason string

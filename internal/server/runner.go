@@ -99,7 +99,7 @@ func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.Lease
 	if s.opts.Capabilities != nil && !l.Validation() && !l.ReviewOnly() {
 		// The run's token for its org's gateway. If it cannot be issued the lease is not handed
 		// out; it expires unrenewed, with no slot reserved.
-		tok, err := s.issueRunCapability(ctx, l.Org, l.Run, l.Fence, l.Research())
+		tok, err := s.issueRunCapability(ctx, l.Org, l.Run, l.Fence)
 		if err != nil {
 			return api.LeaseResult{}, err
 		}
@@ -205,20 +205,32 @@ func (s *Server) runnerSlot(ctx context.Context, p *api.SlotParams) (api.SlotRes
 	return api.SlotResult{WorktreeState: state, WorktreeError: capWorktreeError(why)}, nil
 }
 
-// issueRunCapability issues a run's token for its org's gateway, for the org's routes, bound to its
-// lease; a research run's only reads (GET, HEAD) through them, and calls the org's model.
-func (s *Server) issueRunCapability(ctx context.Context, org, run string, fence int64, research bool) (string, error) {
+// issueRunCapability issues a run's token for its org's gateway, bound to its lease. It covers the
+// org's ordinary routes (those not reserved for the daemon or a push) and is read-only: through it
+// a run reads (GET, HEAD) on those routes, within each route's own allow rules, and calls its
+// model (a POST to gateway.ModelRoute's message endpoints), and writes nothing. So no forge write
+// is reachable with it, whatever a shell in the run sends; the push route stays the daemon's
+// (LUCY-CRED-001, LUCY-CRED-003). Every use is recorded with the run and the token's id, so model
+// calls from a shell outside the harness are metered against the run.
+func (s *Server) issueRunCapability(ctx context.Context, org, run string, fence int64) (string, error) {
+	tok, _, err := s.opts.Capabilities.Issue(ctx, org, run, fence, s.runRoutes(org), true, 0)
+	return tok, err
+}
+
+// runRoutes is the routes of org's gateway a run's token covers: its ordinary routes, those not
+// reserved for the daemon or a push.
+func (s *Server) runRoutes(org string) []string {
+	if s.opts.Gateways == nil {
+		return nil
+	}
+	rs, _ := s.opts.Gateways.Routes(org)
 	var routes []string
-	if s.opts.Gateways != nil {
-		rs, _ := s.opts.Gateways.Routes(org)
-		for _, r := range rs {
-			if r.For == "" {
-				routes = append(routes, r.Name)
-			}
+	for _, r := range rs {
+		if r.For == "" {
+			routes = append(routes, r.Name)
 		}
 	}
-	tok, _, err := s.opts.Capabilities.Issue(ctx, org, run, fence, routes, research, 0)
-	return tok, err
+	return routes
 }
 
 // PlacementSource is what verifies a placement token: the Sandbox provider's placement keys, and
@@ -289,7 +301,7 @@ func (s *Server) runnerPlaced(ctx context.Context, p *api.PlacedParams) (api.Pla
 		}
 	}
 	if first && s.opts.Capabilities != nil && !ri.Validation() && !ri.ReviewOnly() {
-		if res.Capability, err = s.issueRunCapability(ctx, ri.Org, ri.Run, ri.Fence, ri.Research()); err != nil {
+		if res.Capability, err = s.issueRunCapability(ctx, ri.Org, ri.Run, ri.Fence); err != nil {
 			return api.PlacedResult{}, err
 		}
 	}

@@ -39,7 +39,7 @@ const runnerUsage = `Usage:
               [--recorder-dir <dir>] -- <command> [<args>...]
   lucy runner --org <org> --placement container --harness claude-code --runs-dir <dir>
               [--resources <dir>] [--berth-socket <path>] [--mount-dir <dir>]
-              [--container-work <dir>] [flags as above]
+              [--container-work <dir>] [--require-egress] [flags as above]
               [-- <harness program in the container> [<args>...]]
   lucy runner [flags as above] --harness claude-code [-- <harness program> [<args>...]]
   lucy runner host-org [--socket <path>] <org>
@@ -67,6 +67,11 @@ processes that connect by accident or naively; a deliberate process of the daemo
 stopped by it, and is inside the trust boundary already. The Pilot works in a checkout under --container-work (/workspace by default) in the
 container. The harness there reaches its model only over the run's gateway socket, through the org's
 gateway route named models, so the container needs no model key or login.
+While a run holds the org's container, the runner narrows the container's network to the run's
+egress set, its Runway's spec.egress (its package registries), where the org's Sandbox provider
+can: berth cannot yet, so the container keeps the org's whole firewall allowlist and the run's
+record says so. A Runway without spec.egress is not narrowed either; egress: [] allows no
+outbound network. --require-egress refuses a run its container cannot be narrowed for instead.
 The Pilot there gets the run's LUCY_RUN_* variables (below) over the run's I/O socket, not from
 berth, so a mediated org's berth never reads a flight's name or goal as a credential. The runner
 itself refuses a run whose goal or names have the shape of a token or private key.
@@ -226,6 +231,7 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 	runsDir := fs.String("runs-dir", "", "")
 	mountDir := fs.String("mount-dir", "/run/berth-mounts/lucy", "")
 	containerWork := fs.String("container-work", "/workspace", "")
+	requireEgress := fs.Bool("require-egress", false, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, runnerUsage)
@@ -255,6 +261,10 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	contained := runner.Placement(*placement) == runner.PlacementContainer
+	if *requireEgress && !contained {
+		fmt.Fprint(stderr, "error: --require-egress needs --placement container: only a container's network is narrowed to a run's egress set\nhelp: run `lucy runner --help`\n")
+		return 2
+	}
 	if contained {
 		switch {
 		case !peerns.Supported:
@@ -343,7 +353,8 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 			inContainer = fs.Args() // the harness program in the container
 		}
 		placed = &runner.ContainerPlacement{Provider: bc, RunsDir: filepath.Clean(*runsDir), MountDir: path.Clean(*mountDir),
-			Work: path.Clean(*containerWork), Command: inContainer, Repository: runwayRepository(*resourcesDir)}
+			Work: path.Clean(*containerWork), Command: inContainer, Repository: runwayRepository(*resourcesDir),
+			Egress: runwayEgress(*resourcesDir), RequireEgress: *requireEgress}
 	}
 	c, code := dial(*sock, stderr)
 	if c == nil {
@@ -547,18 +558,56 @@ func loadResources(dir string) (spec.Set, error) {
 // read again for each run, so a Runway added or changed since the runner started is seen.
 func runwayRepository(resources string) func(org, project string) (string, error) {
 	return func(org, project string) (string, error) {
-		set, err := loadResources(resources)
+		r, err := admittedRunway(resources, org, project)
 		if err != nil {
 			return "", err
 		}
-		for _, r := range set.Admitted() {
-			if r.APIVersion == spec.LucyAPIVersion && r.Kind == "Runway" && r.Metadata.Namespace == org && r.Metadata.Name == project {
-				repo, _ := r.Spec["repository"].(string)
-				return repo, nil
-			}
-		}
-		return "", fmt.Errorf("%s holds no admitted Runway %s/%s; name the daemon's resources with --resources", set.Dir, org, project)
+		repo, _ := r.Spec["repository"].(string)
+		return repo, nil
 	}
+}
+
+// runwayEgress gives the egress set of org's Runway project, its spec.egress, read from resources
+// at each run as runwayRepository reads its repository, and whether the Runway names one: a Runway
+// without spec.egress is not narrowed, and `egress: []` reaches no host.
+func runwayEgress(resources string) func(org, project string) ([]string, bool, error) {
+	return func(org, project string) ([]string, bool, error) {
+		r, err := admittedRunway(resources, org, project)
+		if err != nil {
+			return nil, false, err
+		}
+		raw, ok := r.Spec["egress"]
+		if !ok {
+			return nil, false, nil
+		}
+		items, ok := raw.([]any)
+		if !ok {
+			return nil, false, fmt.Errorf("Runway %s/%s: spec.egress is not a list", org, project)
+		}
+		hosts := make([]string, 0, len(items))
+		for _, it := range items {
+			h, ok := it.(string)
+			if !ok {
+				return nil, false, fmt.Errorf("Runway %s/%s: spec.egress holds a value that is not a host", org, project)
+			}
+			hosts = append(hosts, h)
+		}
+		return hosts, true, nil
+	}
+}
+
+// admittedRunway is org's admitted Runway project in resources.
+func admittedRunway(resources, org, project string) (spec.Resource, error) {
+	set, err := loadResources(resources)
+	if err != nil {
+		return spec.Resource{}, err
+	}
+	for _, r := range set.Admitted() {
+		if r.APIVersion == spec.LucyAPIVersion && r.Kind == "Runway" && r.Metadata.Namespace == org && r.Metadata.Name == project {
+			return r, nil
+		}
+	}
+	return spec.Resource{}, fmt.Errorf("%w: %s holds no admitted Runway %s/%s; name the daemon's resources with --resources", runner.ErrNoRunway, set.Dir, org, project)
 }
 
 // openContainerProvider opens berth for a runner placed in org's container: from socket when it

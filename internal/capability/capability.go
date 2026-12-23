@@ -7,7 +7,7 @@
 //
 //   - it was issued and not revoked, and it is the org's that the gateway serves;
 //   - the route asked for is one of the routes it was issued for (its actions), and, for a
-//     read-only token (a research run's), the request only reads: GET or HEAD, or a call of the
+//     read-only token (every run's, issued now), the request only reads: GET or HEAD, or a call of the
 //     org's model (a POST that asks it and changes nothing), which the gateway checks on every
 //     request;
 //   - its own expiry has not passed (DefaultTTL after issue, and never past MaxTTL after its
@@ -68,7 +68,7 @@ type Capability struct {
 	Run           string       `json:"run"`
 	Fence         int64        `json:"fence"`
 	Routes        []string     `json:"routes"`
-	ReadOnly      bool         `json:"read_only,omitempty"` // a research run's: its routes for GET, HEAD and model calls only
+	ReadOnly      bool         `json:"read_only,omitempty"` // every run's now: its routes for GET, HEAD and model calls only
 	Issued        time.Time    `json:"issued"`
 	Start         time.Time    `json:"start"` // when its lease's first token was issued
 	Expires       time.Time    `json:"expires"`

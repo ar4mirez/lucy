@@ -2,7 +2,7 @@
 id: security-pilot-isolation-proof
 title: What CI's pilot-isolation job proves
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: [LUCY-SBX-001]
 ---
@@ -24,8 +24,8 @@ control run as the daemon's user gets `runner.lease` answered. From the containe
 `decisions.list`, `flights.approve` and `config.reload` fail over the daemon's socket path, an
 unauthenticated remote call and the run's gateway. The probe cannot read the database, the state
 directory, the host home or the planted git and SSH credentials, or reach the daemon's, berth's,
-another run's or unrelated Unix sockets. Another org's route, an unlisted route and a revoked
-capability are refused, as are gateway requests from the host's namespace. Its environment and
+another run's or unrelated Unix sockets. Another org's route, an unlisted route, a write its own route allows (its capability is read-only)
+and a revoked capability are refused, as are gateway requests from the host's namespace. Its environment and
 files hold no capability or host path. The git socket refuses another ref, a commit by id and a
 push to the default branch; the push lands in quarantine, the push gate holds it for failing
 checks and the remote's refs do not move. A check stage that dials the daemon's socket or reads

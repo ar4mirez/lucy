@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -96,6 +97,42 @@ func TestRunnerContainerPlacementNeedsItsSetup(t *testing.T) {
 		if code != 2 || !strings.Contains(errOut, want) || strings.Contains(errOut, "not running") {
 			t.Errorf("%s: code %d stderr %q", name, code, errOut)
 		}
+	}
+}
+
+// Only a container's network is narrowed to a run's egress set: a host runner refuses
+// --require-egress before it dials the daemon.
+func TestRunnerRequireEgressNeedsAContainer(t *testing.T) {
+	testenv.Isolate(t)
+	sock := filepath.Join(t.TempDir(), "none.sock")
+	code, _, errOut := lucy("runner", "--org", "acme", "--socket", sock, "--require-egress", "--", "true")
+	if code != 2 || !strings.Contains(errOut, "--require-egress needs --placement container") {
+		t.Fatalf("code %d stderr %q", code, errOut)
+	}
+}
+
+// runwayEgress reads a Runway's egress set from the daemon's resources, and tells a Runway that
+// names none from one whose set is empty.
+func TestRunwayEgressReadsTheRunwaysSet(t *testing.T) {
+	dir := t.TempDir()
+	doc := "apiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: { name: web, namespace: acme }\nspec: { repository: acme/web, egress: [proxy.golang.org, '@python'] }\n" +
+		"---\napiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: { name: docs, namespace: acme }\nspec: { repository: acme/docs }\n" +
+		"---\napiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: { name: offline, namespace: acme }\nspec: { repository: acme/offline, egress: [] }\n"
+	if err := os.WriteFile(filepath.Join(dir, "runways.yaml"), []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	egress := runwayEgress(dir)
+	if hosts, declared, err := egress("acme", "web"); err != nil || !declared || !slices.Equal(hosts, []string{"proxy.golang.org", "@python"}) {
+		t.Fatalf("web: %q, %v, %v", hosts, declared, err)
+	}
+	if hosts, declared, err := egress("acme", "docs"); err != nil || declared || len(hosts) != 0 {
+		t.Fatalf("docs, which names no egress set: %q, %v, %v", hosts, declared, err)
+	}
+	if hosts, declared, err := egress("acme", "offline"); err != nil || !declared || len(hosts) != 0 {
+		t.Fatalf("offline, whose egress set is empty: %q, %v, %v", hosts, declared, err)
+	}
+	if _, _, err := egress("acme", "none"); err == nil {
+		t.Fatal("a Runway that is not there has an egress set")
 	}
 }
 

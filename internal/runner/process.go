@@ -993,6 +993,14 @@ func (p *ProcessExecutor) containStages(pe *processExecution, l Lease, work stri
 		pe.cleanup()
 		return err
 	}
+	// Its checks run the work's code there: on the run's egress set, not the org's.
+	if note, err := c.narrow(context.Background(), l); err != nil {
+		c.release(l.Org, l.Run)
+		pe.cleanup()
+		return err
+	} else if note != "" {
+		pe.note(note)
+	}
 	pe.contained = true
 	pe.stages = &containerChecks{c: c, lease: leaseOf(l), org: l.Org, project: l.Project, run: l.Run, work: work, env: slices.Clone(env), dir: pe.dir, grace: p.StopGrace,
 		onRefuse: func(service, why string) {
