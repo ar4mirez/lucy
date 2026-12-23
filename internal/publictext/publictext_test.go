@@ -79,3 +79,37 @@ func TestAFenceLineIsStillLinted(t *testing.T) {
 		}
 	}
 }
+
+// An object ID is not a secret when it names a commit of the repository, or sits in git's
+// merge-message form; any other secret rule still applies (issue 293).
+func TestAnObjectIDIsNotASecret(t *testing.T) {
+	const id = "213062b4d5b1c0c1f0e6a1d0e6b3c3a5f9e8d7c6" // 40 lowercase hex
+	const id256 = id + "0123456789abcdef01234567"
+	known := org
+	known.Commit = func(s string) bool { return s == id || s == id256 }
+	for _, c := range []struct {
+		text string
+		org  publictext.Org
+		want string
+	}{
+		{"Merge commit '" + id + "'", org, ""},
+		{"Merge branch 'main' of https://github.com/acme/web into fix " + id, org, ""},
+		{"Merge commit '" + id256 + "'", org, ""},
+		{"Revert " + id, known, ""},
+		{"Revert " + id256, known, ""},
+		{"Revert " + id, org, "secret"}, // not a merge message, and not a commit of the repository
+		{"Revert " + strings.ToUpper(id[:20]) + id[20:], known, "secret"},
+		{"Merge commit 'Ab3dE5f7A9c1B3d5E7f9a1C3b5D7e9F1a3C5b7D9'", org, "secret"},
+		{"Merge commit 'zz062b4d5b1c0c1f0e6a1d0e6b3c3a5f9e8d7c6q'", org, "secret"},
+		{"Merge commit '" + id[:39] + "'", org, "secret"}, // not a full object ID: as it was
+		{"Merge " + fakeToken, org, "secret"},
+		{"Merge branch 'x' with token=" + id, org, "secret"},
+		{"Merge branch 'x' with Authorization: Bearer " + id, org, "secret"},
+		{"Fetch https://u:" + id + "@example.com/r", known, "secret"},
+		{"Call https://example.com/api?key=" + id, known, "secret"},
+	} {
+		if got := rules(publictext.Lint("commit 1a2b3c4", c.text, c.org)); got != c.want {
+			t.Errorf("%q: %q, want %q", c.text, got, c.want)
+		}
+	}
+}
