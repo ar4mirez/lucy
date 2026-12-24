@@ -257,20 +257,25 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		q = `UPDATE runner_runs SET version = ?, activity_ns = ?, asking = 0, question = '', question_id = '', given = ? WHERE run = ?`
 		args = []any{e.StreamVersion, at, p.Question, run}
 	case StopRequested{}.EventType():
-		q = `UPDATE runner_runs SET version = ?, stop = 1 WHERE run = ?`
-		args = []any{e.StreamVersion, run}
+		var p StopRequested
+		if err := decode(&p); err != nil {
+			return err
+		}
+		q = `UPDATE runner_runs SET version = ?, stop = 1, reason = ? WHERE run = ?`
+		args = []any{e.StreamVersion, p.Reason, run}
 	case Finished{}.EventType():
 		var p Finished
 		if err := decode(&p); err != nil {
 			return err
 		}
-		q = `UPDATE runner_runs SET version = ?, state = ?, pr = ?, reason = ?, asking = 0, question = '', ended_ns = ?, cost_micros = ?, pushed = ?,
+		q = `UPDATE runner_runs SET version = ?, state = ?, pr = ?, reason = CASE WHEN ? AND reason != '' THEN reason ELSE ? END,
+			asking = 0, question = '', ended_ns = ?, cost_micros = ?, pushed = ?,
 			report = ? WHERE run = ?`
 		reason := p.Reason
 		if p.Outcome == OutcomeNeedsOwner {
 			reason = p.Need // the run's reason is the need: a known value, never runner text
 		}
-		args = []any{e.StreamVersion, string(finalState(p.Outcome)), p.PR, reason, at, p.CostMicros, boolInt(p.Pushed), p.Report, run}
+		args = []any{e.StreamVersion, string(finalState(p.Outcome)), p.PR, boolInt(p.Outcome == OutcomeStopped), reason, at, p.CostMicros, boolInt(p.Pushed), p.Report, run}
 	case PushCleared{}.EventType():
 		var p PushCleared
 		if err := decode(&p); err != nil {

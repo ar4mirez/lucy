@@ -11,12 +11,12 @@
 //     org's model (a POST that asks it and changes nothing), which the gateway checks on every
 //     request;
 //   - its own expiry has not passed (DefaultTTL after issue, and never past MaxTTL after its
-//     lease's first token was issued);
+//     lease's first token was issued, or after the owner's latest answer to the run);
 //   - the run it was issued for is still leased under the same fence, and that lease has not
 //     run out: so it dies with the run, and a token from a lease that was replaced is refused.
 //
 // Each heartbeat of a live lease renews the run's token (Renew): a fresh one, and the older ones
-// revoked as rotated. The owner revokes one by its id (the first 16 hex digits of its digest) at
+// revoked as rotated. The owner's answer to a parked run starts its MaxTTL anew (Reissue). The owner revokes one by its id (the first 16 hex digits of its digest) at
 // any time.
 package capability
 
@@ -46,7 +46,7 @@ const Prefix = "lcap_"
 // Limits.
 const (
 	DefaultTTL = 5 * time.Minute // a token's own expiry, renewed by each heartbeat; the run's lease ends it sooner
-	MaxTTL     = 4 * time.Hour   // no token outlives this after its lease's first token, whatever is asked
+	MaxTTL     = 4 * time.Hour   // no token outlives this after its lease's first token, or the owner's latest answer (Reissue)
 	MaxRoutes  = 64
 	idHexLen   = 16
 )
@@ -235,8 +235,8 @@ func mint(c Capability) (string, Capability, Issued, error) {
 // Renew issues run's lease under fence a fresh token, for the org, routes and read-only scope of
 // the lease's newest token, and revokes every older token of the run (reason "rotated") in the same transaction. The
 // new token expires DefaultTTL from now, but never later than MaxTTL after the lease's first token
-// was issued. It refuses with ErrUnknown when the lease has no token, ErrRevoked when its newest
-// token was revoked, and ErrExpired once the lease is MaxTTL old: none of these issues anything.
+// was issued, or after the owner's latest answer (Reissue). It refuses with ErrUnknown when the lease has no token, ErrRevoked when its newest
+// token was revoked, and ErrExpired once that MaxTTL has passed: none of these issues anything.
 // The caller checks the lease is live.
 func (i *Issuer) Renew(ctx context.Context, run string, fence int64) (string, Capability, error) {
 	prev, _, err := scan(i.Store.QueryRowContext(ctx, `SELECT id, digest, org, run, fence, routes, read_only, issued_ns, start_ns, expires_ns, revoked,
@@ -274,6 +274,69 @@ func (i *Issuer) Renew(ctx context.Context, run string, fence int64) (string, Ca
 		}
 		for _, o := range old {
 			if _, err := tx.Append(ctx, Stream(o.Org), eventstore.AnyVersion, "daemon", Revoked{ID: o.ID, Reason: "rotated"}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return "", Capability{}, err
+	}
+	return token, c, nil
+}
+
+// ReissueReason is the reason the tokens a Reissue replaces are revoked with.
+const ReissueReason = "reissued after the owner's answer"
+
+// Reissue starts run's lease, held under fence, a new access window after the owner answered the
+// question it was parked on: a fresh token, for the org, routes and read-only scope of the lease's
+// newest token, with its own lease start, so its own MaxTTL. It expires DefaultTTL from now, and
+// Renew keeps it alive from there up to MaxTTL after this start, never longer. The tokens before it
+// are revoked (ReissueReason) in the same transaction, and a Reissued event records the swap, so
+// two live chains never coexist for one run. question is the id of the question the owner answered.
+//
+// Waiting for the owner is not the run's use of its access, but no token's lifetime is stretched
+// for it: the old window ends where it ended, and the answer, an act of the owner, opens a new one.
+// It refuses, issuing nothing, with ErrUnknown when the lease has no token (nothing to reissue),
+// ErrRevoked when its newest token was revoked (the owner or the daemon ended its access: an answer
+// does not give it back), and ErrRunEnded when the run is no longer leased under fence.
+func (i *Issuer) Reissue(ctx context.Context, run string, fence int64, question string) (string, Capability, error) {
+	prev, _, err := scan(i.Store.QueryRowContext(ctx, `SELECT id, digest, org, run, fence, routes, read_only, issued_ns, start_ns, expires_ns, revoked,
+		revoked_reason, push_binding FROM capabilities WHERE run = ? AND fence = ? ORDER BY issued_ns DESC, rowid DESC LIMIT 1`, run, fence))
+	if errors.Is(err, errNoRow) {
+		return "", Capability{}, ErrUnknown
+	}
+	if err != nil {
+		return "", Capability{}, err
+	}
+	if prev.Revoked {
+		return "", Capability{}, ErrRevoked
+	}
+	now := i.now().UTC()
+	if i.Leases == nil {
+		return "", Capability{}, ErrRunEnded
+	}
+	if live, err := i.leased(ctx, prev, now, true); err != nil {
+		return "", Capability{}, err
+	} else if !live {
+		return "", Capability{}, ErrRunEnded
+	}
+	token, c, ev, err := mint(Capability{Org: prev.Org, Run: run, Fence: fence, Routes: prev.Routes, ReadOnly: prev.ReadOnly, Issued: now,
+		Start: now, Expires: now.Add(DefaultTTL)})
+	if err != nil {
+		return "", Capability{}, err
+	}
+	old, err := i.live(ctx, run, fence)
+	if err != nil {
+		return "", Capability{}, err
+	}
+	err = i.Store.Update(ctx, func(tx *eventstore.Tx) error {
+		if _, err := tx.Append(ctx, Stream(c.Org), eventstore.AnyVersion, "daemon", ev,
+			Reissued{ID: c.ID, Previous: prev.ID, Run: run, Fence: fence, Question: question, PreviousStart: prev.Start}); err != nil {
+			return err
+		}
+		for _, o := range old {
+			if _, err := tx.Append(ctx, Stream(o.Org), eventstore.AnyVersion, "daemon", Revoked{ID: o.ID, Reason: ReissueReason}); err != nil {
 				return err
 			}
 		}

@@ -65,8 +65,11 @@ type Streamed struct {
 }
 
 // StopRequested records that the Tower asked for the run to stop. A queued run finishes at once;
-// a leased one learns it on its next heartbeat.
-type StopRequested struct{}
+// a leased one learns it on its next heartbeat. Reason, when the daemon stopped the run itself
+// rather than the owner asking (Broker.StopWith), says why, in words the owner can read.
+type StopRequested struct {
+	Reason string `json:"reason,omitempty"`
+}
 
 // Answered records that the Tower relayed the owner's answer to the run's question under Fence.
 // Only the answer's digest is kept: its text goes to the runner on each heartbeat until the runner

@@ -2,7 +2,7 @@
 id: tech-cancel
 title: Cancelling a flight and the refusal breaker
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-RUN-004, LUCY-RUN-011, LUCY-RUN-013]
 ---
@@ -10,7 +10,8 @@ requirements: [LUCY-RUN-004, LUCY-RUN-011, LUCY-RUN-013]
 # Cancelling a flight and the refusal breaker
 
 Two ways a run stops before it ends on its own (issue 230): the owner cancels it, or lucy ends a
-session whose tool calls are all refused.
+session whose tool calls are all refused. The daemon also stops a run it cannot give a token to
+resume with after the owner answers ([capabilities](capability.md#reissue)).
 
 ## `lucy cancel`
 

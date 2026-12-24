@@ -2,7 +2,7 @@
 id: site-security
 title: Security
 status: active
-version: 6
+version: 7
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-002, LUCY-CRED-003, LUCY-CRED-004, LUCY-CRED-005, LUCY-POL-001, LUCY-POL-003, LUCY-POL-004, LUCY-POL-005, LUCY-RUN-012, LUCY-SBX-001, LUCY-SEC-004, LUCY-SPEC-009, LUCY-VAL-005, LUCY-VAL-009]
 ---
@@ -50,7 +50,7 @@ routes (never the daemon's or the push route). Every run's capability permits on
 reachable from a run. The daemon records issuance and
 revocation and stores a hash of the token. A run token expires within five minutes. Heartbeats
 replace it and invalidate the previous token, up to four hours from when the lease's first
-token was issued. Access ends when the run stops, finishes or loses its lease. You can list and
+token was issued or from the owner's latest answer to the run. Access ends when the run stops, finishes or loses its lease. You can list and
 revoke capabilities by ID with `lucy capability ls` and `lucy capability revoke`. Any process in
 the run that can use its socket can exercise the permissions the run still holds. In {{ lucy_release }},
 lucy makes every run token read-only; a shell in the run can still read through the org's

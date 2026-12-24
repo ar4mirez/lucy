@@ -1393,7 +1393,7 @@
               "type": "boolean"
             },
             "capability": {
-              "description": "The run's fresh capability token for its org's gateway, replacing the one before, which is revoked: keep only the newest, in memory. Absent when the run has none, is stopping, or its lease is past the four-hour limit.",
+              "description": "The run's fresh capability token for its org's gateway, replacing the one before, which is revoked: keep only the newest, in memory. Absent when the run has none, is stopping, or is past the four-hour limit, which runs from the lease's first token or from the owner's latest answer.",
               "type": "string"
             },
             "expires_at": {

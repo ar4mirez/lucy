@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 220
+version: 221
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -13,6 +13,10 @@ Changes since the last release. When a version is cut, its section moves to
 `docs/changes/<version>.md` and a fresh `## Unreleased` starts here ([rotation](docs/changes/README.md)).
 
 ## Unreleased
+
+### Fixed
+
+- A run parked on an owner question for more than four hours now resumes when the owner answers, instead of failing on its first model call with `403 lucy gateway: the request's capability is refused` (#294). Its token had reached `capability.MaxTTL`, four hours from the lease's first token, while it waited. The heartbeat that carries the owner's answer now carries a fresh capability of the same scope with a four-hour window of its own, the tokens before it are revoked, and a `capability.reissued` event records the swap. `MaxTTL` is unchanged and no token lives past it. If the run's access was revoked while it waited, or its lease is gone, the answer ends the run cleanly instead: its `run.stop_requested` event and the run's own reason say why, and the owner starts a new run with the answer ([capabilities](docs/tech/capability.md#reissue)).
 
 ### Changed
 

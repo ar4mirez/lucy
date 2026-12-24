@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 48
+version: 49
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -70,14 +70,14 @@ A run proves to its org's gateway that it may use a route with a capability toke
 ([capabilities](docs/tech/capability.md), LUCY-CRED-003): 32 random bytes, issued by the daemon on
 the run's lease and given only to its runner, scoped to the org, the run under that lease, the
 org's ordinary routes, and five minutes; every run's token uses it only to read (GET, HEAD)
-and call the model, so no run reaches a forge write ([egress](docs/tech/egress.md)). Each heartbeat of the live lease renews it with a fresh token and
-revokes the one before, never past four hours from the lease's start; finishing or stopping the
+and call the model, so no run reaches a forge write ([egress](docs/tech/egress.md)). Each heartbeat of the live lease replaces it with a fresh token,
+revoking the old, never past four hours from the lease's first token or the owner's latest answer; finishing or stopping the
 run, or its lease running out, revokes its tokens. The daemon stores only the token's SHA-256 and
 compares it in constant time; a token is refused once revoked, past its expiry, for another org or
 route, for a write when it is read-only, or once its run's lease has ended or been replaced. The daemon checks it before the gateway
 reads any credential or resolves any upstream, and again when deciding. The gateway never
-forwards it. A Pilot reaches the gateway through a socket its runner fronts, which adds the token on the
-Pilot's behalf, so the runner never puts a token in a Pilot's process, environment or files
+forwards it. A Pilot reaches the gateway through a socket its runner fronts, which adds the token,
+so its runner puts none in a Pilot's process, environment or files
 ([D13](docs/decisions/D13-run-gateway-socket.md)). A run placed in a container has no token until
 its Pilot is placed there. Any process of the run can still act with its token, through that
 socket, for the run's life and within its org, routes and lease. A Pilot's token cannot use a

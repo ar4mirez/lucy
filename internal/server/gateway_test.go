@@ -12,11 +12,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +30,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/gateway"
 	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/runner"
+	"github.com/ar4mirez/lucy/internal/tower"
 )
 
 // A gateway process records through the API: the daemon decides each credential use from its own
@@ -521,5 +524,339 @@ func TestAStoppedRunLosesItsCapability(t *testing.T) {
 	ok, err := f.srv.opts.Gateways.Verify(ctx, "acme", gateway.Use{Route: "github", Method: "GET", Path: "/x", Upstream: "example.com", Capability: tok})
 	if err != nil || ok {
 		t.Fatalf("a stopped run's token: %v, %v", ok, err)
+	}
+}
+
+// parkedFixture leases a run of acme with a read-only token for the "github" route, as a runner
+// does, and makes a clock the heartbeat and the gateway share. It returns the fixture, the token
+// the lease carries, the run's fence and a function that tells how the gateway decides on a token.
+func parkedFixture(t *testing.T) (*fixture, *testClock, string, int64, func(string) gateway.Decision) {
+	t.Helper()
+	clock := &testClock{now: time.Now()}
+	routes := []gateway.Route{{Name: "github", Upstream: "https://example.com", Credential: "github",
+		Allow: []gateway.Rule{{Methods: []string{"GET"}, Path: "/"}}}}
+	f := start(t, os.Geteuid(), 0, func(o *Options) {
+		o.Gateways = &gateway.StoreRecorder{Store: o.Store}
+		if err := o.Gateways.SetRoutes(map[string][]gateway.Route{"acme": routes}); err != nil {
+			t.Fatal(err)
+		}
+		o.Runs = runner.NewBroker(o.Store, clock.Now)
+		o.Capabilities = &capability.Issuer{Store: o.Store, Leases: o.Runs, Now: clock.Now}
+		o.Gateways.Capabilities = o.Capabilities
+	})
+	tok := leaseCapability(t, f)
+	runs, err := f.client.Runs(ctx, api.RunsParams{})
+	if err != nil || len(runs.Runs) != 1 {
+		t.Fatalf("runs %+v, %v", runs, err)
+	}
+	use := func(tok string) gateway.Decision {
+		t.Helper()
+		d, err := f.srv.opts.Gateways.Decide(ctx, "acme", gateway.Use{Route: "github", Method: "GET", Path: "/x", Upstream: "example.com", Capability: tok})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	return f, clock, tok, runs.Runs[0].Fence, use
+}
+
+// park asks the owner a question and then heartbeats the run, as its runner does every few
+// minutes, for d, keeping the token the daemon last gave it.
+func park(t *testing.T, f *fixture, clock *testClock, tok string, fence int64, d time.Duration) string {
+	t.Helper()
+	beat := func(events ...api.RunEvent) {
+		t.Helper()
+		res, err := f.client.RunnerHeartbeat(ctx, api.HeartbeatParams{Runner: "r1", Run: "f1#1", Fence: fence, TTLSeconds: 300, Events: events})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Capability != "" {
+			tok = res.Capability
+		}
+	}
+	beat(api.RunEvent{Seq: 1, Kind: "asking", Text: "which approach?", Question: "q1"})
+	for end := clock.Now().Add(d); clock.Now().Before(end); {
+		clock.add(4 * time.Minute)
+		beat()
+	}
+	return tok
+}
+
+// A run parked on an owner question for longer than capability.MaxTTL resumes when the owner
+// answers: the heartbeat that carries the answer carries a fresh capability of the same scope, with
+// a MaxTTL of its own, the gateway accepts it, and refuses the old one. Nothing past MaxTTL is
+// ever renewed, and the run is not ended.
+func TestAnOwnersAnswerReissuesTheCapabilityOfARunParkedPastMaxTTL(t *testing.T) {
+	f, clock, tok, fence, use := parkedFixture(t)
+	before, err := f.srv.opts.Capabilities.List(ctx, true)
+	if err != nil || len(before) != 1 {
+		t.Fatalf("capabilities %+v, %v", before, err)
+	}
+	orig := before[0]
+
+	held := park(t, f, clock, tok, fence, capability.MaxTTL+time.Hour)
+	if d := use(held); d.Cleared || !strings.Contains(d.Reason, "expired") {
+		t.Fatalf("the token the parked run holds, past MaxTTL: %+v", d)
+	}
+	if beat, err := f.client.RunnerHeartbeat(ctx, api.HeartbeatParams{Runner: "r1", Run: "f1#1", Fence: fence, TTLSeconds: 300}); err != nil || beat.Capability != "" || beat.Stop {
+		t.Fatalf("a heartbeat past MaxTTL, with no answer: %+v, %v", beat, err)
+	}
+
+	if err := f.srv.opts.Runs.Answer(ctx, "f1#1", "use the second approach"); err != nil {
+		t.Fatal(err)
+	}
+	answered := clock.Now()
+	beat, err := f.client.RunnerHeartbeat(ctx, api.HeartbeatParams{Runner: "r1", Run: "f1#1", Fence: fence, TTLSeconds: 300})
+	if err != nil || beat.Stop || beat.Answer != "use the second approach" || beat.Question != "q1" {
+		t.Fatalf("the heartbeat that carries the answer: %+v, %v", beat, err)
+	}
+	if !strings.HasPrefix(beat.Capability, capability.Prefix) || beat.Capability == held || beat.Capability == tok {
+		t.Fatalf("the answer came with capability %q", beat.Capability)
+	}
+	if d := use(beat.Capability); !d.Cleared {
+		t.Fatalf("the reissued capability: %+v", d)
+	}
+	if d := use(held); d.Cleared {
+		t.Fatalf("the old capability after the reissue: %+v", d)
+	}
+	if d := use(tok); d.Cleared {
+		t.Fatalf("the first capability after the reissue: %+v", d)
+	}
+
+	list, err := f.srv.opts.Capabilities.List(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := 0
+	for _, c := range list {
+		if c.Expires.After(c.Start.Add(capability.MaxTTL)) {
+			t.Fatalf("a capability outlives MaxTTL: %+v", c)
+		}
+		if c.ID == capability.ID(beat.Capability) {
+			if c.Org != orig.Org || c.Run != orig.Run || c.Fence != orig.Fence || !slices.Equal(c.Routes, orig.Routes) || c.ReadOnly != orig.ReadOnly ||
+				!c.Start.Equal(answered) || c.Expires.Sub(answered) != capability.DefaultTTL {
+				t.Fatalf("the reissued capability %+v differs in scope or window from %+v", c, orig)
+			}
+		}
+		if !c.Revoked {
+			live++
+		}
+	}
+	if live != 1 {
+		t.Fatalf("%d live capabilities after the reissue", live)
+	}
+
+	// The runner acknowledges the answer; renewal carries on from the new window and stops at its end.
+	cur := beat.Capability
+	res, err := f.client.RunnerHeartbeat(ctx, api.HeartbeatParams{Runner: "r1", Run: "f1#1", Fence: fence, TTLSeconds: 300, Acked: beat.Question})
+	if err != nil || res.Answer != "" || res.Stop || res.Capability == "" || res.Capability == cur {
+		t.Fatalf("the heartbeat that acknowledges the answer: %+v, %v", res, err)
+	}
+	cur = res.Capability
+	for clock.Now().Before(answered.Add(capability.MaxTTL)) {
+		clock.add(4 * time.Minute)
+		res, err := f.client.RunnerHeartbeat(ctx, api.HeartbeatParams{Runner: "r1", Run: "f1#1", Fence: fence, TTLSeconds: 300})
+		if err != nil || res.Stop {
+			t.Fatalf("heartbeat %+v, %v", res, err)
+		}
+		if res.Capability != "" {
+			cur = res.Capability
+		}
+	}
+	if d := use(cur); d.Cleared {
+		t.Fatalf("the new window's last token past its MaxTTL: %+v", d)
+	}
+}
+
+// When the daemon cannot give a parked run new access (the owner revoked it while the run waited)
+// the answer does not resume the run into a gateway refusal: the run is stopped, the reason is in
+// its events, no answer is handed to its Pilot, and no capability of the run is live.
+func TestARunWhoseAccessWasRevokedIsEndedCleanlyWhenTheOwnerAnswers(t *testing.T) {
+	f, clock, tok, fence, use := parkedFixture(t)
+	held := park(t, f, clock, tok, fence, capability.MaxTTL/2)
+	if _, err := f.client.CapabilityRevoke(ctx, api.RevokeParams{ID: capability.ID(held), Reason: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.srv.opts.Runs.Answer(ctx, "f1#1", "go on"); err != nil {
+		t.Fatal(err)
+	}
+	beat, err := f.client.RunnerHeartbeat(ctx, api.HeartbeatParams{Runner: "r1", Run: "f1#1", Fence: fence, TTLSeconds: 300})
+	if err != nil || !beat.Stop || beat.Answer != "" || beat.Capability != "" {
+		t.Fatalf("the heartbeat that carries the answer: %+v, %v", beat, err)
+	}
+	list, err := f.client.Capabilities(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range list.Capabilities {
+		if !c.Revoked {
+			t.Fatalf("a capability of the stopped run is live: %+v", c)
+		}
+	}
+	if d := use(held); d.Cleared {
+		t.Fatalf("the revoked token: %+v", d)
+	}
+	evs, err := f.store.ReadAfter(ctx, 0, 10000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reason := ""
+	for _, e := range evs {
+		if kind, text, ok := attachEvent(e); ok && kind == "lucy" && strings.HasPrefix(text, "a stop was requested: ") {
+			reason = text
+		}
+	}
+	if !strings.Contains(reason, "revoked") || !strings.Contains(reason, "start a new run") {
+		t.Fatalf("the owner reads %q", reason)
+	}
+	// The runner stops the Pilot and finishes the run as stopped.
+	if _, err := f.client.RunnerFinish(ctx, api.FinishParams{Runner: "r1", Run: "f1#1", Fence: fence, Outcome: "stopped", Reason: "stopped"}); err != nil {
+		t.Fatal(err)
+	}
+	if ri, err := f.srv.opts.Runs.Run(ctx, "f1#1"); err != nil || ri.State != runner.StateStopped || !strings.Contains(ri.Reason, "revoked") {
+		t.Fatalf("run %+v, %v", ri, err)
+	}
+	// The Tower, which records why the flight's Pilot ended, is told the same.
+	rep, err := (runner.Runtime{Broker: f.srv.opts.Runs}).Poll(ctx, "f1#1")
+	if err != nil || rep.State != tower.PilotFailed || !strings.Contains(rep.Reason, "revoked") || !strings.Contains(rep.Reason, "start a new run") {
+		t.Fatalf("the Tower is told %+v, %v", rep, err)
+	}
+}
+
+// parkedExec is work that asks one question, records the answers it is given, and takes a few polls
+// to end once it is told to stop, as a Pilot's process does.
+type parkedExec struct {
+	asked   bool
+	stops   int
+	ending  int
+	answers []string
+}
+
+func (x *parkedExec) Poll() runner.Update {
+	if !x.asked {
+		x.asked = true
+		return runner.Update{Events: []runner.Event{{Kind: runner.KindAsking, Text: "which approach?", Question: "q1"}}}
+	}
+	if x.stops > 0 {
+		if x.ending++; x.ending > 3 {
+			return runner.Update{Result: &runner.Result{Outcome: runner.OutcomeStopped, Reason: "stopped"}}
+		}
+	}
+	return runner.Update{}
+}
+func (x *parkedExec) Stop()                    { x.stops++ }
+func (x *parkedExec) Answer(text string) error { x.answers = append(x.answers, text); return nil }
+
+type parkedExecutor struct{ exec *parkedExec }
+
+func (e parkedExecutor) Start(context.Context, runner.Lease) (runner.Execution, error) {
+	return e.exec, nil
+}
+
+// A real runner whose parked run is ended by the owner's answer, its access having been revoked,
+// stops the Pilot without giving it the answer, and does not put the answered question to the owner
+// again while the Pilot takes its time to stop.
+func TestARunnerDoesNotAskAgainWhenTheAnswerEndsItsRun(t *testing.T) {
+	f, clock, _, _, _ := parkedFixture(t)
+	if err := f.srv.opts.Runs.Submit(ctx, runner.Task{Run: "f2#1", Org: "acme", Project: "web", Flight: "f2", Generation: 1, Goal: "g"}); err != nil {
+		t.Fatal(err)
+	}
+	x := &parkedExec{}
+	r, err := runner.New(runner.Config{ID: "r2", Org: "acme", Protocol: runner.Remote{Client: f.client}, Executor: parkedExecutor{x},
+		Now: clock.Now, TTL: time.Minute, Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	beat := func() {
+		t.Helper()
+		clock.add(21 * time.Second)
+		if err := r.Step(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 3 { // lease, ask, and hear that the daemon holds the question
+		beat()
+	}
+	if ri, err := f.srv.opts.Runs.Run(ctx, "f2#1"); err != nil || !ri.Asking {
+		t.Fatalf("the parked run %+v, %v", ri, err)
+	}
+	list, err := f.client.Capabilities(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range list.Capabilities {
+		if c.Run == "f2#1" && !c.Revoked {
+			if _, err := f.client.CapabilityRevoke(ctx, api.RevokeParams{ID: c.ID, Reason: "owner"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := f.srv.opts.Runs.Answer(ctx, "f2#1", "go on"); err != nil {
+		t.Fatal(err)
+	}
+	for range 6 {
+		beat()
+		if ri, err := f.srv.opts.Runs.Run(ctx, "f2#1"); err != nil || ri.Asking {
+			t.Fatalf("the owner is asked again: %+v, %v", ri, err)
+		}
+	}
+	if x.stops != 1 || len(x.answers) != 0 {
+		t.Fatalf("the Pilot was stopped %d times and given %q", x.stops, x.answers)
+	}
+	if ri, err := f.srv.opts.Runs.Run(ctx, "f2#1"); err != nil || ri.State != runner.StateStopped || !strings.Contains(ri.Reason, "revoked") {
+		t.Fatalf("run %+v, %v", ri, err)
+	}
+	asked := 0
+	for _, e := range attachRead(t, f, api.AttachParams{Run: "acme/f2#1"}).Events {
+		if e.Kind == "asking" {
+			asked++
+		}
+	}
+	if asked != 1 {
+		t.Fatalf("the run's record holds %d questions; the Pilot asked one", asked)
+	}
+}
+
+// One answer opens one access window: a runner that never acknowledges the answer is given it on
+// each heartbeat, but its token is renewed within the window the first of them opened, and ends
+// with it, four hours after the answer. The log records one reissue for the question.
+func TestAnUnacknowledgedAnswerOpensOneAccessWindow(t *testing.T) {
+	f, clock, tok, fence, use := parkedFixture(t)
+	park(t, f, clock, tok, fence, capability.MaxTTL+time.Hour)
+	if err := f.srv.opts.Runs.Answer(ctx, "f1#1", "go on"); err != nil {
+		t.Fatal(err)
+	}
+	answered := clock.Now()
+	cur := ""
+	for clock.Now().Before(answered.Add(capability.MaxTTL)) {
+		beat, err := f.client.RunnerHeartbeat(ctx, api.HeartbeatParams{Runner: "r1", Run: "f1#1", Fence: fence, TTLSeconds: 300})
+		if err != nil || beat.Stop || beat.Answer != "go on" || beat.Capability == "" || beat.Capability == cur {
+			t.Fatalf("a heartbeat %s after the answer: %+v, %v", clock.Now().Sub(answered), beat, err)
+		}
+		cur = beat.Capability
+		if d := use(cur); !d.Cleared {
+			t.Fatalf("the token %s after the answer: %+v", clock.Now().Sub(answered), d)
+		}
+		clock.add(4 * time.Minute)
+	}
+	beat, err := f.client.RunnerHeartbeat(ctx, api.HeartbeatParams{Runner: "r1", Run: "f1#1", Fence: fence, TTLSeconds: 300})
+	if err != nil || beat.Stop || beat.Capability != "" {
+		t.Fatalf("a heartbeat past the answer's window: %+v, %v", beat, err)
+	}
+	if d := use(cur); d.Cleared {
+		t.Fatalf("the window's last token past its end: %+v", d)
+	}
+	evs, err := f.store.ReadAfter(ctx, 0, 10000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reissued := 0
+	for _, e := range evs {
+		if e.Type == "capability.reissued" {
+			reissued++
+		}
+	}
+	if reissued != 1 {
+		t.Fatalf("%d capability.reissued events for one answer", reissued)
 	}
 }
