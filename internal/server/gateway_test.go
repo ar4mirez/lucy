@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -719,6 +720,100 @@ func TestARunWhoseAccessWasRevokedIsEndedCleanlyWhenTheOwnerAnswers(t *testing.T
 	rep, err := (runner.Runtime{Broker: f.srv.opts.Runs}).Poll(ctx, "f1#1")
 	if err != nil || rep.State != tower.PilotFailed || !strings.Contains(rep.Reason, "revoked") || !strings.Contains(rep.Reason, "start a new run") {
 		t.Fatalf("the Tower is told %+v, %v", rep, err)
+	}
+}
+
+// parkedExec is work that asks one question, records the answers it is given, and takes a few polls
+// to end once it is told to stop, as a Pilot's process does.
+type parkedExec struct {
+	asked   bool
+	stops   int
+	ending  int
+	answers []string
+}
+
+func (x *parkedExec) Poll() runner.Update {
+	if !x.asked {
+		x.asked = true
+		return runner.Update{Events: []runner.Event{{Kind: runner.KindAsking, Text: "which approach?", Question: "q1"}}}
+	}
+	if x.stops > 0 {
+		if x.ending++; x.ending > 3 {
+			return runner.Update{Result: &runner.Result{Outcome: runner.OutcomeStopped, Reason: "stopped"}}
+		}
+	}
+	return runner.Update{}
+}
+func (x *parkedExec) Stop()                    { x.stops++ }
+func (x *parkedExec) Answer(text string) error { x.answers = append(x.answers, text); return nil }
+
+type parkedExecutor struct{ exec *parkedExec }
+
+func (e parkedExecutor) Start(context.Context, runner.Lease) (runner.Execution, error) {
+	return e.exec, nil
+}
+
+// A real runner whose parked run is ended by the owner's answer, its access having been revoked,
+// stops the Pilot without giving it the answer, and does not put the answered question to the owner
+// again while the Pilot takes its time to stop.
+func TestARunnerDoesNotAskAgainWhenTheAnswerEndsItsRun(t *testing.T) {
+	f, clock, _, _, _ := parkedFixture(t)
+	if err := f.srv.opts.Runs.Submit(ctx, runner.Task{Run: "f2#1", Org: "acme", Project: "web", Flight: "f2", Generation: 1, Goal: "g"}); err != nil {
+		t.Fatal(err)
+	}
+	x := &parkedExec{}
+	r, err := runner.New(runner.Config{ID: "r2", Org: "acme", Protocol: runner.Remote{Client: f.client}, Executor: parkedExecutor{x},
+		Now: clock.Now, TTL: time.Minute, Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	beat := func() {
+		t.Helper()
+		clock.add(21 * time.Second)
+		if err := r.Step(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 3 { // lease, ask, and hear that the daemon holds the question
+		beat()
+	}
+	if ri, err := f.srv.opts.Runs.Run(ctx, "f2#1"); err != nil || !ri.Asking {
+		t.Fatalf("the parked run %+v, %v", ri, err)
+	}
+	list, err := f.client.Capabilities(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range list.Capabilities {
+		if c.Run == "f2#1" && !c.Revoked {
+			if _, err := f.client.CapabilityRevoke(ctx, api.RevokeParams{ID: c.ID, Reason: "owner"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := f.srv.opts.Runs.Answer(ctx, "f2#1", "go on"); err != nil {
+		t.Fatal(err)
+	}
+	for range 6 {
+		beat()
+		if ri, err := f.srv.opts.Runs.Run(ctx, "f2#1"); err != nil || ri.Asking {
+			t.Fatalf("the owner is asked again: %+v, %v", ri, err)
+		}
+	}
+	if x.stops != 1 || len(x.answers) != 0 {
+		t.Fatalf("the Pilot was stopped %d times and given %q", x.stops, x.answers)
+	}
+	if ri, err := f.srv.opts.Runs.Run(ctx, "f2#1"); err != nil || ri.State != runner.StateStopped || !strings.Contains(ri.Reason, "revoked") {
+		t.Fatalf("run %+v, %v", ri, err)
+	}
+	asked := 0
+	for _, e := range attachRead(t, f, api.AttachParams{Run: "acme/f2#1"}).Events {
+		if e.Kind == "asking" {
+			asked++
+		}
+	}
+	if asked != 1 {
+		t.Fatalf("the run's record holds %d questions; the Pilot asked one", asked)
 	}
 }
 

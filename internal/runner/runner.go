@@ -227,6 +227,8 @@ func (r *Runner) tend(ctx context.Context, h *held) error {
 			return fmt.Errorf("the broker recorded none of events %d..%d", batch[0].Seq, batch[len(batch)-1].Seq)
 		}
 		switch {
+		case beat.Stop:
+			// The run is ending: its work gets no answer, and its question is not asked again.
 		case beat.Answer != "":
 			r.answer(h, beat)
 		case len(h.pending) > 0 || h.question == nil:
