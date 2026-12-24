@@ -187,6 +187,10 @@ func attachEvent(e eventstore.Event) (kind, text string, ok bool) {
 	case (runner.Answered{}).EventType():
 		return "lucy", "the owner answered the question", true
 	case (runner.StopRequested{}).EventType():
+		var sr runner.StopRequested
+		if json.Unmarshal(e.Payload, &sr) == nil && sr.Reason != "" {
+			return "lucy", "a stop was requested: " + sr.Reason, true
+		}
 		return "lucy", "a stop was requested", true
 	case (runner.Finished{}).EventType():
 		var f runner.Finished

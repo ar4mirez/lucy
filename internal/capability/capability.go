@@ -285,6 +285,69 @@ func (i *Issuer) Renew(ctx context.Context, run string, fence int64) (string, Ca
 	return token, c, nil
 }
 
+// ReissueReason is the reason the tokens a Reissue replaces are revoked with.
+const ReissueReason = "reissued after the owner's answer"
+
+// Reissue starts run's lease, held under fence, a new access window after the owner answered the
+// question it was parked on: a fresh token, for the org, routes and read-only scope of the lease's
+// newest token, with its own lease start, so its own MaxTTL. It expires DefaultTTL from now, and
+// Renew keeps it alive from there up to MaxTTL after this start, never longer. The tokens before it
+// are revoked (ReissueReason) in the same transaction, and a Reissued event records the swap, so
+// two live chains never coexist for one run. question is the id of the question the owner answered.
+//
+// Waiting for the owner is not the run's use of its access, but no token's lifetime is stretched
+// for it: the old window ends where it ended, and the answer, an act of the owner, opens a new one.
+// It refuses, issuing nothing, with ErrUnknown when the lease has no token (nothing to reissue),
+// ErrRevoked when its newest token was revoked (the owner or the daemon ended its access: an answer
+// does not give it back), and ErrRunEnded when the run is no longer leased under fence.
+func (i *Issuer) Reissue(ctx context.Context, run string, fence int64, question string) (string, Capability, error) {
+	prev, _, err := scan(i.Store.QueryRowContext(ctx, `SELECT id, digest, org, run, fence, routes, read_only, issued_ns, start_ns, expires_ns, revoked,
+		revoked_reason, push_binding FROM capabilities WHERE run = ? AND fence = ? ORDER BY issued_ns DESC, rowid DESC LIMIT 1`, run, fence))
+	if errors.Is(err, errNoRow) {
+		return "", Capability{}, ErrUnknown
+	}
+	if err != nil {
+		return "", Capability{}, err
+	}
+	if prev.Revoked {
+		return "", Capability{}, ErrRevoked
+	}
+	now := i.now().UTC()
+	if i.Leases == nil {
+		return "", Capability{}, ErrRunEnded
+	}
+	if live, err := i.leased(ctx, prev, now, true); err != nil {
+		return "", Capability{}, err
+	} else if !live {
+		return "", Capability{}, ErrRunEnded
+	}
+	token, c, ev, err := mint(Capability{Org: prev.Org, Run: run, Fence: fence, Routes: prev.Routes, ReadOnly: prev.ReadOnly, Issued: now,
+		Start: now, Expires: now.Add(DefaultTTL)})
+	if err != nil {
+		return "", Capability{}, err
+	}
+	old, err := i.live(ctx, run, fence)
+	if err != nil {
+		return "", Capability{}, err
+	}
+	err = i.Store.Update(ctx, func(tx *eventstore.Tx) error {
+		if _, err := tx.Append(ctx, Stream(c.Org), eventstore.AnyVersion, "daemon", ev,
+			Reissued{ID: c.ID, Previous: prev.ID, Run: run, Fence: fence, Question: question, PreviousStart: prev.Start}); err != nil {
+			return err
+		}
+		for _, o := range old {
+			if _, err := tx.Append(ctx, Stream(o.Org), eventstore.AnyVersion, "daemon", Revoked{ID: o.ID, Reason: ReissueReason}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return "", Capability{}, err
+	}
+	return token, c, nil
+}
+
 // RevokeRun revokes every token of run issued under a fence at or below fence, for reason: its run
 // finished or was stopped.
 func (i *Issuer) RevokeRun(ctx context.Context, run string, fence int64, reason string) error {

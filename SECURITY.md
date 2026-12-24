@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 48
+version: 49
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -71,7 +71,7 @@ A run proves to its org's gateway that it may use a route with a capability toke
 the run's lease and given only to its runner, scoped to the org, the run under that lease, the
 org's ordinary routes, and five minutes; every run's token uses it only to read (GET, HEAD)
 and call the model, so no run reaches a forge write ([egress](docs/tech/egress.md)). Each heartbeat of the live lease renews it with a fresh token and
-revokes the one before, never past four hours from the lease's start; finishing or stopping the
+revokes the one before, never past four hours from a window's start; finishing or stopping the
 run, or its lease running out, revokes its tokens. The daemon stores only the token's SHA-256 and
 compares it in constant time; a token is refused once revoked, past its expiry, for another org or
 route, for a write when it is read-only, or once its run's lease has ended or been replaced. The daemon checks it before the gateway

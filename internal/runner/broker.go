@@ -800,6 +800,29 @@ func (b *Broker) Stop(ctx context.Context, run string) error {
 	})
 }
 
+// StopWith asks for run, leased under fence, to stop, for a reason the daemon records on the
+// request, which the owner reads in the run's events: the daemon ends the run itself, as when the
+// run could no longer be given the access it needs. It does nothing for a run that is not leased
+// under fence, or already stopping. The runner learns of the stop on its next heartbeat and
+// finishes the run as stopped; the answer waiting for the run is dropped.
+func (b *Broker) StopWith(ctx context.Context, run string, fence int64, reason string) error {
+	err := b.store.Update(ctx, func(tx *eventstore.Tx) error {
+		ri, err := scanRun(tx.QueryRowContext(ctx, `SELECT `+runColumns+` FROM runner_runs WHERE run = ?`, run))
+		if err != nil {
+			return err
+		}
+		if ri.State != StateLeased || ri.Fence != fence || ri.Stop {
+			return nil
+		}
+		_, err = tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, ActorDaemon, StopRequested{Reason: capText(reason)})
+		return err
+	})
+	if err == nil {
+		b.dropAnswer(run)
+	}
+	return err
+}
+
 // Resume is what a daemon does on start, before it expires anything, given when it stopped
 // (stoppedAt: the time of the newest event in the log). Runners kept working while it was down,
 // and their heartbeats went unheard, so every lease still live when the daemon stopped is moved

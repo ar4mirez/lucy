@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -521,5 +522,196 @@ func TestAStoppedRunLosesItsCapability(t *testing.T) {
 	ok, err := f.srv.opts.Gateways.Verify(ctx, "acme", gateway.Use{Route: "github", Method: "GET", Path: "/x", Upstream: "example.com", Capability: tok})
 	if err != nil || ok {
 		t.Fatalf("a stopped run's token: %v, %v", ok, err)
+	}
+}
+
+// parkedFixture leases a run of acme with a read-only token for the "github" route, as a runner
+// does, and makes a clock the heartbeat and the gateway share. It returns the fixture, the token
+// the lease carries, the run's fence and a function that tells how the gateway decides on a token.
+func parkedFixture(t *testing.T) (*fixture, *testClock, string, int64, func(string) gateway.Decision) {
+	t.Helper()
+	clock := &testClock{now: time.Now()}
+	routes := []gateway.Route{{Name: "github", Upstream: "https://example.com", Credential: "github",
+		Allow: []gateway.Rule{{Methods: []string{"GET"}, Path: "/"}}}}
+	f := start(t, os.Geteuid(), 0, func(o *Options) {
+		o.Gateways = &gateway.StoreRecorder{Store: o.Store}
+		if err := o.Gateways.SetRoutes(map[string][]gateway.Route{"acme": routes}); err != nil {
+			t.Fatal(err)
+		}
+		o.Runs = runner.NewBroker(o.Store, clock.Now)
+		o.Capabilities = &capability.Issuer{Store: o.Store, Leases: o.Runs, Now: clock.Now}
+		o.Gateways.Capabilities = o.Capabilities
+	})
+	tok := leaseCapability(t, f)
+	runs, err := f.client.Runs(ctx, api.RunsParams{})
+	if err != nil || len(runs.Runs) != 1 {
+		t.Fatalf("runs %+v, %v", runs, err)
+	}
+	use := func(tok string) gateway.Decision {
+		t.Helper()
+		d, err := f.srv.opts.Gateways.Decide(ctx, "acme", gateway.Use{Route: "github", Method: "GET", Path: "/x", Upstream: "example.com", Capability: tok})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	return f, clock, tok, runs.Runs[0].Fence, use
+}
+
+// park asks the owner a question and then heartbeats the run, as its runner does every few
+// minutes, for d, keeping the token the daemon last gave it.
+func park(t *testing.T, f *fixture, clock *testClock, tok string, fence int64, d time.Duration) string {
+	t.Helper()
+	beat := func(events ...api.RunEvent) {
+		t.Helper()
+		res, err := f.client.RunnerHeartbeat(ctx, api.HeartbeatParams{Runner: "r1", Run: "f1#1", Fence: fence, TTLSeconds: 300, Events: events})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Capability != "" {
+			tok = res.Capability
+		}
+	}
+	beat(api.RunEvent{Seq: 1, Kind: "asking", Text: "which approach?", Question: "q1"})
+	for end := clock.Now().Add(d); clock.Now().Before(end); {
+		clock.add(4 * time.Minute)
+		beat()
+	}
+	return tok
+}
+
+// A run parked on an owner question for longer than capability.MaxTTL resumes when the owner
+// answers: the heartbeat that carries the answer carries a fresh capability of the same scope, with
+// a MaxTTL of its own, the gateway accepts it, and refuses the old one. Nothing past MaxTTL is
+// ever renewed, and the run is not ended.
+func TestAnOwnersAnswerReissuesTheCapabilityOfARunParkedPastMaxTTL(t *testing.T) {
+	f, clock, tok, fence, use := parkedFixture(t)
+	before, err := f.srv.opts.Capabilities.List(ctx, true)
+	if err != nil || len(before) != 1 {
+		t.Fatalf("capabilities %+v, %v", before, err)
+	}
+	orig := before[0]
+
+	held := park(t, f, clock, tok, fence, capability.MaxTTL+time.Hour)
+	if d := use(held); d.Cleared || !strings.Contains(d.Reason, "expired") {
+		t.Fatalf("the token the parked run holds, past MaxTTL: %+v", d)
+	}
+	if beat, err := f.client.RunnerHeartbeat(ctx, api.HeartbeatParams{Runner: "r1", Run: "f1#1", Fence: fence, TTLSeconds: 300}); err != nil || beat.Capability != "" || beat.Stop {
+		t.Fatalf("a heartbeat past MaxTTL, with no answer: %+v, %v", beat, err)
+	}
+
+	if err := f.srv.opts.Runs.Answer(ctx, "f1#1", "use the second approach"); err != nil {
+		t.Fatal(err)
+	}
+	answered := clock.Now()
+	beat, err := f.client.RunnerHeartbeat(ctx, api.HeartbeatParams{Runner: "r1", Run: "f1#1", Fence: fence, TTLSeconds: 300})
+	if err != nil || beat.Stop || beat.Answer != "use the second approach" || beat.Question != "q1" {
+		t.Fatalf("the heartbeat that carries the answer: %+v, %v", beat, err)
+	}
+	if !strings.HasPrefix(beat.Capability, capability.Prefix) || beat.Capability == held || beat.Capability == tok {
+		t.Fatalf("the answer came with capability %q", beat.Capability)
+	}
+	if d := use(beat.Capability); !d.Cleared {
+		t.Fatalf("the reissued capability: %+v", d)
+	}
+	if d := use(held); d.Cleared {
+		t.Fatalf("the old capability after the reissue: %+v", d)
+	}
+	if d := use(tok); d.Cleared {
+		t.Fatalf("the first capability after the reissue: %+v", d)
+	}
+
+	list, err := f.srv.opts.Capabilities.List(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := 0
+	for _, c := range list {
+		if c.Expires.After(c.Start.Add(capability.MaxTTL)) {
+			t.Fatalf("a capability outlives MaxTTL: %+v", c)
+		}
+		if c.ID == capability.ID(beat.Capability) {
+			if c.Org != orig.Org || c.Run != orig.Run || c.Fence != orig.Fence || !slices.Equal(c.Routes, orig.Routes) || c.ReadOnly != orig.ReadOnly ||
+				!c.Start.Equal(answered) || c.Expires.Sub(answered) != capability.DefaultTTL {
+				t.Fatalf("the reissued capability %+v differs in scope or window from %+v", c, orig)
+			}
+		}
+		if !c.Revoked {
+			live++
+		}
+	}
+	if live != 1 {
+		t.Fatalf("%d live capabilities after the reissue", live)
+	}
+
+	// The runner acknowledges the answer; renewal carries on from the new window and stops at its end.
+	cur := beat.Capability
+	res, err := f.client.RunnerHeartbeat(ctx, api.HeartbeatParams{Runner: "r1", Run: "f1#1", Fence: fence, TTLSeconds: 300, Acked: beat.Question})
+	if err != nil || res.Answer != "" || res.Stop || res.Capability == "" || res.Capability == cur {
+		t.Fatalf("the heartbeat that acknowledges the answer: %+v, %v", res, err)
+	}
+	cur = res.Capability
+	for clock.Now().Before(answered.Add(capability.MaxTTL)) {
+		clock.add(4 * time.Minute)
+		res, err := f.client.RunnerHeartbeat(ctx, api.HeartbeatParams{Runner: "r1", Run: "f1#1", Fence: fence, TTLSeconds: 300})
+		if err != nil || res.Stop {
+			t.Fatalf("heartbeat %+v, %v", res, err)
+		}
+		if res.Capability != "" {
+			cur = res.Capability
+		}
+	}
+	if d := use(cur); d.Cleared {
+		t.Fatalf("the new window's last token past its MaxTTL: %+v", d)
+	}
+}
+
+// When the daemon cannot give a parked run new access (the owner revoked it while the run waited)
+// the answer does not resume the run into a gateway refusal: the run is stopped, the reason is in
+// its events, no answer is handed to its Pilot, and no capability of the run is live.
+func TestARunWhoseAccessWasRevokedIsEndedCleanlyWhenTheOwnerAnswers(t *testing.T) {
+	f, clock, tok, fence, use := parkedFixture(t)
+	held := park(t, f, clock, tok, fence, capability.MaxTTL/2)
+	if _, err := f.client.CapabilityRevoke(ctx, api.RevokeParams{ID: capability.ID(held), Reason: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.srv.opts.Runs.Answer(ctx, "f1#1", "go on"); err != nil {
+		t.Fatal(err)
+	}
+	beat, err := f.client.RunnerHeartbeat(ctx, api.HeartbeatParams{Runner: "r1", Run: "f1#1", Fence: fence, TTLSeconds: 300})
+	if err != nil || !beat.Stop || beat.Answer != "" || beat.Capability != "" {
+		t.Fatalf("the heartbeat that carries the answer: %+v, %v", beat, err)
+	}
+	list, err := f.client.Capabilities(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range list.Capabilities {
+		if !c.Revoked {
+			t.Fatalf("a capability of the stopped run is live: %+v", c)
+		}
+	}
+	if d := use(held); d.Cleared {
+		t.Fatalf("the revoked token: %+v", d)
+	}
+	evs, err := f.store.ReadAfter(ctx, 0, 10000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reason := ""
+	for _, e := range evs {
+		if kind, text, ok := attachEvent(e); ok && kind == "lucy" && strings.HasPrefix(text, "a stop was requested: ") {
+			reason = text
+		}
+	}
+	if !strings.Contains(reason, "revoked") || !strings.Contains(reason, "start a new run") {
+		t.Fatalf("the owner reads %q", reason)
+	}
+	// The runner stops the Pilot and finishes the run as stopped.
+	if _, err := f.client.RunnerFinish(ctx, api.FinishParams{Runner: "r1", Run: "f1#1", Fence: fence, Outcome: "stopped", Reason: "stopped"}); err != nil {
+		t.Fatal(err)
+	}
+	if ri, err := f.srv.opts.Runs.Run(ctx, "f1#1"); err != nil || ri.State != runner.StateStopped {
+		t.Fatalf("run %+v, %v", ri, err)
 	}
 }

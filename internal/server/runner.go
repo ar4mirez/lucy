@@ -166,9 +166,18 @@ func (s *Server) runnerHeartbeat(ctx context.Context, p *api.HeartbeatParams) (a
 	if beat.Stop {
 		return res, s.revokeRun(ctx, p.Run, p.Fence, "stopped")
 	}
+	if beat.Answer != "" {
+		// The owner answered the question the run was parked on. The wait counts against no
+		// access window: the run gets a new one, so its Pilot resumes on a token the gateway
+		// accepts however long the owner took. The answer is given on each beat until the runner
+		// acknowledges it, and each beat the new token replaces the one before.
+		return s.reissueAfterAnswer(ctx, b, res, p, beat.Question)
+	}
 	// A live lease's token is renewed on each heartbeat and the one before it rotated out, up to
 	// MaxTTL from the lease's start; a revoked token is not renewed. A lease that ran out gets no
-	// heartbeat, and the daemon's expiry timer revokes its tokens.
+	// heartbeat, and the daemon's expiry timer revokes its tokens. Past MaxTTL nothing renews it,
+	// and the run keeps what it has until its token lapses: the owner's next answer, if it is
+	// parked on a question, starts a new window.
 	tok, _, err := s.opts.Capabilities.Renew(ctx, p.Run, p.Fence)
 	switch {
 	case err == nil:
@@ -178,6 +187,34 @@ func (s *Server) runnerHeartbeat(ctx context.Context, p *api.HeartbeatParams) (a
 		return api.HeartbeatResult{}, err
 	}
 	return res, nil
+}
+
+// reissueAfterAnswer answers the heartbeat that carries the owner's answer to a parked run with a
+// new capability, same scope, its own MaxTTL (capability.Issuer.Reissue). A run with no capability
+// has none to give. When the daemon cannot give the run one, because the access it had was revoked
+// or its lease is gone, the run is ended instead of resumed into a gateway refusal: the daemon
+// stops it with the reason recorded on its stop request, where the owner reads it, and revokes its
+// tokens.
+func (s *Server) reissueAfterAnswer(ctx context.Context, b *runner.Broker, res api.HeartbeatResult, p *api.HeartbeatParams, question string) (api.HeartbeatResult, error) {
+	tok, _, err := s.opts.Capabilities.Reissue(ctx, p.Run, p.Fence, question)
+	switch {
+	case err == nil:
+		res.Capability = tok
+		return res, nil
+	case errors.Is(err, capability.ErrUnknown):
+		return res, nil
+	case errors.Is(err, capability.ErrRevoked), errors.Is(err, capability.ErrRunEnded):
+		reason := "the run's gateway access was revoked while it waited for the owner, so its answer cannot resume it: start a new run with it"
+		if errors.Is(err, capability.ErrRunEnded) {
+			reason = "the run's lease ended while it waited for the owner, so its answer cannot resume it: start a new run with it"
+		}
+		if err := b.StopWith(ctx, p.Run, p.Fence, reason); err != nil {
+			return api.HeartbeatResult{}, err
+		}
+		res.Stop, res.Answer, res.Question = true, "", ""
+		return res, s.revokeRun(ctx, p.Run, p.Fence, "stopped")
+	}
+	return api.HeartbeatResult{}, err
 }
 
 // runnerSlot reports how a held run's worktree stands. It reads only: the fence is checked without

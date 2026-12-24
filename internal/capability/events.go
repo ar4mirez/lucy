@@ -35,14 +35,32 @@ type Revoked struct {
 	Reason string `json:"reason,omitempty"`
 }
 
+// Reissued records that a run's access was started anew after the owner answered the question the
+// run was parked on (Issuer.Reissue): ID is the new token's id, in the capability.issued event it
+// follows, and Previous the id of the newest token it replaces, whose lease window began at
+// PreviousStart. Like every capability event it holds no token. The projection ignores it: the log
+// is where the swap is read.
+type Reissued struct {
+	ID            string    `json:"id"`
+	Previous      string    `json:"previous"`
+	Run           string    `json:"run"`
+	Fence         int64     `json:"fence"`
+	Question      string    `json:"question,omitempty"` // the id of the question the owner answered
+	PreviousStart time.Time `json:"previous_start,omitzero"`
+}
+
 // EventType and EventVersion implement eventstore.Payload.
-func (Issued) EventType() string  { return "capability.issued" }
-func (Revoked) EventType() string { return "capability.revoked" }
-func (Issued) EventVersion() int  { return 1 }
-func (Revoked) EventVersion() int { return 1 }
+func (Issued) EventType() string   { return "capability.issued" }
+func (Revoked) EventType() string  { return "capability.revoked" }
+func (Reissued) EventType() string { return "capability.reissued" }
+func (Issued) EventVersion() int   { return 1 }
+func (Revoked) EventVersion() int  { return 1 }
+func (Reissued) EventVersion() int { return 1 }
 
 // Payloads returns a sample of every event the Issuer appends, for an eventstore.Registry.
-func Payloads() []eventstore.Payload { return []eventstore.Payload{Issued{}, PushIssued{}, Revoked{}} }
+func Payloads() []eventstore.Payload {
+	return []eventstore.Payload{Issued{}, PushIssued{}, Revoked{}, Reissued{}}
+}
 
 // Projector maintains the capabilities table from the "capability/<org>" streams.
 type Projector struct{}
