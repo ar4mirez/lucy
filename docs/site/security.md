@@ -2,7 +2,7 @@
 id: site-security
 title: Security
 status: active
-version: 6
+version: 7
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-002, LUCY-CRED-003, LUCY-CRED-004, LUCY-CRED-005, LUCY-POL-001, LUCY-POL-003, LUCY-POL-004, LUCY-POL-005, LUCY-RUN-012, LUCY-SBX-001, LUCY-SEC-004, LUCY-SPEC-009, LUCY-VAL-005, LUCY-VAL-009]
 ---

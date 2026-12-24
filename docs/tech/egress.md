@@ -2,7 +2,7 @@
 id: tech-egress
 title: A Pilot run's egress
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-003, LUCY-SBX-001, LUCY-SBX-002]
 ---
