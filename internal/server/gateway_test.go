@@ -29,6 +29,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/gateway"
 	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/runner"
+	"github.com/ar4mirez/lucy/internal/tower"
 )
 
 // A gateway process records through the API: the daemon decides each credential use from its own
@@ -711,7 +712,56 @@ func TestARunWhoseAccessWasRevokedIsEndedCleanlyWhenTheOwnerAnswers(t *testing.T
 	if _, err := f.client.RunnerFinish(ctx, api.FinishParams{Runner: "r1", Run: "f1#1", Fence: fence, Outcome: "stopped", Reason: "stopped"}); err != nil {
 		t.Fatal(err)
 	}
-	if ri, err := f.srv.opts.Runs.Run(ctx, "f1#1"); err != nil || ri.State != runner.StateStopped {
+	if ri, err := f.srv.opts.Runs.Run(ctx, "f1#1"); err != nil || ri.State != runner.StateStopped || !strings.Contains(ri.Reason, "revoked") {
 		t.Fatalf("run %+v, %v", ri, err)
+	}
+	// The Tower, which records why the flight's Pilot ended, is told the same.
+	rep, err := (runner.Runtime{Broker: f.srv.opts.Runs}).Poll(ctx, "f1#1")
+	if err != nil || rep.State != tower.PilotFailed || !strings.Contains(rep.Reason, "revoked") || !strings.Contains(rep.Reason, "start a new run") {
+		t.Fatalf("the Tower is told %+v, %v", rep, err)
+	}
+}
+
+// One answer opens one access window: a runner that never acknowledges the answer is given it on
+// each heartbeat, but its token is renewed within the window the first of them opened, and ends
+// with it, four hours after the answer. The log records one reissue for the question.
+func TestAnUnacknowledgedAnswerOpensOneAccessWindow(t *testing.T) {
+	f, clock, tok, fence, use := parkedFixture(t)
+	park(t, f, clock, tok, fence, capability.MaxTTL+time.Hour)
+	if err := f.srv.opts.Runs.Answer(ctx, "f1#1", "go on"); err != nil {
+		t.Fatal(err)
+	}
+	answered := clock.Now()
+	cur := ""
+	for clock.Now().Before(answered.Add(capability.MaxTTL)) {
+		beat, err := f.client.RunnerHeartbeat(ctx, api.HeartbeatParams{Runner: "r1", Run: "f1#1", Fence: fence, TTLSeconds: 300})
+		if err != nil || beat.Stop || beat.Answer != "go on" || beat.Capability == "" || beat.Capability == cur {
+			t.Fatalf("a heartbeat %s after the answer: %+v, %v", clock.Now().Sub(answered), beat, err)
+		}
+		cur = beat.Capability
+		if d := use(cur); !d.Cleared {
+			t.Fatalf("the token %s after the answer: %+v", clock.Now().Sub(answered), d)
+		}
+		clock.add(4 * time.Minute)
+	}
+	beat, err := f.client.RunnerHeartbeat(ctx, api.HeartbeatParams{Runner: "r1", Run: "f1#1", Fence: fence, TTLSeconds: 300})
+	if err != nil || beat.Stop || beat.Capability != "" {
+		t.Fatalf("a heartbeat past the answer's window: %+v, %v", beat, err)
+	}
+	if d := use(cur); d.Cleared {
+		t.Fatalf("the window's last token past its end: %+v", d)
+	}
+	evs, err := f.store.ReadAfter(ctx, 0, 10000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reissued := 0
+	for _, e := range evs {
+		if e.Type == "capability.reissued" {
+			reissued++
+		}
+	}
+	if reissued != 1 {
+		t.Fatalf("%d capability.reissued events for one answer", reissued)
 	}
 }

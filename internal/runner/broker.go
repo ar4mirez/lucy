@@ -50,6 +50,7 @@ type answer struct {
 	fence    int64
 	question string // the id of the question answered
 	text     string
+	reissued bool // the run's capability was reissued for it: one access window per answer
 }
 
 // NewBroker returns a broker on store, reading time from now (time.Now when nil).
@@ -632,7 +633,7 @@ func (b *Broker) Heartbeat(ctx context.Context, runner, run string, fence int64,
 		if n := len(payloads) - 1; n > 0 {
 			asking = payloads[n-1].(Streamed).Kind == KindAsking
 		}
-		beat = Beat{Expires: exp, Stop: ri.Stop, Accepted: accepted, Asking: asking, Answer: given.text, Question: given.question}
+		beat = Beat{Expires: exp, Stop: ri.Stop, Accepted: accepted, Asking: asking, Answer: given.text, Question: given.question, Reissued: given.reissued}
 		return nil
 	})
 	if err != nil {
@@ -697,6 +698,17 @@ func (b *Broker) acknowledged(run string, fence int64, question string) {
 	defer b.mu.Unlock()
 	if a := b.answers[run]; a.fence == fence && a.question == question {
 		delete(b.answers, run)
+	}
+}
+
+// MarkReissued notes that run's capability was reissued for the answer to question, still waiting
+// under fence: the beats that give the answer again say so (Beat.Reissued).
+func (b *Broker) MarkReissued(run string, fence int64, question string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if a, ok := b.answers[run]; ok && a.fence == fence && a.question == question {
+		a.reissued = true
+		b.answers[run] = a
 	}
 }
 
@@ -801,8 +813,8 @@ func (b *Broker) Stop(ctx context.Context, run string) error {
 }
 
 // StopWith asks for run, leased under fence, to stop, for a reason the daemon records on the
-// request, which the owner reads in the run's events: the daemon ends the run itself, as when the
-// run could no longer be given the access it needs. It does nothing for a run that is not leased
+// request, which stays the run's reason once it is stopped: the daemon ends the run itself, as when
+// the run could no longer be given the access it needs. It does nothing for a run that is not leased
 // under fence, or already stopping. The runner learns of the stop on its next heartbeat and
 // finishes the run as stopped; the answer waiting for the run is dropped.
 func (b *Broker) StopWith(ctx context.Context, run string, fence int64, reason string) error {

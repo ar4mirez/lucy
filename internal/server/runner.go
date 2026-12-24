@@ -170,11 +170,11 @@ func (s *Server) runnerHeartbeat(ctx context.Context, p *api.HeartbeatParams) (a
 		// The owner answered the question the run was parked on. The wait counts against no
 		// access window: the run gets a new one, so its Pilot resumes on a token the gateway
 		// accepts however long the owner took. The answer is given on each beat until the runner
-		// acknowledges it, and each beat the new token replaces the one before.
-		return s.reissueAfterAnswer(ctx, b, res, p, beat.Question)
+		// acknowledges it, but it opens one window: the later beats renew the token within it.
+		return s.capabilityWithAnswer(ctx, b, res, p, beat)
 	}
 	// A live lease's token is renewed on each heartbeat and the one before it rotated out, up to
-	// MaxTTL from the lease's start; a revoked token is not renewed. A lease that ran out gets no
+	// MaxTTL from its window's start; a revoked token is not renewed. A lease that ran out gets no
 	// heartbeat, and the daemon's expiry timer revokes its tokens. Past MaxTTL nothing renews it,
 	// and the run keeps what it has until its token lapses: the owner's next answer, if it is
 	// parked on a question, starts a new window.
@@ -189,19 +189,26 @@ func (s *Server) runnerHeartbeat(ctx context.Context, p *api.HeartbeatParams) (a
 	return res, nil
 }
 
-// reissueAfterAnswer answers the heartbeat that carries the owner's answer to a parked run with a
-// new capability, same scope, its own MaxTTL (capability.Issuer.Reissue). A run with no capability
+// capabilityWithAnswer answers a heartbeat that carries the owner's answer to a parked run: the
+// first with a new capability, same scope, its own MaxTTL (capability.Issuer.Reissue), and each
+// one that gives the same answer again with a renewal, up to that same MaxTTL. A run with no capability
 // has none to give. When the daemon cannot give the run one, because the access it had was revoked
 // or its lease is gone, the run is ended instead of resumed into a gateway refusal: the daemon
 // stops it with the reason recorded on its stop request, where the owner reads it, and revokes its
 // tokens.
-func (s *Server) reissueAfterAnswer(ctx context.Context, b *runner.Broker, res api.HeartbeatResult, p *api.HeartbeatParams, question string) (api.HeartbeatResult, error) {
-	tok, _, err := s.opts.Capabilities.Reissue(ctx, p.Run, p.Fence, question)
+func (s *Server) capabilityWithAnswer(ctx context.Context, b *runner.Broker, res api.HeartbeatResult, p *api.HeartbeatParams, beat runner.Beat) (api.HeartbeatResult, error) {
+	var tok string
+	var err error
+	if beat.Reissued {
+		tok, _, err = s.opts.Capabilities.Renew(ctx, p.Run, p.Fence)
+	} else if tok, _, err = s.opts.Capabilities.Reissue(ctx, p.Run, p.Fence, beat.Question); err == nil {
+		b.MarkReissued(p.Run, p.Fence, beat.Question)
+	}
 	switch {
 	case err == nil:
 		res.Capability = tok
 		return res, nil
-	case errors.Is(err, capability.ErrUnknown):
+	case errors.Is(err, capability.ErrUnknown), errors.Is(err, capability.ErrExpired):
 		return res, nil
 	case errors.Is(err, capability.ErrRevoked), errors.Is(err, capability.ErrRunEnded):
 		reason := "the run's gateway access was revoked while it waited for the owner, so its answer cannot resume it: start a new run with it"

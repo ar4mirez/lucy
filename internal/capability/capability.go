@@ -11,12 +11,12 @@
 //     org's model (a POST that asks it and changes nothing), which the gateway checks on every
 //     request;
 //   - its own expiry has not passed (DefaultTTL after issue, and never past MaxTTL after its
-//     lease's first token was issued);
+//     lease's first token was issued, or after the owner's latest answer to the run);
 //   - the run it was issued for is still leased under the same fence, and that lease has not
 //     run out: so it dies with the run, and a token from a lease that was replaced is refused.
 //
 // Each heartbeat of a live lease renews the run's token (Renew): a fresh one, and the older ones
-// revoked as rotated. The owner revokes one by its id (the first 16 hex digits of its digest) at
+// revoked as rotated. The owner's answer to a parked run starts its MaxTTL anew (Reissue). The owner revokes one by its id (the first 16 hex digits of its digest) at
 // any time.
 package capability
 
@@ -46,7 +46,7 @@ const Prefix = "lcap_"
 // Limits.
 const (
 	DefaultTTL = 5 * time.Minute // a token's own expiry, renewed by each heartbeat; the run's lease ends it sooner
-	MaxTTL     = 4 * time.Hour   // no token outlives this after its lease's first token, whatever is asked
+	MaxTTL     = 4 * time.Hour   // no token outlives this after its lease's first token, or the owner's latest answer (Reissue)
 	MaxRoutes  = 64
 	idHexLen   = 16
 )
@@ -235,8 +235,8 @@ func mint(c Capability) (string, Capability, Issued, error) {
 // Renew issues run's lease under fence a fresh token, for the org, routes and read-only scope of
 // the lease's newest token, and revokes every older token of the run (reason "rotated") in the same transaction. The
 // new token expires DefaultTTL from now, but never later than MaxTTL after the lease's first token
-// was issued. It refuses with ErrUnknown when the lease has no token, ErrRevoked when its newest
-// token was revoked, and ErrExpired once the lease is MaxTTL old: none of these issues anything.
+// was issued, or after the owner's latest answer (Reissue). It refuses with ErrUnknown when the lease has no token, ErrRevoked when its newest
+// token was revoked, and ErrExpired once that MaxTTL has passed: none of these issues anything.
 // The caller checks the lease is live.
 func (i *Issuer) Renew(ctx context.Context, run string, fence int64) (string, Capability, error) {
 	prev, _, err := scan(i.Store.QueryRowContext(ctx, `SELECT id, digest, org, run, fence, routes, read_only, issued_ns, start_ns, expires_ns, revoked,

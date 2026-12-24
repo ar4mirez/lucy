@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -98,7 +99,7 @@ func (r Runtime) Poll(ctx context.Context, session string) (tower.PilotReport, e
 	case StateNeedsOwner:
 		return tower.PilotReport{State: tower.PilotNeedsOwner, Need: ri.Reason, Runner: ri.Runner}, nil
 	case StateStopped:
-		return tower.PilotReport{State: tower.PilotFailed, Reason: "the run was stopped"}, nil
+		return tower.PilotReport{State: tower.PilotFailed, Reason: cmp.Or(ri.Reason, "the run was stopped")}, nil
 	case StateLost:
 		return tower.PilotReport{State: tower.PilotLost}, nil
 	}
