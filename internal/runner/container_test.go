@@ -148,9 +148,13 @@ func containerFixture(t *testing.T, tweak func(map[string]any)) (procFixture, *f
 	t.Cleanup(func() { _ = os.RemoveAll(runs) }) // a temp dir this test made
 	fc := &fakeContainer{Client: cl, runsDir: runs, mountDir: "/run/berth-mounts/lucy", home: t.TempDir(), tweak: tweak}
 	pf.ex.Container = &ContainerPlacement{Provider: fc, RunsDir: runs, MountDir: "/run/berth-mounts/lucy",
-		Command: pf.ex.Command, Accept: 3 * time.Second}
+		Command: pf.ex.Command}
 	return pf, fc
 }
+
+// refusedAccept is ContainerPlacement.Accept for a run whose placement is refused, which waits all
+// of it out. A run that is to be placed keeps the default, so a slow machine does not fail it.
+const refusedAccept = 3 * time.Second
 
 // A run's Pilot in its org's container (D16): the runner starts `lucy pilot-io` there as a
 // supervised process with a placement token, verifies the token before anything else, and drives
@@ -202,6 +206,7 @@ func TestAContainerRunDrivesItsHarnessOverTheSocket(t *testing.T) {
 // ever running.
 func TestAContainerRunNeedsItsPlacement(t *testing.T) {
 	pf, fc := containerFixture(t, func(m map[string]any) { m["org"] = "globex" })
+	pf.ex.Container.Accept = refusedAccept
 	x, err := pf.ex.Start(context.Background(), procLease("harness - "+transcript(t, "done")))
 	if err != nil {
 		t.Fatal(err)
@@ -218,6 +223,7 @@ func TestAContainerRunNeedsItsPlacement(t *testing.T) {
 	fc.mu.Lock()
 	fc.tweak = nil
 	fc.mu.Unlock()
+	pf.ex.Container.Accept = 0
 	next := procLease("harness - " + transcript(t, "done"))
 	next.Run = "f2#1"
 	if x, err = pf.ex.Start(context.Background(), next); err != nil {
@@ -1033,6 +1039,7 @@ func TestAContainerRunIsPlacedThroughTheDaemon(t *testing.T) {
 
 	pf2, _ := containerFixture(t, nil)
 	pf2.ex.Container.Placer = &fakePlacer{c: pf2.ex.Container, refuse: true}
+	pf2.ex.Container.Accept = refusedAccept
 	x2, err := pf2.ex.Start(context.Background(), procLease("harness - "+transcript(t, "done")))
 	if err != nil {
 		t.Fatal(err)
@@ -1175,6 +1182,7 @@ func TestADeferredContainerRunIsPlacedBeforeItsGoalIsKnown(t *testing.T) {
 	} {
 		pf2, fc2 := containerFixture(t, tweak)
 		pf2.ex.Container.Placer = &fakePlacer{c: pf2.ex.Container, goal: "secret goal", worktree: "slot-1"}
+		pf2.ex.Container.Accept = refusedAccept
 		bad, err := pf2.ex.Place(context.Background(), l)
 		if err == nil || !strings.Contains(err.Error(), "did not prove its placement") || bad.Goal != "" || bad.Worktree != "" || !bad.Deferred {
 			t.Errorf("%s: %+v, %v", name, bad, err)
@@ -1186,6 +1194,7 @@ func TestADeferredContainerRunIsPlacedBeforeItsGoalIsKnown(t *testing.T) {
 
 	pf3, _ := containerFixture(t, nil)
 	pf3.ex.Container.Placer = &fakePlacer{c: pf3.ex.Container, refuse: true, goal: "secret goal"}
+	pf3.ex.Container.Accept = refusedAccept
 	if refused, err := pf3.ex.Place(context.Background(), l); err == nil || refused.Goal != "" {
 		t.Fatalf("a refused placement: %+v, %v", refused, err)
 	}
