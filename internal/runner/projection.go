@@ -270,14 +270,14 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		if err := decode(&p); err != nil {
 			return err
 		}
-		q = `UPDATE runner_runs SET version = ?, state = ?, pr = ?, reason = CASE WHEN ? AND reason != '' THEN reason ELSE ? END,
+		q = `UPDATE runner_runs SET version = ?, state = ?, pr = ?, reason = CASE WHEN (? AND reason != '') OR (? AND reason = ?) THEN reason ELSE ? END,
 			asking = 0, question = '', ended_ns = ?, cost_micros = ?, pushed = ?,
 			report = ? WHERE run = ?`
 		reason := p.Reason
 		if p.Outcome == OutcomeNeedsOwner {
 			reason = p.Need // the run's reason is the need: a known value, never runner text
 		}
-		args = []any{e.StreamVersion, string(finalState(p.Outcome)), p.PR, boolInt(p.Outcome == OutcomeStopped), reason, at, p.CostMicros, boolInt(p.Pushed), p.Report, run}
+		args = []any{e.StreamVersion, string(finalState(p.Outcome)), p.PR, boolInt(p.Outcome == OutcomeStopped), boolInt(p.Outcome == OutcomeFailed), AccessWindowReached, reason, at, p.CostMicros, boolInt(p.Pushed), p.Report, run}
 	case PushCleared{}.EventType():
 		var p PushCleared
 		if err := decode(&p); err != nil {

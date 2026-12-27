@@ -184,15 +184,13 @@ func (s *Server) runnerHeartbeat(ctx context.Context, p *api.HeartbeatParams) (a
 	case errors.Is(err, capability.ErrUnknown), errors.Is(err, capability.ErrRevoked):
 	case errors.Is(err, capability.ErrExpired):
 		if !beat.Asking && !beat.AnswerLost {
-			return s.stopRunOnHeartbeat(ctx, b, res, p, accessWindowReached)
+			return s.stopRunOnHeartbeat(ctx, b, res, p, runner.AccessWindowReached)
 		}
 	default:
 		return api.HeartbeatResult{}, err
 	}
 	return res, nil
 }
-
-const accessWindowReached = "access window of 4h reached"
 
 // capabilityWithAnswer answers a heartbeat that carries the owner's answer to a parked run: the
 // first with a new capability, same scope, its own MaxTTL (capability.Issuer.Reissue), and each
@@ -214,7 +212,7 @@ func (s *Server) capabilityWithAnswer(ctx context.Context, b *runner.Broker, res
 	case errors.Is(err, capability.ErrUnknown):
 		return res, nil
 	case errors.Is(err, capability.ErrExpired):
-		return s.stopRunOnHeartbeat(ctx, b, res, p, accessWindowReached)
+		return s.stopRunOnHeartbeat(ctx, b, res, p, runner.AccessWindowReached)
 	case errors.Is(err, capability.ErrRevoked):
 		return s.stopRunOnHeartbeat(ctx, b, res, p, "the run's gateway access was revoked while it waited for the owner, so its answer cannot resume it: start a new run with it")
 	case errors.Is(err, capability.ErrRunEnded):

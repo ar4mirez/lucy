@@ -55,7 +55,9 @@ is `internal/capability`; the gateway checks tokens through the daemon
   its lease ended. A run that never had a capability receives its answer as usual. When
   capability renewal or reissue stops a run, the daemon records a `run.stop_requested` with a
   reason the owner can read, and revokes the run's tokens (`stopped`). The runner finishes the
-  run as stopped, and the flight's `task.pilot_exited` carries the reason.
+  run as stopped, and the flight's `task.pilot_exited` carries the reason. If the work failed on a
+  refused call before the stop reached it, the run ends as failed, still with the access-window
+  reason; its `run.finished` event keeps the failure's own text.
 - **Check.** Each request to the gateway carries the token in `X-Lucy-Capability`; a request
   without one is refused before any credential is read, and the header is never forwarded. The
   daemon checks the token in `gateway.verify` before the gateway reads the credential or looks the

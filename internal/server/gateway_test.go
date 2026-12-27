@@ -1034,3 +1034,120 @@ func TestARunThatMovesOnFromALostAnswerStopsAtTheCap(t *testing.T) {
 	}
 	checkRunStoppedAtAccessWindowCap(t, f, p)
 }
+
+// endingExec is work that runs until end returns its result, given the capability it holds. Its
+// last event and its result arrive together, as when a Pilot's process exits between two polls.
+type endingExec struct {
+	capability string
+	end        func(capability string) *runner.Result
+	stops      int
+}
+
+func (x *endingExec) Start(_ context.Context, l runner.Lease) (runner.Execution, error) {
+	x.capability = l.Capability
+	return x, nil
+}
+
+func (x *endingExec) Poll() runner.Update {
+	if x.end == nil {
+		return runner.Update{}
+	}
+	return runner.Update{Events: []runner.Event{{Kind: runner.KindActivity, Text: "session ended"}}, Result: x.end(x.capability)}
+}
+func (x *endingExec) Stop()                   { x.stops++ }
+func (x *endingExec) Renew(capability string) { x.capability = capability }
+
+// A run whose work fails on a call the gateway refused at the cap, before the stop reaches it, ends
+// with the cap's reason and keeps its failure text in its events. Any other end keeps its own.
+func TestWorkThatEndsBeforeTheCapStopReachesIt(t *testing.T) {
+	const capReason = "access window of 4h reached"
+	const crash = "exit status 1"
+	failed := func(string) *runner.Result {
+		return &runner.Result{Outcome: runner.OutcomeFailed, Reason: crash}
+	}
+	for _, tc := range []struct {
+		name    string
+		wait    time.Duration
+		stop    string                      // a stop the daemon recorded for another reason
+		end     func(string) *runner.Result // nil: a call the gateway refuses
+		state   runner.State
+		reason  string
+		inEvent string
+	}{
+		{name: "refused at the cap", wait: 4 * time.Hour, state: runner.StateFailed, reason: capReason, inEvent: "403 refused: "},
+		{name: "failed before the cap", wait: 3 * time.Hour, end: failed, state: runner.StateFailed, reason: crash, inEvent: crash},
+		{name: "failed after another stop", wait: 3 * time.Hour, stop: "another reason", end: failed, state: runner.StateFailed, reason: crash, inEvent: crash},
+		{name: "done at the cap", wait: 4 * time.Hour, end: func(string) *runner.Result { return &runner.Result{Outcome: runner.OutcomeDone} },
+			state: runner.StateDone, inEvent: `"outcome":"done"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, clock, _, _, use := capabilityWindowFixture(t)
+			if err := f.srv.opts.Runs.Submit(ctx, runner.Task{Run: "f2#1", Org: "acme", Project: "web", Flight: "f2", Generation: 1, Goal: "g"}); err != nil {
+				t.Fatal(err)
+			}
+			x := &endingExec{}
+			r, err := runner.New(runner.Config{ID: "r2", Org: "acme", Protocol: runner.Remote{Client: f.client}, Executor: x,
+				Now: clock.Now, TTL: 5 * time.Minute, Log: slog.New(slog.DiscardHandler)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			step := func() {
+				t.Helper()
+				if err := r.Step(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			step()
+			for end := clock.Now().Add(tc.wait); clock.Now().Add(2 * time.Minute).Before(end); {
+				clock.add(2 * time.Minute)
+				step()
+			}
+			if d := use(x.capability); !d.Cleared {
+				t.Fatalf("the run's capability before its last step: %+v", d)
+			}
+			if tc.stop != "" {
+				ri, err := f.srv.opts.Runs.Run(ctx, "f2#1")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := f.srv.opts.Runs.StopWith(ctx, "f2#1", ri.Fence, tc.stop); err != nil {
+					t.Fatal(err)
+				}
+			}
+			x.end = tc.end
+			if x.end == nil {
+				x.end = func(token string) *runner.Result {
+					d := use(token)
+					if d.Cleared {
+						t.Fatalf("a call at the cap was cleared: %+v", d)
+					}
+					return &runner.Result{Outcome: runner.OutcomeFailed, Reason: "403 refused: " + d.Reason}
+				}
+			}
+			clock.add(2 * time.Minute)
+			step()
+			if ri, err := f.srv.opts.Runs.Run(ctx, "f2#1"); err != nil || ri.State != tc.state || ri.Reason != tc.reason {
+				t.Fatalf("the finished run: %+v, %v", ri, err)
+			}
+			if tc.state == runner.StateFailed {
+				rep, err := (runner.Runtime{Broker: f.srv.opts.Runs}).Poll(ctx, "f2#1")
+				if err != nil || rep.State != tower.PilotFailed || rep.Reason != tc.reason {
+					t.Fatalf("the Tower is told %+v, %v", rep, err)
+				}
+			}
+			evs, err := f.store.ReadAfter(ctx, 0, 10000)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var finished []string
+			for _, e := range evs {
+				if e.Type == "run.finished" {
+					finished = append(finished, string(e.Payload))
+				}
+			}
+			if len(finished) != 1 || !strings.Contains(finished[0], tc.inEvent) {
+				t.Fatalf("the run's finished events lack %q: %q", tc.inEvent, finished)
+			}
+		})
+	}
+}
