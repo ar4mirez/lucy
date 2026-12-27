@@ -82,7 +82,8 @@ func TestAMediatedBerthPlacesARunWithALongNameAndAPathInItsGoal(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "run")
 	fc.env = map[string]string{"LUCY_TEST_RUN_OUT": out}
 	l := procLease("")
-	l.Run, l.Flight, l.Base = "socket-path-221-r2#1", "socket-path-221-r2", strings.Repeat("0a1b2c3d", 5)
+	l.Flight = "socket-path-placement-221-r2"
+	l.Run, l.Base = l.Flight+"#1", strings.Repeat("0a1b2c3d", 5)
 	goal := "harness-id - " + transcript(t, "done") + "\nRead the socket at $XDG_RUNTIME_DIR/lucy/lucy.sock when it is set."
 	// What berth refused when these were the process's variables.
 	for name, value := range map[string]string{"LUCY_RUN": l.Run, "LUCY_RUN_BASE": l.Base,

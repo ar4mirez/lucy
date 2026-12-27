@@ -852,6 +852,49 @@ func TestBaseCloneWithoutRefspecIsRepaired(t *testing.T) {
 	}
 }
 
+func TestBaseCloneWithWrongRefspecIsRepaired(t *testing.T) {
+	const notesRefspec = "+refs/notes/*:refs/notes/*"
+	const mirrorRefspec = "+refs/heads/*:refs/remotes/mirror/*"
+	for _, tc := range []struct {
+		name  string
+		specs []string
+	}{
+		{"local branches", []string{"+refs/heads/*:refs/heads/*"}},
+		{"conflicting destination", []string{originRefspec, "+refs/heads/*:refs/remotes/origin/main/*"}},
+		{"excluded branch", []string{originRefspec, "^refs/heads/main"}},
+		{"blank with extras", []string{originRefspec, ""}},
+		{"invalid refspec", []string{"invalid refspec"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := open(t)
+			dir := f.pool.basePath(f.repo)
+			if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			f.must(f.g.run(ctx, f.dir, "init", "--quiet", "--bare", "--", dir))
+			f.must(f.g.run(ctx, dir, "remote", "add", "origin", "--", f.repo.Remote))
+			f.must(f.g.run(ctx, dir, "config", "--replace-all", "remote.origin.fetch", notesRefspec))
+			f.must(f.g.run(ctx, dir, "config", "--add", "remote.origin.fetch", mirrorRefspec))
+			for _, spec := range tc.specs {
+				f.must(f.g.run(ctx, dir, "config", "--add", "remote.origin.fetch", spec))
+			}
+			l, err := f.pool.Acquire(ctx, f.repo, "f1#1", "main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := f.head(f.work)
+			tip, err := f.g.run(ctx, dir, "rev-parse", "--verify", "refs/remotes/origin/main")
+			if err != nil || tip != want || l.BaseSHA != want {
+				t.Fatalf("fetched branch %q, lease base %q, want %q: %v", tip, l.BaseSHA, want, err)
+			}
+			specs, err := f.g.run(ctx, dir, "config", "--get-all", "remote.origin.fetch")
+			if err != nil || specs != notesRefspec+"\n"+mirrorRefspec+"\n"+originRefspec {
+				t.Fatalf("refspecs %q, %v", specs, err)
+			}
+		})
+	}
+}
+
 // Leases of a repository made at once, on its first use, all succeed with distinct slots.
 func TestConcurrentAcquires(t *testing.T) {
 	f := open(t)
