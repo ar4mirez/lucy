@@ -2,7 +2,7 @@
 id: tech-capability
 title: Capability tokens
 status: active
-version: 16
+version: 17
 owner: ar4mirez
 requirements: [LUCY-CRED-003, LUCY-RUN-010]
 ---
@@ -28,8 +28,10 @@ is `internal/capability`; the gateway checks tokens through the daemon
 - **Renew.** Each successful `runner.heartbeat` of a live lease returns a fresh token for the same
   run, fence, org, routes and read-only scope, and revokes the ones before it (reason `rotated`) in the same
   transaction; the runner keeps only the newest. A renewed token expires five minutes on, but
-  never past four hours from the lease's first token or from the owner's latest answer: after that there is no renewal and the run
-  loses gateway access, unless the owner answers a question it is parked on ([Reissue](#reissue)).
+  never past four hours from the lease's first token or from the owner's latest answer. Once
+  the window ends, the gateway refuses the expired token and the next heartbeat stops an active
+  run with the recorded reason `access window of 4h reached`. A run parked on a question keeps
+  its lease and can resume when the owner answers ([Reissue](#reissue)).
   A token the owner revoked is not renewed, and a heartbeat that says stop
   renews nothing and revokes the run's tokens (`stopped`). Finishing a run revokes them
   (`finished`); a lease that runs out gets no heartbeat, is refused at once, and the daemon's
@@ -46,14 +48,13 @@ is `internal/capability`; the gateway checks tokens through the daemon
   event beside the `capability.issued` one names the new token's id, the one it replaced, the
   run, fence and question (never a token). The answer is given on each heartbeat until the runner
   acknowledges it, but one answer opens one window: the later beats renew the token within it,
-  as any heartbeat does, and record no second `capability.reissued`. It refuses, issuing nothing, when the
-  run's newest token was revoked (an answer does not give back access the owner took), its lease
-  is gone, or it never had a token (then there is nothing to reissue and the run goes on). A
-  refusal ends the run cleanly instead of resuming it into `403 lucy gateway: the request's
-  capability is refused`: the daemon records a `run.stop_requested` whose `reason` tells the owner
-  the access ended while the run waited and to start a new run with the answer, keeps that as the
-  stopped run's reason, which the flight's `task.pilot_exited` carries, hands the Pilot
-  no answer, and revokes the run's tokens (`stopped`); the runner finishes the run as stopped.
+  as any heartbeat does, and record no second `capability.reissued`. Once that window ends, the
+  heartbeat stops the run with the same access-window reason and withholds the answer.
+  Reissue also stops the run and withholds the answer if the owner revoked its newest token or
+  its lease ended. A run that never had a capability receives its answer as usual. When
+  capability renewal or reissue stops a run, the daemon records a `run.stop_requested` with a
+  reason the owner can read, and revokes the run's tokens (`stopped`). The runner finishes the
+  run as stopped, and the flight's `task.pilot_exited` carries the reason.
 - **Check.** Each request to the gateway carries the token in `X-Lucy-Capability`; a request
   without one is refused before any credential is read, and the header is never forwarded. The
   daemon checks the token in `gateway.verify` before the gateway reads the credential or looks the
