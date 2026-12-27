@@ -129,11 +129,31 @@ func (r *Reviewer) now() time.Time {
 // failed review: the gate fails to the owner, it is never skipped. implFamily is the implementer's
 // model family.
 func (r *Reviewer) Review(ctx context.Context, cfg Config, run, commit string, pack Pack, implFamily string) (Completed, error) {
-	return r.ReviewRun(ctx, cfg, run, commit, pack, implFamily, RunInput{})
+	return r.review(ctx, cfg, newCompleted(cfg, run, commit, pack, implFamily), pack)
 }
 
-func (r *Reviewer) review(ctx context.Context, cfg Config, c Completed, pack Pack, system, user string) (Completed, error) {
+func newCompleted(cfg Config, run, commit string, pack Pack, implFamily string) Completed {
+	return Completed{Run: run, Commit: commit, Model: cfg.Model, Family: cfg.Family, SameFamily: strings.EqualFold(cfg.Family, implFamily),
+		Security: pack.Security, Pack: pack.included(), Mode: pack.mode()}
+}
+
+func reviewPrompts(pack Pack) (system, user string) {
+	system = systemPrompt
+	if pack.Mode == Refresh {
+		system = refreshPrompt
+	}
+	if pack.Security {
+		system += securityLens
+		if pack.Mode == Refresh {
+			system += " Apply those criteria to defects introduced by this refresh."
+		}
+	}
+	return system, Prompt(pack)
+}
+
+func (r *Reviewer) review(ctx context.Context, cfg Config, c Completed, pack Pack) (Completed, error) {
 	run := c.Run
+	system, user := reviewPrompts(pack)
 	for attempt := range 2 {
 		day := supervise.Day(r.now())
 		used, err := supervise.Used(ctx, r.Store, cfg.Org, day)
@@ -198,7 +218,7 @@ func (r *Reviewer) docs(ctx context.Context, cfg Config, run string, pack Pack, 
 		c.Error, c.Failure = fmt.Sprintf("the docs check: the org's daily model token budget of %d is spent", cfg.DailyTokens), FailBudget
 		return nil
 	}
-	text, input, output, err := r.ask(ctx, cfg.Org, cfg.Route, cfg.Docs.Model, docsSystemPrompt, DocsPrompt(*pack.Docs), false)
+	text, input, output, err := r.ask(ctx, cfg.Org, cfg.Route, cfg.Docs.Model, docsSystem(pack), DocsPrompt(*pack.Docs), false)
 	if input+output > 0 {
 		if rerr := r.record(ctx, cfg.Org, nil, supervise.Called{Flight: run, Tier: "docs", Model: cfg.Docs.Model, InputTokens: input, OutputTokens: output, Day: day}); rerr != nil {
 			return rerr

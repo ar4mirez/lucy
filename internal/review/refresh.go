@@ -1,6 +1,7 @@
 package review
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -57,7 +58,7 @@ func BuildRefreshPack(ctx context.Context, dir, previous, base, commit, goal, ac
 		paths = append(paths, name)
 	}
 	slices.Sort(paths)
-	p, err := buildPack(ctx, dir, commit, goal, acceptance, extraSecurity, maxBytes, Pack{Mode: Refresh, Changed: paths, fullChanged: againstBase}, comparisons)
+	p, err := buildPack(ctx, dir, commit, goal, acceptance, extraSecurity, maxBytes, Pack{Mode: Refresh, Changed: paths, refresh: comparisons}, comparisons)
 	// Keep the full-PR security lens, including on paths present only in the prior PR context.
 	for _, name := range againstBase {
 		if SecretLike(name) || matchAny(securitySensitive, name) || matchAny(extraSecurity, name) {
@@ -80,10 +81,4 @@ func pathSet(lists ...[]string) map[string]bool {
 	return set
 }
 
-// DocsChanges gives the full PR paths to the separately configured docs check.
-func (p Pack) DocsChanges() []string {
-	if p.Mode == Refresh {
-		return p.fullChanged
-	}
-	return p.Changed
-}
+func (p Pack) mode() Mode { return cmp.Or(p.Mode, Full) }

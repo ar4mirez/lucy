@@ -24,7 +24,7 @@ type Pack struct {
 	Goal, Acceptance string
 	Mode             Mode
 	comparisons      []comparison
-	fullChanged      []string
+	refresh          []comparison // a refresh pack's comparisons, for its docs check
 	Diff             string
 	Linked           []LinkedPassage
 	Files            []File   // changed files included in full

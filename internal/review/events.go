@@ -35,6 +35,7 @@ type Completed struct {
 	Mode       Mode       `json:"mode,omitempty"`
 	Spec       string     `json:"spec_digest,omitempty"`  // goal, acceptance and the Flight's spec revision
 	Input      string     `json:"input_digest,omitempty"` // the identity of a reusable review
+	Requested  bool       `json:"requested,omitempty"`    // the owner asked for this fresh review
 	ReusedFrom int64      `json:"reused_from,omitempty"`  // sequence of the original review.completed
 }
 
@@ -125,7 +126,7 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO review_inputs (org, input, seq) VALUES (?, ?, ?)
-		ON CONFLICT (org, input) DO NOTHING`, org, c.Input, e.Seq)
+		ON CONFLICT (org, input) DO UPDATE SET seq = excluded.seq WHERE ?`, org, c.Input, e.Seq, c.Requested)
 	return err
 }
 

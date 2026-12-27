@@ -1,12 +1,10 @@
 package review
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"strings"
 )
 
 // RunInput is daemon-resolved evidence about a review. Tree identifies the result even when
@@ -14,7 +12,8 @@ import (
 type RunInput struct {
 	Base, Previous, Tree string
 	Spec                 string
-	Reuse                bool
+	Reuse                bool `json:"-"` // take the verdict recorded for this input, when there is one
+	Requested            bool `json:"-"` // the owner asked for this review: its verdict replaces the recorded one
 }
 
 // SpecDigest identifies the exact goal and acceptance and the revision of the Flight they belong
@@ -35,35 +34,17 @@ func digest(input any) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// ReviewRun reviews the daemon's pack. An identical refresh input keeps the first completed
-// verdict, including blockers. A failed attempt can be retried in a later run.
-func (r *Reviewer) ReviewRun(ctx context.Context, cfg Config, run, commit string, pack Pack, implFamily string, input RunInput) (Completed, error) {
-	c := Completed{Run: run, Commit: commit, Model: cfg.Model, Family: cfg.Family, SameFamily: strings.EqualFold(cfg.Family, implFamily),
-		Security: pack.Security, Pack: pack.included(), Mode: cmp.Or(pack.Mode, Full), Spec: input.Spec}
-	system := systemPrompt
-	if c.Mode == Refresh {
-		system = refreshPrompt
-	}
-	if pack.Security {
-		system += securityLens
-		if c.Mode == Refresh {
-			system += " Apply those criteria to defects introduced by this refresh."
-		}
-	}
-	user := Prompt(pack)
-	if !input.Reuse {
-		return r.review(ctx, cfg, c, pack, system, user)
-	}
-	var docsPrompt string
+// reviewInput identifies a review by everything that can change its verdict: the code, the generated
+// prompts, the schema and output limit, and the configured model, route and context. The daily token
+// budget decides only whether a review runs.
+func reviewInput(cfg Config, pack Pack, implFamily string, input RunInput) string {
+	cfg.DailyTokens = 0
+	system, user := reviewPrompts(pack)
+	var docsUser string
 	if pack.Docs != nil {
-		docsPrompt = DocsPrompt(*pack.Docs)
+		docsUser = DocsPrompt(*pack.Docs)
 	}
-	// The generated prompts, schema and output limit keep cached verdicts tied to the actual
-	// review contract as well as its configured model, route, and context. The daily token budget
-	// decides only whether a review runs, never its verdict.
-	settings := cfg
-	settings.DailyTokens = 0
-	c.Input = digest(struct {
+	return digest(struct {
 		Input                     RunInput
 		Config                    Config
 		Mode                      Mode
@@ -72,26 +53,41 @@ func (r *Reviewer) ReviewRun(ctx context.Context, cfg Config, run, commit string
 		Schema                    map[string]any
 		MaxReply                  int
 	}{
-		Input: input, Config: settings, Mode: c.Mode, Implementer: implFamily, System: system, User: user,
-		DocsSystem: docsSystemPrompt, DocsUser: docsPrompt, Schema: findingsSchema, MaxReply: maxTokensReply,
+		Input: input, Config: cfg, Mode: pack.mode(), Implementer: implFamily, System: system, User: user,
+		DocsSystem: docsSystem(pack), DocsUser: docsUser, Schema: findingsSchema, MaxReply: maxTokensReply,
 	})
+}
+
+// Recorded reports whether a completed verdict is recorded for the pack and input.
+func (r *Reviewer) Recorded(ctx context.Context, cfg Config, pack Pack, implFamily string, input RunInput) (bool, error) {
+	_, _, ok, err := reusable(ctx, r.Store, cfg.Org, reviewInput(cfg, pack, implFamily, input))
+	return ok, err
+}
+
+// ReviewRun reviews the daemon's pack and records its verdict under the input's identity. With
+// input.Reuse, a verdict already recorded there, blockers included, is the result.
+func (r *Reviewer) ReviewRun(ctx context.Context, cfg Config, run, commit string, pack Pack, implFamily string, input RunInput) (Completed, error) {
+	c := newCompleted(cfg, run, commit, pack, implFamily)
+	c.Spec, c.Requested, c.Input = input.Spec, input.Requested, reviewInput(cfg, pack, implFamily, input)
 	release, err := r.claimInput(ctx, c.Input)
 	if err != nil {
 		return Completed{}, err
 	}
 	defer release()
-	prior, seq, ok, err := reusable(ctx, r.Store, cfg.Org, c.Input)
-	if err != nil {
-		return Completed{}, err
+	if input.Reuse {
+		prior, seq, ok, err := reusable(ctx, r.Store, cfg.Org, c.Input)
+		if err != nil {
+			return Completed{}, err
+		}
+		if ok {
+			prior.Run, prior.Commit, prior.ReusedFrom, prior.Requested, prior.Tokens = run, commit, seq, false, 0
+			if prior.Docs != nil {
+				prior.Docs.Tokens = 0
+			}
+			return prior, r.record(ctx, cfg.Org, prior)
+		}
 	}
-	if !ok {
-		return r.review(ctx, cfg, c, pack, system, user)
-	}
-	prior.Run, prior.Commit, prior.ReusedFrom, prior.Tokens = run, commit, seq, 0
-	if prior.Docs != nil {
-		prior.Docs.Tokens = 0
-	}
-	return prior, r.record(ctx, cfg.Org, prior)
+	return r.review(ctx, cfg, c, pack)
 }
 
 // claimInput serializes matching verdicts only; unrelated reviews can run in parallel.

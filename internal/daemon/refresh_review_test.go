@@ -469,3 +469,108 @@ func TestValidationReusesTheVerdictOfTheSameHead(t *testing.T) {
 		t.Fatalf("a requested full review should run again, got %+v (%d calls)", fresh, f.calls())
 	}
 }
+
+// A head pushed outside lucy counts as reviewed once lucy's own validation of it passed.
+func TestRefreshOfAnOutsideHeadLucyReviewedIsNarrow(t *testing.T) {
+	f := newRefreshReviewFixture(t)
+	refresh := f.run
+	refresh.Run, refresh.Generation = "f1#3", 3
+	validation := f.run.Task
+	validation.Goal, validation.Delivery, validation.Refresh = "validate the head of pull request #1", tower.DeliveryValidate, ""
+	if c := f.reviewHead(f.submit(validation)); !c.Passed() || c.Mode != review.Full {
+		t.Fatalf("the outside head's own review: %+v", c)
+	}
+	f.run = refresh
+	if c, _ := f.review(); !c.Passed() || c.Mode != review.Refresh {
+		t.Fatalf("want a refresh review, got %+v", c)
+	}
+}
+
+func TestRequestedFullVerdictReplacesTheRecordedOne(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		prior string // the starting head's review
+		setup func(*refreshReviewFixture)
+		mode  review.Mode // of the first plain review
+	}{
+		{name: "validation", prior: "missing", mode: review.Full, setup: func(f *refreshReviewFixture) {
+			f.run.Delivery, f.run.Refresh, f.slot.Refresh = tower.DeliveryValidate, "", ""
+		}},
+		{name: "refresh in full", prior: "missing", mode: review.Full},
+		{name: "narrow refresh", prior: "passed", mode: review.Refresh},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRefreshReviewFixture(t)
+			f.recordPriorPush(tc.prior)
+			if tc.setup != nil {
+				tc.setup(&f)
+			}
+			next := func(full bool, reply string) (review.Completed, int64) {
+				f.run.Generation++
+				f.run.Run, f.run.FullReview = fmt.Sprintf("f1#%d", f.run.Generation), full
+				f.reply(reply)
+				return f.review()
+			}
+			if c, _ := next(false, noReviewFindings); !c.Passed() || c.Mode != tc.mode {
+				t.Fatalf("first plain review: %+v", c)
+			}
+			blocked, seq := next(true, refreshBlocker)
+			if blocked.Passed() || blocked.Mode != review.Full || blocked.ReusedFrom != 0 {
+				t.Fatalf("requested review: %+v", blocked)
+			}
+			if c, _ := next(true, "invalid model response"); c.Error == "" {
+				t.Fatalf("invalid replies should fail the review: %+v", c)
+			}
+			for _, replayed := range []bool{false, true} {
+				if replayed {
+					if err := f.reviews.reviewer.Store.Rebuild(f.reviews.ctx, (review.Projector{}).Name()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if c, _ := next(false, noReviewFindings); c.Passed() || c.Blockers != 1 || c.ReusedFrom != seq {
+					t.Fatalf("replayed=%t: want the requested blocker from %d, got %+v", replayed, seq, c)
+				}
+			}
+			_, seq = next(true, noReviewFindings)
+			if c, _ := next(false, refreshBlocker); !c.Passed() || c.ReusedFrom != seq {
+				t.Fatalf("want the newer requested pass from %d, got %+v", seq, c)
+			}
+		})
+	}
+}
+
+func TestRefreshDocsCheckCoversOnlyWhatTheRefreshChanged(t *testing.T) {
+	for _, tc := range []struct {
+		name, prior, code, doc string
+		keepBase               bool   // the candidate takes the base's own addition as it is
+		want                   string // in the docs prompt; empty when the docs model is not asked
+	}{
+		{name: "surface of the reviewed PR", prior: "passed", code: "auth.go", doc: "guide.md"},
+		{name: "surface the base changed", prior: "passed", code: "base-only.txt", doc: "guide.md", keepBase: true},
+		{name: "resolved conflict in the code", prior: "passed", code: "conflict.txt", doc: "guide.md", want: "+incorrect conflict resolution"},
+		{name: "follow-up edit of the document", prior: "passed", code: "auth.go", doc: "fix.txt", want: "+follow-up fix"},
+		{name: "lost base change", prior: "passed", code: "base-only.txt", doc: "guide.md", want: "-independent base change"},
+		{name: "full review", prior: "missing", code: "auth.go", doc: "guide.md", want: "+package auth"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRefreshReviewFixture(t)
+			f.recordPriorPush(tc.prior)
+			f.cfg.Docs = &review.Docs{Model: "docs-test", Surfaces: []review.Surface{
+				{Name: "guide", Paths: []string{tc.code}, Docs: []string{tc.doc}, Enforcement: review.Hard}}}
+			f.model.docsReply = fmt.Sprintf(`{"stale":[{"surface":"guide","doc":%q,"section":"Use","why":"It is wrong."}]}`, tc.doc)
+			if tc.keepBase {
+				f.commit = f.addCommit("base-only.txt", "independent base change\n", "keep the base's addition")
+			}
+			c, _ := f.review()
+			if c.Error != "" || (c.Mode == review.Refresh) != (tc.prior == "passed") {
+				t.Fatalf("review: %+v", c)
+			}
+			if asked := f.model.lastDocs != ""; asked != (tc.want != "") || c.Passed() == asked {
+				t.Fatalf("docs model asked: %t, review: %+v", asked, c)
+			}
+			if !strings.Contains(f.model.lastDocs, tc.want) {
+				t.Errorf("the docs check did not see %q: %s", tc.want, f.model.lastDocs)
+			}
+		})
+	}
+}

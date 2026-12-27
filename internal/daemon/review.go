@@ -136,7 +136,8 @@ func (r *reviews) Request(ctx context.Context, ri runner.RunInfo, commit string)
 
 func (r *reviews) runReview(cfg review.Config, ri runner.RunInfo, slot worktree.SlotInfo, dir, commit string, st tower.Status, known bool) error {
 	goal, acceptance := ri.Goal, ""
-	input := review.RunInput{Base: slot.BaseSHA, Previous: slot.Refresh, Reuse: (ri.Refresh != "" || ri.Validation()) && !ri.FullReview}
+	input := review.RunInput{Base: slot.BaseSHA, Previous: slot.Refresh, Requested: ri.FullReview,
+		Reuse: (ri.Refresh != "" || ri.Validation()) && !ri.FullReview}
 	if known {
 		acceptance = st.Acceptance
 		// A Pilot respecified while it works keeps the goal it started with, so its review is no
@@ -146,9 +147,10 @@ func (r *reviews) runReview(cfg review.Config, ri runner.RunInfo, slot worktree.
 			input.Spec = review.SpecDigest(goal, acceptance, st.SpecRevision)
 		}
 	}
-	pack, err := r.buildPack(cfg, ri, slot, dir, commit, goal, acceptance, input.Spec)
-	if err == nil && input.Reuse {
-		input.Tree, err = gitOut(r.ctx, dir, "rev-parse", "--verify", "--end-of-options", commit+"^{tree}")
+	pack := review.Pack{Mode: review.Full}
+	var err error
+	if input.Tree, err = gitOut(r.ctx, dir, "rev-parse", "--verify", "--end-of-options", commit+"^{tree}"); err == nil {
+		pack, err = r.buildPack(cfg, ri, slot, dir, commit, goal, acceptance, input)
 	}
 	if err != nil {
 		c := review.Completed{Run: ri.Run, Commit: commit, Model: cfg.Model, Family: cfg.Family, Mode: pack.Mode,
@@ -160,48 +162,47 @@ func (r *reviews) runReview(cfg review.Config, ri runner.RunInfo, slot worktree.
 	return err
 }
 
-func (r *reviews) buildPack(cfg review.Config, ri runner.RunInfo, slot worktree.SlotInfo, dir, commit, goal, acceptance, specDigest string) (review.Pack, error) {
-	pack := review.Pack{Mode: review.Full}
-	if specDigest != "" && ri.Refresh != "" && !ri.Validation() && !ri.FullReview &&
-		slot.Refresh == ri.Head && fullSHA.MatchString(slot.Refresh) {
-		narrow, err := r.reviewedHead(ri, specDigest)
-		if err != nil {
-			return pack, err
-		}
-		if narrow {
-			// If the refresh cannot be shown safely and whole, review the full PR.
-			pack, _ = review.BuildRefreshPack(r.ctx, dir, slot.Refresh, slot.BaseSHA, commit, goal, acceptance, cfg.SecurityPaths, cfg.ContextBytes)
-		}
-	}
-	if pack.Mode != review.Refresh {
-		full, err := review.BuildPack(r.ctx, dir, slot.BaseSHA, commit, goal, acceptance, cfg.SecurityPaths, cfg.ContextBytes)
-		if err != nil {
-			return review.Pack{Mode: review.Full}, err
-		}
-		pack = full
+// buildPack is the full pull request's pack, or for a refresh of a head whose review passed, the
+// refresh's. A verdict on the full pull request with this same code stands for the refresh too.
+func (r *reviews) buildPack(cfg review.Config, ri runner.RunInfo, slot worktree.SlotInfo, dir, commit, goal, acceptance string, input review.RunInput) (review.Pack, error) {
+	full, err := review.BuildPack(r.ctx, dir, slot.BaseSHA, commit, goal, acceptance, cfg.SecurityPaths, cfg.ContextBytes)
+	if err != nil {
+		return review.Pack{Mode: review.Full}, err
 	}
 	if cfg.Docs != nil {
-		changed := pack.DocsChanges()
-		if touched := cfg.Docs.Touched(changed); len(touched) > 0 {
-			docs, err := review.BuildDocsPack(r.ctx, dir, slot.BaseSHA, commit, touched, changed, cfg.ContextBytes)
+		if touched := cfg.Docs.Touched(full.Changed); len(touched) > 0 {
+			docs, err := review.BuildDocsPack(r.ctx, dir, slot.BaseSHA, commit, touched, full.Changed, cfg.ContextBytes)
 			if err != nil {
-				return pack, err
+				return full, err
 			}
-			pack.Docs = &docs
+			full.Docs = &docs
+		}
+	}
+	if input.Spec == "" || ri.Refresh == "" || !input.Reuse || slot.Refresh != ri.Head || !fullSHA.MatchString(slot.Refresh) {
+		return full, nil
+	}
+	if passed, err := r.reviewedHead(ri, input.Spec); err != nil || !passed {
+		return full, err
+	}
+	if recorded, err := r.reviewer.Recorded(r.ctx, cfg, full, ImplementerFamily, input); err != nil || recorded {
+		return full, err
+	}
+	pack, err := review.BuildRefreshPack(r.ctx, dir, slot.Refresh, slot.BaseSHA, commit, goal, acceptance, cfg.SecurityPaths, cfg.ContextBytes)
+	if err != nil {
+		return full, nil // the refresh cannot be shown safely and whole
+	}
+	if cfg.Docs != nil {
+		if pack.Docs, err = review.BuildRefreshDocsPack(r.ctx, dir, commit, cfg.Docs, pack, cfg.ContextBytes); err != nil {
+			return pack, err
 		}
 	}
 	return pack, nil
 }
 
-// reviewedHead reports whether lucy pushed the refresh's starting head and its latest review passed
-// under the goal and acceptance specDigest identifies.
+// reviewedHead reports whether the latest review of the refresh's starting head for this Flight
+// passed under the goal and acceptance specDigest identifies.
 func (r *reviews) reviewedHead(ri runner.RunInfo, specDigest string) (bool, error) {
-	store := r.reviewer.Store
-	pushed, err := runner.PushedRefreshHead(r.ctx, store, ri)
-	if err != nil || !pushed {
-		return false, err
-	}
-	c, ok, err := review.LatestForHead(r.ctx, store, ri.Org, ri.Project, ri.Flight, ri.Head, ri.Generation)
+	c, ok, err := review.LatestForHead(r.ctx, r.reviewer.Store, ri.Org, ri.Project, ri.Flight, ri.Head, ri.Generation)
 	return ok && c.Passed() && c.Spec == specDigest, err
 }
 

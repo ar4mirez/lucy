@@ -300,7 +300,8 @@ binding, under `docs`:
 | `docs.surfaces[].enforcement` | `hard` (the default): stale documents are blockers; `soft`: recorded as minor findings, never blocking |
 
 - **When it runs.** Only when the diff touches a surface's `paths`, after the review's own call
-  succeeded. Otherwise the review's record says it was skipped, and why.
+  succeeded. A [refresh review](refresh.md#what-the-model-reviews) checks only the surfaces the
+  refresh itself changed. Otherwise the review's record says it was skipped, and why.
 - **What it sees.** For each touched surface, the diff of its code and its documents' text at the
   commit (so a change that also updated them is still checked), redacted, secret-like files only
   named, fenced as untrusted data, within the binding's context cap.

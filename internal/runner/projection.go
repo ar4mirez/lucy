@@ -350,17 +350,6 @@ const runColumns = `run, version, queued_seq, org, project, flight, generation, 
 	fence, expires_ns, earned_ns, accepted, activity_ns, asking, question, question_id, given, given_after, answered, stop, pr, reason,
 	input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_micros, push_commit, push_branch, push_decision_seq, push_withdrawn, pushed, report, proven, placed, probed`
 
-// PushedRefreshHead reports whether an earlier run of this Flight pushed the refresh's exact
-// starting commit to its branch.
-func PushedRefreshHead(ctx context.Context, q rowQuerier, refresh RunInfo) (bool, error) {
-	var pushed bool
-	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM runner_runs
-		WHERE org = ? AND project = ? AND flight = ? AND generation < ? AND state = ? AND pushed = 1
-		  AND push_commit = ? AND push_branch = ?)`,
-		refresh.Org, refresh.Project, refresh.Flight, refresh.Generation, StateDone, refresh.Head, refresh.Refresh).Scan(&pushed)
-	return pushed, err
-}
-
 type rowScanner interface{ Scan(dest ...any) error }
 
 func scanRun(r rowScanner) (RunInfo, error) {
