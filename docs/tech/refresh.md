@@ -41,9 +41,8 @@ A flight refreshing its branch is `dispatched`, `flying` or `asking`, so it merg
 A refresh gets a narrower review when Lucy pushed its starting head for this Flight, the latest review
 of that exact head passed, and the goal and acceptance have stayed the same. The reviewer uses those
 criteria as context and looks for regressions caused by the refresh. A missing, incomplete or
-blocking prior verdict, an outside push, a respecified Flight, or a validation-only run gets a full
-review. A prior review from before scope was recorded can qualify if the Flight has never been
-respecified and the prior run used the same goal.
+blocking prior verdict, one that did not record its goal and acceptance, an outside push, a
+respecified Flight, or a validation-only run gets a full review.
 
 The pack compares the candidate to both the prior PR head and the incoming base. These comparisons
 show lost changes from either side, conflict resolutions, edits in the merge and follow-up fixes.
@@ -55,9 +54,9 @@ in the full PR is security-sensitive. The docs check still uses the full PR diff
 
 Identical inputs of a refresh or validation-only run reuse the first completed verdict, including any
 blockers. The identity includes the candidate tree, base and starting head, Flight goal and
-acceptance, review mode, reviewer settings and prompt. An attempt that could not complete can run
-again in a later refresh. Review results record their mode and the event sequence of any reused
-verdict. Read these with `lucy events --run '<org>/<run>'`.
+acceptance, review mode, reviewer settings and prompt, but not the daily token budget. An attempt that
+could not complete can run again in a later refresh. Review results record their mode and the event
+sequence of any reused verdict. Read these with `lucy events --run '<org>/<run>'`.
 
 ## lucy refresh
 

@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -81,7 +82,7 @@ func newRefreshReviewFixture(t *testing.T) refreshReviewFixture {
 	f.commit = f.addCommit("fix.txt", "follow-up fix\n", "fix after merge")
 
 	f.run = runner.RunInfo{Task: runner.Task{Run: "f1#2", Org: "acme", Project: "web", Flight: "f1", Generation: 2,
-		Goal: f.status.Goal, Head: head, Refresh: "lucy/f1-1", PullRequest: 1, Base: "main"}}
+		Goal: f.status.Goal, Head: head, Refresh: "lucy/f1-1", PullRequest: 1, Base: "main"}, QueuedSeq: 10}
 	f.slot = worktree.SlotInfo{Path: f.dir, BaseSHA: base, Refresh: head}
 	return f
 }
@@ -111,13 +112,16 @@ func (f refreshReviewFixture) recordPriorPush(outcome string) {
 	ctx, store := f.reviews.ctx, f.reviews.reviewer.Store
 	const prior = "f1#1"
 	stream := runner.Stream(f.run.Org, prior)
-	events, err := store.Append(ctx, stream, eventstore.NoStream, "daemon",
-		runner.Queued{Org: f.run.Org, Project: f.run.Project, Flight: f.run.Flight, Generation: 1, Goal: f.run.Goal, Base: f.run.Base},
+	if err := runner.NewBroker(store, nil).Submit(ctx, runner.Task{Run: prior, Org: f.run.Org, Project: f.run.Project,
+		Flight: f.run.Flight, Generation: 1, Goal: f.status.Goal, Base: f.run.Base}); err != nil {
+		f.Fatal(err)
+	}
+	events, err := store.Append(ctx, stream, 1, "daemon",
 		runner.Leased{Runner: "acme-host-1", Placement: runner.PlacementHost, ExpiresAt: sim.Epoch.AddDate(0, 0, 1)})
 	if err != nil {
 		f.Fatal(err)
 	}
-	fence := events[1].Seq
+	fence := events[0].Seq
 	if outcome != "missing" {
 		c := review.Completed{Run: prior, Commit: f.run.Head, Model: f.cfg.Model, Family: f.cfg.Family, Mode: review.Full,
 			Spec: review.SpecDigest(f.status.Goal, f.status.Acceptance, f.status.SpecRevision)}
@@ -126,6 +130,8 @@ func (f refreshReviewFixture) recordPriorPush(outcome string) {
 			c.Blockers = 1
 		case "failed":
 			c.Error = "review unavailable"
+		case "no digest":
+			c.Mode, c.Spec = "", ""
 		}
 		if _, err := store.Append(ctx, review.Stream(f.run.Org), eventstore.AnyVersion, "daemon", c); err != nil {
 			f.Fatal(err)
@@ -148,6 +154,29 @@ func (f refreshReviewFixture) review() (review.Completed, int64) {
 		f.Fatalf("review missing: %+v, %v", c, err)
 	}
 	return c, seq
+}
+
+// submit queues task as the Tower does and returns the run as the daemon's review reads it.
+func (f refreshReviewFixture) submit(task runner.Task) runner.RunInfo {
+	f.Helper()
+	broker := runner.NewBroker(f.reviews.reviewer.Store, nil)
+	if err := broker.Submit(f.reviews.ctx, task); err != nil {
+		f.Fatal(err)
+	}
+	ri, err := broker.Run(f.reviews.ctx, task.Run)
+	if err != nil {
+		f.Fatal(err)
+	}
+	return ri
+}
+
+// reviewHead reviews the refresh's starting head as ri, recording the verdict the daemon would.
+func (f refreshReviewFixture) reviewHead(ri runner.RunInfo) review.Completed {
+	f.Helper()
+	f.run, f.commit = ri, f.slot.Refresh
+	f.slot.BaseSHA, f.slot.Refresh = f.oldBase, ""
+	c, _ := f.review()
+	return c
 }
 
 func (f refreshReviewFixture) reply(text string) {
@@ -215,6 +244,7 @@ func TestRefreshUsesFullReviewWithoutAnUnchangedPassedHead(t *testing.T) {
 		{name: "no record", prior: "missing"},
 		{name: "failed", prior: "failed"},
 		{name: "blocked", prior: "blocked"},
+		{name: "passed without a spec digest", prior: "no digest"},
 		{name: "outside push", prior: "passed", change: func(f *refreshReviewFixture) {
 			f.run.Head, f.slot.Refresh = f.oldBase, f.oldBase
 		}},
@@ -245,6 +275,66 @@ func TestRefreshUsesFullReviewWithoutAnUnchangedPassedHead(t *testing.T) {
 	}
 }
 
+// The run record caps its goal, so the spec a review is about comes from the Flight.
+func TestRefreshOfAFlightWithALongGoalReviewsOnlyTheRefresh(t *testing.T) {
+	const ending = "and keep the session across restarts"
+	for _, reproved := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reproved=%t", reproved), func(t *testing.T) {
+			f := newRefreshReviewFixture(t)
+			f.status.Goal = strings.Repeat("sign-in detail ", 150) + ending
+			f.recordPriorPush("missing")
+			task := f.run.Task
+			task.Goal = f.status.Goal
+			var prior runner.RunInfo
+			if reproved {
+				validation := task
+				validation.Goal, validation.Delivery, validation.Refresh = "validate the head of pull request #1", tower.DeliveryValidate, ""
+				prior = f.submit(validation)
+				task.Run, task.Generation = "f1#3", 3
+			} else {
+				var err error
+				if prior, err = runner.NewBroker(f.reviews.reviewer.Store, nil).Run(f.reviews.ctx, "f1#1"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c := f.reviewHead(prior); !c.Passed() || c.Mode != review.Full {
+				t.Fatalf("the head's own review: %+v", c)
+			}
+			if _, user := f.prompt(); !strings.Contains(user, ending) {
+				t.Error("the head was reviewed against part of the goal")
+			}
+			f.run = f.submit(task)
+			c, _ := f.review()
+			if _, user := f.prompt(); !c.Passed() || c.Mode != review.Refresh || !strings.Contains(user, ending) {
+				t.Fatalf("want a refresh review with the whole goal as context, got %+v", c)
+			}
+		})
+	}
+}
+
+// A Pilot keeps the goal it started with, so the review of what it pushes after a respecification
+// does not show that the head meets the new goal.
+func TestRefreshAfterARespecificationDuringTheRunUsesFullReview(t *testing.T) {
+	f := newRefreshReviewFixture(t)
+	f.recordPriorPush("missing")
+	prior, err := runner.NewBroker(f.reviews.reviewer.Store, nil).Run(f.reviews.ctx, "f1#1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.status.Goal, f.status.SpecRevision = "implement single sign-on", prior.QueuedSeq+1
+	if c := f.reviewHead(prior); !c.Passed() {
+		t.Fatalf("the head's own review: %+v", c)
+	}
+	if _, user := f.prompt(); !strings.Contains(user, prior.Goal) || strings.Contains(user, f.status.Goal) {
+		t.Error("the run was not reviewed against the goal it started with")
+	}
+	f.run.Goal, f.run.QueuedSeq = f.status.Goal, f.status.SpecRevision+1
+	c, _ := f.review()
+	if _, user := f.prompt(); c.Mode != review.Full || !strings.Contains(user, f.status.Goal) {
+		t.Fatalf("want a full review against the new goal, got %+v", c)
+	}
+}
+
 func TestRefreshReusesCompletedBlockersForIdenticalCode(t *testing.T) {
 	f := newRefreshReviewFixture(t)
 	f.recordPriorPush("passed")
@@ -261,6 +351,7 @@ func TestRefreshReusesCompletedBlockersForIdenticalCode(t *testing.T) {
 	}
 	f.run.Run, f.run.Generation = "f1#3", 3
 	f.commit = f.git("commit-tree", f.commit+"^{tree}", "-p", f.run.Head, "-p", f.slot.BaseSHA, "-m", "retry")
+	f.cfg.DailyTokens *= 2 // the owner raises the budget: the code and its reviewer are the same
 	f.reply(noReviewFindings)
 	cached, _ := f.review()
 	if cached.Passed() || cached.ReusedFrom != seq || cached.Blockers != 1 || len(cached.Findings) != 1 ||

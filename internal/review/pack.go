@@ -233,7 +233,7 @@ func buildPack(ctx context.Context, dir, commit, goal, acceptance string, extraS
 // pathPatch excludes descendants when a file became a directory or the reverse. Git otherwise
 // expands even literal directory pathspecs to include their contents.
 func pathPatch(ctx context.Context, dir, from, to, name string) (string, error) {
-	return gitText(ctx, dir, "--no-literal-pathspecs", "diff", "--no-color", "--no-ext-diff",
+	return gitText(ctx, dir, "--no-literal-pathspecs", "diff", "--no-color", "--full-index", "--no-ext-diff",
 		"--no-textconv", "--no-renames", "--end-of-options", from, to, "--",
 		":(literal)"+name, ":(exclude,literal)"+name+"/")
 }

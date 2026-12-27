@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"sync"
 
 	"github.com/ar4mirez/lucy/internal/eventstore"
@@ -136,15 +135,18 @@ func (r *reviews) Request(ctx context.Context, ri runner.RunInfo, commit string)
 }
 
 func (r *reviews) runReview(cfg review.Config, ri runner.RunInfo, slot worktree.SlotInfo, dir, commit string, st tower.Status, known bool) error {
-	goal := ri.Goal
-	if ri.FullReview && ri.Validation() && known && st.Goal != "" {
-		goal = st.Goal
-	}
+	goal, acceptance := ri.Goal, ""
 	input := review.RunInput{Base: slot.BaseSHA, Previous: slot.Refresh, Reuse: (ri.Refresh != "" || ri.Validation()) && !ri.FullReview}
 	if known {
-		input.Spec = review.SpecDigest(goal, st.Acceptance, st.SpecRevision)
+		acceptance = st.Acceptance
+		// A Pilot respecified while it works keeps the goal it started with, so its review is no
+		// evidence about the Flight's current spec. A validation run has no goal of its own.
+		if st.Goal != "" && (ri.Validation() || ri.QueuedSeq > st.SpecRevision) {
+			goal = st.Goal
+			input.Spec = review.SpecDigest(goal, acceptance, st.SpecRevision)
+		}
 	}
-	pack, err := r.buildPack(cfg, ri, slot, dir, commit, goal, st, input.Spec, known)
+	pack, err := r.buildPack(cfg, ri, slot, dir, commit, goal, acceptance, input.Spec)
 	if err == nil && input.Reuse {
 		input.Tree, err = gitOut(r.ctx, dir, "rev-parse", "--verify", "--end-of-options", commit+"^{tree}")
 	}
@@ -158,15 +160,11 @@ func (r *reviews) runReview(cfg review.Config, ri runner.RunInfo, slot worktree.
 	return err
 }
 
-func (r *reviews) buildPack(cfg review.Config, ri runner.RunInfo, slot worktree.SlotInfo, dir, commit, goal string, st tower.Status, specDigest string, known bool) (review.Pack, error) {
+func (r *reviews) buildPack(cfg review.Config, ri runner.RunInfo, slot worktree.SlotInfo, dir, commit, goal, acceptance, specDigest string) (review.Pack, error) {
 	pack := review.Pack{Mode: review.Full}
-	acceptance := st.Acceptance
-	if !known {
-		acceptance = ""
-	}
-	if known && st.Goal == ri.Goal && ri.Refresh != "" && !ri.Validation() && !ri.FullReview &&
+	if specDigest != "" && ri.Refresh != "" && !ri.Validation() && !ri.FullReview &&
 		slot.Refresh == ri.Head && fullSHA.MatchString(slot.Refresh) {
-		narrow, err := r.reviewedHead(ri, specDigest, st.SpecRevision)
+		narrow, err := r.reviewedHead(ri, specDigest)
 		if err != nil {
 			return pack, err
 		}
@@ -195,26 +193,16 @@ func (r *reviews) buildPack(cfg review.Config, ri runner.RunInfo, slot worktree.
 	return pack, nil
 }
 
-func (r *reviews) reviewedHead(ri runner.RunInfo, specDigest string, revision int64) (bool, error) {
+// reviewedHead reports whether lucy pushed the refresh's starting head and its latest review passed
+// under the goal and acceptance specDigest identifies.
+func (r *reviews) reviewedHead(ri runner.RunInfo, specDigest string) (bool, error) {
 	store := r.reviewer.Store
 	pushed, err := runner.PushedRefreshHead(r.ctx, store, ri)
 	if err != nil || !pushed {
 		return false, err
 	}
 	c, ok, err := review.LatestForHead(r.ctx, store, ri.Org, ri.Project, ri.Flight, ri.Head, ri.Generation)
-	if err != nil || !ok || !c.Passed() {
-		return false, err
-	}
-	if c.Spec != "" {
-		return c.Spec == specDigest, nil
-	}
-	// Before reviews recorded spec digests, the dispatch supplied the acceptance for the
-	// lifetime of a Flight that was never respecified. The queued run records its goal.
-	if c.Mode != "" || revision != 0 {
-		return false, nil
-	}
-	previous, err := runner.ReadRun(r.ctx, store, c.Run)
-	return err == nil && strings.TrimSpace(previous.Goal) != "" && previous.Goal == ri.Goal, err
+	return ok && c.Passed() && c.Spec == specDigest, err
 }
 
 func (r *reviews) wait() { r.wg.Wait() }

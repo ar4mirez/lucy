@@ -59,7 +59,10 @@ func (r *Reviewer) ReviewRun(ctx context.Context, cfg Config, run, commit string
 		docsPrompt = DocsPrompt(*pack.Docs)
 	}
 	// The generated prompts, schema and output limit keep cached verdicts tied to the actual
-	// review contract as well as its configured model, route, and context.
+	// review contract as well as its configured model, route, and context. The daily token budget
+	// decides only whether a review runs, never its verdict.
+	settings := cfg
+	settings.DailyTokens = 0
 	c.Input = digest(struct {
 		Input                     RunInput
 		Config                    Config
@@ -69,7 +72,7 @@ func (r *Reviewer) ReviewRun(ctx context.Context, cfg Config, run, commit string
 		Schema                    map[string]any
 		MaxReply                  int
 	}{
-		Input: input, Config: cfg, Mode: c.Mode, Implementer: implFamily, System: system, User: user,
+		Input: input, Config: settings, Mode: c.Mode, Implementer: implFamily, System: system, User: user,
 		DocsSystem: docsSystemPrompt, DocsUser: docsPrompt, Schema: findingsSchema, MaxReply: maxTokensReply,
 	})
 	release, err := r.claimInput(ctx, c.Input)

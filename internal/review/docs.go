@@ -74,7 +74,7 @@ func BuildDocsPack(ctx context.Context, dir, base, commit string, surfaces []Sur
 				p.Omitted = append(p.Omitted, "omitted: secret-like file "+name)
 				continue
 			}
-			d, err := gitText(ctx, dir, "diff", "--no-color", "--no-ext-diff", "--no-renames", "--end-of-options", base, commit, "--", name)
+			d, err := gitText(ctx, dir, "diff", "--no-color", "--full-index", "--no-ext-diff", "--no-renames", "--end-of-options", base, commit, "--", name)
 			if err != nil {
 				return DocsPack{}, err
 			}
