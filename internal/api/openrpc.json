@@ -1385,7 +1385,7 @@
               "type": "integer"
             },
             "answer": {
-              "description": "The owner's answer to the run's question, relayed by the Tower. Give it to the work once, then acknowledge it; it comes again in every result until acknowledged.",
+              "description": "The owner's answer to the run's question, relayed by the Tower. Give it to the work once, then acknowledge it; it comes again in every result until acknowledged or the run is told to stop.",
               "type": "string"
             },
             "asking": {
@@ -1406,7 +1406,7 @@
               "type": "string"
             },
             "stop": {
-              "description": "The Tower asked for the run to stop: stop the work and finish the run as stopped.",
+              "description": "The Tower or the daemon asked for the run to stop: stop the work and finish the run as stopped.",
               "type": "boolean"
             },
             "worktree_error": {

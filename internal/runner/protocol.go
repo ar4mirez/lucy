@@ -346,6 +346,9 @@ type Beat struct {
 	Question string    // with Answer: the id of the question it answers, to acknowledge
 	Reissued bool      // with Answer: the run's capability was already reissued for it (Broker.MarkReissued)
 	Asking   bool      // the run's last recorded event is a question still waiting on an answer
+	// AnswerLost is set when the owner's answer was lost before the runner acknowledged it and the
+	// run has streamed nothing since: the runner asks its question again.
+	AnswerLost bool
 	// Capability is the run's renewed capability token, replacing the lease's, when the daemon
 	// issued one. Like Lease.Capability it is kept in memory only.
 	Capability string

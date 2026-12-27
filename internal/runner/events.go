@@ -71,6 +71,10 @@ type StopRequested struct {
 	Reason string `json:"reason,omitempty"`
 }
 
+// AccessWindowReached is the StopRequested reason of a run whose gateway access window ended while
+// it was working. It stays the run's reason when the run then finishes as stopped or failed.
+const AccessWindowReached = "access window of 4h reached"
+
 // Answered records that the Tower relayed the owner's answer to the run's question under Fence.
 // Only the answer's digest is kept: its text goes to the runner on each heartbeat until the runner
 // acknowledges it (Renewed.Answered), and never into the log.

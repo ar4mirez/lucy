@@ -174,15 +174,18 @@ func (s *Server) runnerHeartbeat(ctx context.Context, p *api.HeartbeatParams) (a
 		return s.capabilityWithAnswer(ctx, b, res, p, beat)
 	}
 	// A live lease's token is renewed on each heartbeat and the one before it rotated out, up to
-	// MaxTTL from its window's start; a revoked token is not renewed. A lease that ran out gets no
-	// heartbeat, and the daemon's expiry timer revokes its tokens. Past MaxTTL nothing renews it,
-	// and the run keeps what it has until its token lapses: the owner's next answer, if it is
-	// parked on a question, starts a new window.
+	// MaxTTL from its window's start. At the cap, stop active work and let a parked run, or
+	// one whose answer was lost and is asked for again, keep its lease so the owner's answer can
+	// open a new window.
 	tok, _, err := s.opts.Capabilities.Renew(ctx, p.Run, p.Fence)
 	switch {
 	case err == nil:
 		res.Capability = tok
-	case errors.Is(err, capability.ErrUnknown), errors.Is(err, capability.ErrRevoked), errors.Is(err, capability.ErrExpired):
+	case errors.Is(err, capability.ErrUnknown), errors.Is(err, capability.ErrRevoked):
+	case errors.Is(err, capability.ErrExpired):
+		if !beat.Asking && !beat.AnswerLost {
+			return s.stopRunOnHeartbeat(ctx, b, res, p, runner.AccessWindowReached)
+		}
 	default:
 		return api.HeartbeatResult{}, err
 	}
@@ -192,10 +195,8 @@ func (s *Server) runnerHeartbeat(ctx context.Context, p *api.HeartbeatParams) (a
 // capabilityWithAnswer answers a heartbeat that carries the owner's answer to a parked run: the
 // first with a new capability, same scope, its own MaxTTL (capability.Issuer.Reissue), and each
 // one that gives the same answer again with a renewal, up to that same MaxTTL. A run with no capability
-// has none to give. When the daemon cannot give the run one, because the access it had was revoked
-// or its lease is gone, the run is ended instead of resumed into a gateway refusal: the daemon
-// stops it with the reason recorded on its stop request, where the owner reads it, and revokes its
-// tokens.
+// has none to give. An exhausted answer window, revoked access, or a lost lease stops the run
+// without delivering the answer.
 func (s *Server) capabilityWithAnswer(ctx context.Context, b *runner.Broker, res api.HeartbeatResult, p *api.HeartbeatParams, beat runner.Beat) (api.HeartbeatResult, error) {
 	var tok string
 	var err error
@@ -208,20 +209,27 @@ func (s *Server) capabilityWithAnswer(ctx context.Context, b *runner.Broker, res
 	case err == nil:
 		res.Capability = tok
 		return res, nil
-	case errors.Is(err, capability.ErrUnknown), errors.Is(err, capability.ErrExpired):
+	case errors.Is(err, capability.ErrUnknown):
 		return res, nil
-	case errors.Is(err, capability.ErrRevoked), errors.Is(err, capability.ErrRunEnded):
-		reason := "the run's gateway access was revoked while it waited for the owner, so its answer cannot resume it: start a new run with it"
-		if errors.Is(err, capability.ErrRunEnded) {
-			reason = "the run's lease ended while it waited for the owner, so its answer cannot resume it: start a new run with it"
-		}
-		if err := b.StopWith(ctx, p.Run, p.Fence, reason); err != nil {
-			return api.HeartbeatResult{}, err
-		}
-		res.Stop, res.Answer, res.Question = true, "", ""
-		return res, s.revokeRun(ctx, p.Run, p.Fence, "stopped")
+	case errors.Is(err, capability.ErrExpired):
+		return s.stopRunOnHeartbeat(ctx, b, res, p, runner.AccessWindowReached)
+	case errors.Is(err, capability.ErrRevoked):
+		return s.stopRunOnHeartbeat(ctx, b, res, p, "the run's gateway access was revoked while it waited for the owner, so its answer cannot resume it: start a new run with it")
+	case errors.Is(err, capability.ErrRunEnded):
+		return s.stopRunOnHeartbeat(ctx, b, res, p, "the run's lease ended while it waited for the owner, so its answer cannot resume it: start a new run with it")
+	default:
+		return api.HeartbeatResult{}, err
 	}
-	return api.HeartbeatResult{}, err
+}
+
+// stopRunOnHeartbeat records the reason the owner will see, withholds the answer, and drops the
+// run's gateway access.
+func (s *Server) stopRunOnHeartbeat(ctx context.Context, b *runner.Broker, res api.HeartbeatResult, p *api.HeartbeatParams, reason string) (api.HeartbeatResult, error) {
+	if err := b.StopWith(ctx, p.Run, p.Fence, reason); err != nil {
+		return api.HeartbeatResult{}, err
+	}
+	res.Stop, res.Answer, res.Question = true, "", ""
+	return res, s.revokeRun(ctx, p.Run, p.Fence, "stopped")
 }
 
 // runnerSlot reports how a held run's worktree stands. It reads only: the fence is checked without
