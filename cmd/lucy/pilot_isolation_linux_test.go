@@ -26,7 +26,7 @@ const (
 	isolationProject = "fixture"
 	// The Pilot's flight has a long name and its goal names "$VAR/path": as variables of the
 	// processes berth starts, a mediated org's berth would refuse both as credentials.
-	pilotFlight = "socket-path-221-r2"
+	pilotFlight = "socket-path-placement-221-r2"
 	pilotRun    = pilotFlight + "#1"
 	pilotGoal   = "Run the isolation fixture without reading $XDG_RUNTIME_DIR/lucy/lucy.sock"
 	foreignRun  = "foreign#1"

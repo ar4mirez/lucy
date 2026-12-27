@@ -928,9 +928,8 @@ func (p *Pool) basePath(repo Repo) string {
 // baseClone returns the repository's bare clone, making it on first use: a bare repository whose
 // origin is the remote, fetched into refs/remotes/origin. A clone left with no origin (making it
 // stopped before the remote was added) is given its origin while it holds no refs; an existing
-// clone of another remote, or one with refs and no origin, is refused. A clone that has the
-// origin but no fetch refspec (its origin added by hand, or making it stopped between the two
-// steps) is given the refspec, for without one a fetch updates no refs/remotes/origin ref.
+// clone of another remote, or one with refs and no origin, is refused. An existing clone of the
+// right remote has its fetch refspecs repaired if needed.
 func (p *Pool) baseClone(ctx context.Context, repo Repo) (string, error) {
 	dir := p.basePath(repo)
 	g := p.git()
@@ -958,18 +957,8 @@ func (p *Pool) baseClone(ctx context.Context, repo Repo) (string, error) {
 		case url != repo.Remote:
 			return "", fmt.Errorf("%w: %s/%s is a clone of %q, not %q", ErrInvalid, repo.Org, repo.Name, url, repo.Remote)
 		default:
-			spec, err := g.run(ctx, dir, "config", "--get-all", "remote.origin.fetch")
-			switch {
-			case errors.As(err, &ee) && ee.ExitCode() == 1:
-				if _, err := g.run(ctx, dir, "config", "remote.origin.fetch", originRefspec); err != nil {
-					return "", err
-				}
-			case err != nil:
+			if err := repairOriginFetch(ctx, g, dir); err != nil {
 				return "", err
-			case strings.TrimSpace(spec) == "":
-				if _, err := g.run(ctx, dir, "config", "--replace-all", "remote.origin.fetch", originRefspec); err != nil {
-					return "", err
-				}
 			}
 			return dir, nil
 		}
@@ -987,6 +976,93 @@ func (p *Pool) baseClone(ctx context.Context, repo Repo) (string, error) {
 		}
 	}
 	return dir, nil
+}
+
+func repairOriginFetch(ctx context.Context, g git, dir string) error {
+	const key = "remote.origin.fetch"
+	// Include each key so git.run cannot trim whitespace from the first value.
+	values, err := g.run(ctx, dir, "config", "--null", "--get-regexp", `^remote\.origin\.fetch$`)
+	var ee *exec.ExitError
+	if err != nil && !(errors.As(err, &ee) && ee.ExitCode() == 1) {
+		return err
+	}
+	hasOriginMapping := false
+	removed := make(map[string]bool)
+	for entry := range strings.SplitSeq(strings.TrimSuffix(values, "\x00"), "\x00") {
+		if entry == "" {
+			continue
+		}
+		_, spec, _ := strings.Cut(entry, "\n")
+		if spec == originRefspec {
+			hasOriginMapping = true
+			continue
+		}
+		if removed[spec] {
+			continue
+		}
+		compatible, err := compatibleFetchRefspec(ctx, g, dir, spec)
+		if err != nil {
+			return err
+		}
+		if compatible {
+			continue
+		}
+		if _, err := g.run(ctx, dir, "config", "--fixed-value", "--unset-all", "--", key, spec); err != nil {
+			return err
+		}
+		removed[spec] = true
+	}
+	if !hasOriginMapping {
+		_, err := g.run(ctx, dir, "config", "--add", key, originRefspec)
+		return err
+	}
+	return nil
+}
+
+// The pool needs every remote branch and owns its tracking refs and local branches. In particular,
+// a fetch with --prune must never treat the pool's local branches as copies of upstream refs.
+func compatibleFetchRefspec(ctx context.Context, g git, dir, spec string) (bool, error) {
+	src, dst, _ := strings.Cut(strings.TrimPrefix(spec, "+"), ":")
+	if exclude, negative := strings.CutPrefix(src, "^"); negative {
+		// Git can match a short exclusion against a branch name.
+		if src != spec || !strings.HasPrefix(exclude, "refs/") || refspecTouches(exclude, "refs/heads") {
+			return false, nil
+		}
+		src = exclude
+	} else {
+		if spec == "" || spec == "+" || strings.Contains(src, "*") != strings.Contains(dst, "*") {
+			return false, nil
+		}
+		if dst != "" && (!strings.HasPrefix(dst, "refs/") || refspecTouches(dst, "refs/heads") ||
+			refspecTouches(dst, "refs/remotes/origin")) {
+			return false, nil
+		}
+	}
+	for _, ref := range []string{src, dst} {
+		if ref == "" {
+			continue // An empty source means HEAD, and an empty destination writes no ref.
+		}
+		if strings.HasPrefix(ref, "-") {
+			return false, nil
+		}
+		_, err := g.run(ctx, dir, "check-ref-format", "--allow-onelevel", "--refspec-pattern", ref)
+		if err != nil {
+			var ee *exec.ExitError
+			if errors.As(err, &ee) && ee.ExitCode() == 1 {
+				return false, nil
+			}
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func refspecTouches(pattern, namespace string) bool {
+	prefix, _, wildcard := strings.Cut(pattern, "*")
+	if wildcard {
+		return strings.HasPrefix(namespace+"/", prefix) || strings.HasPrefix(prefix, namespace+"/")
+	}
+	return pattern == namespace || strings.HasPrefix(pattern, namespace+"/") || strings.HasPrefix(namespace, pattern+"/")
 }
 
 // check validates repo and makes the pool's root.
