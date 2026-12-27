@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.64.0"
+    "version": "1.65.0"
   },
   "servers": [
     {
@@ -295,7 +295,7 @@
     },
     {
       "name": "events.list",
-      "summary": "Events from the log after a sequence number, oldest first.",
+      "summary": "Events from the log after a sequence number, oldest first. A run filter includes the run's review results.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -2657,7 +2657,7 @@
     },
     {
       "name": "flights.refresh",
-      "summary": "Recover, as the owner, a flight's open pull request (lucy refresh). One that is behind its base or conflicts with it gets a new run of the flight that merges the base into the branch, resolves the conflicts and pushes through the push gate. One that is up to date but whose head has no verified proof gets a run that checks and reviews that head and, when they pass, signs lucy's proof of it. No gate is loosened: the merge is then decided as any other. A holder flight is only re-proved; lucy updates its branch itself.",
+      "summary": "Recover, as the owner, a flight's open pull request (lucy refresh). One that is behind its base or conflicts with it gets a new run of the flight that merges the base into the branch, resolves the conflicts and pushes through the push gate. One that is up to date but whose head has no verified proof gets a run that checks and reviews that head and, when they pass, signs lucy's proof of it. With full_review, the owner can request a fresh full model review, including of an up-to-date head. A holder flight is only re-proved; lucy updates its branch itself.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -2668,6 +2668,14 @@
             "maxLength": 200,
             "minLength": 1,
             "type": "string"
+          }
+        },
+        {
+          "name": "full_review",
+          "description": "Run a fresh full model review. Also review an up-to-date head whose proof already verifies.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
           }
         }
       ],
@@ -7558,9 +7566,17 @@
               },
               "type": "array"
             },
+            "mode": {
+              "description": "When done: full or refresh.",
+              "type": "string"
+            },
             "passed": {
               "description": "When done: no blocker, and the review ran.",
               "type": "boolean"
+            },
+            "reused_from": {
+              "description": "Sequence of the review.completed event whose verdict was reused.",
+              "type": "integer"
             },
             "same_family": {
               "description": "The reviewer's model family is the implementer's.",
@@ -7888,9 +7904,17 @@
               },
               "type": "array"
             },
+            "mode": {
+              "description": "When done: full or refresh.",
+              "type": "string"
+            },
             "passed": {
               "description": "When done: no blocker, and the review ran.",
               "type": "boolean"
+            },
+            "reused_from": {
+              "description": "Sequence of the review.completed event whose verdict was reused.",
+              "type": "integer"
             },
             "same_family": {
               "description": "The reviewer's model family is the implementer's.",

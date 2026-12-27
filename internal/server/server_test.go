@@ -16,10 +16,39 @@ import (
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/eventstore"
+	"github.com/ar4mirez/lucy/internal/review"
 	"github.com/ar4mirez/lucy/internal/runner"
 )
 
 var ctx = context.Background()
+
+func TestRunEventsIncludeOnlyItsOwnReviewResults(t *testing.T) {
+	f := start(t, os.Geteuid(), 0, nil)
+	target := review.Completed{Run: "f1#2", Mode: review.Refresh, ReusedFrom: 1, Blockers: 2}
+	first, err := f.store.Append(ctx, runner.Stream("acme", target.Run), eventstore.AnyVersion, "test", note{Text: "start"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Append(ctx, review.Stream("beta"), eventstore.AnyVersion, "daemon", target); err != nil {
+		t.Fatal(err)
+	}
+	result, err := f.store.Append(ctx, review.Stream("acme"), eventstore.AnyVersion, "daemon", target, review.Completed{Run: "f1#20"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := api.EventsParams{Run: "acme/f1#2", Limit: 1}
+	page, err := f.client.Events(ctx, p)
+	if err != nil || len(page.Events) != 1 || page.Next != first[0].Seq || !page.More {
+		t.Fatalf("first page: %+v, %v", page, err)
+	}
+	p.AfterSeq = page.Next
+	page, err = f.client.Events(ctx, p)
+	var got review.Completed
+	if err != nil || len(page.Events) != 1 || page.Next != result[0].Seq || page.More ||
+		json.Unmarshal(page.Events[0].Payload, &got) != nil || got.Mode != target.Mode || got.ReusedFrom != target.ReusedFrom {
+		t.Fatalf("review result page: %+v, %v", page, err)
+	}
+}
 
 func TestRoundTrip(t *testing.T) {
 	f := start(t, os.Geteuid(), 0, nil)

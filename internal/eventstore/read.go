@@ -65,6 +65,21 @@ func (s *Store) ReadStreamAfter(ctx context.Context, stream string, afterSeq int
 	return scanEvents(rows)
 }
 
+// ReadStreamWithRunResults reads a run stream and the result events that name that run in
+// another stream, in sequence order. Each cursor applies to both streams.
+func (s *Store) ReadStreamWithRunResults(ctx context.Context, stream, results, resultType, run string, afterSeq int64, limit int) ([]Event, error) {
+	rows, err := s.reader.QueryContext(ctx,
+		`SELECT `+eventColumns+` FROM events WHERE stream = ? AND seq > ?
+		UNION ALL
+		SELECT `+eventColumns+` FROM events WHERE stream = ? AND seq > ? AND type = ? AND json_extract(payload, '$.run') = ?
+		ORDER BY seq LIMIT ?`,
+		stream, afterSeq, results, afterSeq, resultType, run, clampLimit(limit))
+	if err != nil {
+		return nil, err
+	}
+	return scanEvents(rows)
+}
+
 // Replay calls fn for every event after afterSeq, in log order, reading in batches.
 func (s *Store) Replay(ctx context.Context, afterSeq int64, fn func(Event) error) error {
 	for {

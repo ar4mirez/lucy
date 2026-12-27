@@ -12,6 +12,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/audit"
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/policy"
+	"github.com/ar4mirez/lucy/internal/review"
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/spec"
 )
@@ -188,7 +189,9 @@ func (s *Server) events(ctx context.Context, p *api.EventsParams) (api.EventsPag
 		if !ok || org == "" || run == "" {
 			return api.EventsPage{}, api.FieldError(api.CodeInvalidParams, "run", "name a run as <org>/<run>, for example acme/f1#2")
 		}
-		evs, err = s.opts.Store.ReadStreamAfter(ctx, runner.Stream(org, runner.NormalizeRunSeparator(run)), p.AfterSeq, limit+1)
+		run = runner.NormalizeRunSeparator(run)
+		evs, err = s.opts.Store.ReadStreamWithRunResults(ctx, runner.Stream(org, run), review.Stream(org),
+			(review.Completed{}).EventType(), run, p.AfterSeq, limit+1)
 	} else {
 		evs, err = s.opts.Store.ReadAfter(ctx, p.AfterSeq, limit+1)
 	}

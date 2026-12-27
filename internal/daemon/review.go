@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 
 	"github.com/ar4mirez/lucy/internal/eventstore"
@@ -13,6 +14,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/server"
 	"github.com/ar4mirez/lucy/internal/spec"
+	"github.com/ar4mirez/lucy/internal/tower"
 	"github.com/ar4mirez/lucy/internal/worktree"
 )
 
@@ -29,7 +31,7 @@ type reviews struct {
 	ctx        context.Context // the daemon's: its end stops every review
 	reviewer   *review.Reviewer
 	worktrees  *worktree.Source
-	acceptance func(flight string) string
+	flightSpec func(flight string) (tower.Status, bool)
 	log        *slog.Logger
 
 	mu      sync.Mutex
@@ -107,11 +109,18 @@ func (r *reviews) Request(ctx context.Context, ri runner.RunInfo, commit string)
 		r.mu.Unlock()
 		return "running", review.Completed{}, nil
 	}
+	// A review may have completed between Status and taking the lock.
+	if c, done, err := review.Latest(ctx, r.reviewer.Store, ri.Org, ri.Run, commit); done || err != nil {
+		r.mu.Unlock()
+		return "done", c, err
+	}
 	r.running[key] = true
 	r.mu.Unlock()
-	acceptance := ""
-	if r.acceptance != nil {
-		acceptance = r.acceptance(ri.Flight)
+	var st tower.Status
+	var known bool
+	if r.flightSpec != nil {
+		st, known = r.flightSpec(ri.Flight)
+		known = known && st.Org == ri.Org && st.Project == ri.Project
 	}
 	r.wg.Go(func() {
 		defer func() {
@@ -119,27 +128,93 @@ func (r *reviews) Request(ctx context.Context, ri runner.RunInfo, commit string)
 			delete(r.running, key)
 			r.mu.Unlock()
 		}()
-		pack, err := review.BuildPack(r.ctx, dir, slot.BaseSHA, commit, ri.Goal, acceptance, cfg.SecurityPaths, cfg.ContextBytes)
-		if err == nil && cfg.Docs != nil {
-			if touched := cfg.Docs.Touched(pack.Changed); len(touched) > 0 {
-				var dp review.DocsPack
-				if dp, err = review.BuildDocsPack(r.ctx, dir, slot.BaseSHA, commit, touched, pack.Changed, cfg.ContextBytes); err == nil {
-					pack.Docs = &dp
-				}
-			}
-		}
-		if err != nil {
-			c := review.Completed{Run: ri.Run, Commit: commit, Model: cfg.Model, Family: cfg.Family, Error: "the context could not be built: " + err.Error()}
-			if _, aerr := r.reviewer.Store.Append(r.ctx, review.Stream(ri.Org), eventstore.AnyVersion, "daemon", c); aerr != nil {
-				r.log.Warn("a failed review was not recorded", "run", ri.Run, "err", aerr)
-			}
-			return
-		}
-		if _, err := r.reviewer.Review(r.ctx, cfg, ri.Run, commit, pack, ImplementerFamily); err != nil {
+		if err := r.runReview(cfg, ri, slot, dir, commit, st, known); err != nil {
 			r.log.Warn("a review was not recorded", "run", ri.Run, "err", err)
 		}
 	})
 	return "running", review.Completed{}, nil
+}
+
+func (r *reviews) runReview(cfg review.Config, ri runner.RunInfo, slot worktree.SlotInfo, dir, commit string, st tower.Status, known bool) error {
+	goal := ri.Goal
+	if ri.FullReview && ri.Validation() && known && st.Goal != "" {
+		goal = st.Goal
+	}
+	input := review.RunInput{Base: slot.BaseSHA, Previous: slot.Refresh, Reuse: (ri.Refresh != "" || ri.Validation()) && !ri.FullReview}
+	if known {
+		input.Spec = review.SpecDigest(goal, st.Acceptance, st.SpecRevision)
+	}
+	pack, err := r.buildPack(cfg, ri, slot, dir, commit, goal, st, input.Spec, known)
+	if err == nil && input.Reuse {
+		input.Tree, err = gitOut(r.ctx, dir, "rev-parse", "--verify", "--end-of-options", commit+"^{tree}")
+	}
+	if err != nil {
+		c := review.Completed{Run: ri.Run, Commit: commit, Model: cfg.Model, Family: cfg.Family, Mode: pack.Mode,
+			Spec: input.Spec, Error: "the context could not be built: " + err.Error()}
+		_, err := r.reviewer.Store.Append(r.ctx, review.Stream(ri.Org), eventstore.AnyVersion, "daemon", c)
+		return err
+	}
+	_, err = r.reviewer.ReviewRun(r.ctx, cfg, ri.Run, commit, pack, ImplementerFamily, input)
+	return err
+}
+
+func (r *reviews) buildPack(cfg review.Config, ri runner.RunInfo, slot worktree.SlotInfo, dir, commit, goal string, st tower.Status, specDigest string, known bool) (review.Pack, error) {
+	pack := review.Pack{Mode: review.Full}
+	acceptance := st.Acceptance
+	if !known {
+		acceptance = ""
+	}
+	if known && st.Goal == ri.Goal && ri.Refresh != "" && !ri.Validation() && !ri.FullReview &&
+		slot.Refresh == ri.Head && fullSHA.MatchString(slot.Refresh) {
+		narrow, err := r.reviewedHead(ri, specDigest, st.SpecRevision)
+		if err != nil {
+			return pack, err
+		}
+		if narrow {
+			// If the refresh cannot be shown safely and whole, review the full PR.
+			pack, _ = review.BuildRefreshPack(r.ctx, dir, slot.Refresh, slot.BaseSHA, commit, goal, acceptance, cfg.SecurityPaths, cfg.ContextBytes)
+		}
+	}
+	if pack.Mode != review.Refresh {
+		full, err := review.BuildPack(r.ctx, dir, slot.BaseSHA, commit, goal, acceptance, cfg.SecurityPaths, cfg.ContextBytes)
+		if err != nil {
+			return review.Pack{Mode: review.Full}, err
+		}
+		pack = full
+	}
+	if cfg.Docs != nil {
+		changed := pack.DocsChanges()
+		if touched := cfg.Docs.Touched(changed); len(touched) > 0 {
+			docs, err := review.BuildDocsPack(r.ctx, dir, slot.BaseSHA, commit, touched, changed, cfg.ContextBytes)
+			if err != nil {
+				return pack, err
+			}
+			pack.Docs = &docs
+		}
+	}
+	return pack, nil
+}
+
+func (r *reviews) reviewedHead(ri runner.RunInfo, specDigest string, revision int64) (bool, error) {
+	store := r.reviewer.Store
+	pushed, err := runner.PushedRefreshHead(r.ctx, store, ri)
+	if err != nil || !pushed {
+		return false, err
+	}
+	c, ok, err := review.LatestForHead(r.ctx, store, ri.Org, ri.Project, ri.Flight, ri.Head, ri.Generation)
+	if err != nil || !ok || !c.Passed() {
+		return false, err
+	}
+	if c.Spec != "" {
+		return c.Spec == specDigest, nil
+	}
+	// Before reviews recorded spec digests, the dispatch supplied the acceptance for the
+	// lifetime of a Flight that was never respecified. The queued run records its goal.
+	if c.Mode != "" || revision != 0 {
+		return false, nil
+	}
+	previous, err := runner.ReadRun(r.ctx, store, c.Run)
+	return err == nil && strings.TrimSpace(previous.Goal) != "" && previous.Goal == ri.Goal, err
 }
 
 func (r *reviews) wait() { r.wg.Wait() }

@@ -3,6 +3,7 @@ package review
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -21,6 +22,9 @@ import (
 // of changed files that did not fit, referenced unchanged files, and repository instructions. Everything is redacted untrusted data.
 type Pack struct {
 	Goal, Acceptance string
+	Mode             Mode
+	comparisons      []comparison
+	fullChanged      []string
 	Diff             string
 	Linked           []LinkedPassage
 	Files            []File   // changed files included in full
@@ -65,21 +69,42 @@ func SecretLike(p string) bool { return matchAny(secretLike, p) }
 // BuildPack builds a review's pack from the git work tree at dir, from base to commit (both full
 // object ids the daemon resolved). Only the mandatory task sections can exceed maxBytes.
 func BuildPack(ctx context.Context, dir, base, commit, goal, acceptance string, extraSecurity []string, maxBytes int) (Pack, error) {
-	p := Pack{Goal: policy.Redact(goal), Acceptance: policy.Redact(acceptance)}
-	names, err := gitText(ctx, dir, "diff", "--name-only", "--no-renames", "-z", "--end-of-options", base, commit, "--")
+	changed, err := changedPaths(ctx, dir, base, commit)
 	if err != nil {
 		return Pack{}, err
 	}
+	p := Pack{Mode: Full, Changed: changed}
+	return buildPack(ctx, dir, commit, goal, acceptance, extraSecurity, maxBytes, p,
+		[]comparison{{title: diffSection, from: base, to: commit, paths: changed}})
+}
+
+func changedPaths(ctx context.Context, dir, from, to string) ([]string, error) {
+	names, err := gitText(ctx, dir, "diff", "--name-only", "--no-renames", "-z", "--end-of-options", from, to, "--")
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
 	for name := range strings.SplitSeq(names, "\x00") {
 		if name != "" {
-			p.Changed = append(p.Changed, name)
+			paths = append(paths, name)
 		}
 	}
-	slices.Sort(p.Changed)
-	budget := maxBytes - sectionBytes(goalSection, p.Goal) - sectionBytes(acceptanceSection, p.Acceptance)
-	patches := make(map[string]string)
-	changes := make(map[string]lineChanges)
-	var diff strings.Builder
+	slices.Sort(paths)
+	return paths, nil
+}
+
+type comparison struct {
+	title, from, to string
+	paths           []string
+	whole           bool // the pack is refused rather than show only part of this comparison
+	text            string
+}
+
+// errPartial refuses a refresh pack that would hide part of what the refresh changed.
+var errPartial = errors.New("review: the refresh's changes do not fit the context cap")
+
+func buildPack(ctx context.Context, dir, commit, goal, acceptance string, extraSecurity []string, maxBytes int, p Pack, comparisons []comparison) (Pack, error) {
+	p.Goal, p.Acceptance = policy.Redact(goal), policy.Redact(acceptance)
 	for _, name := range p.Changed {
 		secret := SecretLike(name)
 		if secret || matchAny(securitySensitive, name) || matchAny(extraSecurity, name) {
@@ -88,44 +113,60 @@ func BuildPack(ctx context.Context, dir, base, commit, goal, acceptance string, 
 		}
 		if secret {
 			p.Omitted = append(p.Omitted, "omitted: secret-like file "+name)
-			continue
 		}
-		room := budget
-		if diff.Len() == 0 {
-			room -= sectionBytes(diffSection, "")
-		}
-		var patch string
-		if room > 0 {
-			// Exclude descendants when a file became a directory or the reverse. Git
-			// otherwise expands even literal directory pathspecs to include their contents.
-			raw, err := gitText(ctx, dir, "--no-literal-pathspecs", "diff", "--no-color", "--no-ext-diff",
-				"--no-textconv", "--no-renames", "--end-of-options", base, commit, "--",
-				":(literal)"+name, ":(exclude,literal)"+name+"/")
+	}
+	budget := maxBytes - sectionBytes(goalSection, p.Goal) - sectionBytes(acceptanceSection, p.Acceptance)
+	patches := make(map[string]string)
+	changes := make(map[string]lineChanges)
+	for i, comp := range comparisons {
+		room := budget/(len(comparisons)-i) - sectionBytes(comp.title, "")
+		var diff strings.Builder
+		for _, name := range comp.paths {
+			if SecretLike(name) {
+				continue
+			}
+			if room <= 0 {
+				if comp.whole {
+					return Pack{}, errPartial
+				}
+				p.Omitted = append(p.Omitted, "omitted: the "+comp.title+" for "+name+" (the context cap was reached)")
+				continue
+			}
+			raw, err := pathPatch(ctx, dir, comp.from, comp.to, name)
 			if err != nil {
 				return Pack{}, err
 			}
 			redacted := policy.Redact(raw)
-			patch = fitPatch(redacted, room)
+			patch := fitPatch(redacted, room)
 			c := changedLines(raw)
 			c.trimmed = len(patch) < len(redacted)
-			changes[name] = c
 			if c.trimmed {
-				p.Omitted = append(p.Omitted, "omitted: part or all of the diff of "+name+" (the context cap was reached)")
+				if comp.whole {
+					return Pack{}, errPartial
+				}
+				p.Omitted = append(p.Omitted, "omitted: part or all of the "+comp.title+" for "+name+" (the context cap was reached)")
 			}
-		} else {
-			p.Omitted = append(p.Omitted, "omitted: the diff of "+name+" (the context cap was reached)")
-		}
-		if patch != "" {
-			patches[name] = patch
-			if diff.Len() == 0 {
-				budget -= sectionBytes(diffSection, "")
+			// Only comparisons ending at the candidate describe line numbers in its tree.
+			if comp.to == commit {
+				if _, ok := changes[name]; !ok {
+					changes[name], patches[name] = c, patch
+				}
 			}
-			budget -= len(patch)
 			diff.WriteString(patch)
+			room -= len(patch)
+		}
+		if diff.Len() != 0 {
+			comp.text = diff.String()
+			budget -= sectionBytes(comp.title, comp.text)
+			if p.Mode == Full {
+				p.Diff = comp.text
+			} else {
+				p.comparisons = append(p.comparisons, comp)
+			}
 		}
 	}
-	p.Diff = diff.String()
 	var tree map[string]int
+	var err error
 	if budget > 0 {
 		tree, err = reviewTree(ctx, dir, commit)
 		if err != nil {
@@ -187,6 +228,14 @@ func BuildPack(ctx context.Context, dir, base, commit, goal, acceptance string, 
 		return Pack{}, err
 	}
 	return p, nil
+}
+
+// pathPatch excludes descendants when a file became a directory or the reverse. Git otherwise
+// expands even literal directory pathspecs to include their contents.
+func pathPatch(ctx context.Context, dir, from, to, name string) (string, error) {
+	return gitText(ctx, dir, "--no-literal-pathspecs", "diff", "--no-color", "--no-ext-diff",
+		"--no-textconv", "--no-renames", "--end-of-options", from, to, "--",
+		":(literal)"+name, ":(exclude,literal)"+name+"/")
 }
 
 // included is the record of which paths p holds, for review.completed; nil when it holds none.

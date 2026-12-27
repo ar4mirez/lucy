@@ -58,6 +58,8 @@ type PilotRequest struct {
 	// Refresh, for a refresh run: the pull request's branch. The run's Pilot starts at Head,
 	// merges the base into it, and lucy's push gate pushes its commit to that branch.
 	Refresh string
+	// FullReview asks for a fresh full model review, from the owner's lucy refresh request.
+	FullReview bool
 	// Continues says how the flight's previous Pilot run ended, when this run follows one: the
 	// need it ended needs_owner with, or ContinuesLost when its session was lost. The new run's
 	// checkout starts at that run's last commit, and a run that follows a review that could not

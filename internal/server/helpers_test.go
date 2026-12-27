@@ -24,6 +24,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/gateway"
 	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/remote"
+	"github.com/ar4mirez/lucy/internal/review"
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/sandbox"
 	"github.com/ar4mirez/lucy/internal/shadow"
@@ -72,7 +73,7 @@ func start(t *testing.T, allowUID, maxConns int, tweak func(*Options), onRefuse 
 	dir := shortTempDir(t)
 	payloads := append(spec.Payloads(), CommandEvent{}, policy.DecisionRecord{}, note{})
 	for _, ps := range [][]eventstore.Payload{runner.Payloads(), sandbox.Payloads(), gateway.Payloads(), capability.Payloads(), vault.Payloads(),
-		worktree.Payloads(), check.Payloads(), remote.Payloads(), takeover.Payloads(), shadow.Payloads(), bench.Payloads()} {
+		worktree.Payloads(), check.Payloads(), remote.Payloads(), takeover.Payloads(), shadow.Payloads(), bench.Payloads(), review.Payloads()} {
 		payloads = append(payloads, ps...)
 	}
 	reg, err := eventstore.NewRegistry(payloads...)

@@ -24,6 +24,12 @@ type Queued struct {
 	Refresh    string `json:"refresh,omitempty"`   // a refresh run's pull request branch (Task.Refresh)
 }
 
+// FullReviewRequested records that the owner requested a fresh full review of this run.
+type FullReviewRequested struct{}
+
+func (FullReviewRequested) EventType() string { return "run.full_review_requested" }
+func (FullReviewRequested) EventVersion() int { return 1 }
+
 // Leased records a runner taking the run. The event's sequence number is the lease's fence.
 type Leased struct {
 	Runner    string    `json:"runner"`
@@ -206,7 +212,7 @@ func (HostOrgSet) EventVersion() int        { return 1 }
 
 // Payloads returns the run, container hold and host org events, for the store's registry.
 func Payloads() []eventstore.Payload {
-	return []eventstore.Payload{Queued{}, Leased{}, Renewed{}, Resumed{}, Streamed{}, StopRequested{}, Answered{}, Finished{}, Expired{}, Replaced{},
+	return []eventstore.Payload{Queued{}, FullReviewRequested{}, Leased{}, Renewed{}, Resumed{}, Streamed{}, StopRequested{}, Answered{}, Finished{}, Expired{}, Replaced{},
 		ContainerHeld{}, ContainerReleased{}, HostOrgSet{}, PushCleared{}, PushWithdrawn{}, ProofCleared{}, Placed{}}
 }
 

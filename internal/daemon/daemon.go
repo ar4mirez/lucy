@@ -410,11 +410,10 @@ func Run(ctx context.Context, opts Options) error {
 	defer forge.client.Close()
 	hosted, err := startTower(ctx, store, broker, &set, pipelines, poll, log, opts.Dispatch, gate, sup, prfs, forge, worktrees, gates)
 	if err == nil {
-		revs.acceptance = func(flight string) string {
+		revs.flightSpec = func(flight string) (tower.Status, bool) {
 			hosted.mu.Lock()
 			defer hosted.mu.Unlock()
-			st, _ := hosted.tw.Flight(flight)
-			return st.Acceptance
+			return hosted.tw.Flight(flight)
 		}
 	}
 	// refresh brings what the daemon built from the config at start up to an applied reload: the

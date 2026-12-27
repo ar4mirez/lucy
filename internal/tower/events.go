@@ -228,6 +228,12 @@ type RefreshRequested struct {
 	Conflict bool   `json:"conflict,omitempty"`
 }
 
+// FullReviewRequested records the owner's review choice for the pending refresh.
+type FullReviewRequested struct{}
+
+func (FullReviewRequested) EventType() string { return "task.full_review_requested" }
+func (FullReviewRequested) EventVersion() int { return 1 }
+
 // Respecified records the owner re-specifying a flight in flight (issue 290): its goal and its
 // acceptance test are replaced by those its Flight resource states now, from the next run. Nothing
 // else of the flight changes through it: not its autonomy, posture, exceptions, delivery, closes,
@@ -351,7 +357,7 @@ func Payloads() []eventstore.Payload {
 	return []eventstore.Payload{
 		Dispatched{}, PilotStarted{}, PilotAsked{}, PilotAnswered{}, PilotExited{}, PRObserved{},
 		Approved{}, Cleared{}, MergeFailed{}, Takeoff{}, Grounded{}, MergeWithdrawn{}, FinalFlightHandedBack{}, MergedOutside{}, PilotStartFailed{}, PostureTightened{}, AnswerProposed{},
-		IssueReopened{}, IssuesChecked{}, ReopenAcknowledged{}, Reported{}, BranchUpdated{}, ValidationStarted{}, Validated{}, RefreshRequested{}, Respecified{},
+		IssueReopened{}, IssuesChecked{}, ReopenAcknowledged{}, Reported{}, BranchUpdated{}, ValidationStarted{}, Validated{}, RefreshRequested{}, FullReviewRequested{}, Respecified{},
 	}
 }
 

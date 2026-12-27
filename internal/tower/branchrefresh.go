@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ar4mirez/lucy/internal/eventstore"
+
 	"github.com/ar4mirez/lucy/internal/policy"
 )
 
@@ -154,6 +156,11 @@ const (
 // review and, when they pass, lucy's proof. Neither loosens a gate: the merge is then decided as any
 // other.
 func (t *Tower) Refresh(ctx context.Context, id string) (Status, string, error) {
+	return t.RefreshWithReview(ctx, id, false)
+}
+
+// RefreshWithReview also lets the owner request a fresh full review, including of an up-to-date head.
+func (t *Tower) RefreshWithReview(ctx context.Context, id string, fullReview bool) (Status, string, error) {
 	f, ok := t.flights[id]
 	if !ok {
 		return Status{}, "", fmt.Errorf("%w: %q", ErrNoFlight, id)
@@ -184,8 +191,11 @@ func (t *Tower) Refresh(ctx context.Context, id string) (Status, string, error) 
 			return no("flight %s holds pull request #%d, which lucy updates with its base itself; a conflict is its author's to resolve", id, f.pr)
 		}
 		req := RefreshRequested{PR: f.pr, Head: pr.HeadSHA, BaseSHA: pr.BaseSHA, Behind: pr.Behind, Conflict: pr.Conflict}
-		observed := PRObserved{pr}
-		if err := t.record(ctx, f, ActorOwner, observed, req); err != nil {
+		events := []eventstore.Payload{PRObserved{pr}, req}
+		if fullReview {
+			events = append(events, FullReviewRequested{})
+		}
+		if err := t.record(ctx, f, ActorOwner, events...); err != nil {
 			return Status{}, "", err
 		}
 		return f.status(t.cfg.Backoff), RefreshStarted, nil
@@ -194,7 +204,7 @@ func (t *Tower) Refresh(ctx context.Context, id string) (Status, string, error) 
 	if err != nil {
 		return Status{}, "", err
 	}
-	if proven {
+	if proven && !fullReview {
 		return no("pull request #%d is up to date and lucy's proof of its head verifies", f.pr)
 	}
 	if pr != f.observed || f.state == StateAsking {
@@ -202,7 +212,7 @@ func (t *Tower) Refresh(ctx context.Context, id string) (Status, string, error) 
 			return Status{}, "", err
 		}
 	}
-	if err := t.startValidation(ctx, f, pr.HeadSHA); err != nil {
+	if err := t.startValidation(ctx, f, pr.HeadSHA, fullReview); err != nil {
 		return Status{}, "", err
 	}
 	if f.validating == "" {
