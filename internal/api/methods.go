@@ -490,9 +490,9 @@ type Tokens struct {
 type HeartbeatResult struct {
 	ExpiresAt     time.Time `json:"expires_at" doc:"The lease's new expiry, UTC."`
 	Capability    string    `json:"capability,omitempty" doc:"The run's fresh capability token for its org's gateway, replacing the one before, which is revoked: keep only the newest, in memory. Absent when the run has none, is stopping, or is past the four-hour limit, which runs from the lease's first token or from the owner's latest answer."`
-	Stop          bool      `json:"stop" doc:"The Tower asked for the run to stop: stop the work and finish the run as stopped."`
+	Stop          bool      `json:"stop" doc:"The Tower or the daemon asked for the run to stop: stop the work and finish the run as stopped."`
 	Accepted      int64     `json:"accepted" doc:"The highest event number recorded for the run."`
-	Answer        string    `json:"answer,omitempty" doc:"The owner's answer to the run's question, relayed by the Tower. Give it to the work once, then acknowledge it; it comes again in every result until acknowledged."`
+	Answer        string    `json:"answer,omitempty" doc:"The owner's answer to the run's question, relayed by the Tower. Give it to the work once, then acknowledge it; it comes again in every result until acknowledged or the run is told to stop."`
 	Question      string    `json:"question,omitempty" doc:"With answer: the id of the question it answers, to send back as acked."`
 	Asking        bool      `json:"asking" doc:"The run's last recorded event is a question still waiting on an answer. False with no answer after the runner asked means the answer was lost: ask again."`
 	WorktreeState string    `json:"worktree_state,omitempty" doc:"When the run has a slot of the worktree pool: preparing, ready (start the work, if it waits) or failed. Absent when it has none."`
