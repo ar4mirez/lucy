@@ -100,9 +100,19 @@ type comparison struct {
 	text            string
 }
 
+// diffOf names the comparison's diff of a path in an omission notice.
+func (c comparison) diffOf(name string) string {
+	if c.title == diffSection {
+		return "the diff of " + name
+	}
+	return "the diff of " + name + " in the " + c.title
+}
+
 // errPartial refuses a refresh pack that would hide part of what the refresh changed.
 var errPartial = errors.New("review: the refresh's changes do not fit the context cap")
 
+// buildPack gives the whole comparisons, which come first, all the room they need. The others share
+// what is left.
 func buildPack(ctx context.Context, dir, commit, goal, acceptance string, extraSecurity []string, maxBytes int, p Pack, comparisons []comparison) (Pack, error) {
 	p.Goal, p.Acceptance = policy.Redact(goal), policy.Redact(acceptance)
 	for _, name := range p.Changed {
@@ -119,7 +129,11 @@ func buildPack(ctx context.Context, dir, commit, goal, acceptance string, extraS
 	patches := make(map[string]string)
 	changes := make(map[string]lineChanges)
 	for i, comp := range comparisons {
-		room := budget/(len(comparisons)-i) - sectionBytes(comp.title, "")
+		room := budget
+		if !comp.whole {
+			room /= len(comparisons) - i
+		}
+		room -= sectionBytes(comp.title, "")
 		var diff strings.Builder
 		for _, name := range comp.paths {
 			if SecretLike(name) {
@@ -129,7 +143,7 @@ func buildPack(ctx context.Context, dir, commit, goal, acceptance string, extraS
 				if comp.whole {
 					return Pack{}, errPartial
 				}
-				p.Omitted = append(p.Omitted, "omitted: the "+comp.title+" for "+name+" (the context cap was reached)")
+				p.Omitted = append(p.Omitted, "omitted: "+comp.diffOf(name)+" (the context cap was reached)")
 				continue
 			}
 			raw, err := pathPatch(ctx, dir, comp.from, comp.to, name)
@@ -144,7 +158,7 @@ func buildPack(ctx context.Context, dir, commit, goal, acceptance string, extraS
 				if comp.whole {
 					return Pack{}, errPartial
 				}
-				p.Omitted = append(p.Omitted, "omitted: part or all of the "+comp.title+" for "+name+" (the context cap was reached)")
+				p.Omitted = append(p.Omitted, "omitted: part or all of "+comp.diffOf(name)+" (the context cap was reached)")
 			}
 			// Only comparisons ending at the candidate describe line numbers in its tree.
 			if comp.to == commit {

@@ -1,7 +1,6 @@
 package review
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -51,7 +50,7 @@ func matchFull(globs []string, p string) bool {
 
 // BuildDocsPack builds the docs check's context for the touched surfaces, within maxBytes.
 func BuildDocsPack(ctx context.Context, dir, base, commit string, surfaces []Surface, changed []string, maxBytes int) (DocsPack, error) {
-	p, err := buildDocsPack(ctx, dir, commit, surfaces, []comparison{{from: base, to: commit, paths: changed, whole: true}}, maxBytes,
+	p, err := buildDocsPack(ctx, dir, commit, surfaces, []comparison{{title: diffSection, from: base, to: commit, paths: changed, whole: true}}, maxBytes,
 		func(s Surface, name string) bool { return matchFull(s.Paths, name) })
 	for i, s := range p.Surfaces {
 		for _, comp := range s.comparisons {
@@ -123,7 +122,7 @@ func buildDocsPack(ctx context.Context, dir, commit string, surfaces []Surface, 
 				if d, ok := take(policy.Redact(d)); ok {
 					diffs = append(diffs, d)
 				} else {
-					omit("omitted: the " + cmp.Or(comp.title, "diff") + " of " + name + " (the context cap was reached)")
+					omit("omitted: " + comp.diffOf(name) + " (the context cap was reached)")
 				}
 			}
 			if len(diffs) > 0 {

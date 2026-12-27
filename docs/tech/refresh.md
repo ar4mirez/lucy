@@ -49,7 +49,8 @@ show lost changes from either side, conflict resolutions, edits in the merge and
 Diffs from the common ancestor show what each side intended and let the reviewer check interactions
 across files. A one-sided base change taken as-is appears only in the base context. If there is no
 single common ancestor, the candidate does not descend from both inputs, or the refresh's own changes
-do not fit the context cap, the model sees the full PR. The security lens still applies when any path
+do not fit the context cap, the model sees the full PR. The context diffs get the room those changes
+leave; the pack names the ones it trims. The security lens still applies when any path
 in the full PR is security-sensitive.
 
 The [docs check](check.md#docs-check) has the same scope as the review. For a narrower review it covers

@@ -164,6 +164,13 @@ func TestReviewPackIncludesLaterHunksThatFit(t *testing.T) {
 		strings.Contains(pack.Diff, "+large addition") || !slices.Equal(pack.DiffOnly, []string{"a.go"}) || len(review.Prompt(pack)) > 1000 {
 		t.Fatalf("did not retain the hunk that fits: %q", pack.Diff)
 	}
+	if !slices.Contains(pack.Omitted, "omitted: part or all of the diff of a.go (the context cap was reached)") {
+		t.Errorf("the trimmed diff is not named: %q", pack.Omitted)
+	}
+	docs, err := review.BuildDocsPack(ctx, dir, base, head, []review.Surface{{Name: "a", Paths: []string{"a.go"}}}, pack.Changed, 1000)
+	if err != nil || !slices.Equal(docs.Omitted, []string{"omitted: the diff of a.go (the context cap was reached)"}) {
+		t.Errorf("the docs check's omitted diff: %q, %v", docs.Omitted, err)
+	}
 }
 
 func TestReviewPackReferenceCaps(t *testing.T) {

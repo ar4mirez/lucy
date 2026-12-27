@@ -433,12 +433,12 @@ func TestRefreshUsesTheLatestReviewOfTheStartingHead(t *testing.T) {
 	}
 }
 
-// What the refresh changed is never shown in part: when it does not fit its share of the context,
-// the full pull request is reviewed.
+// What the refresh changed is never shown in part: when it does not fit the context cap, the full
+// pull request is reviewed.
 func TestRefreshTooLargeToShowWholeUsesFullReview(t *testing.T) {
 	f := newRefreshReviewFixture(t)
 	f.recordPriorPush("passed")
-	f.commit = f.addCommit("large-fix.txt", strings.Repeat("a follow-up line\n", 500), "large fix")
+	f.commit = f.addCommit("large-fix.txt", strings.Repeat("a follow-up line\n", 1500), "large fix")
 	c, _ := f.review()
 	if c.Mode != review.Full || !c.Passed() {
 		t.Fatalf("a refresh that does not fit whole should get a full review: %+v", c)
@@ -448,6 +448,32 @@ func TestRefreshTooLargeToShowWholeUsesFullReview(t *testing.T) {
 	c, _ = f.review()
 	if c.Mode != review.Refresh || !c.Passed() {
 		t.Fatalf("the same refresh should be reviewed as one once it fits: %+v", c)
+	}
+}
+
+// The refresh's own changes take the context they need, and the diffs shown for context are trimmed.
+func TestRefreshChangesTakeRoomBeforeTheContext(t *testing.T) {
+	f := newRefreshReviewFixture(t)
+	f.recordPriorPush("passed")
+	f.git("checkout", "--quiet", "main")
+	f.slot.BaseSHA = f.addCommit("large-base.txt", strings.Repeat("a base line\n", 2000), "large base change")
+	f.git("checkout", "--quiet", "pr")
+	f.git("merge", "--quiet", "--no-edit", "main")
+	fix := strings.Repeat("a follow-up line\n", 350)
+	if len(fix) <= f.cfg.ContextBytes/4 {
+		t.Fatal("the fix should be over a quarter of the context cap")
+	}
+	f.commit = f.addCommit("large-fix.txt", fix, "large fix")
+	c, _ := f.review()
+	_, user := f.prompt()
+	if c.Mode != review.Refresh || !c.Passed() || len(user) > f.cfg.ContextBytes {
+		t.Fatalf("want a refresh review within the cap, got %d bytes, %+v", len(user), c)
+	}
+	if got := strings.Count(user, "+a follow-up line\n"); got != 700 {
+		t.Errorf("want both comparisons to hold all 350 lines of the fix, got %d lines", got)
+	}
+	if !strings.Contains(user, "omitted: part or all of the diff of large-base.txt in the incoming base changes for context (the context cap was reached)") {
+		t.Error("the trimmed context diff is not named")
 	}
 }
 
