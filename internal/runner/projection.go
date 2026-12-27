@@ -30,6 +30,7 @@ type RunInfo struct {
 	// runner under Fence acknowledged.
 	QuestionID string
 	Given      string
+	GivenAfter int64 // the highest streamed event number recorded when Given was answered
 	Answered   string
 	Stop       bool   // a stop was requested
 	PR         int    // when done
@@ -83,7 +84,7 @@ type Projector struct{}
 func (Projector) Name() string { return "runner_runs" }
 
 // Version implements eventstore.Projector.
-func (Projector) Version() int { return 19 }
+func (Projector) Version() int { return 20 }
 
 // Reset implements eventstore.Projector.
 func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
@@ -116,6 +117,7 @@ func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
 			question    TEXT NOT NULL DEFAULT '',
 			question_id TEXT NOT NULL DEFAULT '',
 			given       TEXT NOT NULL DEFAULT '',
+			given_after INTEGER NOT NULL DEFAULT 0,
 			answered    TEXT NOT NULL DEFAULT '',
 			stop        INTEGER NOT NULL DEFAULT 0,
 			pr          INTEGER NOT NULL DEFAULT 0,
@@ -217,7 +219,7 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 			return err
 		}
 		q = `UPDATE runner_runs SET version = ?, state = ?, runner = ?, placement = ?, fence = ?, expires_ns = ?, earned_ns = ?,
-			accepted = 0, activity_ns = ?, asking = 0, question = '', question_id = '', given = '', answered = '',
+			accepted = 0, activity_ns = ?, asking = 0, question = '', question_id = '', given = '', given_after = 0, answered = '',
 			push_commit = '', push_branch = '', push_decision_seq = 0, push_withdrawn = 0, placed = '', probed = 0 WHERE run = ?`
 		exp := p.ExpiresAt.UnixNano()
 		args = []any{e.StreamVersion, string(StateLeased), p.Runner, string(p.Placement), e.Seq, exp, exp, at, run}
@@ -254,7 +256,7 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		if err := decode(&p); err != nil {
 			return err
 		}
-		q = `UPDATE runner_runs SET version = ?, activity_ns = ?, asking = 0, question = '', question_id = '', given = ? WHERE run = ?`
+		q = `UPDATE runner_runs SET version = ?, activity_ns = ?, asking = 0, question = '', question_id = '', given = ?, given_after = accepted WHERE run = ?`
 		args = []any{e.StreamVersion, at, p.Question, run}
 	case StopRequested{}.EventType():
 		var p StopRequested
@@ -342,7 +344,7 @@ func finalState(o Outcome) State {
 }
 
 const runColumns = `run, version, queued_seq, org, project, flight, generation, goal, base, delivery, head, adopted_pr, continues, refresh, state, runner, placement,
-	fence, expires_ns, earned_ns, accepted, activity_ns, asking, question, question_id, given, answered, stop, pr, reason,
+	fence, expires_ns, earned_ns, accepted, activity_ns, asking, question, question_id, given, given_after, answered, stop, pr, reason,
 	input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_micros, push_commit, push_branch, push_decision_seq, push_withdrawn, pushed, report, proven, placed, probed`
 
 type rowScanner interface{ Scan(dest ...any) error }
@@ -354,7 +356,7 @@ func scanRun(r rowScanner) (RunInfo, error) {
 	var asking, stop, pushed int
 	err := r.Scan(&ri.Run, &ri.Version, &ri.QueuedSeq, &ri.Org, &ri.Project, &ri.Flight, &ri.Generation, &ri.Goal,
 		&ri.Base, &ri.Delivery, &ri.Head, &ri.PullRequest, &ri.Continues, &ri.Refresh, &state, &ri.Runner, &placement, &ri.Fence, &expires, &earned, &ri.Accepted, &activity, &asking,
-		&ri.Question, &ri.QuestionID, &ri.Given, &ri.Answered, &stop, &ri.PR, &ri.Reason,
+		&ri.Question, &ri.QuestionID, &ri.Given, &ri.GivenAfter, &ri.Answered, &stop, &ri.PR, &ri.Reason,
 		&ri.Tokens.Input, &ri.Tokens.Output, &ri.Tokens.CacheRead, &ri.Tokens.CacheWrite, &ri.CostMicros,
 		&ri.PushCommit, &ri.PushBranch, &ri.PushDecisionSeq, &ri.PushWithdrawn, &pushed, &ri.Report, &ri.Proven, &ri.Placed, &ri.Probed)
 	if errors.Is(err, sql.ErrNoRows) {

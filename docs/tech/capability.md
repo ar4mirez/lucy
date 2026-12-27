@@ -31,7 +31,8 @@ is `internal/capability`; the gateway checks tokens through the daemon
   never past four hours from the lease's first token or from the owner's latest answer. Once
   the window ends, the gateway refuses the expired token and the next heartbeat stops an active
   run with the recorded reason `access window of 4h reached`. A run parked on a question keeps
-  its lease and can resume when the owner answers ([Reissue](#reissue)).
+  its lease and can resume when the owner answers ([Reissue](#reissue)). So does a run whose
+  answer a daemon restart lost, until it streams other work: its runner asks the question again.
   A token the owner revoked is not renewed, and a heartbeat that says stop
   renews nothing and revokes the run's tokens (`stopped`). Finishing a run revokes them
   (`finished`); a lease that runs out gets no heartbeat, is refused at once, and the daemon's

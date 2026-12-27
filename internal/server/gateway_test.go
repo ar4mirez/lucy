@@ -940,3 +940,97 @@ func checkRunStoppedAtAccessWindowCap(t *testing.T, f *fixture, p api.HeartbeatP
 		t.Fatalf("run stopped at the cap: %+v, %v", ri, err)
 	}
 }
+
+// restartBroker replaces the daemon's broker with a new one on the same store, as a restart does:
+// an answer the runner has not acknowledged is lost.
+func restartBroker(f *fixture, clock *testClock) {
+	b := runner.NewBroker(f.store, clock.Now)
+	f.srv.opts.Runs, f.srv.opts.Capabilities.Leases = b, b
+}
+
+// A real runner whose run was parked past the cap asks again when a restart loses the owner's
+// answer, and the next answer reaches the Pilot with a capability the gateway accepts.
+func TestAnAnswerLostPastTheCapIsAskedForAgain(t *testing.T) {
+	f, clock, _, _, use := capabilityWindowFixture(t)
+	if err := f.srv.opts.Runs.Submit(ctx, runner.Task{Run: "f2#1", Org: "acme", Project: "web", Flight: "f2", Generation: 1, Goal: "g"}); err != nil {
+		t.Fatal(err)
+	}
+	x := &parkedExec{}
+	proto := &capabilityProtocol{Protocol: runner.Remote{Client: f.client}}
+	r, err := runner.New(runner.Config{ID: "r2", Org: "acme", Protocol: proto, Executor: parkedExecutor{x},
+		Now: clock.Now, TTL: 5 * time.Minute, Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := func() {
+		t.Helper()
+		clock.add(2 * time.Minute)
+		if err := r.Step(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for end := clock.Now().Add(4*time.Hour + 10*time.Minute); clock.Now().Before(end); {
+		step()
+	}
+	if err := f.srv.opts.Runs.Answer(ctx, "f2#1", "lost"); err != nil {
+		t.Fatal(err)
+	}
+	restartBroker(f, clock)
+	step()
+	if ri, err := f.srv.opts.Runs.Run(ctx, "f2#1"); err != nil || ri.Stop || !ri.Asking || ri.QuestionID != "q1" {
+		t.Fatalf("the run after its answer was lost: %+v, %v", ri, err)
+	}
+	if err := f.srv.opts.Runs.Answer(ctx, "f2#1", "go on"); err != nil {
+		t.Fatal(err)
+	}
+	proto.last = ""
+	step()
+	if x.stops != 0 || !slices.Equal(x.answers, []string{"go on"}) {
+		t.Fatalf("the Pilot was stopped %d times and given %q", x.stops, x.answers)
+	}
+	if d := use(proto.last); !d.Cleared {
+		t.Fatalf("the capability given with the answer: %+v", d)
+	}
+}
+
+// capabilityProtocol keeps the last capability a heartbeat gave the runner.
+type capabilityProtocol struct {
+	runner.Protocol
+	last string
+}
+
+func (p *capabilityProtocol) Heartbeat(ctx context.Context, id, run string, fence int64, ttl time.Duration, events []runner.Event, acked string) (runner.Beat, error) {
+	beat, err := p.Protocol.Heartbeat(ctx, id, run, fence, ttl, events, acked)
+	if beat.Capability != "" {
+		p.last = beat.Capability
+	}
+	return beat, err
+}
+
+// A run that streams other work after its answer was lost has moved on from the question, so it
+// is stopped at the cap, on that heartbeat or a later one.
+func TestARunThatMovesOnFromALostAnswerStopsAtTheCap(t *testing.T) {
+	f, clock, tok, fence, _ := capabilityWindowFixture(t)
+	park(t, f, clock, tok, fence, 3*time.Hour)
+	if err := f.srv.opts.Runs.Answer(ctx, "f1#1", "lost"); err != nil {
+		t.Fatal(err)
+	}
+	restartBroker(f, clock)
+	p := api.HeartbeatParams{Runner: "r1", Run: "f1#1", Fence: fence, TTLSeconds: 300}
+	working := p
+	working.Events = []api.RunEvent{{Seq: 2, Kind: "activity", Text: "working"}}
+	if beat, err := f.client.RunnerHeartbeat(ctx, working); err != nil || beat.Stop || beat.Capability == "" {
+		t.Fatalf("heartbeat with work before the cap: %+v, %v", beat, err)
+	}
+	for end := clock.Now().Add(56 * time.Minute); clock.Now().Before(end); {
+		clock.add(4 * time.Minute)
+		if beat, err := f.client.RunnerHeartbeat(ctx, p); err != nil || beat.Stop {
+			t.Fatalf("heartbeat before the cap: %+v, %v", beat, err)
+		}
+	}
+	clock.add(4 * time.Minute)
+	if beat, err := f.client.RunnerHeartbeat(ctx, p); err != nil || !beat.Stop || beat.Capability != "" {
+		t.Fatalf("heartbeat at the cap: %+v, %v", beat, err)
+	}
+	checkRunStoppedAtAccessWindowCap(t, f, p)
+}

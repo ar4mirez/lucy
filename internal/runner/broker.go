@@ -633,7 +633,8 @@ func (b *Broker) Heartbeat(ctx context.Context, runner, run string, fence int64,
 		if n := len(payloads) - 1; n > 0 {
 			asking = payloads[n-1].(Streamed).Kind == KindAsking
 		}
-		beat = Beat{Expires: exp, Stop: ri.Stop, Accepted: accepted, Asking: asking, Answer: given.text, Question: given.question, Reissued: given.reissued}
+		lost := ri.Given != "" && ri.Given != ri.Answered && acked == "" && given.question == "" && accepted == ri.GivenAfter
+		beat = Beat{Expires: exp, Stop: ri.Stop, Accepted: accepted, Asking: asking, AnswerLost: lost, Answer: given.text, Question: given.question, Reissued: given.reissued}
 		return nil
 	})
 	if err != nil {

@@ -174,15 +174,16 @@ func (s *Server) runnerHeartbeat(ctx context.Context, p *api.HeartbeatParams) (a
 		return s.capabilityWithAnswer(ctx, b, res, p, beat)
 	}
 	// A live lease's token is renewed on each heartbeat and the one before it rotated out, up to
-	// MaxTTL from its window's start. At the cap, stop active work and let a parked run keep
-	// its lease so the owner's answer can open a new window.
+	// MaxTTL from its window's start. At the cap, stop active work and let a parked run, or
+	// one whose answer was lost and is asked for again, keep its lease so the owner's answer can
+	// open a new window.
 	tok, _, err := s.opts.Capabilities.Renew(ctx, p.Run, p.Fence)
 	switch {
 	case err == nil:
 		res.Capability = tok
 	case errors.Is(err, capability.ErrUnknown), errors.Is(err, capability.ErrRevoked):
 	case errors.Is(err, capability.ErrExpired):
-		if !beat.Asking {
+		if !beat.Asking && !beat.AnswerLost {
 			return s.stopRunOnHeartbeat(ctx, b, res, p, accessWindowReached)
 		}
 	default:
