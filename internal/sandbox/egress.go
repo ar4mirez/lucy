@@ -8,7 +8,7 @@ import (
 )
 
 // Egress is a Provider that narrows an org container's outbound network for the length of a run:
-// while a narrowing is held, the container reaches only the hosts of the run's egress set, never
+// while a narrowing is held, the container reaches only what the run's egress set covers, never
 // more than the org's own allowlist, instead of the whole of that allowlist. Mounted Unix sockets,
 // the run's gateway and git sockets among them, are not network and stay reachable.
 //
@@ -51,7 +51,8 @@ type EgressNarrowing struct {
 const MaxEgressHosts = 64
 
 // egressHost is a host a run's egress set may name: a lowercase DNS name of at least two labels,
-// optionally under a leading "*." for its subdomains, or a provider preset such as "@go".
+// which covers itself and every name under it (a leading "*." means the same), or a provider preset
+// such as "@go".
 var egressHost = regexp.MustCompile(`^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$|^@[a-z][a-z0-9-]{0,31}$`)
 
 // CheckEgress checks a run's egress set: at most MaxEgressHosts hosts, each a DNS name or a preset,
@@ -64,7 +65,7 @@ func CheckEgress(hosts []string) ([]string, error) {
 	out := make([]string, 0, len(hosts))
 	for _, h := range hosts {
 		if len(h) > 253 || !egressHost.MatchString(h) {
-			return nil, fmt.Errorf("sandbox: %q is not a host name (lowercase, optionally under *.) or a preset (@name)", h)
+			return nil, fmt.Errorf("sandbox: %q is not a domain (lowercase, covering every name under it; a leading *. means the same) or a preset (@name)", h)
 		}
 		if seen[h] {
 			return nil, fmt.Errorf("sandbox: the egress set names %q twice", h)

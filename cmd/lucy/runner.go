@@ -73,7 +73,8 @@ An empty set blocks outbound network access. Mounted sockets keep working. The r
 reports when an older berth or image leaves only the org's firewall in charge, or when a Runway
 supplies no set. --require-egress refuses either case. An unconfirmed narrowing refuses the run.
 The run's model calls over the gateway socket are metered, including calls from its shell.
-A shell can send data to hosts in the set. Preflight reports holds that can outlast a run.
+A shell can send data to hosts in the set and to any name under them. Preflight reports holds
+that can outlast a run.
 The Pilot there gets the run's LUCY_RUN_* variables (below) over the run's I/O socket, not from
 berth, so a mediated org's berth never reads a flight's name or goal as a credential. The runner
 itself refuses a run whose goal or names have the shape of a token or private key.

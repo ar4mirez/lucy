@@ -261,8 +261,8 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
   the push gate. The shell can read ordinary gateway routes and call the model. Its model calls
   are allowed and metered against the run like harness calls. The gateway refuses forge writes
   from the shell. With a supporting berth server and image, Pilots and checks start only after
-  berth confirms a declared Runway `spec.egress` within the org's allowlist. Any host in that set
-  can receive whatever a shell sends. An older server
+  berth confirms a declared Runway `spec.egress` within the org's allowlist. Any host in that set,
+  or under its domains, can receive whatever a shell sends. An older server
   or image leaves the org's firewall in force. `--require-egress` refuses that fallback. A hold
   can outlast its run and still appears in preflight. The push gate checks the final diff for
   blocked paths.

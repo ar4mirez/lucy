@@ -71,7 +71,7 @@
         },
         "egress": {
           "type": "array",
-          "description": "The hosts a run of this Runway may reach from its org's container, within the org's firewall allowlist. Each entry is a lowercase DNS name, optionally under *. for its subdomains, or a preset such as @go. An empty set blocks outbound network access and leaves the run's mounted sockets working. An absent set leaves the org's existing firewall in force. --require-egress requires a set and a provider that confirms its enforcement.",
+          "description": "The hosts a run of this Runway may reach from its org's container, within the org's firewall allowlist. Each entry is a lowercase DNS name, which covers itself and every name under it (a leading *. means the same), or a preset such as @go. An empty set blocks outbound network access and leaves the run's mounted sockets working. An absent set leaves the org's existing firewall in force. --require-egress requires a set and a provider that confirms its enforcement.",
           "items": { "type": "string", "minLength": 1, "maxLength": 253, "pattern": "^(\\*\\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$|^@[a-z][a-z0-9-]{0,31}$" },
           "maxItems": 64,
           "uniqueItems": true
