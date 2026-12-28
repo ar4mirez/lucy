@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/api/client"
@@ -94,35 +95,27 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	var cases []bench.Case
-	var configs []api.BenchConfiguration
-	if args[0] == "import" || hasConfigs {
-		path := *configFile
-		if args[0] == "import" {
-			path = fs.Arg(0)
-		}
-		f, err := os.Open(path) // #nosec G703 -- the benchmark file the owner named on the command line; only read and parsed
+	if args[0] == "import" {
+		f, err := os.Open(fs.Arg(0)) // #nosec G703 -- the benchmark file the owner named on the command line; only read and parsed
 		if err != nil {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 1
 		}
-		if hasConfigs {
-			parsed, err := bench.ParseConfigurations(f)
-			_ = f.Close() // read-only
-			if err != nil {
-				fmt.Fprintf(stderr, "error: %v\nhelp: see docs/tech/bench.md for the configuration format\n", err)
-				return 1
-			}
-			for _, config := range parsed {
-				configs = append(configs, api.BenchConfiguration(config))
-			}
-		} else {
-			cases, err = bench.Parse(f)
-			_ = f.Close() // read-only
-			if err != nil {
-				fmt.Fprintf(stderr, "error: %v\nhelp: nothing was imported; fix the file (docs/tech/bench.md) and import it again\n", err)
-				return 1
-			}
+		cases, err = bench.Parse(f)
+		_ = f.Close() // read-only
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\nhelp: nothing was imported; fix the file (docs/tech/bench.md) and import it again\n", err)
+			return 1
 		}
+	}
+	var configs []api.BenchConfiguration
+	if hasConfigs {
+		parsed, err := readBenchConfigurations(*configFile)
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\nhelp: see docs/tech/bench.md for the configuration format\n", err)
+			return 1
+		}
+		configs = parsed
 	}
 	c, code := dial(*sock, stderr)
 	if c == nil {
@@ -200,6 +193,33 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "imported: %d\nunchanged: %d\nblocking_catches: %d\n", counts["recorded"], counts["unchanged"], blocking)
 	return 0
+}
+
+func readBenchConfigurations(path string) ([]api.BenchConfiguration, error) {
+	// Honor the owner's symlink, then restrict the open to the selected file's directory.
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(filepath.Dir(resolved))
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close() //nolint:errcheck // read-only
+	f, err := root.Open(filepath.Base(resolved))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close() //nolint:errcheck // read-only
+	parsed, err := bench.ParseConfigurations(f)
+	if err != nil {
+		return nil, err
+	}
+	configs := make([]api.BenchConfiguration, len(parsed))
+	for i, config := range parsed {
+		configs[i] = api.BenchConfiguration(config)
+	}
+	return configs, nil
 }
 
 func writeBenchComparisonReplays(stdout io.Writer, cases []api.BenchCaseInfo) {
