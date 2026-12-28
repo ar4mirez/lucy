@@ -2,7 +2,7 @@
 id: tech-sandbox-pilots
 title: Pilots in the org's container
 status: active
-version: 7
+version: 8
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002]
 ---
@@ -207,7 +207,8 @@ container protects.
   already there (`check.ServeCheck`, `check.FreshEnv`). A `lucy` that does not make them takes
   `--root` alone and refuses the call, so its results never come back. It reads the stages as JSON
   on stdin, runs them with a scrubbed environment whose `HOME`, `TMPDIR`, XDG base directories and
-  Go, npm and pip caches point into those, and writes their results as JSON. Then it removes the
+  Go, npm and pip caches point into those. It keeps berth's fixed loopback proxy settings for
+  package downloads where the image provides them. It writes the results as JSON and removes the
   check's directory `<dir>-c<n>`, checkout and fresh directories with it, only a real directory
   strictly inside `--root` (symlinks resolved), named `lucy-<hex>-<hex>-c<n>` and holding neither / nor
   the home directory, never following a symlink in it, and first giving its owner access to
@@ -220,10 +221,9 @@ container protects.
   runs, as a Pilot run does.
 
 - **The run's egress** ([egress](egress.md)). While a run holds its org's container, the runner
-  narrows the container's network to the run's egress set, its Runway's `spec.egress`, from before
-  anything of the run starts there until it releases the container, where the org's Sandbox
-  provider can (`sandbox.Egress`). berth cannot yet: the container keeps the org's whole
-  allowlist, and the run's record says so, unless `--require-egress` refuses the run.
+  narrows the container's network to the Runway's `spec.egress` before a Pilot or check starts
+  and lifts it at release. Both the berth server and running image must support held narrowings.
+  The run records any compatibility fallback. `--require-egress` requires a confirmed hold.
 
 - **What the container protects** (slice 18). What holds, what is left and what CI's
   `pilot-isolation` job proves are in [SECURITY.md](../../SECURITY.md#pilot-isolation).

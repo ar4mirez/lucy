@@ -37,7 +37,9 @@ const (
 	sweepStage = "outlasts-sweep"
 	// isolationEgress is the egress set of the Pilot's Runway: a package registry, as a real
 	// Runway names.
-	isolationEgress = "registry.example.org"
+	isolationEgress     = "registry.npmjs.org"
+	isolationOutsideURL = "https://github.com/robots.txt"
+	packageStage        = "download-package"
 )
 
 // sweepScript plants a folder in the workspace that nothing registers, waits for berth's sweep to
@@ -45,6 +47,9 @@ const (
 const sweepScript = `here=$(pwd -P); mark=/workspace/unregistered-check-$$; mkdir "$mark" || exit 2; n=0; ` +
 	`while [ -d "$mark" ]; do n=$((n+1)); [ "$n" -lt 90 ] || exit 3; sleep 1; done; ` +
 	`test -d "$here/.git" && git -C "$here" status --porcelain`
+
+const packageScript = `npm pack --registry=https://registry.npmjs.org --ignore-scripts --fetch-retries=0 ` +
+	`--pack-destination "$TMPDIR" is-number@7.0.0 && test -s "$TMPDIR/is-number-7.0.0.tgz"`
 
 // TestPilotIsolation exercises the daemon, its credential gateway, and the runner's production
 // ProcessExecutor, with berth launching every Pilot and check process in fresh containers.
@@ -76,16 +81,17 @@ func TestPilotIsolation(t *testing.T) {
 	foreign := f.lease(t, ctx, f.foreignOrg, foreignRun)
 	standby := f.start(t, ctx, foreign, "standby")
 	standby.until(t, ctx, "foreign Pilot gateway ready")
-	// The foreign Runway names no egress set: its run keeps the org's allowlist, and says so.
-	assertEgressNote(t, standby, "keeps its whole firewall allowlist during this run: Runway "+f.foreignOrg+"/"+isolationProject+" names no spec.egress")
+	// The foreign Runway names no egress set: its run uses the existing firewall.
+	assertEgressNote(t, standby, "uses its existing firewall during this run: Runway "+f.foreignOrg+"/"+isolationProject+" names no spec.egress")
 	t.Log("the second Pilot reached its own gateway")
 
 	lease := f.lease(t, ctx, f.org, pilotRun)
 	otherBase := filepath.Join(f.runsDir(f.foreignOrg), runner.ProcessName(foreignRun))
-	config, err := json.Marshal(map[string]string{
+	config, err := json.Marshal(map[string]any{
 		"Root":         f.root,
 		"OtherGateway": otherBase + ".gw", "OtherGit": otherBase + ".git",
-		"Remote": f.remoteURL, "Fingerprint": f.fingerprint,
+		"Remote": f.remoteURL, "RemoteSocket": f.remoteSocket, "Fingerprint": f.fingerprint,
+		"OutsideURL": isolationOutsideURL, "CheckEgress": f.holdsEgress,
 		"PrivateCommit": f.privateCommit,
 		"Run":           pilotRun, "Flight": pilotFlight, "Goal": pilotGoal,
 	})
@@ -94,10 +100,13 @@ func TestPilotIsolation(t *testing.T) {
 	}
 	pilot := f.start(t, ctx, lease, "pilot", string(config))
 	pilot.until(t, ctx, "quarantine and gateway controls ready")
-	// The Pilot's Runway names its egress set: the run's record names the set, and says whether
-	// the container reaches only it or, as long as berth cannot narrow it (docs/tech/egress.md),
-	// keeps the org's whole allowlist.
-	assertEgressNote(t, pilot, "reaches only the run's egress set: "+isolationEgress, "keeps its whole firewall allowlist during this run, not the run's egress set ("+isolationEgress+")")
+	if f.holdsEgress {
+		assertEgressNote(t, pilot, "reaches only the run's egress set: "+isolationEgress)
+		pilot.until(t, ctx, "Pilot shell's outside host was refused by berth")
+		t.Log("berth refused the Pilot shell's request to an allowlisted host outside the Runway set")
+	} else {
+		assertEgressNote(t, pilot, "uses its existing firewall during this run, not the run's egress set ("+isolationEgress+")")
+	}
 	checkout := "/workspace/" + runner.PilotCheckoutName(lease.Org, lease.Project, lease.Run, lease.Generation)
 	isolationCommand(t, ctx, "docker", "exec", "claude-"+f.org, "test", "-d", checkout+"/.git")
 	f.assertManagedCheckout(t, ctx, checkout)
@@ -119,6 +128,9 @@ func TestPilotIsolation(t *testing.T) {
 	f.revoke(t, ctx, pilotRun)
 	pilot.until(t, ctx, "Pilot isolation assertions passed")
 	got := pilot.wait(t, ctx)
+	if f.holdsEgress {
+		f.assertOutsideHostReachable(t, ctx) // the run's exit lifted the hold
+	}
 	isolationCommand(t, ctx, "docker", "exec", "claude-"+f.org, "test", "!", "-e", checkout)
 	if got.Outcome != runner.OutcomeNeedsOwner || got.Need != runner.NeedChecks {
 		t.Fatalf("the Pilot's planted check did not hold the run: %+v\n%s", got, pilot.log())
@@ -416,7 +428,12 @@ func (f *isolationFixture) assertStages(t *testing.T, ctx context.Context, l run
 	t.Helper()
 	checks := apiChecks{c: f.protocol.Client}
 	cfg, ok, err := checks.Config(ctx, l.Org, l.Project)
-	if err != nil || !ok || len(cfg.Stages) != len(f.stages())+1 {
+	stages := f.stages()
+	count := len(stages) + 1 // plus the checkout sweep check
+	if f.holdsEgress {
+		count++
+	}
+	if err != nil || !ok || len(cfg.Stages) != count {
 		t.Fatalf("fixture checks are missing: %v", err)
 	}
 	tree, err := check.TreeHash(ctx, l.Worktree)
@@ -431,14 +448,21 @@ func (f *isolationFixture) assertStages(t *testing.T, ctx context.Context, l run
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, want := range f.stages() {
+	for i, want := range stages {
 		res := results[keys[i]]
 		if res.Stage != want.name || !res.Failed() || res.Exit != want.exit || !strings.Contains(res.Tail, origin+": "+want.denied) {
 			t.Errorf("%s check did not report the planted denial for %s: %+v", origin, want.name, res)
 		}
 	}
-	if res := results[keys[len(keys)-1]]; res.Stage != sweepStage || res.Outcome != check.Pass {
+	if res := results[keys[len(stages)]]; res.Stage != sweepStage || res.Outcome != check.Pass {
 		t.Errorf("%s check's checkout did not outlast berth's sweep: %+v", origin, res)
+	}
+	if f.holdsEgress {
+		if res := results[keys[len(keys)-1]]; res.Stage != packageStage || res.Outcome != check.Pass {
+			t.Errorf("%s check did not download its package under held egress: %+v", origin, res)
+		} else {
+			t.Logf("%s check downloaded its package under the held egress set", origin)
+		}
 	}
 }
 

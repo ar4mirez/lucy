@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 35
+version: 36
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007, LUCY-VAL-011]
 ---
@@ -60,8 +60,11 @@ Each stage runs in the work tree, in its own process group, stopped with all its
 its timeout runs out. It gets only `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `LC_CTYPE`,
 `TERM`, `TZ` and `TMPDIR` from its caller's environment: no token, no gateway socket, no SSH agent,
 no cloud or forge setting. A check in an org's container gets, in place of the container's, a
-`HOME`, `TMPDIR` and caches of its own, new and empty, removed with its checkout
-([sandbox](sandbox.md)). Every stage runs, so one check shows every failure. Only failures are
+`HOME`, `TMPDIR` and caches of its own, new and empty, removed with its checkout. Container
+checks keep the image's fixed berth egress proxy settings when present so downloads pass through
+the same firewall as the Pilot. [Sandbox](sandbox.md)
+
+Every stage runs, so one check shows every failure. Only failures are
 shown: the stage, its exit status (or that it timed out or could not start) and its output as an
 excerpt of at most 40 lines and 4096 bytes of valid UTF-8, with its tabs as spaces: the lines
 that say what failed (go test's `--- FAIL` lines with their messages and `FAIL` lines, a panic and

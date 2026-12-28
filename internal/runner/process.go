@@ -202,7 +202,7 @@ func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error)
 		"LUCY_RUN_BASE=" + l.Base,
 	}
 	if l.Validation() {
-		return p.startValidation(pe, l, work, env)
+		return p.startValidation(ctx, pe, l, work, env)
 	}
 	if l.ReviewOnly() {
 		return p.startReviewOnly(ctx, pe, l, work, env)
@@ -230,7 +230,7 @@ func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error)
 		}
 	}
 	if p.Container != nil {
-		return p.startContainer(pe, l, goal, work, env, home, log)
+		return p.startContainer(ctx, pe, l, goal, work, env, home, log)
 	}
 	if p.GatewayDir != "" && l.Capability != "" {
 		upstream := filepath.Join(p.GatewayDir, l.Org+".sock")
@@ -938,7 +938,7 @@ func installSkills(guard *pathguard.Guard, orgHome, dir string) ([]string, error
 // startValidation runs a validation-only run (D15): no program and no Pilot. In the run's slot, at
 // its pull request's head, it runs lucy check and asks for the review, with no fix round since no
 // session could fix anything, then asks the daemon to prove the head. Nothing is ever pushed.
-func (p *ProcessExecutor) startValidation(pe *processExecution, l Lease, work string, env []string) (Execution, error) {
+func (p *ProcessExecutor) startValidation(ctx context.Context, pe *processExecution, l Lease, work string, env []string) (Execution, error) {
 	if l.Worktree == "" || p.Checks == nil || p.Prover == nil {
 		pe.cleanup()
 		return nil, errors.New("runner: a validation run needs its worktree, lucy check and the daemon's proof")
@@ -947,31 +947,47 @@ func (p *ProcessExecutor) startValidation(pe *processExecution, l Lease, work st
 	pe.runner, pe.run, pe.fence, pe.leased = l.Runner, l.Run, l.Fence, true
 	pe.reviewer, pe.reviewWait = p.Reviewer, p.ReviewWait
 	pe.rounds = MaxFixRounds // a failing stage or a blocking finding ends it: there is no session to fix in
-	if err := p.containStages(pe, l, work, env); err != nil {
+	if err := p.containStages(ctx, pe, l, work, env); err != nil {
 		return nil, err
 	}
 	pe.ctx, pe.cancel = context.WithCancel(context.Background())
-	go func() {
-		if c := p.Container; c != nil {
-			defer c.release(l.Org, l.Run)
-		}
-		res := pe.validation(l.Head, p.Prover)
-		pe.cleanup()
-		pe.mu.Lock()
-		if pe.stopped {
-			res = &Result{Outcome: OutcomeStopped, Reason: "stopped"}
-		}
-		pe.result = res
-		pe.mu.Unlock()
-	}()
+	go p.finishStages(pe, l, func() *Result { return pe.validation(l.Head, p.Prover) })
 	return pe, nil
+}
+
+// finishStages does the work of a run that starts no Pilot. Its result is visible to Poll only once
+// the org's container is released, its narrowing lifted, so the org's next run can start there.
+func (p *ProcessExecutor) finishStages(pe *processExecution, l Lease, work func() *Result) {
+	res := work()
+	pe.mu.Lock()
+	if pe.stopped {
+		res = &Result{Outcome: OutcomeStopped, Reason: "stopped"}
+	}
+	pe.mu.Unlock()
+	pe.cleanup()
+	if p.Container != nil {
+		p.Container.release(l.Org, l.Run)
+	}
+	pe.mu.Lock()
+	pe.result = res
+	pe.mu.Unlock()
+}
+
+// Settled implements Settler: no run holds an org's container, or is still lifting its narrowing.
+func (p *ProcessExecutor) Settled() bool {
+	if p.Container == nil {
+		return true
+	}
+	p.Container.mu.Lock()
+	defer p.Container.mu.Unlock()
+	return len(p.Container.live) == 0
 }
 
 // containStages places the check stages of a run that starts no Pilot in the org's container, when
 // the runner places work in containers: the work is a bot's, so its stages run there, in the org's
 // container, which holds this run alone while it does. It cleans the run up and returns the error
 // when it cannot; otherwise the run releases the container when it ends.
-func (p *ProcessExecutor) containStages(pe *processExecution, l Lease, work string, env []string) error {
+func (p *ProcessExecutor) containStages(ctx context.Context, pe *processExecution, l Lease, work string, env []string) error {
 	c := p.Container
 	if c == nil {
 		return nil
@@ -994,7 +1010,7 @@ func (p *ProcessExecutor) containStages(pe *processExecution, l Lease, work stri
 		return err
 	}
 	// Its checks run the work's code there: on the run's egress set, not the org's.
-	if note, err := c.narrow(context.Background(), l); err != nil {
+	if note, err := c.narrow(ctx, l); err != nil {
 		c.release(l.Org, l.Run)
 		pe.cleanup()
 		return err

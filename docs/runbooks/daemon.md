@@ -2,7 +2,7 @@
 id: runbook-daemon
 title: The daemon and its API
 status: active
-version: 51
+version: 52
 owner: ar4mirez
 requirements: [LUCY-RUN-001, LUCY-RUN-005, LUCY-OPS-005, LUCY-API-001, LUCY-API-003, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-002, LUCY-POL-003, LUCY-SPEC-003, LUCY-SPEC-007, LUCY-SPEC-009]
 ---
@@ -140,7 +140,8 @@ or stops, so nothing it started outlives the run. To restart or upgrade a runner
 work, drain it: SIGTERM, or `lucy runner drain` (which waits until it has exited), makes it lease
 nothing more and exit once its runs end; then start the new one. Ctrl-C, a second SIGTERM or
 closing its terminal (SIGHUP) stops it at once, and its runs are reported lost for the Tower to
-replace once; start it under `nohup` to keep it running past the terminal. A runner that goes silent for longer than its lease (`--ttl`,
+replace once. In a container it first waits, two minutes at most, for a run's egress
+lift. Start it under `nohup` to keep it running past the terminal. A runner that goes silent for longer than its lease (`--ttl`,
 60 s by default) loses the run: the daemon records `run.expired` within 5 s and refuses anything
 the runner sends under that fence afterwards (`fenced`). A runner that gets `fenced` drops the run
 and stops its work; that is expected after a long pause, not an error to retry.

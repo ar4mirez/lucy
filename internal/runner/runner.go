@@ -27,6 +27,17 @@ type Executor interface {
 	Start(ctx context.Context, l Lease) (Execution, error)
 }
 
+// Settler is an Executor whose work can still hold its org's container after the runner let go of
+// its run, as a dropped or shut down one does until its process is stopped and its egress
+// narrowing is lifted. Settled reports that none does.
+type Settler interface {
+	Settled() bool
+}
+
+// settleTimeout bounds how long Shutdown waits for a Settler: longer than a Pilot's stop, its
+// process's removal and the lift of its narrowing, each at most 30 s, take together.
+const settleTimeout = 2 * time.Minute
+
 // Execution is one run's work in progress. Poll never blocks: it returns what happened since the
 // last Poll and, once the work has ended, its Result. Stop asks the work to end; a later Poll
 // reports the Result.
@@ -146,11 +157,16 @@ func (r *Runner) Drain() { r.draining.Store(true) }
 // Draining reports whether Drain was called.
 func (r *Runner) Draining() bool { return r.draining.Load() }
 
-// Drained reports whether the runner is draining and holds no run.
-func (r *Runner) Drained() bool { return r.draining.Load() && len(r.runs) == 0 }
+// Drained reports whether the runner is draining, holds no run and its executor has settled.
+func (r *Runner) Drained() bool { return r.draining.Load() && len(r.runs) == 0 && r.settled() }
+
+func (r *Runner) settled() bool {
+	s, ok := r.cfg.Executor.(Settler)
+	return !ok || s.Settled()
+}
 
 // Step tends every held run, in run id order, then leases a queued run if the runner has room and
-// is not draining.
+// is not draining, and once no earlier run's work still holds the org's container.
 func (r *Runner) Step(ctx context.Context) error {
 	var errs []error
 	for _, id := range r.order() {
@@ -158,7 +174,7 @@ func (r *Runner) Step(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("runner: run %s: %w", id, err))
 		}
 	}
-	if len(r.runs) < r.cfg.MaxRuns && !r.draining.Load() {
+	if len(r.runs) < r.cfg.MaxRuns && !r.draining.Load() && r.settled() {
 		if err := r.take(ctx); err != nil {
 			errs = append(errs, err)
 		}
@@ -262,9 +278,11 @@ func (r *Runner) tend(ctx context.Context, h *held) error {
 
 // await starts the work of a run whose worktree was being prepared once a heartbeat or a slot poll
 // reports it ready, and finishes the run as failed when it reports it failed, or none, and as
-// stopped when the Tower asked for the run to stop first.
+// stopped when the Tower asked for the run to stop first. Once ctx has ended, as when the runner is
+// stopped, the run keeps no result: Shutdown reports it lost.
 func (r *Runner) await(ctx context.Context, h *held, stop bool, state, why string) {
 	switch {
+	case ctx.Err() != nil:
 	case stop:
 		h.result, h.stopping = &Result{Outcome: OutcomeStopped, Reason: "stopped while its worktree was being prepared"}, true
 	case state == WorktreePreparing:
@@ -273,6 +291,9 @@ func (r *Runner) await(ctx context.Context, h *held, stop bool, state, why strin
 		exec, err := r.cfg.Executor.Start(ctx, h.lease)
 		if err != nil {
 			r.cfg.Log.Warn("runner could not start a run", "run", h.lease.Run, "err", err)
+			if ctx.Err() != nil {
+				return
+			}
 			h.result = &Result{Outcome: OutcomeFailed, Reason: "the runner could not start the work: " + err.Error()}
 			return
 		}
@@ -326,7 +347,8 @@ func (r *Runner) drop(h *held, why string) {
 // take leases the oldest queued run and starts its work, or, while its worktree is being prepared,
 // holds it until a slot poll (SlotReader) or a heartbeat, on the lease's usual schedule, reports
 // the worktree ready, failing it once WorktreeGrace has passed the worktree's deadline. A run
-// whose work cannot start is finished as failed.
+// whose work cannot start is finished as failed, or held for Shutdown to report lost once ctx has
+// ended.
 func (r *Runner) take(ctx context.Context) error {
 	n, err := r.cfg.Protocol.Queued(ctx, r.cfg.Placement, r.cfg.Org)
 	if err != nil || n == 0 {
@@ -350,6 +372,10 @@ func (r *Runner) take(ctx context.Context) error {
 		}
 		if err != nil {
 			r.cfg.Log.Warn("runner could not prove a run's placement", "run", l.Run, "err", err)
+			if ctx.Err() != nil {
+				r.runs[l.Run] = &held{lease: l, next: 1}
+				return ctx.Err()
+			}
 			ferr := r.cfg.Protocol.Finish(ctx, r.cfg.ID, l.Run, l.Fence, Result{Outcome: OutcomeFailed, Reason: "the runner could not prove the run's placement: " + err.Error()})
 			if errors.Is(ferr, ErrFenced) {
 				return nil
@@ -365,6 +391,10 @@ func (r *Runner) take(ctx context.Context) error {
 	exec, err := r.cfg.Executor.Start(ctx, l)
 	if err != nil {
 		r.cfg.Log.Warn("runner could not start a run", "run", l.Run, "err", err)
+		if ctx.Err() != nil {
+			r.runs[l.Run] = &held{lease: l, next: 1}
+			return ctx.Err()
+		}
 		ferr := r.cfg.Protocol.Finish(ctx, r.cfg.ID, l.Run, l.Fence, Result{Outcome: OutcomeFailed, Reason: "the runner could not start the work: " + err.Error()})
 		if errors.Is(ferr, ErrFenced) {
 			return nil
@@ -378,7 +408,8 @@ func (r *Runner) take(ctx context.Context) error {
 // Shutdown stops every held run's work, waits up to grace for each to end, records what it
 // streamed and finishes it as lost, so the Tower replaces it, once, rather than waiting for the
 // lease to expire. A planned restart drains instead (Drain), and loses nothing; a runner that
-// crashes loses its runs the same way, when their leases expire.
+// crashes loses its runs the same way, when their leases expire. It returns once the executor has
+// settled, or an error after settleTimeout: exiting earlier would leave a run's narrowing in force.
 func (r *Runner) Shutdown(ctx context.Context, grace time.Duration) error {
 	for _, id := range r.order() {
 		if h := r.runs[id]; h.exec != nil {
@@ -407,6 +438,15 @@ func (r *Runner) Shutdown(ctx context.Context, grace time.Duration) error {
 			errs = append(errs, fmt.Errorf("runner: run %s: %w", id, err))
 		}
 		delete(r.runs, id)
+	}
+	if !r.settled() {
+		r.cfg.Log.Info("runner waiting for its org's container to be released")
+	}
+	for deadline = time.Now().Add(settleTimeout); !r.settled(); time.Sleep(10 * time.Millisecond) {
+		if !time.Now().Before(deadline) {
+			errs = append(errs, fmt.Errorf("runner: the org's container was not released within %s: its egress narrowing may still be held", settleTimeout))
+			break
+		}
 	}
 	return errors.Join(errs...)
 }

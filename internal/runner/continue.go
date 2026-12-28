@@ -131,23 +131,11 @@ func (p *ProcessExecutor) startReviewOnly(ctx context.Context, pe *processExecut
 	pe.pusher, pe.runner, pe.run, pe.fence, pe.leased = p.Pusher, l.Runner, l.Run, l.Fence, true
 	pe.reviewer, pe.reviewWait = p.Reviewer, p.ReviewWait
 	pe.rounds = MaxFixRounds // there is no session to fix anything in
-	if err := p.containStages(pe, l, work, env); err != nil {
+	if err := p.containStages(ctx, pe, l, work, env); err != nil {
 		return nil, err
 	}
 	pe.ctx, pe.cancel = context.WithCancel(context.Background())
-	go func() {
-		if c := p.Container; c != nil {
-			defer c.release(l.Org, l.Run)
-		}
-		res := pe.reviewOnly(resumed)
-		pe.cleanup()
-		pe.mu.Lock()
-		if pe.stopped {
-			res = &Result{Outcome: OutcomeStopped, Reason: "stopped"}
-		}
-		pe.result = res
-		pe.mu.Unlock()
-	}()
+	go p.finishStages(pe, l, func() *Result { return pe.reviewOnly(resumed) })
 	return pe, nil
 }
 

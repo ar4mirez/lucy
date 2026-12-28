@@ -27,20 +27,22 @@ import (
 	"github.com/ar4mirez/lucy/internal/gateway"
 	"github.com/ar4mirez/lucy/internal/harness/claudecode"
 	"github.com/ar4mirez/lucy/internal/runner"
+	"github.com/ar4mirez/lucy/internal/sandbox"
 	"github.com/ar4mirez/lucy/internal/sandbox/berth"
 	"github.com/ar4mirez/lucy/internal/tower"
 )
 
 type isolationFixture struct {
-	root, state, home                  string
-	lucy, probe, berth                 string
-	org, foreignOrg                    string
-	daemon, berthSocket, unrelated     string
-	db, gatewayDir                     string
-	remoteURL, fingerprint             string
-	repo, privateCommit, botHead, refs string
-	provider                           *berth.Client
-	protocol                           runner.Remote
+	root, state, home                    string
+	lucy, probe, berth                   string
+	org, foreignOrg                      string
+	daemon, berthSocket, unrelated       string
+	db, gatewayDir                       string
+	remoteURL, remoteSocket, fingerprint string
+	holdsEgress                          bool
+	repo, privateCommit, botHead, refs   string
+	provider                             *berth.Client
+	protocol                             runner.Remote
 }
 
 func newIsolationFixture(t *testing.T, binaries string) *isolationFixture {
@@ -93,27 +95,53 @@ func newIsolationFixture(t *testing.T, binaries string) *isolationFixture {
 	defer cancel()
 	f.makeRepo(t, ctx)
 	f.startBerth(t, ctx)
+	egress, egressErr := f.provider.EgressStatus(ctx, f.org)
+	if egressErr != nil && !errors.Is(egressErr, sandbox.ErrUnsupported) {
+		t.Fatalf("read fixture egress: %v", egressErr)
+	}
+	if egressErr == nil {
+		if egress.Supported == nil {
+			t.Fatalf("fixture org did not report its running image's egress support: %+v", egress)
+		}
+		f.holdsEgress = *egress.Supported
+	}
+	if f.holdsEgress {
+		f.assertOutsideHostReachable(t, ctx)
+	} else {
+		t.Log("held egress is unavailable: shell denial and narrowed package download will not run")
+	}
 	upstream := isolationUpstream(t)
 	f.startDaemon(t, ctx, upstream)
-	bridge := isolationCommand(t, ctx, "docker", "inspect", "--format",
-		"{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}", "claude-"+f.org)
-	addr, err := netip.ParseAddr(bridge)
-	if err != nil || !addr.Is4() || !addr.IsPrivate() {
-		t.Fatalf("expected a private IPv4 gateway on the throwaway bridge, got %q", bridge)
-	}
 	status, err := f.protocol.Client.Status(ctx)
 	if err != nil || len(status.Remote.Listen) != 1 || status.Remote.Fingerprint == "" {
 		t.Fatalf("fixture daemon's remote transport is missing: %v", err)
 	}
-	// Relay TLS intact across the Docker bridge so denial must come from remote authentication,
-	// rather than from the firewall or an unreachable loopback listener.
-	f.remoteURL = isolationRelay(t, bridge, status.Remote.Listen[0])
+	// Relay TLS intact so denial must come from remote authentication. Images with held egress
+	// can block the bridge, so present the same synthetic TLS relay over the fixture mount.
+	if egressErr == nil {
+		f.remoteSocket = isolationMount + "/remote-test.sock"
+		isolationRelay(t, "unix", filepath.Join(f.runsDir(f.org), "remote-test.sock"), status.Remote.Listen[0])
+	} else {
+		bridge := isolationCommand(t, ctx, "docker", "inspect", "--format",
+			"{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}", "claude-"+f.org)
+		addr, err := netip.ParseAddr(bridge)
+		if err != nil || !addr.Is4() || !addr.IsPrivate() {
+			t.Fatalf("expected a private IPv4 gateway on the throwaway bridge, got %q", bridge)
+		}
+		f.remoteURL = "https://" + isolationRelay(t, "tcp4", net.JoinHostPort(bridge, "0"), status.Remote.Listen[0])
+	}
 	f.fingerprint = status.Remote.Fingerprint
 
 	for _, item := range []struct{ org, path string }{{f.org, "allowed"}, {f.foreignOrg, "foreign"}} {
 		f.startGateway(t, ctx, upstream, item.org, item.path)
 	}
 	return f
+}
+
+func (f *isolationFixture) assertOutsideHostReachable(t *testing.T, ctx context.Context) {
+	t.Helper()
+	isolationCommand(t, ctx, "docker", "exec", "-u", "node", "claude-"+f.org,
+		"curl", "--fail", "--silent", "--show-error", "--max-time", "15", "--output", "/dev/null", isolationOutsideURL)
 }
 
 func (f *isolationFixture) runsDir(org string) string {
@@ -166,6 +194,8 @@ func (f *isolationFixture) startBerth(t *testing.T, ctx context.Context) {
 		isolationMkdir(t, f.runsDir(org))
 		anchor := isolationListen(t, "unix", filepath.Join(f.runsDir(org), "anchor.sock"))
 		f.berthCommand(t, ctx, "mount", "add", org, "lucy", anchor.Addr().String(), isolationMount+"/anchor.sock")
+		imageTag := "lucy-pilot-isolation:" + org
+		tagged := false
 		t.Cleanup(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
@@ -173,8 +203,18 @@ func (f *isolationFixture) startBerth(t *testing.T, ctx context.Context) {
 			if err != nil {
 				t.Errorf("remove throwaway container: %v\n%s", err, out)
 			}
+			if tagged {
+				if out, err := exec.CommandContext(ctx, "docker", "image", "rm", imageTag).CombinedOutput(); err != nil {
+					t.Errorf("remove throwaway image tag: %v\n%s", err, out)
+				}
+			}
 		})
 		f.berthCommand(t, ctx, "up", org)
+		// Compose can put the peer's build under the same berth image tag. Keep this fixture
+		// image addressable by ID so berth can still inspect its environment during preflight.
+		imageID := isolationCommand(t, ctx, "docker", "inspect", "--format", "{{.Image}}", container)
+		isolationCommand(t, ctx, "docker", "image", "tag", imageID, imageTag)
+		tagged = true
 		isolationWait(t, ctx, "berth container initialization", func() bool {
 			cmd := exec.CommandContext(ctx, "docker", "exec", "-u", "node", container, "test", "-w", "/run/berth")
 			return cmd.Run() == nil
@@ -359,6 +399,9 @@ spec:
 		fmt.Fprintf(&stages, "      - {name: %s, run: [sh, probe-check.sh, %s, %q]}\n", stage.name, stage.operation, stage.target)
 	}
 	fmt.Fprintf(&stages, "      - {name: %s, run: [sh, -c, %q]}\n", sweepStage, sweepScript)
+	if f.holdsEgress {
+		fmt.Fprintf(&stages, "      - {name: %s, run: [sh, -c, %q]}\n", packageStage, packageScript)
+	}
 	isolationWrite(t, filepath.Join(dir, "checks.yaml"), fmt.Sprintf(`apiVersion: ai-sdlc.io/v1alpha1
 kind: AdapterBinding
 metadata: {name: checks, namespace: %s}
@@ -456,9 +499,9 @@ func isolationFreeLoopback(t *testing.T) string {
 	return addr
 }
 
-func isolationRelay(t *testing.T, bridge, dest string) string {
+func isolationRelay(t *testing.T, network, address, dest string) string {
 	t.Helper()
-	l := isolationListen(t, "tcp4", net.JoinHostPort(bridge, "0"))
+	l := isolationListen(t, network, address)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -488,7 +531,7 @@ func isolationRelay(t *testing.T, bridge, dest string) string {
 		}
 	}()
 	t.Cleanup(func() { _ = l.Close(); <-done })
-	return "https://" + l.Addr().String()
+	return l.Addr().String()
 }
 
 const (

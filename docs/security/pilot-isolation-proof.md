@@ -2,7 +2,7 @@
 id: security-pilot-isolation-proof
 title: What CI's pilot-isolation job proves
 status: active
-version: 5
+version: 6
 owner: ar4mirez
 requirements: [LUCY-SBX-001]
 ---
@@ -31,6 +31,13 @@ push to the default branch; the push lands in quarantine, the push gate holds it
 checks and the remote's refs do not move. A check stage that dials the daemon's socket or reads
 the host home fails, for a Pilot's commit and for a bot's head. The job does not try a container
 escape, a deliberate process of the daemon's uid, or an expired capability.
+
+With a berth server and image that support held egress, the same test also confirms an
+allowlisted host is reachable before the run and after release. It requires the Pilot shell's
+request to that host during the run to receive a firewall refusal, and a check to download a
+package from a registry in the run's set. CI's pinned berth 0.17.0 exercises the compatibility
+fallback. The pinned release and image must support held egress before CI can prove those
+network assertions. [Egress](../tech/egress.md)
 
 `TestSandboxLifecycleLive` runs in the same job on its own throwaway berth, socket and org
 ([runbook](../runbooks/sandbox-live.md)). It inspects the running container as `lucy preflight --check` does, which

@@ -2,7 +2,7 @@
 id: tech-preflight
 title: "lucy: preflight"
 status: active
-version: 12
+version: 13
 owner: ar4mirez
 requirements: [LUCY-OPS-001, LUCY-OPS-002, LUCY-SEC-007, LUCY-CRED-005]
 ---
@@ -63,6 +63,7 @@ results as JSON.
 | invariants | lucy's data, state, runtime, vault and backups directories, its mise space and its bin directory (0700 or tighter) and its database and socket (0600 or tighter), each owned by you and not a symlink; the config directory, which holds settings only, is a warning (`chmod 700 <dir>`) when open to group or others; `remotes/` inside it is 0700 and each `remotes/*.json` 0600 and yours, or a fail, because they hold credentials; config.toml's `[remote] listen` (loopback or tailnet only); the audit chain, through the daemon |
 | incidents | the daemon answering on its socket; the daemon's lock; no flight with two live runs; no lease a minute past its expiry; a backup under 26 hours old |
 | containers | no token or credential in any org container lucy holds a Sandbox binding for ([below](#containers), LUCY-CRED-005) |
+| egress | berth's support for held narrowings, any hold in place and whether the firewall is off, per org container ([below](#egress)) |
 | host | disk encryption (a LUKS device under `/` and `/home`; FileVault on macOS), a firewall (ufw, firewalld or nftables active; the application firewall on macOS), snapshots of `/home` (btrfs or ZFS with snapper or timeshift; a Time Machine destination on macOS), and automatic OS updates (unattended-upgrades or dnf-automatic, a warning when apt's are off; macOS's scheduled checks) |
 
 **The socket and the lock.** A socket on which the dial is refused (nothing listens) is a stale
@@ -126,6 +127,17 @@ its model and forge calls go through the org's [gateway](gateway.md). Its creden
 Claude login, `~/.config`, the SSH and `sshd` folders, `/config`) stay while its credentials are
 stored. berth 0.16.0 leaves them out, with every credential variable, for an org with mediated
 credentials: `berth org credentials <org> mediated`, then `berth restart <org>`.
+
+## Egress
+
+`egress/<org>` reads the state berth reports from `GET /v1/orgs/{org}/egress`. It warns when
+the server or image lacks held narrowing support, or berth reports a held narrowing. It also
+warns when the firewall is off, which leaves the container's outbound network unrestricted
+(`berth fw on <org>` turns it on), and names any state lucy does not know. A warning
+with a holder names its set and says when enforcement could not be confirmed. A hold still
+enforced while the firewall is off is reported as held, not as unrestricted. A hold can outlast
+its runner and stay configured while the org is down. Preflight makes no changes to it.
+[Egress recovery](egress.md#the-runs-network)
 
 ## Managed checkouts
 
