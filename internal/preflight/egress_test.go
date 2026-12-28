@@ -103,7 +103,7 @@ func TestPreflightTellsAnEnforcedHoldFromAnOpenFirewall(t *testing.T) {
 
 // A state lucy does not know is named in a warning, whatever berth says of the image, also with a hold.
 func TestPreflightWarnsOfAnUnknownEgressState(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "b.sock")
+	sock := filepath.Join(shortDir(t), "b.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
