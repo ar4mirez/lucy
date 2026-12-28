@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 228
+version: 229
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -13,6 +13,8 @@ Changes since the last release. When a version is cut, its section moves to
 `docs/changes/<version>.md` and a fresh `## Unreleased` starts here ([rotation](docs/changes/README.md)).
 
 ## Unreleased
+
+- Recorded lucy's review of the Open Factory Spec and when to revisit adoption.
 
 - `lucy bench run --configs <file>` compares reviewer model families on the same commit-pinned
   cases. The report gives each named configuration's token cost, catch rate and misses. Ordinary
