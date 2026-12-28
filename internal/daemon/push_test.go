@@ -473,7 +473,8 @@ func runEvents(t *testing.T, c *client.Client) (int, string, error) {
 type fakeReviewModel struct {
 	mu        sync.Mutex
 	reply     string
-	docsReply string // the docs check's answer; none stale when empty
+	replies   map[string]string // optional review answers by model
+	docsReply string            // the docs check's answer; none stale when empty
 	calls     int
 	last      string        // the last review's request
 	lastDocs  string        // the last docs check's request
@@ -497,6 +498,12 @@ func (m *fakeReviewModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		m.last = string(body)
+		var req struct{ Model string }
+		if err := json.Unmarshal(body, &req); err == nil {
+			if answer, ok := m.replies[req.Model]; ok {
+				reply = answer
+			}
+		}
 	}
 	m.mu.Unlock()
 	if hold != nil {
@@ -984,6 +991,124 @@ func TestTheBenchReplaysWithTheImportedTaskContext(t *testing.T) {
 	updated.Goal, updated.Acceptance = "Retry only a transient network failure", ""
 	importCase(updated, "recorded")
 	replay(updated.Goal, c.Acceptance)
+}
+
+func TestBenchComparisonUsesOneReplayLimitAndOneReviewerBudget(t *testing.T) {
+	f, refs := benchFixture(t, "pr-12", "pr-13")
+	dir := opts(f.dir).ResourcesDir
+	reviewerPath := filepath.Join(dir, "review.yaml")
+	binding, err := os.ReadFile(reviewerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(reviewerPath, []byte(strings.Replace(string(binding), "dailyTokens: 100000", "dailyTokens: 480", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const alternate = `apiVersion: ai-sdlc.io/v1alpha1
+kind: AdapterBinding
+metadata: { name: api-review, namespace: acme }
+spec:
+  interface: CodeAnalysis
+  type: lucy-review
+  version: 1.0.0
+  config: { runway: api, route: models, model: alternate-test, family: anthropic, dailyTokens: 1 }
+`
+	if err := os.WriteFile(filepath.Join(dir, "api-review.yaml"), []byte(alternate), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var reload api.ReloadResult
+	if err := f.c.Call(t.Context(), api.MethodReload, api.NoParams{}, &reload); err != nil || !reload.Applied {
+		t.Fatalf("reload %+v: %v", reload, err)
+	}
+	f.model.mu.Lock()
+	f.model.replies = map[string]string{
+		"alternate-test": `{"findings":[{"severity":"blocker","file":"ok.txt","line":1,"title":"wrong","detail":"fix it"}]}`,
+	}
+	f.model.mu.Unlock()
+
+	primary := api.BenchConfiguration{Name: "primary", ModelFamily: "openai", Harness: "lucy-review"}
+	variant := api.BenchConfiguration{Name: "variant", ModelFamily: "anthropic", Harness: "lucy-review"}
+	refused := func(params any, reason string) {
+		t.Helper()
+		var run api.BenchRun
+		err := f.c.Call(t.Context(), api.MethodBenchRun, params, &run)
+		var apiErr *api.Error
+		if !errors.As(err, &apiErr) || apiErr.Code != api.CodeInvalidParams || apiErr.Data == nil || !strings.Contains(apiErr.Data.Help, reason) {
+			t.Fatalf("expected refusal mentioning %q, got run %+v, error %v", reason, run, err)
+		}
+	}
+	for _, tc := range []struct {
+		variant api.BenchConfiguration
+		reason  string
+	}{
+		{primary, "duplicate configuration name"},
+		{api.BenchConfiguration{Name: "other", ModelFamily: "openai", Harness: "claude-code"}, "supported: lucy-review"},
+		{api.BenchConfiguration{Name: "other", ModelFamily: "unknown", Harness: "lucy-review"}, "does not serve"},
+	} {
+		refused(api.BenchRunParams{Org: "acme", Configurations: []api.BenchConfiguration{primary, tc.variant}}, tc.reason)
+	}
+	for _, field := range []string{"credential", "route", "permissions"} {
+		params := json.RawMessage(fmt.Sprintf(`{"org":"acme","configurations":[{"name":"bad","model_family":"openai","harness":"lucy-review","%s":"models"}]}`, field))
+		refused(params, "unknown")
+	}
+	f.model.mu.Lock()
+	calls := f.model.calls
+	f.model.mu.Unlock()
+	if calls != 0 {
+		t.Fatalf("refused comparisons reached the fake model %d times", calls)
+	}
+
+	params := api.BenchRunParams{Org: "acme", Limit: 3, Configurations: []api.BenchConfiguration{primary, variant}}
+	if run := benchRun(t, f, params); run.Queued != 2 {
+		t.Fatalf("the limit should queue both configurations for just the first case: %+v", run)
+	}
+	benchIdle(t, f)
+	list := benchReplays(t, f, map[string]string{"pr-12": "pending", "pr-13": "pending"})
+	rows := list.Cases[0].Comparisons
+	if len(rows) != 2 || len(list.Cases[1].Comparisons) != 0 {
+		t.Fatalf("unexpected comparison rows: %+v", list)
+	}
+	if rows[0].Model != "review-test" || rows[1].Model != "alternate-test" || rows[0].ReviewSeq <= 0 || rows[1].ReviewSeq <= rows[0].ReviewSeq ||
+		rows[0].CostTokens != 240 || rows[1].CostTokens != 240 {
+		t.Fatalf("expected separate reviews with the inherited docs check and budget: %+v", rows)
+	}
+	c := api.BenchCase{Org: "acme", Case: "pr-12", Class: "bugfix", Runway: "web", Base: f.git("rev-parse", "HEAD~1"), Head: list.Cases[0].Head,
+		Catches: []api.BenchCatch{{File: "ok.txt", Line: 1, Severity: "error", Title: "wrong", Blocking: true, Key: "issue"}}}
+	c.Adjudications = []api.BenchAdjudication{{Head: c.Head, CatchKey: "issue", ReviewSeq: rows[1].ReviewSeq, Finding: 1,
+		Verdict: bench.SameIssue, Reason: "Same synthetic issue."}}
+	var imported api.BenchImported
+	if err := f.c.Call(t.Context(), api.MethodBenchImport, c, &imported); err != nil || imported.Outcome != "recorded" {
+		t.Fatalf("import comparison adjudication %+v: %v", imported, err)
+	}
+	if run := benchRun(t, f, params); run.Queued != 2 {
+		t.Fatalf("only the remaining case should be queued: %+v", run)
+	}
+	benchIdle(t, f)
+	list = benchReplays(t, f, map[string]string{"pr-12": "pending", "pr-13": "pending"})
+	if rows := list.Cases[1].Comparisons; len(rows) != 2 || rows[0].Failure != bench.Transient || rows[1].Failure != bench.Transient {
+		t.Fatalf("both replays should observe the spent budget: %+v", rows)
+	}
+	f.model.mu.Lock()
+	calls = f.model.calls
+	f.model.mu.Unlock()
+	if calls != 4 {
+		t.Fatalf("expected two reviews and two docs checks, got %d calls", calls)
+	}
+	var report api.BenchReport
+	if err := f.c.Call(t.Context(), api.MethodBenchReport, api.ShadowListParams{Org: "acme"}, &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Classes) != 1 || report.Classes[0].GateOpen || report.Classes[0].Pending != 2 || len(report.Comparisons) != 2 {
+		t.Fatalf("ordinary and comparison results: %+v", report)
+	}
+	a, b := report.Comparisons[0], report.Comparisons[1]
+	if a.Configuration != primary || a.CatchRateBPS == nil || *a.CatchRateBPS != 0 || a.CostTokens != 240 || a.Failed != 1 || a.Missed != 1 || len(a.Misses) != 1 ||
+		b.Configuration != variant || b.CatchRateBPS == nil || *b.CatchRateBPS != 10_000 || b.CostTokens != 240 || b.Failed != 1 || b.Caught != 1 || b.Missed != 0 {
+		t.Fatalf("comparison report: %+v", report.Comparisons)
+	}
+	if got := gitOutput(t, f.remote, "for-each-ref"); got != refs {
+		t.Fatalf("the remote changed:\n%s\nwas\n%s", got, refs)
+	}
 }
 
 // The benchmark's replay (LUCY-VAL-008): each case is reviewed by the Runway's reviewer through the

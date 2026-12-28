@@ -6144,7 +6144,7 @@
     },
     {
       "name": "bench.run",
-      "summary": "Replay the validation benchmark's cases through lucy's own pipeline (LUCY-VAL-008): each case not yet replayed by this lucy in its current contents, or whose replay failed transiently (or at all, with retry_failed), and not already queued or under replay, up to limit (at most 50), is reviewed by the Runway's lucy-review binding (the docs check among it) through the org's gateway within its daily budget, and its commit messages linted, on lucy's own bare clone at the case's commits, in the background, one at a time. It fetches nothing, pushes nothing, opens no pull request and touches no working copy. Each result is recorded (bench.replayed); a replay that cannot run is recorded as failed, transient or deterministic, so the case is not comparable. bench.list shows each case's replay.",
+      "summary": "Replay the validation benchmark's commit-pinned cases through the Runway's reviewer and public-text lint on lucy's bare clone. Optional named reviewer configurations use model families already bound on the same org and reviewer route. The daily budget and the limit of 50 queued replays are shared across the comparison. Due replays run in the background, one at a time, and are recorded as bench.replayed. bench.list shows each replay.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -6167,7 +6167,7 @@
         },
         {
           "name": "limit",
-          "description": "At most this many cases (and never more than 50).",
+          "description": "At most this many replays across all configurations (and never more than 50).",
           "required": false,
           "schema": {
             "type": "integer"
@@ -6180,6 +6180,44 @@
           "schema": {
             "type": "boolean"
           }
+        },
+        {
+          "name": "configurations",
+          "description": "Named reviewer configurations. Omit for an ordinary benchmark run.",
+          "required": false,
+          "schema": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "harness": {
+                  "description": "The reviewer harness. Supported: lucy-review.",
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "model_family": {
+                  "description": "A model family already bound on the case Runway's reviewer route.",
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "name": {
+                  "description": "A name unique within the comparison.",
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "model_family",
+                "harness"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          }
         }
       ],
       "result": {
@@ -6188,7 +6226,7 @@
         "schema": {
           "properties": {
             "queued": {
-              "description": "Cases this call queued for replay.",
+              "description": "Replays this call queued.",
               "type": "integer"
             },
             "running": {
@@ -6196,7 +6234,7 @@
               "type": "boolean"
             },
             "waiting": {
-              "description": "Cases waiting for replay, the queued ones included.",
+              "description": "Replays waiting, the queued ones included.",
               "type": "integer"
             }
           },
@@ -6371,6 +6409,100 @@
               },
               "type": "array"
             },
+            "comparisons": {
+              "description": "Named replays scored per configuration, org and class.",
+              "items": {
+                "properties": {
+                  "blocking": {
+                    "description": "Correctness blockers of the replayed cases.",
+                    "type": "integer"
+                  },
+                  "cases": {
+                    "type": "integer"
+                  },
+                  "catch_rate_bps": {
+                    "description": "Catch rate in basis points, absent when there are no blockers to score.",
+                    "type": "integer"
+                  },
+                  "caught": {
+                    "type": "integer"
+                  },
+                  "class": {
+                    "type": "string"
+                  },
+                  "configuration": {
+                    "properties": {
+                      "harness": {
+                        "description": "The reviewer harness. Supported: lucy-review.",
+                        "maxLength": 32,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "model_family": {
+                        "description": "A model family already bound on the case Runway's reviewer route.",
+                        "maxLength": 32,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "name": {
+                        "description": "A name unique within the comparison.",
+                        "maxLength": 32,
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "model_family",
+                      "harness"
+                    ],
+                    "type": "object"
+                  },
+                  "cost_tokens": {
+                    "description": "Model tokens reported for the latest current attempts, including failed attempts.",
+                    "type": "integer"
+                  },
+                  "failed": {
+                    "type": "integer"
+                  },
+                  "missed": {
+                    "type": "integer"
+                  },
+                  "misses": {
+                    "description": "Each missed catch, as case file:line title, at most 20. Untrusted.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "org": {
+                    "type": "string"
+                  },
+                  "pending": {
+                    "type": "integer"
+                  },
+                  "replayed": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "configuration",
+                  "org",
+                  "class",
+                  "cases",
+                  "replayed",
+                  "failed",
+                  "pending",
+                  "blocking",
+                  "caught",
+                  "missed",
+                  "misses",
+                  "cost_tokens"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
             "gates": {
               "description": "The takeover gate of each org the report covers.",
               "items": {
@@ -6447,6 +6579,69 @@
                   },
                   "class": {
                     "type": "string"
+                  },
+                  "comparisons": {
+                    "description": "Recorded replays under named configurations.",
+                    "items": {
+                      "properties": {
+                        "configuration": {
+                          "properties": {
+                            "harness": {
+                              "description": "The reviewer harness. Supported: lucy-review.",
+                              "maxLength": 32,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "model_family": {
+                              "description": "A model family already bound on the case Runway's reviewer route.",
+                              "maxLength": 32,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "name": {
+                              "description": "A name unique within the comparison.",
+                              "maxLength": 32,
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "model_family",
+                            "harness"
+                          ],
+                          "type": "object"
+                        },
+                        "cost_tokens": {
+                          "description": "Model tokens reported for this replay, including retries and docs.",
+                          "type": "integer"
+                        },
+                        "error": {
+                          "type": "string"
+                        },
+                        "failure": {
+                          "type": "string"
+                        },
+                        "model": {
+                          "type": "string"
+                        },
+                        "replay": {
+                          "description": "Pending, replayed, or failed.",
+                          "type": "string"
+                        },
+                        "review_seq": {
+                          "description": "Sequence of the replay's review.completed event.",
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "configuration",
+                        "replay",
+                        "cost_tokens"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
                   },
                   "error": {
                     "description": "When failed: why.",

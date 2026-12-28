@@ -103,6 +103,15 @@ type Replayed struct {
 	Failure    string    `json:"failure,omitempty"` // when the replay failed: Transient or Deterministic
 }
 
+// Compared is a named configuration's replay. Its findings and failure use the
+// ordinary replay format. CostTokens counts the model tokens reported for this attempt,
+// including any review retry and docs check.
+type Compared struct {
+	Replayed
+	Configuration Configuration `json:"configuration"`
+	CostTokens    int64         `json:"cost_tokens"`
+}
+
 // The kinds of a failed replay. A transient one (a spent budget, an unavailable gateway or model, a
 // clone not ready yet) is replayed again by the next run; a deterministic one, where the case itself
 // does not replay, only by a run that retries failed replays.
@@ -122,10 +131,12 @@ func (Imported) EventType() string   { return "bench.imported" }
 func (Imported) EventVersion() int   { return 4 }
 func (Replayed) EventType() string   { return "bench.replayed" }
 func (Replayed) EventVersion() int   { return 1 }
+func (Compared) EventType() string   { return "bench.replayed" }
+func (Compared) EventVersion() int   { return 2 }
 
 // Payloads are the benchmark's events.
 func Payloads() []eventstore.Payload {
-	return []eventstore.Payload{importedV1{}, importedV2{}, importedV3{}, Imported{}, Replayed{}, GateSet{}}
+	return []eventstore.Payload{importedV1{}, importedV2{}, importedV3{}, Imported{}, Replayed{}, Compared{}, GateSet{}}
 }
 
 // Digest is a case's digest: what an import compares to know the same case again.
@@ -167,7 +178,7 @@ type Projector struct{}
 func (Projector) Name() string { return "bench" }
 
 // Version implements eventstore.Projector.
-func (Projector) Version() int { return 4 }
+func (Projector) Version() int { return 5 }
 
 // Reset implements eventstore.Projector.
 func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
@@ -176,8 +187,9 @@ func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
 		`CREATE TABLE bench_cases (org TEXT NOT NULL, id TEXT NOT NULL, class TEXT NOT NULL, runway TEXT NOT NULL,
 			digest TEXT NOT NULL, record TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (org, id))`,
 		`DROP TABLE IF EXISTS bench_replays`,
-		`CREATE TABLE bench_replays (org TEXT NOT NULL, id TEXT NOT NULL, digest TEXT NOT NULL, engine INTEGER NOT NULL,
-			record TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (org, id))`,
+		`CREATE TABLE bench_replays (org TEXT NOT NULL, id TEXT NOT NULL, configuration TEXT NOT NULL,
+			digest TEXT NOT NULL, engine INTEGER NOT NULL, record TEXT NOT NULL, seq INTEGER NOT NULL,
+			PRIMARY KEY (org, configuration, id))`,
 		`DROP TABLE IF EXISTS bench_gates`,
 		`CREATE TABLE bench_gates (org TEXT NOT NULL PRIMARY KEY, record TEXT NOT NULL, seq INTEGER NOT NULL)`,
 	} {
@@ -195,13 +207,20 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 		return nil
 	}
 	if e.Type == (Replayed{}).EventType() {
-		var r Replayed
+		var r Compared
 		if err := json.Unmarshal(e.Payload, &r); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO bench_replays (org, id, digest, engine, record, seq) VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT (org, id) DO UPDATE SET digest = excluded.digest, engine = excluded.engine, record = excluded.record, seq = excluded.seq`,
-			org, r.Case, r.Digest, r.Engine, string(e.Payload), e.Seq)
+		key := ""
+		if e.TypeVersion == (Compared{}).EventVersion() {
+			if err := ValidateConfigurations([]Configuration{r.Configuration}); err != nil {
+				return err
+			}
+			key = r.Configuration.Key()
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO bench_replays (org, id, configuration, digest, engine, record, seq) VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (org, configuration, id) DO UPDATE SET digest = excluded.digest, engine = excluded.engine, record = excluded.record, seq = excluded.seq`,
+			org, r.Case, key, r.Digest, r.Engine, string(e.Payload), e.Seq)
 		return err
 	}
 	if e.Type == (GateSet{}).EventType() {
@@ -375,11 +394,12 @@ func List(ctx context.Context, q Querier, org string) ([]Case, error) {
 	return out, rows.Err()
 }
 
-// Replays returns each case's latest replay, of org or every org when org is "", keyed "org/case".
+// Replays returns each case's latest ordinary replay, of org or every org when org is "",
+// keyed "org/case". Only ordinary replays are evidence for the takeover gate.
 func Replays(ctx context.Context, q Querier, org string) (map[string]Replayed, error) {
-	query, args := `SELECT org, id, record FROM bench_replays`, []any{}
+	query, args := `SELECT org, id, record FROM bench_replays WHERE configuration = ''`, []any{}
 	if org != "" {
-		query, args = query+` WHERE org = ?`, append(args, org)
+		query, args = query+` AND org = ?`, append(args, org)
 	}
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {

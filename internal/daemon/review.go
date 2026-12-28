@@ -50,10 +50,15 @@ func (r *reviews) set(rs []spec.Resource) {
 }
 
 func (r *reviews) config(org, runway string) (review.Config, bool) {
+	c, ok := r.configSnapshot()[org+"/"+runway]
+	return c, ok
+}
+
+// configSnapshot returns the immutable map from the last config load.
+func (r *reviews) configSnapshot() map[string]review.Config {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	c, ok := r.configs[org+"/"+runway]
-	return c, ok
+	return r.configs
 }
 
 // Status is what review.status answers: the latest review of the commit, or that one is running,

@@ -2,7 +2,7 @@
 id: sast-baseline
 title: "SAST baseline: reviewed gosec suppressions"
 status: active
-version: 38
+version: 39
 owner: ar4mirez
 requirements: [LUCY-SEC-002]
 ---
@@ -25,7 +25,7 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 
 | File | Rule | Why it is safe |
 |---|---|---|
-| `cmd/lucy/bench.go` | G703 | Opens the benchmark file the owner named to `lucy bench import`, only to read and parse it through the format's allowlist; nothing is written or executed |
+| `cmd/lucy/bench.go` | G703 | Reads the case import or comparison file named by the owner. Both formats have bounded, allowlisted parsers. |
 | `cmd/lucy/tui.go` | G204 | Runs lucy itself (its own executable path) as `lucy attach --socket <socket> <org>/<run>`, or `lucy --remote <name> attach <org>/<run>` through the same paired remote, for a run the daemon listed: fixed arguments, view-only (no `--input`), no shell |
 | `cmd/lucy/preflight.go` | G204 | Runs one of `lucy preflight --check`'s probes: a fixed program and arguments from the checks' own table (git, mise, claude `--version`; lsblk, systemctl is-active or is-enabled, findmnt; fdesetup, socketfilterfw, tmutil, softwareupdate on macOS), no shell, a scrubbed environment and a 10-second timeout; none needs or gets root |
 | `cmd/lucy/preflight.go` | G204 | Runs mise for `lucy preflight`: the mise found on PATH, with lucy's own subcommands (`ls --installed --json`, `install <tool>@<pin>` from the embedded manifest, `which <program>`), no shell, the space's environment only and a timeout |
