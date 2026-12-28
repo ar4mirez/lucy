@@ -65,6 +65,7 @@ type Server struct {
 
 	repos     map[string][]string   // org -> its registered repos, as host/owner/name (RegisterRepo)
 	checkouts map[string][]Checkout // org -> its managed checkouts
+	egress    map[string]*egressOrg // nil on a server without the egress endpoints
 }
 
 // Checkout is a managed checkout's registration, as berth.checkouts/v1 lists it.
@@ -323,6 +324,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "/v1/orgs/"):
 		org, op, _ := strings.Cut(strings.TrimPrefix(path, "/v1/orgs/"), "/")
 		running, known := s.orgs[org]
+		if s.egress != nil && (op == "egress" && r.Method == http.MethodGet ||
+			strings.HasPrefix(op, "egress/") && (r.Method == http.MethodPut || r.Method == http.MethodDelete)) {
+			s.serveEgress(w, r.Method, org, strings.TrimPrefix(op, "egress/"), known, running, body)
+			return
+		}
 		if name, ok := strings.CutPrefix(op, "processes/"); ok {
 			s.process(w, r.Method, org, name, known, running, body)
 			return
@@ -392,7 +398,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	fail(w, http.StatusNotFound, "not-found", "no such endpoint", "")
+	fail(w, http.StatusNotFound, "not-found", "no "+r.Method+" "+r.URL.Path+" in this API", "GET /v1/openapi.json lists the endpoints")
 }
 
 // inspectDoc is berth.inspect/v1: a stopped org is not inspected, and every source is unknown.

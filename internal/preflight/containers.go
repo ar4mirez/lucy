@@ -2,6 +2,7 @@ package preflight
 
 import (
 	"context"
+	"errors"
 	"path"
 	"path/filepath"
 	"slices"
@@ -27,6 +28,7 @@ type Container struct {
 	// Inspector is the org's provider; nil when Problem says why there is none.
 	Inspector sandbox.Inspector
 	Problem   string
+	Egress    sandbox.EgressReader
 	// Secrets are the vault entries the org's gateway binding names. A variable named like one is a
 	// finding. SecretsUnread says its gateway binding could not be read, so they are not known.
 	Secrets       []string
@@ -77,8 +79,48 @@ func containers(ctx context.Context, env Env) []Result {
 	}
 	for _, c := range cs.Orgs {
 		out = append(out, container(ctx, env, c))
+		if c.Egress != nil {
+			out = append(out, containerEgress(ctx, c))
+		}
 	}
 	return out
+}
+
+// containerEgress brings held narrowings to the owner's attention, including when the org is
+// down. Preflight has no authority to decide whether one is stale or to lift it.
+func containerEgress(ctx context.Context, c Container) Result {
+	r := Result{Area: "egress", ID: c.Org}
+	ctx, cancel := context.WithTimeout(ctx, inspectTimeout)
+	defer cancel()
+	status, err := c.Egress.EgressStatus(ctx, c.Org)
+	if err != nil {
+		if errors.Is(err, sandbox.ErrUnsupported) {
+			r.Status, r.Detail = Warn, "berth does not serve held egress narrowings"
+		} else {
+			r.Status, r.Detail = Unknown, "could not read egress: "+policy.Redact(err.Error())
+		}
+		return r
+	}
+	if n := status.Narrowing; n != nil && n.Holder != "" {
+		r.Status = Warn
+		r.Detail = "egress held by " + policy.Redact(n.Holder) + " to " + policy.Redact(sandbox.EgressSummary(n.Entries))
+		if !n.Applied {
+			r.Detail += " (enforcement unconfirmed, container state: " + status.State + ")"
+		}
+		r.Fix = "check berth fw show " + c.Org + "; a hold survives restarts and can outlast its run"
+		return r
+	}
+	switch {
+	case status.Supported == nil:
+		r.Status, r.Detail = Unknown, "container is "+status.State+"; support for held egress is unknown"
+	case !*status.Supported:
+		r.Status, r.Detail = Warn, "the running image does not support held egress narrowings"
+	case status.State == "unknown":
+		r.Status, r.Detail = Unknown, "berth could not confirm what egress is in force"
+	default:
+		r.Status, r.Detail = Pass, "container supports held egress narrowings; egress state is "+status.State
+	}
+	return r
 }
 
 // container judges one org's container.

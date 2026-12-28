@@ -2,14 +2,14 @@
 id: tech-egress
 title: A Pilot run's egress
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-003, LUCY-SBX-001, LUCY-SBX-002]
 ---
 
 # A Pilot run's egress
 
-What a Pilot's shell in its org's container can reach while its run lives, besides the run's git socket ([sandbox-pilots](sandbox-pilots.md)): the run's gateway socket, and the container's network. lucy narrows both to what the run needs. The gateway side is built and enforced. The network side is built in lucy behind `sandbox.Egress` and needs a berth feature that does not exist yet ([below](#the-berth-dependency)).
+What a Pilot's shell in its org's container can reach while its run lives, besides the run's git socket ([sandbox-pilots](sandbox-pilots.md)): the run's gateway socket, and the container's network. lucy narrows both to what the run needs. The gateway side is built and enforced. The network side uses held narrowings through `sandbox.Egress` when berth and the running image support them.
 
 ## The run's gateway token
 
@@ -24,31 +24,30 @@ Every refusal is a `gateway.denied` event with the run, the token's id and the r
 
 ## The run's network
 
-The org's berth container reaches the hosts of its firewall allowlist (`berth fw allow`), which serves the owner's own sessions as well as lucy's runs. A run should reach less: its Runway's package registries.
+The org's berth container normally has its firewall allowlist (`berth fw allow`). The run can take a subset of that list from its Runway.
 
-- **The run's egress set** is its Runway's `spec.egress`: lowercase host names, optionally under `*.` for their subdomains, or provider presets such as `@go`, at most 64, none twice (`sandbox.CheckEgress`, and the Runway schema). Empty (`egress: []`), the run reaches no host at all; its sockets are mounted, not network, so its model, git and gateway still work. Absent, the run is not narrowed: it keeps the org's whole allowlist, so a Runway written before `spec.egress` keeps the package downloads its checks need, and the run's record says `Runway <org>/<project> names no spec.egress`; `lucy runner --require-egress` refuses such a run instead (`ErrNoEgressSet`). A runner that reads no Runway for the run at all (started with `--berth-socket` and without the daemon's `--resources`) does not narrow it either and does not refuse it: its record says `the runner reads no Runway <org>/<project> to take its egress set from`, and `--require-egress` refuses it (`ErrNoEgressSet`). A Runway whose `spec.egress` cannot be read refuses the run.
-- **Narrowed while the run holds the container.** A runner placed in containers reads the set from its `--resources` at each run, as it reads the Runway's repository. Once a run claims its org's container, and before the Pilot or any check process starts there, the runner asks the provider to narrow the container's network to the set (`sandbox.Egress.NarrowEgress`, the run's process name as the holder). It lifts it (`LiftEgress`) when the run releases the container, after the run's processes are removed and before the container is free for the org's next run. This covers a Pilot run, a review-only continuation and a validation run alike: each runs the work's code in the container through its checks. The run's record says which set its container reaches.
-- **Never wider than the org.** The provider must refuse a host the org's allowlist does not hold, so a Runway cannot add a host the owner did not allow.
-- **Fails closed when it can.** A set that does not check refuses the run. A provider that can narrow and fails refuses the run too, after lifting what it may have narrowed. A lift that fails leaves the container narrowed, never wider, and is logged.
-- **When the provider cannot narrow.** A provider without `sandbox.Egress`, or one that answers `ErrUnsupported` or `ErrNotFound`, leaves the container on the org's whole allowlist. The run goes on, and its record says `org <org>'s container keeps its whole firewall allowlist during this run, not the run's egress set`. `lucy runner --require-egress` refuses such a run instead, before anything starts in the container.
+- **`spec.egress`** accepts up to 64 lowercase domain names, optional leading `*.`, or provider presets such as `@go`. Duplicate entries and invalid sets refuse the run. An empty list blocks outbound network access. The mounted model, git and gateway sockets still work. An absent set, or a runner without the Runway, leaves the existing firewall in force and the run records why. `lucy runner --require-egress` refuses either case.
+- **Work starts only after confirmation.** After the placement probe, which receives no goal or checkout, the runner asks berth to narrow the org before starting the Pilot or a check. Review-only and validation runs also narrow before their checks. The holder is a stable name derived from the org and the full run ID, including its generation. The run records the set once berth reports that holder and set applied. The org allowlist and the owner's separate narrowing remain ceilings. Check stages can use berth's fixed loopback egress proxy from the image while keeping their fresh home and package caches.
+- **An unsupported provider is recorded.** An older berth server reports the endpoint missing. An older image answers 501 with `unsupported`. In either case the run's record says the container keeps the org's whole firewall allowlist during the run and names the requested set. Owners can opt into refusal with `--require-egress`. An unknown org, a refused host, state conflicts and other failures refuse the run even without the flag.
+- **Uncertain results refuse the run.** Berth can wait two minutes for another write before applying its own. The runner keeps its 30-second deadline, capped by the lease expiry, because its startup path also tends lease renewals. A lost answer or a 200 without the expected applied hold leaves no permission to start. The runner attempts a holder-specific lift on a separate deadline because berth may still finish an accepted change. It logs any unconfirmed lift.
+- **Recovery preserves the boundary.** Normal teardown lifts after work stops. Lease recovery restores or retires leases from the event log. A hold left by a terminated runner survives on the berth host, including across a container recreate, and can outlast its lease. The next run with a declared set must obtain confirmation of its own replacing hold. A late lift of the earlier hold leaves that new hold in force. A Runway without a set inherits the firewall already in effect, including a stale hold. `lucy preflight --check` reports held sets and holders even while their containers are down. The owner can inspect the hold with `berth fw show <org>` and can clear it with `berth fw unnarrow <org>`, which also clears any owner's narrowing.
 
 ## The berth dependency
 
-berth (API v1, up to 0.17.0) has no way to narrow a container's network for a while: its firewall allowlist is per org, and changing it is the owner's `berth fw allow`. So lucy's berth client does not implement `sandbox.Egress`, and every run today keeps its org's whole allowlist, as its record says. What lucy needs from berth, as an API it can call with the writes scope:
+Lucy uses berth's API v1 operations for a held narrowing. They require a server and an image built with held egress support. The image can be checked through the API.
 
-- `PUT /v1/orgs/{org}/egress/{holder}` with `{"hosts": [...]}`: narrow the running container's outbound network to those hosts and presets, as berth's own allowlist entries name them, until lifted. One narrowing per container: a new one replaces any held. A host or preset the org's allowlist does not hold is a 400, nothing changed. It answers once the firewall enforces it, and the narrowing holds across a restart of the container. A process already connected outside the set is cut off.
-- `DELETE /v1/orgs/{org}/egress/{holder}`: lift it, if `holder` holds it; otherwise nothing changes. Both answer 200, and berth's error documents otherwise.
-- `GET /v1/orgs/{org}/egress`: what the container reaches now, for `lucy preflight` and the owner.
+| Operation | Behaviour |
+|---|---|
+| `PUT /v1/orgs/{org}/egress/{holder}` | With write scope, replaces any held list with `{"hosts": [...]}` within the org's allowlist. A 200 reports the applied list, its holder and the active firewall state. Open connections to excluded destinations are cut. An error can leave an earlier or tighter hold in place. |
+| `DELETE /v1/orgs/{org}/egress/{holder}` | With write scope, lifts only that holder's narrowing. A different holder or no hold returns 200 with the current state and leaves it unchanged. |
+| `GET /v1/orgs/{org}/egress` | With read scope, returns the active state, image support and any narrowing, including a held list that will apply when a down container starts. |
 
-When berth ships it, its OpenAPI excerpt in `internal/sandbox/berth/testdata` takes the new operations, the client implements `sandbox.Egress` against them with a contract test, and the fake berth (`berthtest`) serves them.
+Holders are public identifiers. A caller with write scope can replace the hold or lift it by naming its holder. Do not give a Pilot access to berth's API.
 
 ## What is left
 
-- **Until berth narrows it, the container's network is the org's.** A Pilot's shell reaches every host of the org's allowlist, and what it sends there is out of lucy's sight. Use `--require-egress` to run nothing until it can be narrowed, or keep the org's allowlist to what its runs need.
-- **The model is the shell's too.** A shell can spend the run's model calls for as long as the run lives, and send the model what it read. That is metered and recorded against the run, not refused.
-- **The org's ordinary routes are read by the shell too.** Whatever a run's token reads through an ordinary route, within its `allow` rules, a shell in the run can read too, and send on to the model or a host in the set. Keep an org's ordinary routes to what its runs should read, and give the forge's writes only to `for: daemon`.
-- **A Runway without `spec.egress` is not narrowed.** Its runs keep the org's whole allowlist even once berth can narrow, so existing Runways keep working; add `spec.egress` to each Runway, or run with `--require-egress`, to close that.
-- **A host in the set is the shell's too.** A package registry in the set receives whatever a shell sends it, in a request's path, headers or body. The set bounds where a run's data can go, not what.
-- **DNS.** Whether a narrowed container still resolves names outside its set is berth's to decide. Name lookups can carry data out.
-- **What is tested.** Unit tests (`internal/runner/egress_test.go`, `internal/server/runscope_test.go`) cover the narrowing and lifting order, every refusal, and that each model call and read a run makes is recorded against it. `TestPilotIsolation` runs against real berth: it checks that each run's record names its egress set, or says its Runway names none, and says whether the container reaches only that set or keeps the org's allowlist. It cannot yet show a shell refused a host outside the set, or a check downloading packages under a narrowed set, because berth cannot narrow. Both join it when berth can.
-- **Inside the container nothing separates the run's processes**, as before ([SECURITY.md](../../SECURITY.md#what-is-left)).
+- **Model calls from the shell are allowed and metered.** The harness and its child shell share the run's socket and capability. Both can send data to the model. Separating them would require the runtime to isolate the harness from its shell.
+- **A reachable host can receive anything the shell sends it.** The set bounds destinations. A package registry may receive data in request paths, headers and bodies. An ordinary gateway route can still be read within its own rules.
+- **DNS follows the held set.** Berth refuses lookups outside the set and permits names under allowed domains, as well as the domains themselves. A lookup under an allowed domain can carry data to that domain's operator.
+- **Processes share the org's container.** See [SECURITY.md](../../SECURITY.md#what-is-left) for limits on what the Pilot and checks can isolate from one another.
+- **Proof.** Contract and runner tests cover responses, refusals, unconfirmed writes and holder-specific cleanup. On berth and an image with held egress, `TestPilotIsolation` requires a Pilot shell to be refused an otherwise reachable host outside the Runway's set and requires a check to download a fresh npm package. CI's pinned berth 0.17.0 exercises the fallback and the other Pilot isolation checks. CI cannot prove either network assertion until its pinned release and image support holding egress.

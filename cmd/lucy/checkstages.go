@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 
 	"github.com/ar4mirez/lucy/internal/check"
@@ -19,8 +20,8 @@ checkout of the commit to check: the runner names it, never by hand. The checkou
 src, in the check's own directory, which must be a real directory, not a symlink, holding only the
 checkout; otherwise nothing runs. There it makes the check's own home, temporary and cache
 directories, each new and empty, beside the checkout. It reads a run's check stages as JSON on
-stdin, runs each in the checkout with only PATH, USER, LOGNAME, the locale, TERM and TZ from its
-environment, and HOME, TMPDIR, the XDG base directories and the Go, npm and pip caches pointing
+stdin, runs each in the checkout with PATH, USER, LOGNAME, the locale, TERM, TZ and berth's fixed
+local egress proxy settings where present, and HOME, TMPDIR, the XDG base directories and the Go, npm and pip caches pointing
 into those fresh directories, never the container's own. It writes their results as JSON on
 stdout. The runner on the host hashes its own work tree, keys and keeps the results.
 
@@ -52,7 +53,7 @@ func runCheckStages(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	code := 0
-	err, kept := check.ServeCheck(ctx, root, dir, check.Scrubbed(os.Environ()), os.Stdin, stdout)
+	err, kept := check.ServeCheck(ctx, root, dir, containerCheckEnv(os.Environ()), os.Stdin, stdout)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		code = 1
@@ -61,4 +62,24 @@ func runCheckStages(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "lucy check-stages: the check's directory holding %s is kept: %v\n", dir, kept)
 	}
 	return code
+}
+
+// containerCheckEnv keeps berth's image-provided settings for its local firewall proxy, which
+// enforces the same egress list for the Pilot and the checks. Match whole assignments so a proxy
+// URL with credentials, another server or an expanded bypass list is never inherited by a check.
+func containerCheckEnv(env []string) []string {
+	out := check.Scrubbed(env)
+	if !slices.Contains(env, "HTTPS_PROXY=http://127.0.0.1:3128") {
+		return out
+	}
+	for _, kv := range []string{
+		"HTTPS_PROXY=http://127.0.0.1:3128", "https_proxy=http://127.0.0.1:3128",
+		"NO_PROXY=mirror.berth.internal,localhost,127.0.0.1", "no_proxy=mirror.berth.internal,localhost,127.0.0.1",
+		"NODE_USE_ENV_PROXY=1",
+	} {
+		if slices.Contains(env, kv) {
+			out = append(out, kv)
+		}
+	}
+	return out
 }

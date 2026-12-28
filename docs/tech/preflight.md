@@ -2,7 +2,7 @@
 id: tech-preflight
 title: "lucy: preflight"
 status: active
-version: 12
+version: 13
 owner: ar4mirez
 requirements: [LUCY-OPS-001, LUCY-OPS-002, LUCY-SEC-007, LUCY-CRED-005]
 ---
@@ -126,6 +126,14 @@ its model and forge calls go through the org's [gateway](gateway.md). Its creden
 Claude login, `~/.config`, the SSH and `sshd` folders, `/config`) stay while its credentials are
 stored. berth 0.16.0 leaves them out, with every credential variable, for an org with mediated
 credentials: `berth org credentials <org> mediated`, then `berth restart <org>`.
+
+## Egress
+
+`egress/<org>` reads the state berth reports from `GET /v1/orgs/{org}/egress`. It warns when
+the server or image lacks held narrowing support, or berth reports a held narrowing. A warning
+with a holder names its set and says when enforcement could not be confirmed. A hold can outlast
+its runner and stay configured while the org is down. Preflight makes no changes to it.
+[Egress recovery](egress.md#the-runs-network)
 
 ## Managed checkouts
 

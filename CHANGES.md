@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 225
+version: 226
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -13,6 +13,9 @@ Changes since the last release. When a version is cut, its section moves to
 `docs/changes/<version>.md` and a fresh `## Unreleased` starts here ([rotation](docs/changes/README.md)).
 
 ## Unreleased
+
+- Container Pilots and their checks use their Runway's `spec.egress` with berth servers and
+  images that support held narrowings. `lucy preflight --check` reports the holder and set.
 
 - Refresh reviews, and their docs checks, focus on changes introduced by the refresh when Lucy's
   review of the starting head passed under the same goal and acceptance. Identical inputs reuse the

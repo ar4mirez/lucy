@@ -27,7 +27,7 @@ const (
 
 // Result is one check.
 type Result struct {
-	Area   string `json:"area"` // inventory, invariants, incidents, containers, checkouts or host
+	Area   string `json:"area"` // inventory, invariants, incidents, containers, egress, checkouts or host
 	ID     string `json:"id"`
 	Status Status `json:"status"`
 	Detail string `json:"detail"`

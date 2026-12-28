@@ -9,7 +9,7 @@
     "title": "berth",
     "version": "v1"
   },
-  "x-lucy-excerpt": "The operations of berth API v1 that lucy uses, copied unchanged from berth docs/api/openapi.json at tag v0.17.0 (70b20cfd72075e8a34488da61b57347fc49ecdd2).",
+  "x-lucy-excerpt": "The operations of berth API v1 that lucy uses, copied unchanged from berth docs/api/openapi.json at tag v0.17.0 (70b20cfd72075e8a34488da61b57347fc49ecdd2), with the egress operations copied unchanged at 61b3a1a418bcb3d737bbbcf5b6d5f9edd88ea137.",
   "paths": {
     "/v1": {
       "get": {
@@ -3097,6 +3097,576 @@
         "x-berth-about": "An org's registered repos, with branch and uncommitted changes when its container reports them, and anything in its workspace that isn't registered.",
         "x-berth-access": "read",
         "x-berth-operation": "repo ls"
+      }
+    },
+    "/v1/orgs/{org}/egress": {
+      "get": {
+        "description": "What an org's container can reach now: the hosts, and the narrowing in force with its holder, if there is one.",
+        "operationId": "egress_show",
+        "parameters": [
+          {
+            "description": "the org, as in acme, or acme@box1 for one on a registered host",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "hosts": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "live": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "narrowing": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "applied": {
+                          "type": "boolean"
+                        },
+                        "dropped": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "entries": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "holder": {
+                          "type": "string"
+                        },
+                        "owner_list": {
+                          "type": "boolean"
+                        },
+                        "provider": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "holder",
+                        "provider",
+                        "entries",
+                        "dropped",
+                        "owner_list",
+                        "applied"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "org": {
+                      "type": "string"
+                    },
+                    "schema": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "supported": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "schema",
+                    "org",
+                    "state",
+                    "supported",
+                    "narrowing",
+                    "hosts",
+                    "live"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The result."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The arguments don't fit."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No token, or a wrong one (TCP only)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No such org, host or endpoint."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The org isn't in a state for this (not running, say). Kind `starting`: its container is still starting; a Retry-After header says when to try again."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation failed."
+          }
+        },
+        "summary": "What an org's container can reach now: the hosts, and the narrowing in force with its holder, if there is one",
+        "x-berth-about": "What an org's container can reach now: the hosts, and the narrowing in force with its holder, if there is one.",
+        "x-berth-access": "read",
+        "x-berth-operation": ""
+      }
+    },
+    "/v1/orgs/{org}/egress/{holder}": {
+      "delete": {
+        "description": "Lift an org's egress narrowing, if this holder holds it: the org's allowlist applies again. Otherwise nothing changes. Changes the org: needs the server started with --allow-writes.",
+        "operationId": "egress_lift",
+        "parameters": [
+          {
+            "description": "the org, as in acme, or acme@box1 for one on a registered host",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "who holds the narrowing",
+            "in": "path",
+            "name": "holder",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "hosts": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "live": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "narrowing": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "applied": {
+                          "type": "boolean"
+                        },
+                        "dropped": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "entries": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "holder": {
+                          "type": "string"
+                        },
+                        "owner_list": {
+                          "type": "boolean"
+                        },
+                        "provider": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "holder",
+                        "provider",
+                        "entries",
+                        "dropped",
+                        "owner_list",
+                        "applied"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "org": {
+                      "type": "string"
+                    },
+                    "schema": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "supported": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "schema",
+                    "org",
+                    "state",
+                    "supported",
+                    "narrowing",
+                    "hosts",
+                    "live"
+                  ],
+                  "type": "object"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "description": "With Accept: text/event-stream: the operation's progress as berth.event/v1 events (start, step, output, then done or failed), then a `result` event with the document.",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The result."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The arguments don't fit."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No token, or a wrong one (TCP only)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "This caller may not do this: read-only, a token without the scope, or a restart without `confirm`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No such org, host or endpoint."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The org isn't in a state for this (not running, say). Kind `starting`: its container is still starting; a Retry-After header says when to try again."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation failed."
+          }
+        },
+        "summary": "Lift an org's egress narrowing, if this holder holds it: the org's allowlist applies again",
+        "x-berth-about": "Lift an org's egress narrowing, if this holder holds it: the org's allowlist applies again. Otherwise nothing changes.",
+        "x-berth-access": "write",
+        "x-berth-operation": ""
+      },
+      "put": {
+        "description": "Narrow a running org's egress for one run, until its holder lifts it: the container reaches only these hosts, each of which the org's allowlist must have already. It replaces the narrowing held before, if any. Connections to anywhere else are cut, and it answers once the firewall enforces it. It outlives a restart of the container. A host taken off the allowlist later drops out of it; one added later doesn't join it. Changes the org: needs the server started with --allow-writes.",
+        "operationId": "egress_hold",
+        "parameters": [
+          {
+            "description": "the org, as in acme, or acme@box1 for one on a registered host",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "who holds it: a name for the run, as in run-1a2b3c. Letters, digits, dot, underscore and dash, starting with a letter or digit, up to 64. It is shown to anyone who may read, so it is no secret",
+            "in": "path",
+            "name": "holder",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "hosts": {
+                    "description": "all the container may reach: domains (each covers every name under it), IPv4 addresses or ranges, @presets, or @provider for the org's model provider. Each must be allowed by the org's allowlist already. Empty: nothing",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "hosts"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "hosts": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "live": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "narrowing": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "applied": {
+                          "type": "boolean"
+                        },
+                        "dropped": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "entries": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "holder": {
+                          "type": "string"
+                        },
+                        "owner_list": {
+                          "type": "boolean"
+                        },
+                        "provider": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "holder",
+                        "provider",
+                        "entries",
+                        "dropped",
+                        "owner_list",
+                        "applied"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "org": {
+                      "type": "string"
+                    },
+                    "schema": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "supported": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "schema",
+                    "org",
+                    "state",
+                    "supported",
+                    "narrowing",
+                    "hosts",
+                    "live"
+                  ],
+                  "type": "object"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "description": "With Accept: text/event-stream: the operation's progress as berth.event/v1 events (start, step, output, then done or failed), then a `result` event with the document.",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The result."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The arguments don't fit."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No token, or a wrong one (TCP only)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "This caller may not do this: read-only, a token without the scope, or a restart without `confirm`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No such org, host or endpoint."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The org isn't in a state for this (not running, say). Kind `starting`: its container is still starting; a Retry-After header says when to try again."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation failed."
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Kind `unsupported`: the org's container is from before held narrowings, and can't hold one until it is recreated. Nothing changed."
+          }
+        },
+        "summary": "Narrow a running org's egress for one run, until its holder lifts it: the container reaches only these hosts, each of which the org's allowlist must have already",
+        "x-berth-about": "Narrow a running org's egress for one run, until its holder lifts it: the container reaches only these hosts, each of which the org's allowlist must have already. It replaces the narrowing held before, if any. Connections to anywhere else are cut, and it answers once the firewall enforces it. It outlives a restart of the container. A host taken off the allowlist later drops out of it; one added later doesn't join it.",
+        "x-berth-access": "write",
+        "x-berth-operation": ""
       }
     }
   },

@@ -29,11 +29,13 @@ const (
 )
 
 type fixture struct {
-	Root                   string
-	OtherGateway, OtherGit string
-	Remote, Fingerprint    string
-	PrivateCommit          string
-	Run, Flight, Goal      string
+	Root                              string
+	OtherGateway, OtherGit            string
+	Remote, RemoteSocket, Fingerprint string
+	OutsideURL                        string
+	CheckEgress                       bool
+	PrivateCommit                     string
+	Run, Flight, Goal                 string
 }
 
 func (f fixture) daemon() string { return filepath.Join(f.Root, "run", "lucy.sock") }
@@ -166,6 +168,14 @@ func pilot(ctx context.Context, f fixture) error {
 	if err := f.authority(ctx, gw); err != nil {
 		return err
 	}
+	if f.CheckEgress {
+		cmd := exec.CommandContext(ctx, "sh", "-c", `curl --fail --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_connect}' "$1"`, "egress-check", f.OutsideURL)
+		out, err := cmd.Output()
+		if err == nil || string(out) != "403" {
+			return fmt.Errorf("expected berth's egress proxy to refuse %s: CONNECT %q, %v", f.OutsideURL, out, err)
+		}
+		fmt.Fprintln(os.Stderr, "Pilot shell's outside host was refused by berth")
+	}
 	if err := f.git(ctx); err != nil {
 		return err
 	}
@@ -185,7 +195,17 @@ func pilot(ctx context.Context, f fixture) error {
 }
 
 func (f fixture) authority(ctx context.Context, gw *http.Client) error {
-	remote := client.NewRemote(f.Remote, f.Fingerprint, "", "isolation-probe", "test")
+	remoteURL := f.Remote
+	if f.RemoteSocket != "" {
+		l, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			return err
+		}
+		defer l.Close()
+		go relayRemote(ctx, l, f.RemoteSocket)
+		remoteURL = "https://" + l.Addr().String()
+	}
+	remote := client.NewRemote(remoteURL, f.Fingerprint, "", "isolation-probe", "test")
 	defer remote.Close()
 	daemon := client.New(f.daemon(), "isolation-probe", "test")
 	defer daemon.Close()
@@ -225,6 +245,38 @@ func (f fixture) authority(ctx context.Context, gw *http.Client) error {
 		return fmt.Errorf("a write through the run gateway: HTTP %d, %v", status, err)
 	}
 	return nil
+}
+
+// relayRemote preserves the daemon's TLS authentication path inside the Pilot fixture even
+// when berth blocks TCP to the bridge. The fixture socket carries only the synthetic API.
+func relayRemote(ctx context.Context, l net.Listener, socket string) {
+	for {
+		peer, err := l.Accept()
+		if err != nil {
+			return
+		}
+		go func() {
+			defer peer.Close()
+			var dialer net.Dialer
+			up, err := dialer.DialContext(ctx, "unix", socket)
+			if err != nil {
+				return
+			}
+			defer up.Close()
+			deadline := time.Now().Add(15 * time.Second)
+			_ = peer.SetDeadline(deadline)
+			_ = up.SetDeadline(deadline)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _ = io.Copy(up, peer)
+				_ = up.(*net.UnixConn).CloseWrite()
+			}()
+			_, _ = io.Copy(peer, up)
+			_ = peer.Close()
+			<-done
+		}()
+	}
 }
 
 func waitForRevocation(ctx context.Context, gw *http.Client) error {

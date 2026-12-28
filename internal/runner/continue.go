@@ -131,7 +131,7 @@ func (p *ProcessExecutor) startReviewOnly(ctx context.Context, pe *processExecut
 	pe.pusher, pe.runner, pe.run, pe.fence, pe.leased = p.Pusher, l.Runner, l.Run, l.Fence, true
 	pe.reviewer, pe.reviewWait = p.Reviewer, p.ReviewWait
 	pe.rounds = MaxFixRounds // there is no session to fix anything in
-	if err := p.containStages(pe, l, work, env); err != nil {
+	if err := p.containStages(ctx, pe, l, work, env); err != nil {
 		return nil, err
 	}
 	pe.ctx, pe.cancel = context.WithCancel(context.Background())

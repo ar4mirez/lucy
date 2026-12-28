@@ -68,8 +68,7 @@ type ContainerPlacement struct {
 	// reach while it holds the org's container, and whether the Runway names one at all. With it, a
 	// provider that narrows a container's network for a run (sandbox.Egress) narrows it to that set
 	// for every run, a Pilot's, a validation's or a review alone, until the run releases the
-	// container. A Runway that names no egress set is not narrowed: its runs keep the org's whole
-	// allowlist, so a Runway that predates spec.egress keeps its package downloads; an empty set it
+	// container. A Runway that names no egress set keeps its org's existing firewall; an empty set it
 	// names allows no outbound network. nil narrows nothing (local fixtures and tests).
 	Egress func(org, project string) (hosts []string, declared bool, err error)
 	// RequireEgress refuses to start a run whose container cannot be narrowed to its egress set,
@@ -115,9 +114,9 @@ func (c *ContainerPlacement) release(org, run string) {
 		delete(c.narrowed, org)
 	}
 	c.mu.Unlock()
-	// Lifted before the container is free, so the org's next run never starts on this run's set.
+	// Attempt the lift before freeing the local claim. A later run's hold replaces any stale one.
 	if narrowed {
-		c.lift(org, ProcessName(run))
+		c.lift(org, egressHolder(org, run))
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -206,7 +205,7 @@ func runIdentity(l Lease) (map[string]string, error) {
 // in the container from the run's git socket: the base only, and its pushes into a quarantine. Its
 // work tree on the host, work, is where lucy checks, reviews and pushes the commit the Pilot
 // pushed there, through the push gate, as for a run on the host; its checks never run on the host.
-func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, goal, work string, env []string, home string, log *slog.Logger) (Execution, error) {
+func (p *ProcessExecutor) startContainer(ctx context.Context, pe *processExecution, l Lease, goal, work string, env []string, home string, log *slog.Logger) (Execution, error) {
 	c := p.Container
 	switch {
 	case !peerns.Supported:
@@ -231,8 +230,8 @@ func (p *ProcessExecutor) startContainer(pe *processExecution, l Lease, goal, wo
 		pe.cleanup()
 		return nil, err
 	}
-	// Before the Pilot or anything of the run starts there: the run's egress set, not the org's.
-	if note, err := c.narrow(context.Background(), l); err != nil {
+	// The placement probe has no goal or checkout. Narrow before starting the Pilot or checks.
+	if note, err := c.narrow(ctx, l); err != nil {
 		c.release(l.Org, l.Run)
 		pe.cleanup()
 		return nil, err

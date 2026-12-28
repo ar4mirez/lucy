@@ -6,12 +6,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ar4mirez/lucy/internal/sandbox"
+	"github.com/ar4mirez/lucy/internal/sandbox/berth"
+	"github.com/ar4mirez/lucy/internal/sandbox/berth/berthtest"
 )
 
 // egressContainer is fakeContainer with a provider that narrows the container's network for a
@@ -28,11 +32,25 @@ func (e *egressContainer) NarrowEgress(_ context.Context, org, holder string, ho
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.calls = append(e.calls, "narrow "+holder+" "+strings.Join(hosts, ","))
+	if errors.Is(e.fail, sandbox.ErrUnsupported) {
+		return e.fail
+	}
 	if e.narrowed == nil {
 		e.narrowed = map[string][]string{}
 	}
 	e.narrowed[org] = slices.Clone(hosts)
 	return e.fail
+}
+
+func TestEgressHolderUsesTheWholeRunIdentity(t *testing.T) {
+	prefix := strings.Repeat("long-flight-", 20)
+	valid := regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	first := egressHolder("acme", prefix+"#1")
+	second := egressHolder("acme", prefix+"#2")
+	if !valid.MatchString(first) || !valid.MatchString(second) || first == second ||
+		first == egressHolder("other", prefix+"#1") || first != egressHolder("acme", prefix+"#1") {
+		t.Fatalf("invalid or shared holders: %q, %q", first, second)
+	}
 }
 
 func (e *egressContainer) LiftEgress(_ context.Context, org, holder string) error {
@@ -94,7 +112,8 @@ func TestAContainerRunReachesOnlyItsEgressSet(t *testing.T) {
 	}
 	name := ProcessName("f1#2")
 	calls, narrowed := ec.record()
-	want := []string{"narrow " + name + " proxy.golang.org,*.npmjs.org,@python", "start " + name, "stop " + name, "lift " + name}
+	holder := egressHolder("acme", "f1#2")
+	want := []string{"narrow " + holder + " proxy.golang.org,*.npmjs.org,@python", "start " + name, "stop " + name, "lift " + holder}
 	if !slices.Equal(calls, want) {
 		t.Fatalf("calls %q, want %q", calls, want)
 	}
@@ -121,7 +140,7 @@ func TestARunwayWithoutAnEgressSetIsNotNarrowed(t *testing.T) {
 	calls, narrowed := ec.record()
 	if res.Outcome != OutcomeDone || slices.ContainsFunc(calls, func(c string) bool { return strings.HasPrefix(c, "narrow ") }) || len(narrowed) != 0 ||
 		!slices.ContainsFunc(lines, func(l string) bool {
-			return strings.Contains(l, "keeps its whole firewall allowlist during this run: Runway acme/web names no spec.egress")
+			return strings.Contains(l, "uses its existing firewall during this run: Runway acme/web names no spec.egress")
 		}) {
 		t.Fatalf("result %+v; calls %q; events %q", res, calls, lines)
 	}
@@ -147,7 +166,7 @@ func TestAnEmptyEgressSetReachesNoHost(t *testing.T) {
 	}
 	lines, res := drain(t, x)
 	calls, _ := ec.record()
-	if res.Outcome != OutcomeDone || len(calls) == 0 || calls[0] != "narrow "+ProcessName("f1#2")+" " ||
+	if res.Outcome != OutcomeDone || len(calls) == 0 || calls[0] != "narrow "+egressHolder("acme", "f1#2")+" " ||
 		!slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, "reaches only the run's egress set: no host") }) {
 		t.Fatalf("result %+v; calls %q; events %q", res, calls, lines)
 	}
@@ -209,9 +228,78 @@ func TestANarrowingThatFails(t *testing.T) {
 	if _, err := pf.ex.Start(context.Background(), next); !errors.Is(err, sandbox.ErrUnavailable) || !strings.Contains(err.Error(), "could not be narrowed") {
 		t.Fatalf("a failed narrowing: %v", err)
 	}
-	name := ProcessName("f2#1")
+	name := egressHolder("acme", "f2#1")
 	if calls, narrowed := ec.record(); !slices.Equal(calls, []string{"narrow " + name + " proxy.golang.org", "lift " + name}) || len(narrowed) != 0 {
 		t.Fatalf("calls %q, narrowed %v", calls, narrowed)
+	}
+}
+
+type berthEgressContainer struct {
+	*fakeContainer
+	sandbox.Egress
+}
+
+func TestBerthEgressFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		configure func(*berthtest.Server)
+		legacy    bool
+	}{
+		{"old server", func(f *berthtest.Server) { f.SetRunning("acme", true) }, true},
+		{"old image", func(f *berthtest.Server) { f.SetEgress("acme", false) }, true},
+		{"unknown org", func(f *berthtest.Server) { f.SetEgress("acme", true) }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			org := "acme"
+			if tc.name == "unknown org" {
+				org = "different"
+			}
+			f := berthtest.Start(t, org)
+			f.SetRunning(org, true)
+			tc.configure(f)
+			c, err := berth.New(berth.Options{Socket: f.Socket})
+			if err != nil {
+				t.Fatal(err)
+			}
+			pf, fc := containerFixture(t, nil)
+			placement := pf.ex.Container
+			placement.Provider = &berthEgressContainer{fakeContainer: fc, Egress: c}
+			placement.Egress = func(string, string) ([]string, bool, error) { return []string{"proxy.golang.org"}, true, nil }
+			l := procLease("harness - " + transcript(t, "done"))
+			x, err := pf.ex.Start(t.Context(), l)
+			if !tc.legacy {
+				if !errors.Is(err, sandbox.ErrNotFound) || len(fc.started) != 0 {
+					t.Fatalf("unknown org: %v; processes: %v", err, fc.started)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines, result := drain(t, x)
+			if result.Outcome != OutcomeDone || !slices.ContainsFunc(lines, func(line string) bool {
+				return strings.Contains(line, "keeps its whole firewall allowlist")
+			}) {
+				t.Fatalf("fallback: %+v; events %q", result, lines)
+			}
+			placement.RequireEgress = true
+			l.Run = "f2#1"
+			if _, err := pf.ex.Start(t.Context(), l); !errors.Is(err, ErrEgressUnavailable) || len(fc.started) != 1 {
+				t.Fatalf("required egress: %v; processes: %v", err, fc.started)
+			}
+		})
+	}
+}
+
+func TestExpiredLeaseDoesNotRequestEgress(t *testing.T) {
+	pf, ec := egressFixture(t, []string{"proxy.golang.org"})
+	l := procLease("harness - " + transcript(t, "done"))
+	l.Expires = time.Now().Add(-time.Second)
+	if _, err := pf.ex.Start(t.Context(), l); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected expired lease error, got %v", err)
+	}
+	if calls, _ := ec.record(); len(calls) != 0 {
+		t.Fatalf("expired lease reached the provider: %q", calls)
 	}
 }
 
@@ -242,10 +330,10 @@ func TestAValidationRunIsNarrowedToItsEgressSet(t *testing.T) {
 	pf, ec := egressFixture(t, []string{"proxy.golang.org"})
 	pe := &processExecution{dir: t.TempDir()}
 	l := procLease("validate")
-	if err := pf.ex.containStages(pe, l, t.TempDir(), nil); err != nil {
+	if err := pf.ex.containStages(t.Context(), pe, l, t.TempDir(), nil); err != nil {
 		t.Fatal(err)
 	}
-	name := ProcessName(l.Run)
+	name := egressHolder(l.Org, l.Run)
 	if calls, narrowed := ec.record(); !slices.Equal(calls, []string{"narrow " + name + " proxy.golang.org"}) || !slices.Equal(narrowed["acme"], []string{"proxy.golang.org"}) {
 		t.Fatalf("calls %q, narrowed %v", calls, narrowed)
 	}
@@ -270,7 +358,7 @@ func TestARunWithoutARunwayIsNotNarrowed(t *testing.T) {
 	}
 	lines, res := drain(t, x)
 	if res.Outcome != OutcomeDone || !slices.ContainsFunc(lines, func(l string) bool {
-		return strings.Contains(l, "keeps its whole firewall allowlist during this run: the runner reads no Runway acme/web")
+		return strings.Contains(l, "uses its existing firewall during this run: the runner reads no Runway acme/web")
 	}) {
 		t.Fatalf("result %+v; events %q", res, lines)
 	}

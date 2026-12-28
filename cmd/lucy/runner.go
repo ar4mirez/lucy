@@ -68,10 +68,12 @@ stopped by it, and is inside the trust boundary already. The Pilot works in a ch
 container. The harness there reaches its model only over the run's gateway socket, through the org's
 gateway route named models, so the container needs no model key or login.
 While a run holds the org's container, the runner narrows the container's network to the run's
-egress set, its Runway's spec.egress (its package registries), where the org's Sandbox provider
-can: berth cannot yet, so the container keeps the org's whole firewall allowlist and the run's
-record says so. A Runway without spec.egress is not narrowed either; egress: [] allows no
-outbound network. --require-egress refuses a run its container cannot be narrowed for instead.
+egress set, its Runway's spec.egress, with a berth server and image that support held narrowings.
+An empty set blocks outbound network access. Mounted sockets keep working. The run's record
+reports when an older berth or image leaves only the org's firewall in charge, or when a Runway
+supplies no set. --require-egress refuses either case. An unconfirmed narrowing refuses the run.
+The run's model calls over the gateway socket are metered, including calls from its shell.
+A shell can send data to hosts in the set. Preflight reports holds that can outlast a run.
 The Pilot there gets the run's LUCY_RUN_* variables (below) over the run's I/O socket, not from
 berth, so a mediated org's berth never reads a flight's name or goal as a credential. The runner
 itself refuses a run whose goal or names have the shape of a token or private key.
