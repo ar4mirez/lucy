@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -117,15 +118,19 @@ func stepUntil(t *testing.T, r *runner.Runner, done func() bool) {
 // background, and the runner holds the lease, heartbeating, until a heartbeat reports it ready. A
 // preparation that fails reports why, and the runner fails the run without starting it.
 func TestSlowFirstFetchStillStartsTheRun(t *testing.T) {
+	// The first fetch, and only it, takes twice what a call may; an ordinary call takes far less
+	// than its limit, also on a busy machine under the race detector.
+	const callLimit, fetchSeconds = 2 * time.Second, 4
 	dir := t.TempDir()
 	slow := filepath.Join(dir, "git-slow-fetch")
-	if err := os.WriteFile(slow, []byte("#!/bin/sh\ncase \"$*\" in *fetch*) sleep 1;; esac\nexec git \"$@\"\n"), 0o700); err != nil {
+	script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = fetch ] && mkdir \"$0.first\" 2>/dev/null; then sleep %d; fi\nexec git \"$@\"\n", fetchSeconds)
+	if err := os.WriteFile(slow, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	var src *worktree.Source
 	f := start(t, os.Geteuid(), 0, func(o *Options) {
 		withWorktrees(t, &src, slow)(o)
-		o.CallTimeout = 300 * time.Millisecond
+		o.CallTimeout = callLimit
 	})
 	b := f.srv.opts.Runs
 	if err := b.Submit(ctx, runner.Task{Run: "f1#1", Org: "acme", Project: "web", Flight: "f1", Generation: 1, Goal: "g"}); err != nil {
@@ -136,7 +141,11 @@ func TestSlowFirstFetchStillStartsTheRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	began := time.Now()
 	stepUntil(t, r, func() bool { return len(ex.started()) == 1 })
+	if d := time.Since(began); d <= callLimit {
+		t.Fatalf("the run started after %v: its first fetch was not slower than a call's limit, %v", d, callLimit)
+	}
 	l := ex.started()[0]
 	if l.WorktreeState != runner.WorktreeReady || !strings.HasPrefix(l.Branch, "lucy/f1-1-") {
 		t.Fatalf("the started lease %+v", l)

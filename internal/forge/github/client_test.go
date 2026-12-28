@@ -270,9 +270,15 @@ func TestUpdateBranchErrorsAndPollingCancellation(t *testing.T) {
 			f.fault["PUT "+pullPath+"/update-branch"] = []fakeReply{{status: 202}}
 		})
 		decision := recordDecision(t, f.store, policy.KindUpdateBranch, "pr/1", initialHead)
-		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		if head, err := f.client.UpdateBranch(ctx, runway, 1, initialHead, decision); head != "" || !errors.Is(err, context.DeadlineExceeded) {
+		go func() { // cancel once the client polls: its second read of the pull request, after the update
+			for ctx.Err() == nil && f.fake.count("GET "+pullPath) < 2 {
+				time.Sleep(time.Millisecond)
+			}
+			cancel()
+		}()
+		if head, err := f.client.UpdateBranch(ctx, runway, 1, initialHead, decision); head != "" || !errors.Is(err, context.Canceled) {
 			t.Fatalf("poll returned head %q, error %v", head, err)
 		}
 		if f.fake.count("PUT "+pullPath+"/update-branch") != 1 {
