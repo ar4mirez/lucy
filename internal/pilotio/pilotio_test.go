@@ -234,6 +234,63 @@ func TestASilentConnectionDoesNotDelayTheShim(t *testing.T) {
 	}
 }
 
+// hangUpFirst is a listener whose connections return from the write that completed Ready only once
+// hungUp is closed: a host descheduled there while the shim takes Ready, runs its program and ends.
+type hangUpFirst struct {
+	net.Listener
+	hungUp chan struct{}
+}
+
+func (l hangUpFirst) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	return hangUpFirstConn{c, l.hungUp}, err
+}
+
+type hangUpFirstConn struct {
+	net.Conn
+	hungUp chan struct{}
+}
+
+func (c hangUpFirstConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if n > 0 && p[0] == kindReady {
+		<-c.hungUp
+	}
+	return n, err
+}
+
+// A shim that takes Ready, runs a short program and hangs up before the host goes on still holds
+// the session it proved, with its program's output and exit: the host sends nothing after the
+// Ready the shim acted on that could fail and refuse it. No other connection would follow it, so
+// a refusal here would wait out all of Accept.
+func TestAShimThatEndsAsSoonAsItIsReadyHoldsItsSession(t *testing.T) {
+	l, path := listen(t)
+	hungUp := make(chan struct{})
+	l.l = hangUpFirst{l.l, hungUp}
+	go func() {
+		defer close(hungUp)
+		c, err := net.Dial("unix", path)
+		if err != nil {
+			return
+		}
+		_, _ = RunShim(context.Background(), c, "good-token", []string{"sh", "-c", "echo placed; exit 3"}, []string{"PATH=" + os.Getenv("PATH")}, nil)
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	s, err := l.Accept(ctx, okToken)
+	if err != nil {
+		t.Fatalf("a shim whose placement verified: %v", err)
+	}
+	var out strings.Builder
+	var copies sync.WaitGroup
+	copies.Go(func() { _, _ = io.Copy(&out, s.Stdout()) })
+	copies.Go(func() { _, _ = io.Copy(io.Discard, s.Stderr()) })
+	copies.Wait()
+	if code, err := s.Wait(); code != 3 || err != nil || out.String() != "placed\n" {
+		t.Fatalf("the program: code %d, %v; output %q", code, err, out.String())
+	}
+}
+
 // Closing a session whose stderr nobody reads ends Wait.
 func TestCloseEndsASessionWithUndrainedOutput(t *testing.T) {
 	s, _, _, _ := session(t, okToken, "good-token", "sh", "-c", "echo to-err >&2; echo to-out; exec sleep 30")
