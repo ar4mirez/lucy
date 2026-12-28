@@ -63,6 +63,7 @@ results as JSON.
 | invariants | lucy's data, state, runtime, vault and backups directories, its mise space and its bin directory (0700 or tighter) and its database and socket (0600 or tighter), each owned by you and not a symlink; the config directory, which holds settings only, is a warning (`chmod 700 <dir>`) when open to group or others; `remotes/` inside it is 0700 and each `remotes/*.json` 0600 and yours, or a fail, because they hold credentials; config.toml's `[remote] listen` (loopback or tailnet only); the audit chain, through the daemon |
 | incidents | the daemon answering on its socket; the daemon's lock; no flight with two live runs; no lease a minute past its expiry; a backup under 26 hours old |
 | containers | no token or credential in any org container lucy holds a Sandbox binding for ([below](#containers), LUCY-CRED-005) |
+| egress | berth's support for held narrowings, any hold in place and whether the firewall is off, per org container ([below](#egress)) |
 | host | disk encryption (a LUKS device under `/` and `/home`; FileVault on macOS), a firewall (ufw, firewalld or nftables active; the application firewall on macOS), snapshots of `/home` (btrfs or ZFS with snapper or timeshift; a Time Machine destination on macOS), and automatic OS updates (unattended-upgrades or dnf-automatic, a warning when apt's are off; macOS's scheduled checks) |
 
 **The socket and the lock.** A socket on which the dial is refused (nothing listens) is a stale
