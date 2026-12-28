@@ -56,8 +56,8 @@ the run that can use its socket can exercise the permissions the run still holds
 lucy makes every run token read-only; a shell in the run can still read through the org's
 ordinary routes and call the model, and each use is recorded against the run. While a run lives, its container's network is narrowed to its
 Runway's `spec.egress`, which needs a berth server and a running image that support held narrowings.
-Without them the org's firewall allowlist stays in force, unless `lucy runner --require-egress`
-refuses the run.
+Without them the org's firewall stays as it is: its allowlist, or an unrestricted network if you
+turned the firewall off. `lucy runner --require-egress` refuses the run instead.
 [Run egress](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/tech/egress.md)
 [Capability scope and lifetime](https://github.com/ar4mirez/lucy/blob/v{{ lucy_release }}/docs/tech/capability.md)
 

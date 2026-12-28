@@ -72,7 +72,7 @@ type ContainerPlacement struct {
 	// names allows no outbound network. nil narrows nothing (local fixtures and tests).
 	Egress func(org, project string) (hosts []string, declared bool, err error)
 	// RequireEgress refuses to start a run whose container cannot be narrowed to its egress set,
-	// or whose Runway names none, instead of running it on the org's whole firewall allowlist and
+	// or whose Runway names none, instead of running it on the org's existing firewall and
 	// saying so.
 	RequireEgress bool
 

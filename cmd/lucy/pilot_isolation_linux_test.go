@@ -105,7 +105,7 @@ func TestPilotIsolation(t *testing.T) {
 		pilot.until(t, ctx, "Pilot shell's outside host was refused by berth")
 		t.Log("berth refused the Pilot shell's request to an allowlisted host outside the Runway set")
 	} else {
-		assertEgressNote(t, pilot, "keeps its whole firewall allowlist during this run, not the run's egress set ("+isolationEgress+")")
+		assertEgressNote(t, pilot, "uses its existing firewall during this run, not the run's egress set ("+isolationEgress+")")
 	}
 	checkout := "/workspace/" + runner.PilotCheckoutName(lease.Org, lease.Project, lease.Run, lease.Generation)
 	isolationCommand(t, ctx, "docker", "exec", "claude-"+f.org, "test", "-d", checkout+"/.git")

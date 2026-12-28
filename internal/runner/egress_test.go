@@ -183,7 +183,7 @@ func TestAnEmptyEgressSetReachesNoHost(t *testing.T) {
 }
 
 // A provider that cannot narrow a container's network (berth, so far) leaves the run on the org's
-// whole allowlist, and the run's record says so; with RequireEgress the run is refused instead,
+// existing firewall, and the run's record says so; with RequireEgress the run is refused instead,
 // before anything starts in the container, which stays free for the org's next run.
 func TestAContainerThatCannotBeNarrowed(t *testing.T) {
 	pf, fc := containerFixture(t, nil)
@@ -194,7 +194,7 @@ func TestAContainerThatCannotBeNarrowed(t *testing.T) {
 	}
 	lines, res := drain(t, x)
 	if res.Outcome != OutcomeDone || !slices.ContainsFunc(lines, func(l string) bool {
-		return strings.Contains(l, "keeps its whole firewall allowlist during this run, not the run's egress set (proxy.golang.org)")
+		return strings.Contains(l, "uses its existing firewall during this run, not the run's egress set (proxy.golang.org)")
 	}) {
 		t.Fatalf("result %+v; events %q", res, lines)
 	}
@@ -226,7 +226,9 @@ func TestANarrowingThatFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines, res := drain(t, x)
-	if res.Outcome != OutcomeDone || !slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, "keeps its whole firewall allowlist") }) {
+	if res.Outcome != OutcomeDone || !slices.ContainsFunc(lines, func(l string) bool {
+		return strings.Contains(l, "uses its existing firewall during this run, not the run's egress set")
+	}) {
 		t.Fatalf("result %+v; events %q", res, lines)
 	}
 
@@ -288,7 +290,7 @@ func TestBerthEgressFallback(t *testing.T) {
 			}
 			lines, result := drain(t, x)
 			if result.Outcome != OutcomeDone || !slices.ContainsFunc(lines, func(line string) bool {
-				return strings.Contains(line, "keeps its whole firewall allowlist")
+				return strings.Contains(line, "uses its existing firewall during this run, not the run's egress set")
 			}) {
 				t.Fatalf("fallback: %+v; events %q", result, lines)
 			}
@@ -398,6 +400,7 @@ type leaseQueue struct {
 	queued   []Lease
 	beats    int
 	fenced   bool
+	ready    bool // heartbeats report the run's worktree ready
 	finished map[string]Result
 }
 
@@ -417,6 +420,9 @@ func (q *leaseQueue) Heartbeat(_ context.Context, _, _ string, _ int64, ttl time
 	}
 	q.beats++
 	b := Beat{Expires: q.now().Add(ttl)}
+	if q.ready {
+		b.Expires, b.WorktreeState = time.Now().Add(500*time.Millisecond), WorktreeReady
+	}
 	if len(events) > 0 {
 		b.Accepted = events[len(events)-1].Seq
 	}
@@ -557,6 +563,14 @@ func TestShutdownWaitsForALift(t *testing.T) {
 	}
 }
 
+// unnarrowed is each reason a run goes on without its own narrowing. readerContainer's berth serves no
+// egress endpoint to narrow with.
+var unnarrowed = map[string]func(string, string) ([]string, bool, error){
+	"no set":                    func(string, string) ([]string, bool, error) { return nil, false, nil },
+	"no Runway":                 func(string, string) ([]string, bool, error) { return nil, false, ErrNoRunway },
+	"a set that cannot be held": func(string, string) ([]string, bool, error) { return []string{"proxy.golang.org"}, true, nil },
+}
+
 type readerContainer struct {
 	*fakeContainer
 	sandbox.EgressReader
@@ -571,8 +585,9 @@ func (b brokenReader) EgressStatus(ctx context.Context, _ string) (sandbox.Egres
 	return sandbox.EgressStatus{}, sandbox.ErrUnavailable
 }
 
-// A run that asked for no set says in its record what another holder left in force. It neither
-// lifts that hold nor is refused for it, and a provider that cannot say leaves today's note.
+// Every run that is not narrowed, also one whose set an older image cannot hold, says in its record
+// what berth reports of the firewall and what another holder left in force. It neither lifts that
+// hold nor is refused for it.
 func TestAHoldLeftByAnotherRunIsRecorded(t *testing.T) {
 	const quiet, unread, held, open = "", "could not be read", "did not ask for", "its outbound network is unrestricted"
 	stale := egressHolder("acme", "dead#1")
@@ -606,8 +621,9 @@ func TestAHoldLeftByAnotherRunIsRecorded(t *testing.T) {
 		{"an old server", func(*berthtest.Server, *berth.Client) error { return nil }, false, quiet},
 		{"a failed read", func(*berthtest.Server, *berth.Client) error { return nil }, true, unread},
 	} {
-		for _, runway := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s, Runway %v", tc.name, runway), func(t *testing.T) {
+		for why, egress := range unnarrowed {
+			t.Run(tc.name+", "+why, func(t *testing.T) {
+				t.Parallel()
 				f := berthtest.Start(t, "acme")
 				f.SetRunning("acme", true)
 				c, err := berth.New(berth.Options{Socket: f.Socket})
@@ -624,26 +640,22 @@ func TestAHoldLeftByAnotherRunIsRecorded(t *testing.T) {
 					reader = brokenReader{t}
 				}
 				pf.ex.Container.Provider = &readerContainer{fc, reader}
-				pf.ex.Container.Egress = func(string, string) ([]string, bool, error) {
-					if !runway {
-						return nil, false, ErrNoRunway
-					}
-					return nil, false, nil
-				}
+				pf.ex.Container.Egress = egress
 				x, err := pf.ex.Start(t.Context(), procLease("harness - "+transcript(t, "done")))
 				if err != nil {
 					t.Fatal(err)
 				}
 				lines, res := drain(t, x)
 				i := slices.IndexFunc(lines, func(l string) bool {
-					return strings.Contains(l, "org acme's container") && strings.Contains(l, " during this run: ")
+					return strings.Contains(l, "org acme's container") && strings.Contains(l, " during this run")
 				})
 				if res.Outcome != OutcomeDone || i < 0 {
 					t.Fatalf("result %+v; events %q", res, lines)
 				}
 				note := lines[i]
 				if strings.Contains(note, held) != (tc.want == held) || strings.Contains(note, unread) != (tc.want == unread) ||
-					strings.Contains(note, open) != (tc.want == open) || strings.Contains(note, "uses its existing firewall") == (tc.want == open) {
+					strings.Contains(note, open) != (tc.want == open) || strings.Contains(note, "uses its existing firewall") != (tc.want == quiet || tc.want == held) ||
+					strings.Contains(note, "not the run's egress set (proxy.golang.org)") != (why == "a set that cannot be held") {
 					t.Fatalf("note %q", note)
 				}
 				if tc.want == held {
@@ -676,12 +688,91 @@ func (s fixedReader) EgressStatus(context.Context, string) (sandbox.EgressStatus
 	return sandbox.EgressStatus(s), nil
 }
 
-func TestAnUnknownEgressStateIsRecorded(t *testing.T) {
-	_, fc := containerFixture(t, nil)
-	c := &ContainerPlacement{Provider: &readerContainer{fc, fixedReader{State: "sideways"}},
-		Egress: func(string, string) ([]string, bool, error) { return nil, false, nil }}
-	note, err := c.narrow(t.Context(), procLease("work"))
-	if err != nil || !strings.Contains(note, `does not know: "sideways"`) {
-		t.Fatalf("note %q, %v", note, err)
+func TestAnUnconfirmedEgressStateIsRecorded(t *testing.T) {
+	for state, want := range map[string]string{"sideways": `lucy does not know ("sideways")`, "unknown": "berth could not confirm", "down": "berth could not confirm"} {
+		for why, egress := range unnarrowed {
+			t.Run(state+", "+why, func(t *testing.T) {
+				_, fc := containerFixture(t, nil)
+				c := &ContainerPlacement{Provider: &readerContainer{fc, fixedReader{State: state}}, Egress: egress}
+				note, err := c.narrow(t.Context(), procLease("work"))
+				if err != nil || !strings.Contains(note, want) || strings.Contains(note, "existing firewall") {
+					t.Fatalf("note %q, %v", note, err)
+				}
+			})
+		}
+	}
+}
+
+// slowNarrowing narrows only when its context ends, as a berth that waits for its lock.
+type slowNarrowing struct {
+	*egressContainer
+	asked chan struct{}
+}
+
+func (s *slowNarrowing) NarrowEgress(ctx context.Context, org, holder string, hosts []string) error {
+	_ = s.egressContainer.NarrowEgress(ctx, org, holder, hosts)
+	s.asked <- struct{}{}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// The runbook says a stopped runner's runs are reported lost, so the Tower replaces them: one still
+// being narrowed too, once its hold is lifted. A narrowing that ran out of its own time is a failure.
+func TestARunnerStoppedWhileNarrowingReportsTheRunLost(t *testing.T) {
+	for _, kind := range []string{"pilot", "validation", "review only"} {
+		for _, prepared := range []bool{true, false} {
+			for _, stopped := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s, worktree prepared %v, stopped %v", kind, prepared, stopped), func(t *testing.T) {
+					pf, ec, q, r, clk, l, review := stagesFixture(t)
+					close(ec.hold)
+					slow := &slowNarrowing{ec, make(chan struct{}, 1)}
+					pf.ex.Container.Provider = slow
+					switch kind {
+					case "pilot":
+						l = procLease("harness - " + transcript(t, "done"))
+					case "review only":
+						l = review
+					}
+					if !prepared {
+						l.WorktreeState = WorktreePreparing
+						q.ready = true
+					}
+					if !stopped {
+						l.Expires = time.Now().Add(500 * time.Millisecond)
+					}
+					q.queued = []Lease{l}
+					ctx, cancel := context.WithCancel(context.Background())
+					defer cancel()
+					go func() {
+						<-slow.asked
+						if stopped {
+							cancel()
+						}
+					}()
+					_ = r.Step(ctx)
+					if !prepared {
+						clk.Advance(10 * time.Second)
+						_ = r.Step(ctx)
+					}
+					want := OutcomeFailed
+					if stopped {
+						want = OutcomeLost
+						if len(q.finished) != 0 {
+							t.Fatalf("finished before the shutdown: %+v", q.finished)
+						}
+						if err := r.Shutdown(context.Background(), time.Second); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if got := q.finished[l.Run]; got.Outcome != want {
+						t.Fatalf("finished %+v, want %s", got, want)
+					}
+					holder := egressHolder(l.Org, l.Run)
+					if calls, narrowed := ec.record(); !slices.Equal(calls, []string{"narrow " + holder + " proxy.golang.org", "lift " + holder}) || len(narrowed) != 0 {
+						t.Fatalf("calls %q, narrowed %v", calls, narrowed)
+					}
+				})
+			}
+		}
 	}
 }

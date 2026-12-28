@@ -278,9 +278,11 @@ func (r *Runner) tend(ctx context.Context, h *held) error {
 
 // await starts the work of a run whose worktree was being prepared once a heartbeat or a slot poll
 // reports it ready, and finishes the run as failed when it reports it failed, or none, and as
-// stopped when the Tower asked for the run to stop first.
+// stopped when the Tower asked for the run to stop first. Once ctx has ended, as when the runner is
+// stopped, the run keeps no result: Shutdown reports it lost.
 func (r *Runner) await(ctx context.Context, h *held, stop bool, state, why string) {
 	switch {
+	case ctx.Err() != nil:
 	case stop:
 		h.result, h.stopping = &Result{Outcome: OutcomeStopped, Reason: "stopped while its worktree was being prepared"}, true
 	case state == WorktreePreparing:
@@ -289,6 +291,9 @@ func (r *Runner) await(ctx context.Context, h *held, stop bool, state, why strin
 		exec, err := r.cfg.Executor.Start(ctx, h.lease)
 		if err != nil {
 			r.cfg.Log.Warn("runner could not start a run", "run", h.lease.Run, "err", err)
+			if ctx.Err() != nil {
+				return
+			}
 			h.result = &Result{Outcome: OutcomeFailed, Reason: "the runner could not start the work: " + err.Error()}
 			return
 		}
@@ -342,7 +347,8 @@ func (r *Runner) drop(h *held, why string) {
 // take leases the oldest queued run and starts its work, or, while its worktree is being prepared,
 // holds it until a slot poll (SlotReader) or a heartbeat, on the lease's usual schedule, reports
 // the worktree ready, failing it once WorktreeGrace has passed the worktree's deadline. A run
-// whose work cannot start is finished as failed.
+// whose work cannot start is finished as failed, or held for Shutdown to report lost once ctx has
+// ended.
 func (r *Runner) take(ctx context.Context) error {
 	n, err := r.cfg.Protocol.Queued(ctx, r.cfg.Placement, r.cfg.Org)
 	if err != nil || n == 0 {
@@ -366,6 +372,10 @@ func (r *Runner) take(ctx context.Context) error {
 		}
 		if err != nil {
 			r.cfg.Log.Warn("runner could not prove a run's placement", "run", l.Run, "err", err)
+			if ctx.Err() != nil {
+				r.runs[l.Run] = &held{lease: l, next: 1}
+				return ctx.Err()
+			}
 			ferr := r.cfg.Protocol.Finish(ctx, r.cfg.ID, l.Run, l.Fence, Result{Outcome: OutcomeFailed, Reason: "the runner could not prove the run's placement: " + err.Error()})
 			if errors.Is(ferr, ErrFenced) {
 				return nil
@@ -381,6 +391,10 @@ func (r *Runner) take(ctx context.Context) error {
 	exec, err := r.cfg.Executor.Start(ctx, l)
 	if err != nil {
 		r.cfg.Log.Warn("runner could not start a run", "run", l.Run, "err", err)
+		if ctx.Err() != nil {
+			r.runs[l.Run] = &held{lease: l, next: 1}
+			return ctx.Err()
+		}
 		ferr := r.cfg.Protocol.Finish(ctx, r.cfg.ID, l.Run, l.Fence, Result{Outcome: OutcomeFailed, Reason: "the runner could not start the work: " + err.Error()})
 		if errors.Is(ferr, ErrFenced) {
 			return nil

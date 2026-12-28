@@ -70,8 +70,8 @@ gateway route named models, so the container needs no model key or login.
 While a run holds the org's container, the runner narrows the container's network to the run's
 egress set, its Runway's spec.egress, with a berth server and image that support held narrowings.
 An empty set blocks outbound network access. Mounted sockets keep working. The run's record
-reports when an older berth or image leaves only the org's firewall in charge, or when a Runway
-supplies no set. --require-egress refuses either case. An unconfirmed narrowing refuses the run.
+reports when an older berth or image leaves the org's firewall as it is, on or off, or when a
+Runway supplies no set. --require-egress refuses either case. An unconfirmed narrowing refuses the run.
 The run's model calls over the gateway socket are metered, including calls from its shell.
 A shell can send data to hosts in the set and to any name under them. Preflight reports holds
 that can outlast a run.

@@ -65,7 +65,7 @@ func (c *ContainerPlacement) narrow(ctx context.Context, l Lease) (string, error
 		if c.RequireEgress {
 			return "", fmt.Errorf("%w: %w", ErrNoEgressSet, err)
 		}
-		return c.existingEgress(ctx, l.Org, fmt.Sprintf("the runner reads no Runway %s/%s to take its egress set from", l.Org, l.Project)), nil
+		return c.unnarrowedNote(ctx, l.Org, "", fmt.Sprintf("the runner reads no Runway %s/%s to take its egress set from", l.Org, l.Project)), nil
 	}
 	if err == nil && declared {
 		set, err = sandbox.CheckEgress(set)
@@ -79,14 +79,13 @@ func (c *ContainerPlacement) narrow(ctx context.Context, l Lease) (string, error
 		if c.RequireEgress {
 			return "", fmt.Errorf("%w: Runway %s/%s", ErrNoEgressSet, l.Org, l.Project)
 		}
-		return c.existingEgress(ctx, l.Org, fmt.Sprintf("Runway %s/%s names no spec.egress", l.Org, l.Project)), nil
+		return c.unnarrowedNote(ctx, l.Org, "", fmt.Sprintf("Runway %s/%s names no spec.egress", l.Org, l.Project)), nil
 	}
 	unnarrowed := func(why string) (string, error) {
 		if c.RequireEgress {
 			return "", fmt.Errorf("%w: %s", ErrEgressUnavailable, why)
 		}
-		return fmt.Sprintf("lucy: org %s's container keeps its whole firewall allowlist during this run, not the run's egress set (%s): %s",
-			l.Org, sandbox.EgressSummary(set), why), nil
+		return c.unnarrowedNote(ctx, l.Org, fmt.Sprintf(", not the run's egress set (%s)", sandbox.EgressSummary(set)), why), nil
 	}
 	eg, ok := c.Provider.(sandbox.Egress)
 	if !ok {
@@ -123,42 +122,49 @@ func (c *ContainerPlacement) narrow(ctx context.Context, l Lease) (string, error
 	return fmt.Sprintf("lucy: org %s's container reaches only the run's egress set: %s", l.Org, sandbox.EgressReach(set)), nil
 }
 
-// existingEgress is what the record of a run that is not narrowed says of its container's network:
-// why, whether its firewall is off, and any narrowing another holder left there, which the run
-// neither lifts nor is refused for.
-func (c *ContainerPlacement) existingEgress(ctx context.Context, org, why string) string {
-	note := fmt.Sprintf("lucy: org %s's container uses its existing firewall during this run: %s", org, why)
+// unnarrowedNote is what the record of every run that is not narrowed says of its container's
+// network: what berth reports of its firewall, instead of what (the set the run asked for, if any),
+// why, and any narrowing another holder left there, which the run neither lifts nor is refused for.
+func (c *ContainerPlacement) unnarrowedNote(ctx context.Context, org, instead, why string) string {
+	note := func(network string) string {
+		return fmt.Sprintf("lucy: org %s's container %s during this run%s: %s", org, network, instead, why)
+	}
+	const existing = "uses its existing firewall"
 	reader, ok := c.Provider.(sandbox.EgressReader)
 	if !ok {
-		return note
+		return note(existing)
 	}
 	ctx, cancel := context.WithTimeout(ctx, egressReadTimeout)
 	defer cancel()
 	status, err := reader.EgressStatus(ctx, org)
+	if errors.Is(err, sandbox.ErrUnsupported) {
+		return note(existing)
+	}
+	if err != nil {
+		return note("has a firewall whose state could not be read") + "; reading it: " + policy.Redact(err.Error())
+	}
+	network := existing
 	switch {
-	case errors.Is(err, sandbox.ErrUnsupported):
-		return note
-	case err != nil:
-		return note + "; whether a narrowing is held there could not be read: " + policy.Redact(err.Error())
-	}
-	if status.Unrestricted() {
-		note = fmt.Sprintf("lucy: org %s's container has its firewall off, so its outbound network is unrestricted during this run: %s", org, why)
-	}
-	if !status.Known() {
-		note += fmt.Sprintf("; its egress state is one lucy does not know: %q", policy.Redact(status.State))
-	}
-	switch {
-	case status.Supported != nil && !*status.Supported, status.Narrowing == nil, status.Narrowing.Holder == "":
-		return note
+	case status.Unrestricted():
+		network = "has its firewall off, so its outbound network is unrestricted"
+	case status.State == "off":
+		network = "has its firewall off"
+	case status.State == "unknown", status.State == "down":
+		network = fmt.Sprintf("has a firewall berth could not confirm (state %s)", status.State)
+	case !status.Known():
+		network = fmt.Sprintf("has an egress state lucy does not know (%q)", policy.Redact(status.State))
 	}
 	n := status.Narrowing
+	if status.Supported != nil && !*status.Supported || n == nil || n.Holder == "" {
+		return note(network)
+	}
 	state := "in force"
 	if !n.Applied || !status.Known() {
 		state = "held, its enforcement unconfirmed"
 	}
 	return fmt.Sprintf("%s. A narrowing this run did not ask for is %s, held by %s, so its package downloads may fail. "+
 		"The owner can inspect it with `berth fw show %s` and clear it with `berth fw unnarrow %s`, which also clears the owner's own narrowing. It allows only: %s",
-		note, state, n.Holder, org, org, sandbox.EgressReach(n.Entries))
+		note(network), state, n.Holder, org, org, sandbox.EgressReach(n.Entries))
 }
 
 // lift asks to end only holder's narrowing. If the result is uncertain, berth can still hold it.
