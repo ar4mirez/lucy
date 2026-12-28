@@ -32,12 +32,12 @@ func TestPreflightShowsEgressHoldEvenWhenContainerIsDown(t *testing.T) {
 	want(preflight.Warn, "running image does not support")
 	f.SetEgress("acme", true, "proxy.golang.org")
 	want(preflight.Pass, "allowlist")
-	if err := c.NarrowEgress(t.Context(), "acme", "last-run", []string{"proxy.golang.org"}); err != nil {
+	if err := c.NarrowEgress(t.Context(), "acme", "lucy-0123456789abcdefghijklmnopqrstuvwxyzABCDEFG", []string{"proxy.golang.org"}); err != nil {
 		t.Fatal(err)
 	}
-	want(preflight.Warn, "held by last-run to proxy.golang.org")
+	want(preflight.Warn, "held by lucy-0123456789abcdefghijklmnopqrstuvwxyzABCDEFG to proxy.golang.org")
 	f.SetRunning("acme", false)
-	want(preflight.Warn, "held by last-run to proxy.golang.org (enforcement unconfirmed, container state: down)")
+	want(preflight.Warn, "held by lucy-0123456789abcdefghijklmnopqrstuvwxyzABCDEFG to proxy.golang.org (enforcement unconfirmed, container state: down)")
 	if changes := f.Changes(); len(changes) != 1 {
 		t.Fatalf("preflight changed berth: %+v", changes)
 	}

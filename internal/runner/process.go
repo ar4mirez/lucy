@@ -951,20 +951,36 @@ func (p *ProcessExecutor) startValidation(ctx context.Context, pe *processExecut
 		return nil, err
 	}
 	pe.ctx, pe.cancel = context.WithCancel(context.Background())
-	go func() {
-		if c := p.Container; c != nil {
-			defer c.release(l.Org, l.Run)
-		}
-		res := pe.validation(l.Head, p.Prover)
-		pe.cleanup()
-		pe.mu.Lock()
-		if pe.stopped {
-			res = &Result{Outcome: OutcomeStopped, Reason: "stopped"}
-		}
-		pe.result = res
-		pe.mu.Unlock()
-	}()
+	go p.finishStages(pe, l, func() *Result { return pe.validation(l.Head, p.Prover) })
 	return pe, nil
+}
+
+// finishStages does the work of a run that starts no Pilot. Its result is visible to Poll only once
+// the org's container is released, its narrowing lifted, so the org's next run can start there.
+func (p *ProcessExecutor) finishStages(pe *processExecution, l Lease, work func() *Result) {
+	res := work()
+	pe.mu.Lock()
+	if pe.stopped {
+		res = &Result{Outcome: OutcomeStopped, Reason: "stopped"}
+	}
+	pe.mu.Unlock()
+	pe.cleanup()
+	if p.Container != nil {
+		p.Container.release(l.Org, l.Run)
+	}
+	pe.mu.Lock()
+	pe.result = res
+	pe.mu.Unlock()
+}
+
+// Settled implements Settler: no run holds an org's container, or is still lifting its narrowing.
+func (p *ProcessExecutor) Settled() bool {
+	if p.Container == nil {
+		return true
+	}
+	p.Container.mu.Lock()
+	defer p.Container.mu.Unlock()
+	return len(p.Container.live) == 0
 }
 
 // containStages places the check stages of a run that starts no Pilot in the org's container, when

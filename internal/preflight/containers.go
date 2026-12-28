@@ -103,7 +103,7 @@ func containerEgress(ctx context.Context, c Container) Result {
 	}
 	if n := status.Narrowing; n != nil && n.Holder != "" {
 		r.Status = Warn
-		r.Detail = "egress held by " + policy.Redact(n.Holder) + " to " + policy.Redact(sandbox.EgressSummary(n.Entries))
+		r.Detail = "egress held by " + n.Holder + " to " + policy.Redact(sandbox.EgressSummary(n.Entries))
 		if !n.Applied {
 			r.Detail += " (enforcement unconfirmed, container state: " + status.State + ")"
 		}

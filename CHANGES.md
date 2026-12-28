@@ -16,6 +16,8 @@ Changes since the last release. When a version is cut, its section moves to
 
 - Container Pilots and their checks use their Runway's `spec.egress` with berth servers and
   images that support held narrowings. `lucy preflight --check` reports the holder and set.
+  A run that asks for no set records any narrowing another run left in force. Runners wait for a
+  run's narrowing to be lifted before they report its result or exit.
 
 - Refresh reviews, and their docs checks, focus on changes introduced by the refresh when Lucy's
   review of the starting head passed under the same goal and acceptance. Identical inputs reuse the

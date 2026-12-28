@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,6 +18,8 @@ import (
 	"github.com/ar4mirez/lucy/internal/sandbox"
 	"github.com/ar4mirez/lucy/internal/sandbox/berth"
 	"github.com/ar4mirez/lucy/internal/sandbox/berth/berthtest"
+	"github.com/ar4mirez/lucy/internal/tower"
+	"github.com/ar4mirez/lucy/internal/worktree"
 )
 
 // egressContainer is fakeContainer with a provider that narrows the container's network for a
@@ -23,6 +27,8 @@ import (
 type egressContainer struct {
 	*fakeContainer
 	mu       sync.Mutex
+	lifting  chan struct{}       // when set, told that a lift was asked for
+	hold     chan struct{}       // a lift told to lifting waits for it to close
 	calls    []string            // "narrow <holder> <hosts>", "lift <holder>", "start <name>", "stop <name>"
 	narrowed map[string][]string // org -> the hosts its container reaches now; absent: the org's allowlist
 	fail     error               // what NarrowEgress answers, after it narrowed
@@ -54,6 +60,10 @@ func TestEgressHolderUsesTheWholeRunIdentity(t *testing.T) {
 }
 
 func (e *egressContainer) LiftEgress(_ context.Context, org, holder string) error {
+	if e.lifting != nil {
+		e.lifting <- struct{}{}
+		<-e.hold
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.calls = append(e.calls, "lift "+holder)
@@ -379,5 +389,265 @@ func TestARunWithoutARunwayIsNotNarrowed(t *testing.T) {
 	next.Run = "f3#1"
 	if _, err := pf.ex.Start(context.Background(), next); err == nil || !strings.Contains(err.Error(), "unreadable resources") {
 		t.Fatalf("a set that cannot be read: %v, want the run refused", err)
+	}
+}
+
+// leaseQueue is a Protocol that leases its queued runs in order and records what became of each.
+type leaseQueue struct {
+	now      func() time.Time
+	queued   []Lease
+	beats    int
+	fenced   bool
+	finished map[string]Result
+}
+
+func (q *leaseQueue) Queued(context.Context, Placement, string) (int, error) {
+	return len(q.queued), nil
+}
+
+func (q *leaseQueue) Lease(context.Context, string, Placement, string, time.Duration) (Lease, bool, error) {
+	l := q.queued[0]
+	q.queued = q.queued[1:]
+	return l, true, nil
+}
+
+func (q *leaseQueue) Heartbeat(_ context.Context, _, _ string, _ int64, ttl time.Duration, events []Event, _ string) (Beat, error) {
+	if q.fenced {
+		return Beat{}, ErrFenced
+	}
+	q.beats++
+	b := Beat{Expires: q.now().Add(ttl)}
+	if len(events) > 0 {
+		b.Accepted = events[len(events)-1].Seq
+	}
+	return b, nil
+}
+
+func (q *leaseQueue) Finish(_ context.Context, _, run string, _ int64, res Result) error {
+	q.finished[run] = res
+	return nil
+}
+
+// stagesFixture is a runner whose container narrows and whose lifts wait for ec.hold, with a
+// validation run and a review-only run ready to lease.
+func stagesFixture(t *testing.T) (pf procFixture, ec *egressContainer, q *leaseQueue, r *Runner, clk *clock, validate, review Lease) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	pf, ec = egressFixture(t, []string{"proxy.golang.org"})
+	ec.lifting, ec.hold = make(chan struct{}, 8), make(chan struct{})
+	pf.ex.Checks, pf.ex.Prover = &fakeChecks{none: true}, &fakeProver{cleared: true}
+	pf.ex.Reviewer, pf.ex.Pusher = &fakeReviewer{answers: []Review{clean}}, &fakePusher{}
+	wt := t.TempDir()
+	gitIn(t, wt, "init", "--quiet")
+	gitIn(t, wt, "commit", "--quiet", "--allow-empty", "-m", "the work")
+	head := gitIn(t, wt, "rev-parse", "HEAD")
+	gitIn(t, wt, "update-ref", worktree.ResumeRef(resumeBranch), head)
+	validate = procLease("validate")
+	validate.Run, validate.Delivery, validate.Head, validate.PullRequest, validate.Worktree = "v#1", tower.DeliveryValidate, head, 7, wt
+	review = procLease("fix the build")
+	review.Run, review.Worktree, review.Branch, review.Continues = "r#2", wt, resumeBranch, NeedReviewUnavailable
+	clk = newClock()
+	q = &leaseQueue{now: clk.Now, finished: map[string]Result{}}
+	r, err := New(Config{ID: "r1", Org: "acme", Protocol: q, Executor: pf.ex, Now: clk.Now, TTL: 30 * time.Second, Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pf, ec, q, r, clk, validate, review
+}
+
+func awaitLift(t *testing.T, ec *egressContainer) {
+	t.Helper()
+	select {
+	case <-ec.lifting:
+	case <-time.After(20 * time.Second):
+		t.Fatal("no lift was asked for")
+	}
+}
+
+// A run that starts no Pilot is over only once its narrowing is lifted: until then its lease is
+// renewed, the runner has not drained and the org's next run is not leased, which then starts
+// rather than fails on a busy container.
+func TestASlowLiftHoldsTheRunsResult(t *testing.T) {
+	for _, kind := range []string{"validation", "review only"} {
+		t.Run(kind, func(t *testing.T) {
+			_, ec, q, r, clk, first, next := stagesFixture(t)
+			want := map[string]Outcome{"v#1": OutcomeDone, "r#2": OutcomeNeedsOwner} // the push gate clears nothing
+			if kind == "review only" {
+				first, next = next, first
+			}
+			q.queued = []Lease{first, next}
+			step(t, r)
+			awaitLift(t, ec)
+			for range 5 {
+				beats := q.beats
+				clk.Advance(10 * time.Second)
+				step(t, r)
+				time.Sleep(10 * time.Millisecond)
+				if held := r.Held(); len(q.finished) != 0 || len(held) != 1 || held[0].Run != first.Run || q.beats == beats || len(q.queued) != 1 {
+					t.Fatalf("while the lift is going on: finished %v, held %+v, %d beats, %d queued", q.finished, held, q.beats, len(q.queued))
+				}
+			}
+			close(ec.hold)
+			for deadline := time.Now().Add(20 * time.Second); len(q.finished) < 2 && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+				step(t, r)
+			}
+			for run, outcome := range want {
+				if q.finished[run].Outcome != outcome {
+					t.Errorf("run %s: %+v, want %s", run, q.finished[run], outcome)
+				}
+			}
+		})
+	}
+}
+
+// A run the runner was fenced from still holds the container while its narrowing is lifted: the
+// runner leases nothing for the org and has not drained until the lift has ended.
+func TestADroppedRunsLiftDelaysTheDrain(t *testing.T) {
+	_, ec, q, r, clk, first, next := stagesFixture(t)
+	q.queued = []Lease{first, next}
+	step(t, r)
+	awaitLift(t, ec)
+	q.fenced = true
+	clk.Advance(10 * time.Second)
+	step(t, r)
+	if len(r.Held()) != 0 || len(q.queued) != 1 {
+		t.Fatalf("held %+v, %d queued", r.Held(), len(q.queued))
+	}
+	r.Drain()
+	if r.Drained() {
+		t.Fatal("drained while a dropped run's lift is going on")
+	}
+	close(ec.hold)
+	for deadline := time.Now().Add(20 * time.Second); !r.Drained(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("never drained after the lift")
+		}
+	}
+}
+
+// Shutdown reports a run lost once its grace is over, and returns only once the lift has ended.
+func TestShutdownWaitsForALift(t *testing.T) {
+	_, ec, q, r, _, first, _ := stagesFixture(t)
+	q.queued = []Lease{first}
+	step(t, r)
+	awaitLift(t, ec)
+	done := make(chan error, 1)
+	go func() { done <- r.Shutdown(context.Background(), 20*time.Millisecond) }()
+	select {
+	case err := <-done:
+		t.Fatalf("shut down while a lift is going on: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(ec.hold)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("Shutdown did not return after the lift")
+	}
+	if q.finished[first.Run].Outcome != OutcomeLost {
+		t.Fatalf("finished %+v", q.finished)
+	}
+	if _, narrowed := ec.record(); len(narrowed) != 0 {
+		t.Fatalf("still narrowed: %v", narrowed)
+	}
+}
+
+type readerContainer struct {
+	*fakeContainer
+	sandbox.EgressReader
+}
+
+type brokenReader struct{ t *testing.T }
+
+func (b brokenReader) EgressStatus(ctx context.Context, _ string) (sandbox.EgressStatus, error) {
+	if d, ok := ctx.Deadline(); !ok || time.Until(d) > 10*time.Second {
+		b.t.Error("the read of the egress state has no short bound")
+	}
+	return sandbox.EgressStatus{}, sandbox.ErrUnavailable
+}
+
+// A run that asked for no set says in its record what another holder left in force. It neither
+// lifts that hold nor is refused for it, and a provider that cannot say leaves today's note.
+func TestAHoldLeftByAnotherRunIsRecorded(t *testing.T) {
+	const quiet, unread, held = "", "could not be read", "did not ask for"
+	stale := egressHolder("acme", "dead#1")
+	for _, tc := range []struct {
+		name   string
+		setup  func(*berthtest.Server, *berth.Client) error
+		broken bool
+		want   string
+	}{
+		{"a hold", func(f *berthtest.Server, c *berth.Client) error {
+			f.SetEgress("acme", true, "proxy.golang.org", "example.com")
+			return c.NarrowEgress(context.Background(), "acme", stale, []string{"example.com"})
+		}, false, held},
+		{"no hold", func(f *berthtest.Server, _ *berth.Client) error { f.SetEgress("acme", true); return nil }, false, quiet},
+		{"an old image", func(f *berthtest.Server, _ *berth.Client) error { f.SetEgress("acme", false); return nil }, false, quiet},
+		{"an old server", func(*berthtest.Server, *berth.Client) error { return nil }, false, quiet},
+		{"a failed read", func(*berthtest.Server, *berth.Client) error { return nil }, true, unread},
+	} {
+		for _, runway := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, Runway %v", tc.name, runway), func(t *testing.T) {
+				f := berthtest.Start(t, "acme")
+				f.SetRunning("acme", true)
+				c, err := berth.New(berth.Options{Socket: f.Socket})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := tc.setup(f, c); err != nil {
+					t.Fatal(err)
+				}
+				changes := len(f.Changes())
+				pf, fc := containerFixture(t, nil)
+				var reader sandbox.EgressReader = c
+				if tc.broken {
+					reader = brokenReader{t}
+				}
+				pf.ex.Container.Provider = &readerContainer{fc, reader}
+				pf.ex.Container.Egress = func(string, string) ([]string, bool, error) {
+					if !runway {
+						return nil, false, ErrNoRunway
+					}
+					return nil, false, nil
+				}
+				x, err := pf.ex.Start(t.Context(), procLease("harness - "+transcript(t, "done")))
+				if err != nil {
+					t.Fatal(err)
+				}
+				lines, res := drain(t, x)
+				i := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "uses its existing firewall during this run") })
+				if res.Outcome != OutcomeDone || i < 0 {
+					t.Fatalf("result %+v; events %q", res, lines)
+				}
+				note := lines[i]
+				if strings.Contains(note, held) != (tc.want == held) || strings.Contains(note, unread) != (tc.want == unread) {
+					t.Fatalf("note %q", note)
+				}
+				if tc.want == held {
+					for _, part := range []string{stale, "example.com", "package downloads may fail", "berth fw unnarrow acme"} {
+						if !strings.Contains(note, part) {
+							t.Errorf("note %q does not say %q", note, part)
+						}
+					}
+				}
+				if got := len(f.Changes()); got != changes {
+					t.Errorf("the run changed berth's egress: %+v", f.Changes()[changes:])
+				}
+			})
+		}
+	}
+}
+
+func TestAProviderWithoutAnEgressReaderKeepsTheNote(t *testing.T) {
+	_, fc := containerFixture(t, nil)
+	c := &ContainerPlacement{Provider: struct{ ContainerProvider }{fc}, Egress: func(string, string) ([]string, bool, error) { return nil, false, nil }}
+	note, err := c.narrow(t.Context(), procLease("work"))
+	if err != nil || !strings.HasSuffix(note, "Runway acme/web names no spec.egress") {
+		t.Fatalf("note %q, %v", note, err)
 	}
 }

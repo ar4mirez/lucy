@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/ar4mirez/lucy/internal/policy"
 	"github.com/ar4mirez/lucy/internal/sandbox"
 )
 
@@ -16,6 +17,10 @@ import (
 // Berth can wait longer for its lock. An expired caller refuses the run and only tries to lift
 // its own hold, because berth may already be applying it.
 const egressTimeout = 30 * time.Second
+
+// egressReadTimeout bounds the read of the egress state for the record of a run that is not
+// narrowed.
+const egressReadTimeout = 5 * time.Second
 
 // egressHolder identifies a run without truncating long Flight names or the digest.
 func egressHolder(org, run string) string {
@@ -60,8 +65,7 @@ func (c *ContainerPlacement) narrow(ctx context.Context, l Lease) (string, error
 		if c.RequireEgress {
 			return "", fmt.Errorf("%w: %w", ErrNoEgressSet, err)
 		}
-		return fmt.Sprintf("lucy: org %s's container uses its existing firewall during this run: the runner reads no Runway %s/%s to take its egress set from",
-			l.Org, l.Org, l.Project), nil
+		return c.existingEgress(ctx, l.Org, fmt.Sprintf("the runner reads no Runway %s/%s to take its egress set from", l.Org, l.Project)), nil
 	}
 	if err == nil && declared {
 		set, err = sandbox.CheckEgress(set)
@@ -75,8 +79,7 @@ func (c *ContainerPlacement) narrow(ctx context.Context, l Lease) (string, error
 		if c.RequireEgress {
 			return "", fmt.Errorf("%w: Runway %s/%s", ErrNoEgressSet, l.Org, l.Project)
 		}
-		return fmt.Sprintf("lucy: org %s's container uses its existing firewall during this run: Runway %s/%s names no spec.egress",
-			l.Org, l.Org, l.Project), nil
+		return c.existingEgress(ctx, l.Org, fmt.Sprintf("Runway %s/%s names no spec.egress", l.Org, l.Project)), nil
 	}
 	unnarrowed := func(why string) (string, error) {
 		if c.RequireEgress {
@@ -118,6 +121,36 @@ func (c *ContainerPlacement) narrow(ctx context.Context, l Lease) (string, error
 	c.narrowed[l.Org] = l.Run
 	c.mu.Unlock()
 	return fmt.Sprintf("lucy: org %s's container reaches only the run's egress set: %s", l.Org, sandbox.EgressSummary(set)), nil
+}
+
+// existingEgress is what the record of a run that is not narrowed says of its container's network:
+// why, and any narrowing another holder left in force there, which the run neither lifts nor is
+// refused for.
+func (c *ContainerPlacement) existingEgress(ctx context.Context, org, why string) string {
+	note := fmt.Sprintf("lucy: org %s's container uses its existing firewall during this run: %s", org, why)
+	reader, ok := c.Provider.(sandbox.EgressReader)
+	if !ok {
+		return note
+	}
+	ctx, cancel := context.WithTimeout(ctx, egressReadTimeout)
+	defer cancel()
+	status, err := reader.EgressStatus(ctx, org)
+	switch {
+	case errors.Is(err, sandbox.ErrUnsupported):
+		return note
+	case err != nil:
+		return note + "; whether a narrowing is held there could not be read: " + policy.Redact(err.Error())
+	case status.Supported != nil && !*status.Supported, status.Narrowing == nil, status.Narrowing.Holder == "":
+		return note
+	}
+	n := status.Narrowing
+	state := "in force"
+	if !n.Applied {
+		state = "held, its enforcement unconfirmed"
+	}
+	return fmt.Sprintf("%s. A narrowing this run did not ask for is %s, held by %s, so its package downloads may fail. "+
+		"The owner can inspect it with `berth fw show %s` and clear it with `berth fw unnarrow %s`, which also clears the owner's own narrowing. It allows only: %s",
+		note, state, n.Holder, org, org, sandbox.EgressSummary(n.Entries))
 }
 
 // lift asks to end only holder's narrowing. If the result is uncertain, berth can still hold it.

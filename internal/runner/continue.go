@@ -135,19 +135,7 @@ func (p *ProcessExecutor) startReviewOnly(ctx context.Context, pe *processExecut
 		return nil, err
 	}
 	pe.ctx, pe.cancel = context.WithCancel(context.Background())
-	go func() {
-		if c := p.Container; c != nil {
-			defer c.release(l.Org, l.Run)
-		}
-		res := pe.reviewOnly(resumed)
-		pe.cleanup()
-		pe.mu.Lock()
-		if pe.stopped {
-			res = &Result{Outcome: OutcomeStopped, Reason: "stopped"}
-		}
-		pe.result = res
-		pe.mu.Unlock()
-	}()
+	go p.finishStages(pe, l, func() *Result { return pe.reviewOnly(resumed) })
 	return pe, nil
 }
 
