@@ -34,21 +34,24 @@ func (h *heldBackups) Copy(ctx context.Context, _, _ string) (backup.Info, strin
 // A backup.take or backup.copy that waits for another backup (the daemon's daily one) longer than
 // an ordinary call's deadline still runs: the work has a deadline of its own.
 func TestBackupOutlastsTheCallDeadline(t *testing.T) {
+	// The other backup holds on for longer than the limit; recording a call takes far less than it.
+	const callLimit, hold = time.Second, 1500 * time.Millisecond
 	held := &heldBackups{}
-	f := start(t, os.Geteuid(), 0, func(o *Options) { o.Backups = held; o.CallTimeout = 50 * time.Millisecond })
-	for _, method := range []string{api.MethodBackupTake, api.MethodBackupCopy} {
-		held.mu.Lock()
-		done := make(chan error, 1)
-		go func() {
-			var params any = api.NoParams{}
-			if method == api.MethodBackupCopy {
-				params = api.BackupCopyParams{To: "/offsite"}
-			}
-			done <- f.client.Call(ctx, method, params, nil)
-		}()
-		time.Sleep(300 * time.Millisecond)
-		held.mu.Unlock()
-		if err := <-done; err != nil {
+	f := start(t, os.Geteuid(), 0, func(o *Options) { o.Backups = held; o.CallTimeout = callLimit })
+	held.mu.Lock()
+	done := map[string]chan error{}
+	for method, params := range map[string]any{
+		api.MethodBackupTake: api.NoParams{},
+		api.MethodBackupCopy: api.BackupCopyParams{To: "/offsite"},
+	} {
+		ended := make(chan error, 1)
+		done[method] = ended
+		go func() { ended <- f.client.Call(ctx, method, params, nil) }()
+	}
+	time.Sleep(hold)
+	held.mu.Unlock()
+	for method, ended := range done {
+		if err := <-ended; err != nil {
 			t.Errorf("%s while another backup held the lock: %v", method, err)
 		}
 	}

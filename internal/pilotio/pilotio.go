@@ -118,6 +118,9 @@ const stopGrace = 5 * time.Second
 // ErrRefused is the host refusing the shim's placement.
 var ErrRefused = errors.New("pilotio: the runner refused this process's placement")
 
+// writeFrame writes one frame. The write that completes it is the last: a peer may act on a whole
+// frame and hang up at once, and a write after it, even of no bytes, would then fail a frame that
+// was delivered.
 func writeFrame(w io.Writer, kind byte, payload []byte) error {
 	if len(payload) > MaxFrame {
 		return fmt.Errorf("pilotio: a frame of %d bytes is over %d", len(payload), MaxFrame)
@@ -125,7 +128,7 @@ func writeFrame(w io.Writer, kind byte, payload []byte) error {
 	var h [5]byte
 	h[0] = kind
 	binary.BigEndian.PutUint32(h[1:], uint32(len(payload))) // #nosec G115 -- at most MaxFrame, checked above
-	if _, err := w.Write(h[:]); err != nil {
+	if _, err := w.Write(h[:]); err != nil || len(payload) == 0 {
 		return err
 	}
 	_, err := w.Write(payload)

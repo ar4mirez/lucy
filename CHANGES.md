@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 226
+version: 227
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -32,3 +32,5 @@ Changes since the last release. When a version is cut, its section moves to
 - The worktree pool repairs fetch refspecs on existing base clones so Flights can start from
   the remote branch.
 
+- A container run no longer loses the placement it proved when its process answers and exits
+  at once. The runner used to take that for a refusal and wait out the whole placement window.
