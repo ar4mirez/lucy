@@ -27,8 +27,9 @@ type DocsPack struct {
 // DocsSurface is one touched surface in a DocsPack.
 type DocsSurface struct {
 	Surface
-	Diff string
-	Docs []File
+	Diff        string
+	comparisons []comparison // instead of Diff, when a refresh is checked
+	Docs        []File
 }
 
 // Touched returns the surfaces whose code the change touches, in the binding's order.
@@ -49,7 +50,44 @@ func matchFull(globs []string, p string) bool {
 
 // BuildDocsPack builds the docs check's context for the touched surfaces, within maxBytes.
 func BuildDocsPack(ctx context.Context, dir, base, commit string, surfaces []Surface, changed []string, maxBytes int) (DocsPack, error) {
+	p, err := buildDocsPack(ctx, dir, commit, surfaces, []comparison{{title: diffSection, from: base, to: commit, paths: changed, whole: true}}, maxBytes,
+		func(s Surface, name string) bool { return matchFull(s.Paths, name) })
+	for i, s := range p.Surfaces {
+		for _, comp := range s.comparisons {
+			p.Surfaces[i].Diff = comp.text
+		}
+		p.Surfaces[i].comparisons = nil
+	}
+	return p, err
+}
+
+// BuildRefreshDocsPack builds the docs check's context for the surfaces whose code or documents the
+// refresh in p changed itself, from p's comparisons. It is nil when the refresh changed none.
+func BuildRefreshDocsPack(ctx context.Context, dir, commit string, docs *Docs, p Pack, maxBytes int) (*DocsPack, error) {
+	of := func(s Surface, name string) bool { return matchFull(s.Paths, name) || matchFull(s.Docs, name) }
+	var surfaces []Surface
+	for _, s := range docs.Surfaces {
+		if slices.ContainsFunc(p.refresh, func(comp comparison) bool {
+			return comp.whole && slices.ContainsFunc(comp.paths, func(name string) bool { return of(s, name) })
+		}) {
+			surfaces = append(surfaces, s)
+		}
+	}
+	if len(surfaces) == 0 {
+		return nil, nil
+	}
+	dp, err := buildDocsPack(ctx, dir, commit, surfaces, p.refresh, maxBytes, of)
+	return &dp, err
+}
+
+// buildDocsPack gives the whole comparisons room first, then the documents, then the context.
+func buildDocsPack(ctx context.Context, dir, commit string, surfaces []Surface, comparisons []comparison, maxBytes int, of func(Surface, string) bool) (DocsPack, error) {
 	var p DocsPack
+	omit := func(notice string) {
+		if !slices.Contains(p.Omitted, notice) {
+			p.Omitted = append(p.Omitted, notice)
+		}
+	}
 	tree, err := gitText(ctx, dir, "ls-tree", "-r", "--name-only", "-z", "--end-of-options", commit)
 	if err != nil {
 		return DocsPack{}, err
@@ -63,34 +101,48 @@ func BuildDocsPack(ctx context.Context, dir, base, commit string, surfaces []Sur
 		budget -= len(s)
 		return s, true
 	}
-	for _, s := range surfaces {
-		ds := DocsSurface{Surface: s}
-		var diffs []string
-		for _, name := range changed {
-			if !matchFull(s.Paths, name) {
+	compare := func(ds *DocsSurface, whole bool) error {
+		for _, comp := range comparisons {
+			if comp.whole != whole {
 				continue
 			}
-			if SecretLike(name) {
-				p.Omitted = append(p.Omitted, "omitted: secret-like file "+name)
-				continue
+			var diffs []string
+			for _, name := range comp.paths {
+				if !of(ds.Surface, name) {
+					continue
+				}
+				if SecretLike(name) {
+					omit("omitted: secret-like file " + name)
+					continue
+				}
+				d, err := pathPatch(ctx, dir, comp.from, comp.to, name)
+				if err != nil {
+					return err
+				}
+				if d, ok := take(policy.Redact(d)); ok {
+					diffs = append(diffs, d)
+				} else {
+					omit("omitted: " + comp.diffOf(name) + " (the context cap was reached)")
+				}
 			}
-			d, err := gitText(ctx, dir, "diff", "--no-color", "--no-ext-diff", "--no-renames", "--end-of-options", base, commit, "--", name)
-			if err != nil {
-				return DocsPack{}, err
-			}
-			if d, ok := take(policy.Redact(d)); ok {
-				diffs = append(diffs, d)
-			} else {
-				p.Omitted = append(p.Omitted, "omitted: the diff of "+name+" (the context cap was reached)")
+			if len(diffs) > 0 {
+				comp.text = strings.Join(diffs, "\n")
+				ds.comparisons = append(ds.comparisons, comp)
 			}
 		}
-		ds.Diff = strings.Join(diffs, "\n")
+		return nil
+	}
+	for _, s := range surfaces {
+		ds := DocsSurface{Surface: s}
+		if err := compare(&ds, true); err != nil {
+			return DocsPack{}, err
+		}
 		for _, name := range files {
 			if name == "" || !matchFull(s.Docs, name) {
 				continue
 			}
 			if SecretLike(name) {
-				p.Omitted = append(p.Omitted, "omitted: secret-like file "+name)
+				omit("omitted: secret-like file " + name)
 				continue
 			}
 			text, err := gitText(ctx, dir, "show", "--end-of-options", commit+":"+name)
@@ -100,8 +152,11 @@ func BuildDocsPack(ctx context.Context, dir, base, commit string, surfaces []Sur
 			if t, ok := take(policy.Redact(text)); ok {
 				ds.Docs = append(ds.Docs, File{Path: name, Text: t})
 			} else {
-				p.Omitted = append(p.Omitted, "omitted: the text of "+name+" (the context cap was reached)")
+				omit("omitted: the text of " + name + " (the context cap was reached)")
 			}
+		}
+		if err := compare(&ds, false); err != nil {
+			return DocsPack{}, err
 		}
 		p.Surfaces = append(p.Surfaces, ds)
 	}
@@ -116,6 +171,18 @@ const docsSystemPrompt = "You check whether a change a coding agent made left do
 	"and nothing else: {\"stale\": [{\"surface\": \"<name>\", \"doc\": \"<the document's path>\", \"section\": \"<heading " +
 	"or place>\", \"why\": \"<what is wrong or missing, and what to write>\"}]}, an empty list when the documents are right."
 
+const docsRefreshPrompt = " This change refreshes a pull request whose previous head already passed this check. Report only " +
+	"documentation the refresh made wrong or left incomplete: through a conflict resolution, a change lost from either side, or an " +
+	"edit in the merge or after it. The incoming base and previously reviewed changes are context; do not report documentation that " +
+	"was already wrong before the refresh."
+
+func docsSystem(p Pack) string {
+	if p.Mode == Refresh {
+		return docsSystemPrompt + docsRefreshPrompt
+	}
+	return docsSystemPrompt
+}
+
 // DocsPrompt is the docs check's user message: every part fenced as data.
 func DocsPrompt(p DocsPack) string {
 	var b strings.Builder
@@ -124,7 +191,12 @@ func DocsPrompt(p DocsPack) string {
 	}
 	for _, s := range p.Surfaces {
 		fmt.Fprintf(&b, "Documented surface %q: code %s; documents %s\n\n", s.Name, strings.Join(s.Paths, ", "), strings.Join(s.Surface.Docs, ", "))
-		section("surface "+s.Name+": the code diff", s.Diff)
+		if len(s.comparisons) == 0 {
+			section("surface "+s.Name+": the code diff", s.Diff)
+		}
+		for _, comp := range s.comparisons {
+			section("surface "+s.Name+": "+comp.title, comp.text)
+		}
 		for _, f := range s.Docs {
 			section("surface "+s.Name+": document "+f.Path, f.Text)
 		}

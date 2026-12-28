@@ -78,6 +78,33 @@ func TestTheDocsPackHoldsOnlyTouchedSurfaces(t *testing.T) {
 	}
 }
 
+// Git abbreviates object ids by how many objects the repository holds, so a fetch may not change
+// what a review of the same commits is shown.
+func TestReviewPromptsDoNotDependOnGitsAbbreviation(t *testing.T) {
+	dir, base, commit := packRepo(t, map[string]string{"cmd/lucy/main.go": "package main\n"},
+		map[string]string{"cmd/lucy/main.go": "package main\n\nfunc main() {}\n"})
+	prompts := func(abbrev string) (string, string) {
+		git(t, dir, "config", "core.abbrev", abbrev)
+		p, err := review.BuildPack(ctx, dir, base, commit, "g", "a", nil, review.DefaultContextBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		docs, err := review.BuildDocsPack(ctx, dir, base, commit, []review.Surface{{Name: "cli", Paths: []string{"cmd/**"}}}, p.Changed, review.DefaultContextBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return review.Prompt(p), review.DocsPrompt(docs)
+	}
+	short, shortDocs := prompts("7")
+	long, longDocs := prompts("12")
+	if !strings.Contains(short, "+func main() {}") || !strings.Contains(shortDocs, "+func main() {}") {
+		t.Fatal("the prompts do not hold the diff")
+	}
+	if short != long || shortDocs != longDocs {
+		t.Errorf("the abbreviation length changed a prompt:\n%s\n%s", short, long)
+	}
+}
+
 func TestParseStaleIsStrict(t *testing.T) {
 	c, _, _, _ := review.BindingFrom(binding(t, docsBinding))
 	cli := c.Docs.Surfaces[:1]

@@ -49,7 +49,7 @@ Usage:
   lucy flights [--json]
   lucy flight new --org <org> --runway <runway> [--name <n>] [--goal <g>] [--acceptance <a>] [--from-issue <n>] [--dry-run] ...
   lucy approve <flight>
-  lucy refresh <flight>
+  lucy refresh [--full-review] <flight>
   lucy cancel <org>/<flight>[#<run>]
   lucy respec <org>/<flight>
   lucy merge <flight>

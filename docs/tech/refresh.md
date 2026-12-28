@@ -2,9 +2,9 @@
 id: tech-refresh
 title: Refreshing a pull request
 status: active
-version: 1
+version: 2
 owner: ar4mirez
-requirements: [LUCY-VAL-005, LUCY-VAL-007, LUCY-VAL-009]
+requirements: [LUCY-VAL-003, LUCY-VAL-005, LUCY-VAL-007, LUCY-VAL-009, LUCY-SEC-008]
 ---
 
 # Refreshing a pull request
@@ -36,6 +36,38 @@ it was, and the Tower asks the owner, naming the pull request, its head and whet
 is behind. An answer starts another run; `lucy cancel` ends the flight and leaves the pull request.
 A flight refreshing its branch is `dispatched`, `flying` or `asking`, so it merges nothing then.
 
+## What the model reviews
+
+A refresh gets a narrower review when Lucy's latest review of its exact starting head for this Flight
+passed, and the goal and acceptance have stayed the same. The reviewer uses those criteria as context
+and looks for regressions caused by the refresh. A missing, incomplete or blocking prior verdict, one
+that did not record its goal and acceptance, a respecified Flight, or a validation-only run gets a
+full review. So does a head pushed outside Lucy, until a Lucy review of it has passed.
+
+The pack compares the candidate to both the prior PR head and the incoming base. These comparisons
+show lost changes from either side, conflict resolutions, edits in the merge and follow-up fixes.
+Diffs from the common ancestor show what each side intended and let the reviewer check interactions
+across files. A one-sided base change taken as-is appears only in the base context. If there is no
+single common ancestor, the candidate does not descend from both inputs, or the refresh's own changes
+do not fit the context cap, the model sees the full PR. The context diffs get the room those changes
+leave; the pack names the ones it trims. The security lens still applies when any path
+in the full PR is security-sensitive.
+
+The [docs check](check.md#docs-check) has the same scope as the review. For a narrower review it covers
+only the documented surfaces whose code or documents the refresh itself changed, including a change it
+lost from either side, and it sees the same comparisons. A full review checks the full PR diff.
+
+Every completed review records its verdict for its input. A refresh or validation-only run with an
+identical input reuses that verdict, including any blockers. A full review the owner requested always
+runs afresh, and its verdict, pass or block, replaces the recorded one. No other review replaces a
+recorded verdict. A verdict on the full PR also stands for a later refresh with the same code that
+would otherwise get the narrower review.
+
+The identity includes the candidate tree, base and starting head, Flight goal and acceptance, review
+mode, reviewer settings and prompt, but not the daily token budget. An attempt that could not complete
+can run again in a later refresh. Review results record their mode and the event sequence of any
+reused verdict. Read these with `lucy events --run '<org>/<run>'`.
+
 ## lucy refresh
 
 `lucy refresh <flight>` (`flights.refresh`, the owner, decide scope) acts on a pull request in
@@ -48,7 +80,11 @@ review or holding, or on the Tower's question about a refresh. It reads the forg
   `blocked-paths` sees every change the pull request makes.
 - **Otherwise** it refuses: there is nothing to do.
 
-A holder flight is only re-proved; lucy updates its branch itself.
+Use `lucy refresh --full-review <flight>` to request a fresh model review of the entire pull request
+without reusing a verdict; later runs with the same input reuse its verdict. An up-to-date head gets a
+validation run even when its proof verifies. A blocker found then is recorded, but does not withdraw
+the head's existing proof or change the merge decision. A holder flight is only re-proved. Lucy
+updates its branch itself.
 
 ## A hold no approval clears
 

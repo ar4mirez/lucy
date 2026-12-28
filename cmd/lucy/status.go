@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
@@ -13,6 +14,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/api/client"
 	"github.com/ar4mirez/lucy/internal/config"
+	"github.com/ar4mirez/lucy/internal/review"
 )
 
 const statusUsage = `Usage:
@@ -176,6 +178,19 @@ func writeEvents(stdout io.Writer, page api.EventsPage, after int64, run string)
 // text are untrusted: the caller escapes them.
 func runEventSummary(e api.EventInfo) (kind, text string) {
 	switch e.Type {
+	case "review.completed":
+		var p review.Completed
+		if json.Unmarshal(e.Payload, &p) != nil {
+			return "", ""
+		}
+		text := fmt.Sprintf("%d blockers", p.Blockers)
+		if p.Error != "" {
+			text = "failed: " + p.Error
+		}
+		if p.ReusedFrom != 0 {
+			text += fmt.Sprintf(" (reused review at seq %d)", p.ReusedFrom)
+		}
+		return string(cmp.Or(p.Mode, review.Full)), text
 	case "run.event":
 		var p struct {
 			Kind string `json:"kind"`

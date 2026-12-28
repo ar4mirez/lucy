@@ -119,7 +119,9 @@ const Version = 1
 // clears, decisions.list's waiting, and a run lease's refresh.
 // Revision 64 added flights.respec, and flights.list's acceptance, respecified_by and respecified_at:
 // the owner re-specifies an in-flight flight's goal and acceptance from its reloaded Flight resource.
-const SchemaRevision = 64
+// Revision 65 added flights.refresh's full_review, a review's mode and reused_from, and a run's review
+// results in events.list.
+const SchemaRevision = 65
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

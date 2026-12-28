@@ -117,7 +117,7 @@ var methods = []Method{
 	{MethodHello, "Negotiate the API version and learn the caller's identity, scopes and the methods it may call.", "hello", ScopeRead, false, typeOf[HelloParams](), typeOf[Welcome]()},
 	{MethodHealth, "Liveness: the daemon is up and its event store answers.", "query", ScopeRead, false, typeOf[NoParams](), typeOf[Health]()},
 	{MethodStatus, "The daemon's version, uptime and event log head.", "query", ScopeRead, false, typeOf[NoParams](), typeOf[Status]()},
-	{MethodEvents, "Events from the log after a sequence number, oldest first.", "query", ScopeRead, false, typeOf[EventsParams](), typeOf[EventsPage]()},
+	{MethodEvents, "Events from the log after a sequence number, oldest first. A run filter includes the run's review results.", "query", ScopeRead, false, typeOf[EventsParams](), typeOf[EventsPage]()},
 	{MethodShutdown, "Stop the daemon gracefully after answering.", "command", ScopeAdmin, true, typeOf[NoParams](), typeOf[ShutdownResult]()},
 	{MethodEvaluate, "Ask the policy engine to decide an action; the decision is recorded before it is returned.", "command", ScopeDecide, true, typeOf[EvaluateParams](), typeOf[PolicyDecision]()},
 	{MethodDecisions, "Recorded policy decisions, oldest first.", "query", ScopeRead, false, typeOf[DecisionsParams](), typeOf[DecisionsPage]()},
@@ -138,7 +138,7 @@ var methods = []Method{
 	{MethodAdopt, "Adopt, as the owner, a pull request lucy did not open as a holder flight: only one a bot its Runway names under spec.bots opened onto the Runway's base, and only when the daemon dispatches (--dispatch) and its takeover gate lets the Runway through: on a real repository, a holder flight is never flown under a takeover, which is of a ship class (D17). The flight has no Pilot; the Tower watches the pull request as its own and merges it only on a cleared decision of its exact head, lucy's proof included. Never automatic.", "command", ScopeDecide, true, typeOf[AdoptParams](), typeOf[AdoptResult]()},
 	{MethodDecAck, "Acknowledge, as the owner, the report of an issue lucy reopened after a flight's merge closed it though the flight did not name it (LUCY-VAL-009): the owner's recorded word on the flight, which closes the decision and changes nothing else.", "command", ScopeDecide, true, typeOf[AckParams](), typeOf[AckResult]()},
 	{MethodApprove, "Approve, as the owner, the merge a flight holds for: the Tower then asks the policy engine again with the approval, bound to the facts it holds now. A merge that holds only for want of lucy's proof of the head (proof-verified, and blocked-paths when it fails only for that) is refused, as no approval clears it: flights.refresh recovers it.", "command", ScopeDecide, true, typeOf[ApproveParams](), typeOf[ApproveResult]()},
-	{MethodRefresh, "Recover, as the owner, a flight's open pull request (lucy refresh). One that is behind its base or conflicts with it gets a new run of the flight that merges the base into the branch, resolves the conflicts and pushes through the push gate. One that is up to date but whose head has no verified proof gets a run that checks and reviews that head and, when they pass, signs lucy's proof of it. No gate is loosened: the merge is then decided as any other. A holder flight is only re-proved; lucy updates its branch itself.", "command", ScopeDecide, true, typeOf[RefreshParams](), typeOf[RefreshResult]()},
+	{MethodRefresh, "Recover, as the owner, a flight's open pull request (lucy refresh). One that is behind its base or conflicts with it gets a new run of the flight that merges the base into the branch, resolves the conflicts and pushes through the push gate. One that is up to date but whose head has no verified proof gets a run that checks and reviews that head and, when they pass, signs lucy's proof of it. With full_review, the owner can request a fresh full model review, including of an up-to-date head. A holder flight is only re-proved; lucy updates its branch itself.", "command", ScopeDecide, true, typeOf[RefreshParams](), typeOf[RefreshResult]()},
 	{MethodCancel, "Cancel, as the owner, a flight that has a Pilot running, queued, asking or about to start (issue 230): the live run is stopped (a queued one at once, a leased one on its runner's next heartbeat, which kills its Pilot) and the flight is grounded as cancelled, recorded as task.grounded with the caller's name and the time, so no replacement Pilot starts. The run's worktree slot lands or is quarantined as for any stopped run. A flight with a pull request in review or holding, or one that ended, has no run to cancel and is refused. Needs decide, as answering and approving do.", "command", ScopeDecide, true, typeOf[CancelParams](), typeOf[CancelResult]()},
 	{MethodQuestions, "The Pilots' open questions, as the Tower records them: each flight that is asking, oldest first.", "query", ScopeRead, false, typeOf[NoParams](), typeOf[QuestionsList]()},
 	{MethodRespec, "Re-specify, as the owner, a flight in flight (lucy respec, issue 290): its goal and acceptance test are replaced by those its Flight resource states in the config the daemon runs on now (edit the file, then lucy config reload), recorded as task.respecified with the caller's name and the time. It applies from the next run: a live Pilot keeps the goal it started with, and the next run, the review of what it pushes and the pull request's text use the new spec. Only the goal and the acceptance change: the call is refused, naming what differs, when the Flight resource's runway, class, closes, delivery, autonomy or shape is not the flight's, and for a flight that ended, a holder flight or a Flight resource not admitted and Ready. No gate is loosened. A goal and acceptance the flight already has record nothing. Needs decide, as answering, approving and cancelling do.", "command", ScopeDecide, true, typeOf[RespecParams](), typeOf[RespecResult]()},
@@ -981,7 +981,8 @@ type ApproveResult struct {
 
 // RefreshParams names the flight whose pull request to recover.
 type RefreshParams struct {
-	Flight string `json:"flight" lucy:"required,maxlen=200" doc:"The flight."`
+	Flight     string `json:"flight" lucy:"required,maxlen=200" doc:"The flight."`
+	FullReview bool   `json:"full_review,omitempty" doc:"Run a fresh full model review. Also review an up-to-date head whose proof already verifies."`
 }
 
 // RefreshResult answers flights.refresh.
@@ -1296,6 +1297,8 @@ type PushGate struct {
 
 // ReviewInfo answers review.request and review.status.
 type ReviewInfo struct {
+	Mode       string          `json:"mode,omitempty" doc:"When done: full or refresh."`
+	ReusedFrom int64           `json:"reused_from,omitempty" doc:"Sequence of the review.completed event whose verdict was reused."`
 	State      string          `json:"state" doc:"none, running or done."`
 	Passed     bool            `json:"passed" doc:"When done: no blocker, and the review ran."`
 	Error      string          `json:"error,omitempty" doc:"When done and failed: why (for example a spent budget). The gate then fails to the owner."`

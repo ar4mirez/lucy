@@ -194,6 +194,8 @@ type Task struct {
 	// Refresh, for a refresh run, is the pull request's branch, one lucy made: the run's Pilot
 	// merges the base into its head, and the push gate pushes its commit to that branch.
 	Refresh string `json:"refresh,omitempty"`
+	// FullReview is the owner's request, carried in the daemon's queued run record only.
+	FullReview bool `json:"-"`
 	// Continues says how the flight's previous Pilot run ended, when this run follows one: the
 	// need it ended needs_owner with (NeedChecks, NeedReviewUnavailable, ...), or ContinuesLost
 	// for a run that was lost. Empty for the flight's first run, and for a restart after a run

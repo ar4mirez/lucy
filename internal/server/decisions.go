@@ -20,7 +20,7 @@ type Approvals interface {
 	Approve(ctx context.Context, flight string) (tower.Status, error)
 	// Refresh recovers the flight's open pull request with a new run (tower.Refresh), and says
 	// which: tower.RefreshStarted or tower.ReproveStarted.
-	Refresh(ctx context.Context, flight string) (tower.Status, string, error)
+	Refresh(ctx context.Context, flight string, fullReview bool) (tower.Status, string, error)
 	// AcknowledgeReopen records the owner's acknowledgement of the report of issue, which flight's
 	// merge closed and lucy reopened (LUCY-VAL-009).
 	AcknowledgeReopen(ctx context.Context, flight string, issue int) error
@@ -36,10 +36,10 @@ type Approvals interface {
 var ErrNotHolding = errors.New("server: the flight holds for no approval")
 
 // Refresh implements Approvals.
-func (q TowerQuestions) Refresh(ctx context.Context, flight string) (tower.Status, string, error) {
+func (q TowerQuestions) Refresh(ctx context.Context, flight string, fullReview bool) (tower.Status, string, error) {
 	q.Lock.Lock()
 	defer q.Lock.Unlock()
-	return q.Tower.Refresh(ctx, flight)
+	return q.Tower.RefreshWithReview(ctx, flight, fullReview)
 }
 
 // Approve implements Approvals: the owner's approval, recorded as the owner's.
@@ -170,7 +170,7 @@ func (s *Server) flightsRefresh(ctx context.Context, p *api.RefreshParams) (api.
 	if s.opts.Approvals == nil {
 		return api.RefreshResult{}, api.NewError(api.CodeUnavailable, "this daemon hosts no Tower")
 	}
-	st, action, err := s.opts.Approvals.Refresh(ctx, p.Flight)
+	st, action, err := s.opts.Approvals.Refresh(ctx, p.Flight, p.FullReview)
 	switch {
 	case errors.Is(err, tower.ErrNoFlight):
 		return api.RefreshResult{}, api.NewError(api.CodeInvalidParams, "no flight "+p.Flight+"; lucy flights lists them")

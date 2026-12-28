@@ -126,10 +126,14 @@ func (b *Broker) Submit(ctx context.Context, t Task) error {
 			}
 			replaced = append(replaced, ri.Run)
 		}
-		_, err = tx.Append(ctx, Stream(t.Org, t.Run), eventstore.NoStream, ActorDaemon, Queued{
+		events := []eventstore.Payload{Queued{
 			Org: t.Org, Project: t.Project, Flight: t.Flight, Generation: t.Generation, Goal: capText(t.Goal), Base: t.Base,
 			Delivery: t.Delivery, Head: t.Head, PR: t.PullRequest, Continues: t.Continues, Refresh: t.Refresh,
-		})
+		}}
+		if t.FullReview {
+			events = append(events, FullReviewRequested{})
+		}
+		_, err = tx.Append(ctx, Stream(t.Org, t.Run), eventstore.NoStream, ActorDaemon, events...)
 		return err
 	})
 	if err != nil {

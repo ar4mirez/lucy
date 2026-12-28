@@ -43,7 +43,7 @@ clears it, and lucy refresh <flight> recovers it.
 `
 
 const refreshUsage = `Usage:
-  lucy refresh [--socket <path>] <flight>
+  lucy refresh [--full-review] [--socket <path>] <flight>
 
 Recovers, as you, a flight's open pull request. One that is behind its base or conflicts with it
 gets a new run of the flight that merges the base into the branch, resolves the conflicts and
@@ -51,6 +51,8 @@ pushes through lucy's push gate, so the new head is proved and signed. One that 
 whose head has no verified lucy proof (someone pushed it outside lucy) gets a run that runs lucy
 check and the review on that head and, when they pass, signs lucy's proof of it. No gate is
 loosened. A holder flight's head is only proved; lucy updates its branch itself.
+
+Use --full-review to run a fresh review of the whole pull request, including an up-to-date head.
 `
 
 func runDecisions(args []string, stdout, stderr io.Writer) int {
@@ -134,6 +136,7 @@ func runRefresh(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("refresh", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	sock := fs.String("socket", "", "")
+	fullReview := fs.Bool("full-review", false, "")
 	if code, ok := parseFlagsAllowingArgs(fs, args, refreshUsage, "lucy refresh --help", stdout, stderr); !ok {
 		return code
 	}
@@ -149,7 +152,7 @@ func runRefresh(args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), client.DefaultTimeout)
 	defer cancel()
 	var res api.RefreshResult
-	if err := c.Call(ctx, api.MethodRefresh, api.RefreshParams{Flight: fs.Arg(0)}, &res); err != nil {
+	if err := c.Call(ctx, api.MethodRefresh, api.RefreshParams{Flight: fs.Arg(0), FullReview: *fullReview}, &res); err != nil {
 		return callFailed(err, c, stderr)
 	}
 	what := "a run that merges the base into the pull request's branch is due"
@@ -157,6 +160,9 @@ func runRefresh(args []string, stdout, stderr io.Writer) int {
 		what = "a run that checks, reviews and proves the pull request's head started"
 	}
 	fmt.Fprintf(stdout, "refresh: %s\nstate: %s\naction: %s\n", res.Flight, res.State, what)
+	if *fullReview {
+		fmt.Fprintln(stdout, "review: fresh full review requested")
+	}
 	return 0
 }
 

@@ -2,7 +2,7 @@
 id: site-using-cli
 title: Everyday commands
 status: active
-version: 5
+version: 6
 owner: ar4mirez
 requirements: []
 ---
@@ -64,6 +64,7 @@ lucy waits for you. Nothing is approved by silence.
 | Answer one | `lucy answer greeting "yes, use the second option"` |
 | Approve a merge lucy holds | `lucy approve <flight>` |
 | Bring a pull request up to date, or prove its head | `lucy refresh <flight>` |
+| Request a fresh review of the whole pull request | `lucy refresh --full-review <flight>` |
 | Stop a Flight and its run | `lucy cancel <org>/<flight>` |
 | Change a Flight's goal and acceptance while it flies | edit its file, `lucy config reload`, then `lucy respec <org>/<flight>` |
 

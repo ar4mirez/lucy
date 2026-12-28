@@ -315,3 +315,30 @@ func TestProofOnlyHold(t *testing.T) {
 		}
 	}
 }
+
+func TestOwnerFullReviewSurvivesARefreshRestart(t *testing.T) {
+	ctx := context.Background()
+	w, before := refreshWorld(t, 306, []Step{Pushed()}, []Step{Pushed()})
+	if _, err := w.Forge.MoveBase("acme/web", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if _, action, err := w.Tower.RefreshWithReview(ctx, "f1", true); err != nil || action != tower.RefreshStarted {
+		t.Fatalf("refresh: %q, %v", action, err)
+	}
+	if err := w.Restart(ctx); err != nil {
+		t.Fatal(err)
+	}
+	run(t, w, RunOptions{})
+	if len(w.Runtime.Started) != 2 || !w.Runtime.Started[1].FullReview || w.Runtime.Started[1].Head != before {
+		t.Fatalf("the owner's review request did not survive restart: %+v", w.Runtime.Started)
+	}
+
+	// An up-to-date, already proved head can also get a fresh review on the owner's word.
+	upToDate := head(t, w)
+	if _, action, err := w.Tower.RefreshWithReview(ctx, "f1", true); err != nil || action != tower.ReproveStarted {
+		t.Fatalf("full review of an up-to-date head: %q, %v", action, err)
+	}
+	if len(w.Runtime.Validations) != 1 || !w.Runtime.Validations[0].FullReview || w.Runtime.Validations[0].Head != upToDate {
+		t.Fatalf("the full review should check the current head: %+v", w.Runtime.Validations)
+	}
+}

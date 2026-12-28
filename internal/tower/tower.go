@@ -216,6 +216,7 @@ type Status struct {
 	// (task.respecified), and when; empty and zero when none did.
 	RespecifiedBy string
 	RespecifiedAt time.Time
+	SpecRevision  int64 // the sequence of the latest task.respecified, or zero at dispatch
 	Closes        []int // the issues its pull request closes (LUCY-VAL-009)
 	// IssuesPending is set after its takeoff until the issues its merge closed are checked.
 	IssuesPending bool
@@ -262,10 +263,11 @@ type Status struct {
 type flight struct {
 	spec Spec
 	// respecBy and respecAt are the last task.respecified's caller and time.
-	respecBy string
-	respecAt time.Time
-	stream   string
-	version  int64
+	respecBy     string
+	respecAt     time.Time
+	specRevision int64
+	stream       string
+	version      int64
 
 	state      State
 	session    string
@@ -282,6 +284,7 @@ type flight struct {
 	// starts at. refreshedFor is the head and base the last one was recorded for, so each pair is
 	// refreshed once. ownHeads are the heads lucy pushed or proved for the flight.
 	refreshHead, refreshedFor string
+	refreshFullReview         bool
 	refreshConflict           bool
 	ownHeads                  map[string]bool
 	// validating is the flight's live validation-only run, of validatingHead; validatedFor the
@@ -548,7 +551,7 @@ func (t *Tower) Flights() []Status {
 }
 
 func (f *flight) status(b converge.Options) Status {
-	s := Status{Goal: f.spec.Goal, Acceptance: f.spec.Acceptance, RespecifiedBy: f.respecBy, RespecifiedAt: f.respecAt, Closes: f.spec.Closes, ID: f.spec.ID, Org: f.spec.Org, Project: f.spec.Project, Posture: f.spec.Posture, State: f.state, Session: f.session, Generation: f.generation, Question: f.question,
+	s := Status{Goal: f.spec.Goal, Acceptance: f.spec.Acceptance, RespecifiedBy: f.respecBy, RespecifiedAt: f.respecAt, SpecRevision: f.specRevision, Closes: f.spec.Closes, ID: f.spec.ID, Org: f.spec.Org, Project: f.spec.Project, Posture: f.spec.Posture, State: f.state, Session: f.session, Generation: f.generation, Question: f.question,
 		PR: f.pr, Observed: f.observed, Reason: f.reason, Since: f.since, Failures: f.failures, RetryAt: f.stepAt, IssuesPending: f.issuesPending(),
 		Outcome: f.decision.Outcome, Rule: f.decision.Rule, Why: f.decision.Reason, Report: f.report, Adopted: f.spec.Adopted, Class: f.spec.Class, Validating: f.validatingHead, Branch: f.branch, PushedHead: f.pushedHead}
 	if f.stepErr != nil {
@@ -685,7 +688,7 @@ func (t *Tower) startPilot(ctx context.Context, f *flight) error {
 		if moot, err := t.refreshMoot(ctx, f); moot || err != nil {
 			return err
 		}
-		req.Head, req.PR, req.Refresh = f.refreshHead, f.pr, f.branch
+		req.Head, req.PR, req.Refresh, req.FullReview = f.refreshHead, f.pr, f.branch, f.refreshFullReview
 	}
 	session, err := t.cfg.Runtime.Start(ctx, req)
 	if errors.Is(err, ErrStartRefused) {
@@ -955,18 +958,18 @@ func (t *Tower) updateBranch(ctx context.Context, f *flight, pr PullRequest) err
 func (t *Tower) validateHeld(ctx context.Context, f *flight, pr PullRequest) error {
 	if d := f.decision; f.state == StateHolding && d.Rule == "merge.proof" && d.GatesUnavailable == "" && d.HeadSHA == pr.HeadSHA &&
 		f.validatedFor != pr.HeadSHA && f.validating == "" && pr.Checks == policy.ChecksGreen {
-		return t.startValidation(ctx, f, pr.HeadSHA)
+		return t.startValidation(ctx, f, pr.HeadSHA, false)
 	}
 	return nil
 }
 
 // startValidation starts a validation-only run of head for the flight (D15): no Pilot, no
 // push. A refused start ends it at once, recorded; any other start error is retried.
-func (t *Tower) startValidation(ctx context.Context, f *flight, head string) error {
+func (t *Tower) startValidation(ctx context.Context, f *flight, head string, fullReview bool) error {
 	gen := f.generation + 1
 	session, err := t.cfg.Runtime.Start(ctx, PilotRequest{Flight: f.spec.ID, Org: f.spec.Org, Project: f.spec.Project,
 		Goal: fmt.Sprintf("validate the head %s of pull request #%d", head, f.pr), Base: f.spec.Base, Generation: gen,
-		Delivery: DeliveryValidate, Head: head, PR: f.pr})
+		Delivery: DeliveryValidate, Head: head, PR: f.pr, FullReview: fullReview})
 	if errors.Is(err, ErrStartRefused) {
 		return t.record(ctx, f, ActorDaemon, Validated{Head: head, Reason: capText(err.Error())})
 	}
@@ -1509,7 +1512,11 @@ func (f *flight) apply(e eventstore.Event, p eventstore.Payload) {
 		f.updatedFor = p.Head + " " + p.BaseSHA
 	case Respecified:
 		f.spec.Goal, f.spec.Acceptance, f.respecBy, f.respecAt = p.Goal, p.Acceptance, p.By, e.Time
+		f.specRevision = e.Seq
+	case FullReviewRequested:
+		f.refreshFullReview = true
 	case RefreshRequested:
+		f.refreshFullReview = false
 		f.refreshHead, f.refreshedFor, f.refreshConflict = p.Head, p.Head+" "+p.BaseSHA, p.Conflict
 		f.decision, f.cleared, f.question, f.need, f.prevEnd = Cleared{}, "", "", "", ""
 		enter(StateDispatched)

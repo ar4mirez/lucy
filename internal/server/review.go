@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"regexp"
@@ -81,6 +82,7 @@ func reviewInfo(state string, c review.Completed) api.ReviewInfo {
 	if state != "done" {
 		return out
 	}
+	out.Mode, out.ReusedFrom = string(cmp.Or(c.Mode, review.Full)), c.ReusedFrom
 	out.Passed, out.Error, out.Blockers, out.SameFamily, out.Security = c.Passed(), c.Error, c.Blockers, c.SameFamily, c.Security
 	for _, f := range c.Findings {
 		out.Findings = append(out.Findings, api.ReviewFinding{Severity: f.Severity, File: f.File, Line: f.Line, Title: f.Title, Detail: f.Detail})

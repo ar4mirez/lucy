@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 34
+version: 35
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007, LUCY-VAL-011]
 ---
@@ -189,6 +189,8 @@ family, a daily token budget, security-sensitive path globs, a context cap and, 
 [documented surfaces](#docs-check), read through the same allowlist as lucy-check. Once the checks pass, the runner asks for the review (`review.request`)
 and waits for it (`review.status`), asking again when a daemon restart lost it; a refused request
 is not retried. The daemon reviews in the background and records `review.completed`.
+A refresh can get a narrower scope, or reuse a recorded verdict; see
+[what the model reviews](refresh.md#what-the-model-reviews).
 
 - **Context pack.** The reviewer judges the commit against the flight's full goal and acceptance
   criteria, which appear before the code. After those sections, the daemon spends the context
@@ -300,7 +302,8 @@ binding, under `docs`:
 | `docs.surfaces[].enforcement` | `hard` (the default): stale documents are blockers; `soft`: recorded as minor findings, never blocking |
 
 - **When it runs.** Only when the diff touches a surface's `paths`, after the review's own call
-  succeeded. Otherwise the review's record says it was skipped, and why.
+  succeeded. A [refresh review](refresh.md#what-the-model-reviews) checks only the surfaces the
+  refresh itself changed. Otherwise the review's record says it was skipped, and why.
 - **What it sees.** For each touched surface, the diff of its code and its documents' text at the
   commit (so a change that also updated them is still checked), redacted, secret-like files only
   named, fenced as untrusted data, within the binding's context cap.
