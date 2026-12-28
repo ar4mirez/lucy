@@ -170,7 +170,7 @@ var methods = []Method{
 	{MethodWtDiscard, "Discard a quarantined or broken slot of the worktree pool: recorded first, then its directory is removed through the path guard. Its branch stays in the repository's clone, so its commits are recoverable until git gc. Refused unless confirm repeats slot exactly, and for a free or leased slot.", "command", ScopeAdmin, true, typeOf[WorktreeDiscardParams](), typeOf[WorktreeSlot]()},
 	{MethodShImport, "Record one task of the existing supervisor, as an offline import file holds it (shadow mode, LUCY-RUN-012): its org, class, goal, repository, posture and actions. The daemon checks it against the import format again and refuses a task of an org it has no admitted Airspace for, or one with any value that looks like a credential. The same task again records nothing; a task id imported before with other contents is refused. The task is then replayed in simulation and its verdict returned; a replay that does not succeed leaves the task recorded and returns replay_error, with replay_failed when the failure is recorded as failed, which shadow.replay retries only with retry_failed_before. Nothing is fetched and nothing acts.", "command", ScopeAdmin, true, typeOf[ShadowTask](), typeOf[ShadowImported]()},
 	{MethodBenchImport, "Record one case of the validation benchmark (LUCY-VAL-008), as an offline import file holds it: a past pull request's org, class, Runway, base and head commits, optional task text, and the findings no-mistakes made on it, each with whether it blocked, plus optional catch kinds, issue keys, verified sites and adjudications. The daemon checks it against the import format again and refuses a case of an org it has no admitted Airspace for, one with any value that looks like a credential, one naming a Runway the org does not configure, and one whose commits lucy's own bare clone of the Runway's repository does not hold; it fetches nothing, pushes nothing and touches no working copy. Re-importing a case can update task text, blocking labels and scoring evidence. Empty task fields preserve any previously imported text. Other changes to an existing case are refused.", "command", ScopeAdmin, true, typeOf[BenchCase](), typeOf[BenchImported]()},
-	{MethodBenchRun, "Replay the validation benchmark's cases through lucy's own pipeline (LUCY-VAL-008): each case not yet replayed by this lucy in its current contents, or whose replay failed transiently (or at all, with retry_failed), and not already queued or under replay, up to limit (at most 50), is reviewed by the Runway's lucy-review binding (the docs check among it) through the org's gateway within its daily budget, and its commit messages linted, on lucy's own bare clone at the case's commits, in the background, one at a time. It fetches nothing, pushes nothing, opens no pull request and touches no working copy. Each result is recorded (bench.replayed); a replay that cannot run is recorded as failed, transient or deterministic, so the case is not comparable. bench.list shows each case's replay.", "command", ScopeAdmin, true, typeOf[BenchRunParams](), typeOf[BenchRun]()},
+	{MethodBenchRun, "Replay the validation benchmark's commit-pinned cases through the Runway's reviewer and public-text lint on lucy's bare clone. Optional named reviewer configurations use model families already bound on the same org and reviewer route. The daily budget and the limit of 50 queued replays are shared across the comparison. Due replays run in the background, one at a time, and are recorded as bench.replayed. bench.list shows each replay.", "command", ScopeAdmin, true, typeOf[BenchRunParams](), typeOf[BenchRun]()},
 	{MethodBenchReport, "The validation benchmark's report (LUCY-VAL-008), per org and task class: cases, replayed, failed and pending; the correctness blockers of the replayed cases, how many lucy caught (one adjudicated same-issue blocker within the candidate window of a scoring site) and each one it missed; caught and missed judgment blockers and same-issue findings rated below blocker reported separately; lucy's blockers that caught none (extras, never misses); replays by a reviewer of the implementer's family; and whether the class matches: every case replayed, some correctness blocker to measure, and every one caught. Each class also shows whether its org's takeover gate is open (every case replayed, at least the gate's share of the correctness blockers caught, 100% by default, and at least its minimum, 3 by default), and the report lists each org's gate, recorded whenever its Airspace changes it.", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[BenchReport]()},
 	{MethodBenchList, "The validation benchmark's imported cases, by org and id, with their blocking catches.", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[BenchList]()},
 	{MethodShList, "The imported tasks of the existing supervisor, by org, class and task.", "query", ScopeRead, false, typeOf[ShadowListParams](), typeOf[ShadowList]()},
@@ -1445,39 +1445,77 @@ type BenchList struct {
 
 // BenchCaseInfo is one imported case.
 type BenchCaseInfo struct {
-	Org       string `json:"org"`
-	Case      string `json:"case"`
-	Class     string `json:"class"`
-	Runway    string `json:"runway"`
-	Head      string `json:"head"`
-	Catches   int    `json:"catches"`
-	Blocking  int    `json:"blocking"`
-	Replay    string `json:"replay" doc:"Its replay by this lucy: pending (not replayed in its current contents), replayed, or failed (not comparable)."`
-	Findings  int    `json:"findings,omitempty" doc:"When replayed: how many findings lucy's review made."`
-	ReviewSeq int64  `json:"review_seq,omitempty" doc:"Sequence of the replay's review.completed event, when known."`
-	Error     string `json:"error,omitempty" doc:"When failed: why."`
-	Failure   string `json:"failure,omitempty" doc:"When failed: transient (a spent budget, an unavailable gateway or model, a clone not ready yet; the next bench.run replays it again) or deterministic (only bench.run with retry_failed replays it again)."`
+	Org         string                  `json:"org"`
+	Case        string                  `json:"case"`
+	Class       string                  `json:"class"`
+	Runway      string                  `json:"runway"`
+	Head        string                  `json:"head"`
+	Catches     int                     `json:"catches"`
+	Blocking    int                     `json:"blocking"`
+	Replay      string                  `json:"replay" doc:"Its replay by this lucy: pending (not replayed in its current contents), replayed, or failed (not comparable)."`
+	Findings    int                     `json:"findings,omitempty" doc:"When replayed: how many findings lucy's review made."`
+	ReviewSeq   int64                   `json:"review_seq,omitempty" doc:"Sequence of the replay's review.completed event, when known."`
+	Error       string                  `json:"error,omitempty" doc:"When failed: why."`
+	Failure     string                  `json:"failure,omitempty" doc:"When failed: transient (a spent budget, an unavailable gateway or model, a clone not ready yet; the next bench.run replays it again) or deterministic (only bench.run with retry_failed replays it again)."`
+	Comparisons []BenchComparisonReplay `json:"comparisons,omitempty" doc:"Recorded replays under named configurations."`
+}
+
+// BenchConfiguration selects one named reviewer setup for a comparison.
+type BenchConfiguration struct {
+	Name        string `json:"name" lucy:"required,maxlen=32" doc:"A name unique within the comparison."`
+	ModelFamily string `json:"model_family" lucy:"required,maxlen=32" doc:"A model family already bound on the case Runway's reviewer route."`
+	Harness     string `json:"harness" lucy:"required,maxlen=32" doc:"The reviewer harness. Supported: lucy-review."`
+}
+
+// BenchComparisonReplay gives the progress and evidence for a named replay.
+type BenchComparisonReplay struct {
+	Configuration BenchConfiguration `json:"configuration"`
+	Model         string             `json:"model,omitempty"`
+	Replay        string             `json:"replay" doc:"Pending, replayed, or failed."`
+	ReviewSeq     int64              `json:"review_seq,omitempty" doc:"Sequence of the replay's review.completed event."`
+	CostTokens    int64              `json:"cost_tokens" doc:"Model tokens reported for this replay, including retries and docs."`
+	Failure       string             `json:"failure,omitempty"`
+	Error         string             `json:"error,omitempty"`
 }
 
 // BenchRunParams selects the cases to replay.
 type BenchRunParams struct {
-	Org         string `json:"org,omitempty" lucy:"maxlen=63" doc:"Only this org's cases."`
-	Class       string `json:"class,omitempty" lucy:"maxlen=32" doc:"Only this class's cases."`
-	Limit       int    `json:"limit,omitempty" doc:"At most this many cases (and never more than 50)."`
-	RetryFailed bool   `json:"retry_failed,omitempty" doc:"Also replay again the cases whose replay failed deterministically."`
+	Org            string               `json:"org,omitempty" lucy:"maxlen=63" doc:"Only this org's cases."`
+	Class          string               `json:"class,omitempty" lucy:"maxlen=32" doc:"Only this class's cases."`
+	Limit          int                  `json:"limit,omitempty" doc:"At most this many replays across all configurations (and never more than 50)."`
+	RetryFailed    bool                 `json:"retry_failed,omitempty" doc:"Also replay again the cases whose replay failed deterministically."`
+	Configurations []BenchConfiguration `json:"configurations,omitempty" lucy:"maxitems=50" doc:"Named reviewer configurations. Omit for an ordinary benchmark run."`
 }
 
 // BenchRun answers bench.run.
 type BenchRun struct {
-	Queued  int  `json:"queued" doc:"Cases this call queued for replay."`
-	Waiting int  `json:"waiting" doc:"Cases waiting for replay, the queued ones included."`
+	Queued  int  `json:"queued" doc:"Replays this call queued."`
+	Waiting int  `json:"waiting" doc:"Replays waiting, the queued ones included."`
 	Running bool `json:"running" doc:"Whether a replay is under way."`
 }
 
 // BenchReport answers bench.report.
 type BenchReport struct {
-	Gates   []BenchGate  `json:"gates" doc:"The takeover gate of each org the report covers."`
-	Classes []BenchClass `json:"classes"`
+	Gates       []BenchGate       `json:"gates" doc:"The takeover gate of each org the report covers."`
+	Classes     []BenchClass      `json:"classes"`
+	Comparisons []BenchComparison `json:"comparisons,omitempty" doc:"Named replays scored per configuration, org and class."`
+}
+
+// BenchComparison reports catch rate and token cost without affecting the takeover gate.
+type BenchComparison struct {
+	Configuration BenchConfiguration `json:"configuration"`
+	Org           string             `json:"org"`
+	Class         string             `json:"class"`
+	Cases         int                `json:"cases"`
+	Replayed      int                `json:"replayed"`
+	Failed        int                `json:"failed"`
+	Pending       int                `json:"pending"`
+	Blocking      int                `json:"blocking" doc:"Correctness blockers of the replayed cases."`
+	Caught        int                `json:"caught"`
+	Missed        int                `json:"missed"`
+	Misses        []string           `json:"misses" doc:"Each missed catch, as case file:line title, at most 20. Untrusted."`
+	CatchRateBPS  *int               `json:"catch_rate_bps,omitempty" doc:"Catch rate in basis points, absent when there are no blockers to score."`
+	CostTokens    int64              `json:"cost_tokens" doc:"Model tokens reported for the latest current attempts, including failed attempts."`
 }
 
 // BenchGate is an org's takeover gate (LUCY-VAL-008), as its Airspace's spec.bench sets it.

@@ -2,7 +2,7 @@
 id: tech-bench
 title: The validation benchmark
 status: active
-version: 11
+version: 12
 owner: ar4mirez
 requirements: [LUCY-VAL-008]
 ---
@@ -123,6 +123,40 @@ keys, anchors or adjudications rescore any current replay. A new replay engine, 
 failure on the next run, or `--retry-failed` also makes a case eligible to replay. Adjudications
 for earlier reviews give no credit after a new review event.
 `lucy bench ls` shows each case's replay status and the reason for any failure.
+
+## Compare reviewer configurations
+
+Pass `--configs <file>` to `lucy bench run` to replay the same imported cases under named
+reviewer configurations. The file is a JSON array with a unique lowercase name, model family,
+and harness per entry.
+
+```json
+[
+  {"name": "openai-review", "model_family": "openai", "harness": "lucy-review"},
+  {"name": "anthropic-review", "model_family": "anthropic", "harness": "lucy-review"}
+]
+```
+
+`lucy-review` is the supported reviewer harness. For each selected case, Lucy uses the model
+from its Runway's binding when the family matches. For another family, an admitted reviewer
+binding in the same org on the same gateway route must identify a single model for that family.
+Lucy refuses an unsupported harness, an unavailable or ambiguous model family, duplicate names,
+and additional fields before queueing any replay. The case Runway supplies the route, daily
+token budget, context limits, security paths, and docs check for every replay.
+
+One `--limit` applies to the entire comparison, up to 50 replays per call. It must fit at least
+one replay per configuration. Lucy queues a case only when all its due replays fit within the
+remaining limit. To continue a comparison, supply the same configuration file again. A current
+replay can be reused for the same name, family and harness. Changing the resolved model queues
+a new replay. A retry of a failed replay follows the ordinary retry rules.
+
+`lucy bench ls` shows each recorded comparison replay and its `review_seq` for adjudication.
+`lucy bench report` shows a row per configuration, org and class with the same correctness
+scoring as the ordinary report. Catch rate is caught correctness blockers divided by the
+correctness blockers in successfully replayed cases. A row also shows pending and failed cases,
+and leaves the rate empty when it has no blockers to score. Token cost sums the reported usage of
+each case's latest current attempt, including failed attempts, review retries and the docs check.
+Named results are recorded as `bench.replayed` and are informational for takeover.
 
 ## Report
 

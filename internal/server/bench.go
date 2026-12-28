@@ -58,6 +58,11 @@ func (s *Server) benchList(ctx context.Context, p *api.ShadowListParams) (api.Be
 	if err != nil {
 		return api.BenchList{}, err
 	}
+	comparisons, err := bench.Comparisons(ctx, s.opts.Store, p.Org)
+	if err != nil {
+		return api.BenchList{}, err
+	}
+	configs := comparisons.Configurations()
 	out := api.BenchList{Cases: []api.BenchCaseInfo{}}
 	for _, c := range cases {
 		info := api.BenchCaseInfo{Org: c.Org, Case: c.ID, Class: c.Class, Runway: c.Runway, Head: c.Head,
@@ -69,6 +74,20 @@ func (s *Server) benchList(ctx context.Context, p *api.ShadowListParams) (api.Be
 				info.Replay = "failed"
 			}
 		}
+		for _, config := range configs {
+			r, ok := comparisons[config][c.Org+"/"+c.ID]
+			if !ok {
+				continue
+			}
+			row := api.BenchComparisonReplay{Configuration: api.BenchConfiguration(config), Replay: "pending"}
+			if bench.Current(c, r.Replayed, true) {
+				row.Replay, row.Model, row.ReviewSeq, row.CostTokens = "replayed", r.Model, r.ReviewSeq, r.CostTokens
+				if r.Error != "" {
+					row.Replay, row.Failure, row.Error = "failed", r.Failure, r.Error
+				}
+			}
+			info.Comparisons = append(info.Comparisons, row)
+		}
 		out.Cases = append(out.Cases, info)
 	}
 	return out, nil
@@ -76,7 +95,7 @@ func (s *Server) benchList(ctx context.Context, p *api.ShadowListParams) (api.Be
 
 // BenchRunner replays the benchmark's cases (LUCY-VAL-008).
 type BenchRunner interface {
-	Run(ctx context.Context, org, class string, limit int, retryFailed bool) (queued, waiting int, err error)
+	Run(ctx context.Context, org, class string, limit int, retryFailed bool, configs []bench.Configuration) (queued, waiting int, err error)
 	Busy() (running bool, waiting int)
 }
 
@@ -84,7 +103,14 @@ func (s *Server) benchRun(ctx context.Context, p *api.BenchRunParams) (api.Bench
 	if s.opts.BenchRun == nil {
 		return api.BenchRun{}, api.NewError(api.CodeUnavailable, "this daemon replays no benchmark cases")
 	}
-	queued, waiting, err := s.opts.BenchRun.Run(ctx, p.Org, p.Class, p.Limit, p.RetryFailed)
+	configs := make([]bench.Configuration, len(p.Configurations))
+	for i, config := range p.Configurations {
+		configs[i] = bench.Configuration(config)
+	}
+	queued, waiting, err := s.opts.BenchRun.Run(ctx, p.Org, p.Class, p.Limit, p.RetryFailed, configs)
+	if errors.Is(err, bench.ErrRefused) {
+		return api.BenchRun{}, api.FieldError(api.CodeInvalidParams, "configurations", strings.TrimPrefix(err.Error(), "bench: refused: "))
+	}
 	if err != nil {
 		return api.BenchRun{}, err
 	}
@@ -98,6 +124,10 @@ func (s *Server) benchReport(ctx context.Context, p *api.ShadowListParams) (api.
 		return api.BenchReport{}, err
 	}
 	replays, err := bench.Replays(ctx, s.opts.Store, p.Org)
+	if err != nil {
+		return api.BenchReport{}, err
+	}
+	comparisons, err := bench.Comparisons(ctx, s.opts.Store, p.Org)
 	if err != nil {
 		return api.BenchReport{}, err
 	}
@@ -131,6 +161,16 @@ func (s *Server) benchReport(ctx context.Context, p *api.ShadowListParams) (api.
 			GateOpen: open, GateWhy: why, JudgmentCaught: r.JudgmentCaught, JudgmentMissed: r.JudgmentMissed,
 			JudgmentCatches: append([]string{}, r.JudgmentCatches...), JudgmentMisses: append([]string{}, r.JudgmentMisses...),
 			LowerSeverity: r.LowerSeverity, LowerSeverityFindings: append([]string{}, r.LowerSeverityFindings...)})
+	}
+	for _, r := range comparisons.Reports(cases) {
+		row := api.BenchComparison{Configuration: api.BenchConfiguration(r.Configuration), Org: r.Org, Class: r.Class,
+			Cases: r.Cases, Replayed: r.Replayed, Failed: r.Failed, Pending: r.Pending, Blocking: r.Blocking,
+			Caught: r.Caught, Missed: r.MissedN, Misses: append([]string{}, r.Missed...), CostTokens: r.CostTokens}
+		if r.Blocking > 0 {
+			rate := r.Caught * 10_000 / r.Blocking
+			row.CatchRateBPS = &rate
+		}
+		out.Comparisons = append(out.Comparisons, row)
 	}
 	return out, nil
 }

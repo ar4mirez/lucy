@@ -193,3 +193,47 @@ func TestGatesAreRecordedAndOpenDecides(t *testing.T) {
 		t.Fatalf("another org: %v %v", open, err)
 	}
 }
+
+func TestNamedComparisonsCannotOpenOrCloseTakeoverGate(t *testing.T) {
+	ctx := t.Context()
+	s := openStore(t)
+	if _, err := bench.RecordGates(ctx, s, "daemon", map[string]bench.Gate{
+		"acme": {CaughtPercent: 100, MinCaught: 1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c := bench.Case{Org: "acme", ID: "c1", Class: "bugfix", Runway: "web", Base: base, Head: head,
+		Catches: []bench.Catch{{File: "a.go", Line: 10, Severity: "error", Title: "issue", Blocking: true}}}
+	adjudicate(&c, 0)
+	caught := replayed(c, bench.Finding{File: "a.go", Line: 10, Severity: "blocker"})
+	missed := replayed(c)
+	record := func(p ...eventstore.Payload) {
+		t.Helper()
+		if _, err := s.Append(ctx, bench.Stream(c.Org), eventstore.AnyVersion, "daemon", p...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	judge := func(wantOpen bool) {
+		t.Helper()
+		open, why, err := bench.Open(ctx, s, c.Org, c.Class)
+		if err != nil || open != wantOpen {
+			t.Fatalf("takeover gate open = %t, want %t (%s, %v)", open, wantOpen, why, err)
+		}
+	}
+	configuration := bench.Configuration{Name: "alternative", ModelFamily: "anthropic", Harness: bench.ReviewerHarness}
+	record(bench.Imported{Case: c, Digest: bench.Digest(c)}, bench.Compared{Replayed: caught, Configuration: configuration, CostTokens: 120})
+	judge(false)
+	results, err := bench.Comparisons(ctx, s, c.Org)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reports := results.Reports([]bench.Case{c}); len(reports) != 1 || reports[0].Caught != 1 || reports[0].CostTokens != 120 {
+		t.Fatalf("comparison should show the caught blocker: %+v", reports)
+	}
+	record(caught)
+	judge(true)
+	record(bench.Compared{Replayed: missed, Configuration: configuration})
+	judge(true)
+	record(missed, bench.Compared{Replayed: caught, Configuration: configuration})
+	judge(false)
+}

@@ -41,8 +41,11 @@ func TestBenchReportShowsJudgmentsAndLowerSeverity(t *testing.T) {
 			{File: "b.go", Line: 2, Severity: "blocker"},
 			{File: "c.go", Line: 3, Severity: "minor", Title: "prefer simpler design"},
 		}}
+		comparison := bench.Compared{Replayed: bench.Replayed{Case: c.ID, Digest: r.Digest, Engine: bench.Engine, ReviewSeq: 101, Model: "alternate"},
+			Configuration: bench.Configuration{Name: "alternative", ModelFamily: "anthropic", Harness: bench.ReviewerHarness},
+			CostTokens:    420}
 		if _, err := st.Append(t.Context(), bench.Stream(c.Org), eventstore.AnyVersion, "owner",
-			bench.Imported{Case: c, Digest: bench.Digest(c)}, r); err != nil {
+			bench.Imported{Case: c, Digest: bench.Digest(c)}, r, comparison); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -70,7 +73,31 @@ func TestBenchReportShowsJudgmentsAndLowerSeverity(t *testing.T) {
 		!strings.Contains(out, "\n  acme,fix,true,true,1,1,0,0,1,1,0,0,0,") || !strings.Contains(out, ",,,1,1,1\n") ||
 		!strings.Contains(out, "judgment caught: acme/fix pr-12 b.go:2 choose a limit\n") ||
 		!strings.Contains(out, "judgment missed: acme/fix pr-12 c.go:3 prefer simpler design\n") ||
-		!strings.Contains(out, "lower severity: acme/fix pr-12 simpler minor c.go:3 prefer simpler design\n") {
+		!strings.Contains(out, "lower severity: acme/fix pr-12 simpler minor c.go:3 prefer simpler design\n") ||
+		!strings.Contains(out, "acme,fix,alternative,anthropic,lucy-review,1,1,0,0,1,0,1,0.00,420\n") ||
+		!strings.Contains(out, "comparison missed: acme/fix alternative/anthropic/lucy-review pr-12 a.go:50-52 broken behavior\n") {
 		t.Fatalf("text report: %d stdout %q stderr %q", code, out, errOut)
+	}
+	code, out, errOut = lucy("bench", "ls", "--socket", sock)
+	if code != 0 || !strings.Contains(out, "acme,pr-12,alternative,anthropic,lucy-review,alternate,replayed,420,101,,\n") {
+		t.Fatalf("text list: %d stdout %q stderr %q", code, out, errOut)
+	}
+}
+
+func TestBenchRunRefusesInvalidConfigurationFilesBeforeDialing(t *testing.T) {
+	for _, data := range []string{
+		`[]`,
+		`[{"name":"example","model_family":"openai","harness":"lucy-review","route":"models"}]`,
+		`[{"name":"example","name":"other","model_family":"openai","harness":"lucy-review"}]`,
+	} {
+		file := filepath.Join(t.TempDir(), "configs.json")
+		if err := os.WriteFile(file, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		socket := filepath.Join(t.TempDir(), "unused.sock")
+		if code, out, errOut := lucy("bench", "run", "--socket", socket, "--configs", file); code != 1 ||
+			out != "" || !strings.Contains(errOut, "use a nonempty JSON array") {
+			t.Fatalf("run with %s: %d stdout %q stderr %q", data, code, out, errOut)
+		}
 	}
 }

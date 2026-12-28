@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 227
+version: 228
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -13,6 +13,10 @@ Changes since the last release. When a version is cut, its section moves to
 `docs/changes/<version>.md` and a fresh `## Unreleased` starts here ([rotation](docs/changes/README.md)).
 
 ## Unreleased
+
+- `lucy bench run --configs <file>` compares reviewer model families on the same commit-pinned
+  cases. The report gives each named configuration's token cost, catch rate and misses. Ordinary
+  Runway replays continue to supply the takeover gate's evidence.
 
 - Container Pilots and their checks use their Runway's `spec.egress` with berth servers and
   images that support held narrowings. `lucy preflight --check` reports the holder and set,
