@@ -40,6 +40,21 @@ type EgressStatus struct {
 	Narrowing *EgressNarrowing `json:"narrowing"`
 }
 
+// Known reports whether State is one lucy knows; what any other means for the network is unsaid.
+func (s EgressStatus) Known() bool {
+	switch s.State {
+	case "narrowed", "allowlist", "off", "down", "unknown":
+		return true
+	}
+	return false
+}
+
+// Unrestricted reports that the container's firewall is off and no narrowing is enforced: it
+// reaches every host.
+func (s EgressStatus) Unrestricted() bool {
+	return s.State == "off" && (s.Narrowing == nil || !s.Narrowing.Applied)
+}
+
 // EgressNarrowing is the reported narrowing. An owner's narrowing has no holder.
 type EgressNarrowing struct {
 	Holder  string   `json:"holder"`
@@ -82,4 +97,12 @@ func EgressSummary(hosts []string) string {
 		return "no host"
 	}
 	return strings.Join(hosts, ", ")
+}
+
+// EgressReach is an egress set as what a container held to it can reach.
+func EgressReach(hosts []string) string {
+	if len(hosts) == 0 {
+		return EgressSummary(hosts)
+	}
+	return EgressSummary(hosts) + " (each name includes every name under it)"
 }

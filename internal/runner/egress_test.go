@@ -131,7 +131,7 @@ func TestAContainerRunReachesOnlyItsEgressSet(t *testing.T) {
 		t.Fatalf("the container is still narrowed after the run: %v", narrowed)
 	}
 	if !slices.ContainsFunc(lines, func(l string) bool {
-		return strings.Contains(l, "reaches only the run's egress set: proxy.golang.org, *.npmjs.org, @python")
+		return strings.Contains(l, "reaches only the run's egress set: proxy.golang.org, *.npmjs.org, @python (each name includes every name under it)")
 	}) {
 		t.Fatalf("the run's record does not say what its container reaches: %q", lines)
 	}
@@ -574,7 +574,7 @@ func (b brokenReader) EgressStatus(ctx context.Context, _ string) (sandbox.Egres
 // A run that asked for no set says in its record what another holder left in force. It neither
 // lifts that hold nor is refused for it, and a provider that cannot say leaves today's note.
 func TestAHoldLeftByAnotherRunIsRecorded(t *testing.T) {
-	const quiet, unread, held = "", "could not be read", "did not ask for"
+	const quiet, unread, held, open = "", "could not be read", "did not ask for", "its outbound network is unrestricted"
 	stale := egressHolder("acme", "dead#1")
 	for _, tc := range []struct {
 		name   string
@@ -588,6 +588,21 @@ func TestAHoldLeftByAnotherRunIsRecorded(t *testing.T) {
 		}, false, held},
 		{"no hold", func(f *berthtest.Server, _ *berth.Client) error { f.SetEgress("acme", true); return nil }, false, quiet},
 		{"an old image", func(f *berthtest.Server, _ *berth.Client) error { f.SetEgress("acme", false); return nil }, false, quiet},
+		{"the firewall off", func(f *berthtest.Server, _ *berth.Client) error {
+			f.SetEgress("acme", true)
+			f.SetFirewall("acme", false)
+			return nil
+		}, false, open},
+		{"the firewall off on an old image", func(f *berthtest.Server, _ *berth.Client) error {
+			f.SetEgress("acme", false)
+			f.SetFirewall("acme", false)
+			return nil
+		}, false, open},
+		{"a hold with the firewall off", func(f *berthtest.Server, c *berth.Client) error {
+			f.SetEgress("acme", true, "example.com")
+			f.SetFirewall("acme", false)
+			return c.NarrowEgress(context.Background(), "acme", stale, []string{"example.com"})
+		}, false, held},
 		{"an old server", func(*berthtest.Server, *berth.Client) error { return nil }, false, quiet},
 		{"a failed read", func(*berthtest.Server, *berth.Client) error { return nil }, true, unread},
 	} {
@@ -620,12 +635,15 @@ func TestAHoldLeftByAnotherRunIsRecorded(t *testing.T) {
 					t.Fatal(err)
 				}
 				lines, res := drain(t, x)
-				i := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "uses its existing firewall during this run") })
+				i := slices.IndexFunc(lines, func(l string) bool {
+					return strings.Contains(l, "org acme's container") && strings.Contains(l, " during this run: ")
+				})
 				if res.Outcome != OutcomeDone || i < 0 {
 					t.Fatalf("result %+v; events %q", res, lines)
 				}
 				note := lines[i]
-				if strings.Contains(note, held) != (tc.want == held) || strings.Contains(note, unread) != (tc.want == unread) {
+				if strings.Contains(note, held) != (tc.want == held) || strings.Contains(note, unread) != (tc.want == unread) ||
+					strings.Contains(note, open) != (tc.want == open) || strings.Contains(note, "uses its existing firewall") == (tc.want == open) {
 					t.Fatalf("note %q", note)
 				}
 				if tc.want == held {
@@ -648,6 +666,22 @@ func TestAProviderWithoutAnEgressReaderKeepsTheNote(t *testing.T) {
 	c := &ContainerPlacement{Provider: struct{ ContainerProvider }{fc}, Egress: func(string, string) ([]string, bool, error) { return nil, false, nil }}
 	note, err := c.narrow(t.Context(), procLease("work"))
 	if err != nil || !strings.HasSuffix(note, "Runway acme/web names no spec.egress") {
+		t.Fatalf("note %q, %v", note, err)
+	}
+}
+
+type fixedReader sandbox.EgressStatus
+
+func (s fixedReader) EgressStatus(context.Context, string) (sandbox.EgressStatus, error) {
+	return sandbox.EgressStatus(s), nil
+}
+
+func TestAnUnknownEgressStateIsRecorded(t *testing.T) {
+	_, fc := containerFixture(t, nil)
+	c := &ContainerPlacement{Provider: &readerContainer{fc, fixedReader{State: "sideways"}},
+		Egress: func(string, string) ([]string, bool, error) { return nil, false, nil }}
+	note, err := c.narrow(t.Context(), procLease("work"))
+	if err != nil || !strings.Contains(note, `does not know: "sideways"`) {
 		t.Fatalf("note %q, %v", note, err)
 	}
 }

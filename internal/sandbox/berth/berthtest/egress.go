@@ -16,6 +16,7 @@ type egressOrg struct {
 	holder    string
 	hosts     []string
 	failure   string
+	off       bool
 }
 
 // SetEgress enables the egress endpoints and configures an org's image and allowlist.
@@ -31,6 +32,14 @@ func (s *Server) SetEgress(org string, supported bool, allowlist ...string) {
 	}
 	e := s.egress[org]
 	e.supported, e.allowlist = supported, slices.Clone(allowlist)
+}
+
+// SetFirewall turns the org's firewall on or off, as berth fw does. A held narrowing stays enforced
+// while it is off, and berth then still reports the state as narrowed.
+func (s *Server) SetFirewall(org string, on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.egress[org].off = !on
 }
 
 // FailNextEgress makes the next egress write fail with berth's state or command error.
@@ -121,11 +130,13 @@ func (e *egressOrg) write(w http.ResponseWriter, org string, running bool) {
 	var supported, live any
 	if running {
 		state, supported, live = "allowlist", e.supported, "on 1"
-		if e.supported {
+		switch {
+		case e.supported && e.holder != "":
+			state, hosts, live = "narrowed", e.hosts, "on 1 narrowed"
+		case e.off:
+			state, live = "off", "off"
+		case e.supported:
 			hosts = append(hosts, e.allowlist...)
-			if e.holder != "" {
-				state, hosts, live = "narrowed", e.hosts, "on 1 narrowed"
-			}
 		}
 	}
 	writeJSON(w, map[string]any{"schema": "berth.egress/v1", "org": org, "state": state, "supported": supported,

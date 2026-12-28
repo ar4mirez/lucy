@@ -120,12 +120,12 @@ func (c *ContainerPlacement) narrow(ctx context.Context, l Lease) (string, error
 	}
 	c.narrowed[l.Org] = l.Run
 	c.mu.Unlock()
-	return fmt.Sprintf("lucy: org %s's container reaches only the run's egress set: %s", l.Org, sandbox.EgressSummary(set)), nil
+	return fmt.Sprintf("lucy: org %s's container reaches only the run's egress set: %s", l.Org, sandbox.EgressReach(set)), nil
 }
 
 // existingEgress is what the record of a run that is not narrowed says of its container's network:
-// why, and any narrowing another holder left in force there, which the run neither lifts nor is
-// refused for.
+// why, whether its firewall is off, and any narrowing another holder left there, which the run
+// neither lifts nor is refused for.
 func (c *ContainerPlacement) existingEgress(ctx context.Context, org, why string) string {
 	note := fmt.Sprintf("lucy: org %s's container uses its existing firewall during this run: %s", org, why)
 	reader, ok := c.Provider.(sandbox.EgressReader)
@@ -140,17 +140,25 @@ func (c *ContainerPlacement) existingEgress(ctx context.Context, org, why string
 		return note
 	case err != nil:
 		return note + "; whether a narrowing is held there could not be read: " + policy.Redact(err.Error())
+	}
+	if status.Unrestricted() {
+		note = fmt.Sprintf("lucy: org %s's container has its firewall off, so its outbound network is unrestricted during this run: %s", org, why)
+	}
+	if !status.Known() {
+		note += fmt.Sprintf("; its egress state is one lucy does not know: %q", policy.Redact(status.State))
+	}
+	switch {
 	case status.Supported != nil && !*status.Supported, status.Narrowing == nil, status.Narrowing.Holder == "":
 		return note
 	}
 	n := status.Narrowing
 	state := "in force"
-	if !n.Applied {
+	if !n.Applied || !status.Known() {
 		state = "held, its enforcement unconfirmed"
 	}
 	return fmt.Sprintf("%s. A narrowing this run did not ask for is %s, held by %s, so its package downloads may fail. "+
 		"The owner can inspect it with `berth fw show %s` and clear it with `berth fw unnarrow %s`, which also clears the owner's own narrowing. It allows only: %s",
-		note, state, n.Holder, org, org, sandbox.EgressSummary(n.Entries))
+		note, state, n.Holder, org, org, sandbox.EgressReach(n.Entries))
 }
 
 // lift asks to end only holder's narrowing. If the result is uncertain, berth can still hold it.

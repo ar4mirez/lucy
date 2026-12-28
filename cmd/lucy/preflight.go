@@ -65,7 +65,8 @@ it never runs sudo, installs or changes anything, and never starts, stops or cha
   containers   no token or credential in any org container lucy holds a Sandbox binding for
                (LUCY-CRED-005): variables by name and value kind, and mounts. No value is read.
                A container that is stopped, or anything berth could not see, is unknown.
-  egress       whether berth supports held narrowings and which holder and set it reports
+  egress       whether berth supports held narrowings and which holder and set it reports,
+               and whether the firewall is off
   checkouts    one check per Runway with a repository in an org bound to a container: berth 0.17.0
                or newer serves it, the repository is registered for the org, and the managed
                checkout lucy runner registers for the Runway is there and valid

@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -103,14 +104,28 @@ func containerEgress(ctx context.Context, c Container) Result {
 	}
 	if n := status.Narrowing; n != nil && n.Holder != "" {
 		r.Status = Warn
-		r.Detail = "egress held by " + n.Holder + " to " + policy.Redact(sandbox.EgressSummary(n.Entries))
-		if !n.Applied {
-			r.Detail += " (enforcement unconfirmed, container state: " + status.State + ")"
-		}
+		r.Detail = "egress held by " + n.Holder + " to " + policy.Redact(sandbox.EgressReach(n.Entries))
 		r.Fix = "check berth fw show " + c.Org + "; a hold survives restarts and can outlast its run"
+		switch {
+		case status.Unrestricted():
+			r.Detail += ", but it is not enforced and the firewall is off: the container has unrestricted outbound network"
+			r.Fix = "berth fw on " + c.Org + "; then " + r.Fix
+		case status.State == "off":
+			r.Detail += ", still enforced while the firewall is off"
+			r.Fix = "berth fw on " + c.Org + "; then " + r.Fix
+		case !n.Applied, !status.Known():
+			r.Detail += " (enforcement unconfirmed, container state: " + policy.Redact(status.State) + ")"
+		}
 		return r
 	}
 	switch {
+	case !status.Known():
+		r.Status, r.Detail = Warn, "berth reports an egress state lucy does not know: "+strconv.Quote(policy.Redact(status.State))
+	case status.State == "off":
+		r.Status, r.Detail, r.Fix = Warn, "the firewall is off", "berth fw on "+c.Org
+		if status.Unrestricted() {
+			r.Detail += ": the container has unrestricted outbound network"
+		}
 	case status.Supported == nil:
 		r.Status, r.Detail = Unknown, "container is "+status.State+"; support for held egress is unknown"
 	case !*status.Supported:

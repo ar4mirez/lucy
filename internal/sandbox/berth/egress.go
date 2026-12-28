@@ -91,11 +91,6 @@ func (c *Client) egress(ctx context.Context, method, org, holder string, body an
 	if doc.Schema != schemaEgress || doc.Org != org {
 		return sandbox.EgressStatus{}, fmt.Errorf("%w: asked for org %s's egress, answered %s for %q", ErrContract, org, doc.Schema, doc.Org)
 	}
-	switch doc.State {
-	case "narrowed", "allowlist", "off", "down", "unknown":
-	default:
-		return sandbox.EgressStatus{}, fmt.Errorf("%w: org %s's egress state is %q", ErrContract, org, doc.State)
-	}
 	out := sandbox.EgressStatus{State: doc.State, Supported: doc.Supported}
 	if err := json.Unmarshal(doc.Narrowing, &out.Narrowing); err != nil {
 		return sandbox.EgressStatus{}, fmt.Errorf("%w: org %s's egress narrowing: %v", ErrContract, org, err)

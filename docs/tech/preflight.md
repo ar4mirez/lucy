@@ -130,8 +130,11 @@ credentials: `berth org credentials <org> mediated`, then `berth restart <org>`.
 ## Egress
 
 `egress/<org>` reads the state berth reports from `GET /v1/orgs/{org}/egress`. It warns when
-the server or image lacks held narrowing support, or berth reports a held narrowing. A warning
-with a holder names its set and says when enforcement could not be confirmed. A hold can outlast
+the server or image lacks held narrowing support, or berth reports a held narrowing. It also
+warns when the firewall is off, which leaves the container's outbound network unrestricted
+(`berth fw on <org>` turns it on), and names any state lucy does not know. A warning
+with a holder names its set and says when enforcement could not be confirmed. A hold still
+enforced while the firewall is off is reported as held, not as unrestricted. A hold can outlast
 its runner and stay configured while the org is down. Preflight makes no changes to it.
 [Egress recovery](egress.md#the-runs-network)
 
