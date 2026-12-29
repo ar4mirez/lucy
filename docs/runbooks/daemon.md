@@ -2,7 +2,7 @@
 id: runbook-daemon
 title: The daemon and its API
 status: active
-version: 52
+version: 53
 owner: ar4mirez
 requirements: [LUCY-RUN-001, LUCY-RUN-005, LUCY-OPS-005, LUCY-API-001, LUCY-API-003, LUCY-API-005, LUCY-API-006, LUCY-API-007, LUCY-API-008, LUCY-POL-002, LUCY-POL-003, LUCY-SPEC-003, LUCY-SPEC-007, LUCY-SPEC-009]
 ---
@@ -43,9 +43,9 @@ At start, and on each reload, the daemon loads the spec resources in `$XDG_CONFI
 `--resources <dir>`; a missing directory means none) exactly as `lucy config validate` does, then
 records the outcome in the `config` stream: a `resource.status` event for each resource whose status
 changed, `resource.removed` for one no longer in config, and a `config.loaded` summary. It never
-writes a config file. Refused resources do not stop the daemon; they are recorded with
-`Valid=False` and are not admitted. A directory it cannot read at all, or one over the limits
-(1,024 files, 16 MiB, 8 levels), does stop it.
+writes a config file. Refused resources get `Valid=False` and are not
+admitted. These stop a start: an invalid [resource policy](../tech/resource-policy.md), or a directory
+it cannot read or over its limits (1,024 files, 16 MiB, 8 levels).
 
 ```sh
 lucy config validate ~/.config/lucy/resources   # offline: each resource's Valid condition and every violation

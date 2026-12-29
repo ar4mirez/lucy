@@ -2,7 +2,7 @@
 id: site-config-reference
 title: Configuration reference
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: [LUCY-SPEC-001, LUCY-SPEC-015, LUCY-SPEC-016]
 ---
@@ -11,7 +11,7 @@ requirements: [LUCY-SPEC-001, LUCY-SPEC-015, LUCY-SPEC-016]
 
 lucy {{ lucy_release }} reads its settings from `config.toml` and resource definitions from `resources/` inside
 its [configuration directory](../../faq.md#where-does-lucy-keep-its-data). Resources use YAML or JSON,
-in any file under `resources/`.
+in any file under `resources/`, except that a ResourcePolicy must be in `resources/resource-policy.yaml`.
 See [Declare an org](../../how-to/declare-org.md) for an example and validation steps.
 
 ## Resource kinds
@@ -23,6 +23,7 @@ See [Declare an org](../../how-to/declare-org.md) for an example and validation 
 | [Flight](flight.md) | `lucy/v1alpha1` | Defines a task. See your [first Flight](../../get-started/first-flight.md). |
 | [AgentRole](agent-role.md) | `ai-sdlc.io/v1alpha1` | Declares a role and any additional blocked paths. |
 | [AdapterBinding](adapter-binding.md) | `ai-sdlc.io/v1alpha1` | Configures a gateway, sandbox, checks or review adapter. |
+| [ResourcePolicy](https://github.com/ar4mirez/lucy/blob/main/docs/tech/resource-policy.md) | `lucy/v1alpha1` | Limits concurrent work, Pilot sessions, check levels and token use. |
 
 ## Shared resource fields
 
@@ -32,7 +33,7 @@ See [Declare an org](../../how-to/declare-org.md) for an example and validation 
 | `kind` | Yes | Case-sensitive resource kind. |
 | `metadata` | Yes | Identification mapping. |
 | `metadata.name` | Yes | Name within the kind and namespace. Starts with a lower-case letter, followed by lower-case letters, digits or hyphens. At most 253 characters. |
-| `metadata.namespace` | Yes | Name of the Airspace. Uses the same format and limit as `metadata.name`. An Airspace names itself. |
+| `metadata.namespace` | Yes | Name of the Airspace. Uses the same format and limit as `metadata.name`. An Airspace names itself; a ResourcePolicy uses `machine`. |
 | `metadata.labels` | Optional | String-to-string mapping for labels. |
 | `metadata.annotations` | Optional | String-to-string mapping for annotations. |
 | `spec` | Yes | Configuration mapping described on the kind's page. |

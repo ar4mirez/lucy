@@ -86,7 +86,7 @@ of the same decision add no duplicate resource event.
 
 ## Checks and sessions
 
-`checksByClass` controls advisory stages and exact-input review reuse. Full checks include all
+`checksByClass` controls advisory (`soft`) stages and exact-input review reuse. Full checks include all
 configured stages and a fresh complete review. Light checks include all required stages and
 can use a verdict already recorded for the exact review input. The review, scans, check and
 delivery gates still decide on that run's commit. An explicit full review request has priority.

@@ -50,7 +50,7 @@ does not exist is refused with the flight's runs and what its next one waits on.
 
 `lucy tui` is a dashboard in the terminal (LUCY-VIEW-002), a bubbletea program, not a terminal
 emulator: each org's flights and live runs, and how many decisions wait on the owner, on one
-line, then four views, switched with tab or 1-4.
+line, then four views, switched with tab or 1-4, and a fifth with a [resource policy](#resource-policy).
 
 - **Views.** Flights (state, readiness, runway, posture, runs, cost, goal); runs, the live ones
   then the finished, each newest first (state, asking, placement, last activity, pull request or reason); the decisions that wait on the
