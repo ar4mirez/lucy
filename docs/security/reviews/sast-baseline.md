@@ -2,7 +2,7 @@
 id: sast-baseline
 title: "SAST baseline: reviewed gosec suppressions"
 status: active
-version: 38
+version: 39
 owner: ar4mirez
 requirements: [LUCY-SEC-002]
 ---
@@ -97,6 +97,7 @@ harness version check (G204) and the fake harness's fixture settings and MCP rea
 | `internal/pilotio/pilotio.go` | G115 | Reads the leader's exit code from a LeaderExited frame: the shim sends an int32 exit code as its 4 bytes, and this turns the bits back into it (slice 18, D16). |
 | `internal/pilotio/pilotio.go` | G115 | Reads the program's exit code from an Exit frame the same way: the shim's int32 code, sent as its 4 bytes (slice 18, D16). |
 | `internal/pilotio/pilotio.go` | G204 | Starts the Pilot's program in the container with the argv the runner gave berth for the run's process, never a shell string, and only after the runner verified the process's placement token (slice 18, D16). |
+| `internal/pilotio/checkout.go` | G204 | Reads a kept Pilot checkout's state once the program has exited: git with two fixed subcommands (`rev-parse --verify HEAD^{commit}`, `status --porcelain=v1`), no shell, on the run's own checkout, whose directory name was checked, each with a 30-second timeout and with hooks, fsmonitor and optional locks off. The checkout's own git config can still name a filter program, but it runs in the org's container as the Pilot's user with the Pilot's environment, so it gains nothing the Pilot did not have; the runner treats the result as untrusted. |
 | `internal/peerns/peerns_linux.go` | G304 | Reads `/proc/self/fdinfo/<fd>` for a pidfd this process itself holds, only to parse its `Pid:` line for the peer check; the path is built from lucy's own fd number, never from the peer (slice 18, D16). |
 | `internal/gitsock/gitsock.go` | G204 | Runs fixed git subcommands (`init`, `fetch`, `config`, `symbolic-ref`, `rev-parse`, `rev-list`, `cat-file --batch-check`) on the run's own export and quarantine repositories, with a scrubbed environment and no user or system config (slice 18, D16). |
 | `internal/gitsock/gitsock.go` | G204 | Serves the one service a connection names, `git upload-pack` of the run's export repository or `git receive-pack` into its quarantine: fixed services and lucy's own paths, never text from the connection (slice 18, D16); it runs git through `lucy git-limit`, lucy's own executable, so the served git carries its memory bound. |
