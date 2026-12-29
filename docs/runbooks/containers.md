@@ -2,7 +2,7 @@
 id: runbook-containers
 title: Start, restart and stop an org's container
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-003]
 ---
@@ -55,8 +55,10 @@ A run that fails with `would quarantine the checkouts` names what is missing.
 
 ## Enable held egress
 
-Run `lucy preflight` to install berth 0.18.0. Restart `berth serve` with that binary. When an org
-has no active work, recreate it with the new image using `lucy sandbox restart <org>`. Check for
+Run `lucy preflight` to install berth 0.18.0. Restart `berth serve` with that binary. Keep
+`BERTH_PUBLISHED_IMAGE=none` in the server's environment and keep the org's `CLAUDE_CODE_VERSION`
+at the version lucy accepts, as described in [the container setup guide](../site/how-to/containers.md).
+When an org has no active work, recreate it with the new image using `lucy sandbox restart <org>`. Check for
 server or image warnings with `lucy preflight --check`. Until both support held egress, a runner
 uses the existing org firewall or refuses the run under `--require-egress`.
 
