@@ -95,7 +95,7 @@ func (u Usage) StopReason() string {
 	return ""
 }
 
-// Pacing reports the applicable actions in order. Model routing has no eligible class.
+// Pacing reports the applicable actions in order.
 func (u Usage) Pacing(now time.Time, percent int) (deferNonUrgent, reduceConcurrency bool) {
 	if u.StopReason() != "" {
 		return false, false

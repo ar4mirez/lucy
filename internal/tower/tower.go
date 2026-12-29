@@ -1620,6 +1620,11 @@ func ownerNeedQuestion(org, runner, session, need string) string {
 			"Answer here (for example: retry, once the review can run) and lucy starts a run on that work: no new Pilot, only lucy check, the review and the push gate again."
 	case "handoff_unavailable":
 		return "The Pilot reached its session limit and could not hand off. Recover the work before retrying. Run events: " + events + "."
+	case "handoff_limit":
+		return "The Pilot's sessions handed off as many times in a row as the resource policy allows (maxHandoffs), so lucy started no other. " +
+			"The work and the last handoff are kept. The runs' events: " + events + ". " +
+			"Answer here (for example: retry, with any guidance for the Pilot) and lucy starts a new Pilot on the flight, from the last commit the earlier Pilot made, " +
+			"tells it your answer, and counts from zero again. lucy cancel ends the flight instead."
 	case "tools_refused":
 		return "The Pilot's tool calls kept being refused, so lucy ended its session instead of letting it spend tokens on work it cannot do. " +
 			"Which tool was refused, and the rule that refused it, are in the run's events: " + events + ". " +

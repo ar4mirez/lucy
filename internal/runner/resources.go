@@ -67,7 +67,6 @@ func resourceDecision(cfg *resourcepolicy.Config, ri RunInfo, counts leasesBySco
 	}
 	if reduce {
 		d.Concurrent = resourcepolicy.PacedConcurrency(orgLimit, limits.PaceConcurrency)
-		d.Routing = "no_eligible_class"
 	}
 	switch {
 	case usage.StopReason() != "":
@@ -134,15 +133,13 @@ func (b *Broker) oldestAdmissible(ctx context.Context, tx *eventstore.Tx, cfg *r
 				d.CheckLevel = resourcepolicy.Full
 			}
 			ri.Policy = resourcepolicy.LeasePolicy{Session: limits.Session(), CheckLevel: d.CheckLevel}
-			if limits.MaxSessions > 0 && !ri.ReviewOnly() && !ri.Validation() {
-				var previous int
-				if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM runner_runs WHERE org = ? AND flight = ?
-					AND fence > 0 AND delivery != ? AND continues != ?`,
-					ri.Org, ri.Flight, tower.DeliveryValidate, NeedReviewUnavailable).Scan(&previous); err != nil {
+			if limits.MaxHandoffs > 0 && ri.Continues == ContinuesHandoff {
+				handoffs, err := handoffsInARow(ctx, tx, ri.Task)
+				if err != nil {
 					return RunInfo{}, err
 				}
-				if previous >= limits.MaxSessions {
-					d.Reason = "session_count"
+				if handoffs > limits.MaxHandoffs {
+					d.Reason = NeedHandoffLimit
 				}
 			}
 		}
@@ -158,15 +155,41 @@ func (b *Broker) oldestAdmissible(ctx context.Context, tx *eventstore.Tx, cfg *r
 			}
 			ri.Version = evs[0].StreamVersion
 		}
-		if d.Reason == "session_count" {
+		if d.Reason == NeedHandoffLimit {
 			if _, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, ActorDaemon, Finished{
-				Outcome: OutcomeFailed, Reason: "the Flight reached its configured maximum number of sessions",
+				Outcome: OutcomeNeedsOwner, Need: NeedHandoffLimit,
 			}); err != nil {
 				return RunInfo{}, err
 			}
 		}
 	}
 	return RunInfo{}, errResourcesDeferred
+}
+
+// handoffsInARow counts the sessions of ri's flight, ri included, that a handoff started since the
+// owner last acted on the flight or its work last started afresh. The replacement of a lost session
+// is not counted and does not end the row.
+func handoffsInARow(ctx context.Context, tx *eventstore.Tx, ri Task) (int, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT continues, given FROM runner_runs WHERE org = ? AND flight = ?
+		AND generation < ? AND delivery != ? ORDER BY generation DESC`, ri.Org, ri.Flight, ri.Generation, tower.DeliveryValidate)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close() //nolint:errcheck // read-only
+	n := 1
+	for rows.Next() {
+		var continues, answered string
+		if err := rows.Scan(&continues, &answered); err != nil {
+			return 0, err
+		}
+		if answered != "" || continues != ContinuesHandoff && continues != ContinuesLost {
+			break
+		}
+		if continues == ContinuesHandoff {
+			n++
+		}
+	}
+	return n, rows.Err()
 }
 
 var errResourcesDeferred = errors.New("runner: policy deferred the queue")
@@ -243,18 +266,19 @@ func (b *Broker) Resources(ctx context.Context) (*resourcepolicy.Snapshot, error
 	return out, rows.Err()
 }
 
-// PreviousHandoff returns the handoff immediately preceding ri, fenced by its Flight and org.
+// PreviousHandoff returns the newest handoff before ri, fenced by its Flight and org, when ri
+// continues one.
 func (b *Broker) PreviousHandoff(ctx context.Context, ri Task) (string, error) {
 	return previousHandoff(ctx, b.store, ri)
 }
 
 func previousHandoff(ctx context.Context, db rowQuerier, ri Task) (string, error) {
-	if ri.Continues != ContinuesHandoff {
+	if ri.Continues != ContinuesHandoff && ri.Continues != NeedHandoffLimit {
 		return "", nil
 	}
 	var handoff string
 	err := db.QueryRowContext(ctx, `SELECT handoff FROM runner_runs WHERE org = ? AND flight = ?
-		AND generation = ? AND state = ?`, ri.Org, ri.Flight, ri.Generation-1, string(StateHandoff)).Scan(&handoff)
+		AND generation < ? AND state = ? ORDER BY generation DESC LIMIT 1`, ri.Org, ri.Flight, ri.Generation, string(StateHandoff)).Scan(&handoff)
 	if err != nil {
 		return "", fmt.Errorf("read preceding session handoff: %w", err)
 	}
@@ -293,7 +317,7 @@ func (b *Broker) ReconcileResourcePacing(ctx context.Context) error {
 				d.Reason = usage.StopReason()
 			case pace:
 				d.Reason = "projected_runway"
-				d.Concurrent, d.Routing = resourcepolicy.PacedConcurrency(orgLimit, limits.PaceConcurrency), "no_eligible_class"
+				d.Concurrent = resourcepolicy.PacedConcurrency(orgLimit, limits.PaceConcurrency)
 			case deferWork:
 				d.Reason = "projected_runway"
 			}

@@ -96,7 +96,8 @@
           "minimum": 1,
           "maximum": 86400
         },
-        "maxSessions": {
+        "maxHandoffs": {
+          "description": "Sessions a handoff may start in a row on one Flight before lucy holds the Flight for the owner; 8 when a session limit is set. An owner's answer starts the count again.",
           "type": "integer",
           "minimum": 1,
           "maximum": 10000
@@ -167,7 +168,8 @@
           "minimum": 1,
           "maximum": 86400
         },
-        "maxSessions": {
+        "maxHandoffs": {
+          "description": "Sessions a handoff may start in a row on one Flight before lucy holds the Flight for the owner; 8 when a session limit is set. An owner's answer starts the count again.",
           "type": "integer",
           "minimum": 1,
           "maximum": 10000

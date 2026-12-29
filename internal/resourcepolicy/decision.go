@@ -45,7 +45,6 @@ type Decision struct {
 	Reason     string `json:"reason"`
 	NonUrgent  bool   `json:"defer_non_urgent,omitempty"`
 	Concurrent int    `json:"paced_concurrency,omitempty"`
-	Routing    string `json:"routing,omitempty"`
 	CheckLevel string `json:"check_level,omitempty"`
 }
 
@@ -110,9 +109,6 @@ func (d Decision) Summary() string {
 	}
 	if d.Concurrent > 0 {
 		text += fmt.Sprintf(", pace to %d concurrent", d.Concurrent)
-	}
-	if d.Routing != "" {
-		text += ", no eligible cheaper class"
 	}
 	if d.CheckLevel != "" {
 		text += ", checks " + d.CheckLevel

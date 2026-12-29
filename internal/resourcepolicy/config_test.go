@@ -37,7 +37,7 @@ spec:
 		t.Fatalf("load policy: %v", err)
 	}
 	org, limits := cfg.Effective("acme", "web")
-	if org != 2 || limits.Concurrency != 4 || limits.MaxTurns != 100 || limits.DailyTokens != 75 || limits.MaxSessions <= 0 {
+	if org != 2 || limits.Concurrency != 4 || limits.MaxTurns != 100 || limits.DailyTokens != 75 || limits.MaxHandoffs != 8 {
 		t.Fatalf("effective org %d, project %+v", org, limits)
 	}
 	_, fallback := cfg.Effective("acme", "another")

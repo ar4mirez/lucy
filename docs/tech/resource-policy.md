@@ -2,7 +2,7 @@
 id: tech-resource-policy
 title: Daemon resource policy
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-ORG-008]
 ---
@@ -27,7 +27,7 @@ spec:
     maxTurns: 100
     maxContextTokens: 120000
     maxWallSeconds: 1800
-    maxSessions: 6
+    maxHandoffs: 6
     handoffSeconds: 30
     dailyTokens: 1000000
     weeklyTokens: 4000000
@@ -56,8 +56,8 @@ limit for a container still applies.
 
 Scalar fields inherit independently. Class entries merge by key. Machine bounds cap the same
 resource values downstream, and `full` on a machine class is a floor. An omitted setting with
-no inherited value is unlimited, except that bounded sessions default to eight per Flight and
-30 seconds for their handoff. A machine pacing threshold is a floor because a higher percentage
+no inherited value is unlimited, except that bounded sessions default to 30 seconds for their handoff
+and eight handoffs in a row. A machine pacing threshold is a floor because a higher percentage
 applies the concurrency reduction sooner.
 
 ## Admission and runway
@@ -79,7 +79,7 @@ lucy projects time to exhaustion from the recorded total and elapsed time in eac
 exhaustion is projected before reset, Flights wait unless their owner-configured
 `metadata.labels.urgency` is `urgent`. If runway falls below `paceThresholdPercent` of the time
 to reset (default 50), the broker further caps concurrent leases at `paceConcurrency` (default
-one). It records that no class is eligible for less expensive routing. Pacing leaves live work
+one). Moving classes to cheaper settings comes with issue 133. Pacing leaves live work
 running. Alerts, deferrals and admissions appear as `resource.decision` events with their recorded usage and
 applicable limits. Repeated polls
 of the same decision add no duplicate resource event.
@@ -126,7 +126,13 @@ owner's answer does not count.
   clean, at the commit lucy took from the run's Git socket. A new Pilot generation then receives the
   handoff and the [retry checkout](retry.md). A missing handoff, or a checkpoint that does not match,
   holds the Flight for the owner with that reason and starts no successor.
-- **The last allowed session's** work remains available if the session cap ends the Flight.
+- **A stop wins.** If the owner cancels, or the Pilot timeout ends the run, before its handoff is
+  finished, the run ends stopped and no successor starts. Its checkpoint and handoff text are kept.
+- **Automatic replacement is bounded.** `maxHandoffs` (default eight once a session limit is set) is how
+  many sessions a handoff may start in a row on one Flight. Refresh, validation and review-only runs
+  and replacements of lost sessions are not counted. An owner's answer or retry, or a new refresh,
+  starts the count again. At the bound lucy starts no session: the Flight waits for the owner with
+  `handoff_limit`, its work and last handoff kept, and an answer starts a new session from them.
 
 ### Kept container checkouts
 
@@ -134,6 +140,7 @@ A bounded Pilot's container checkout ends in `-checkpoint`, and the run's events
 start. The shim removes it when the run ends done, or when its state shows lucy has all of the work.
 It stays when the run needs the owner, when it holds work lucy has not taken, when its shim was
 killed or lost its runner, and whenever its state cannot be read. The events then say it was kept.
+Until it is removed, the org's later runs in that container can read it.
 
 lucy never sweeps a kept checkout. To remove one, find its path with
 `lucy events --run '<org>/<run>'`, recover what you need, then delete that one directory from a shell in

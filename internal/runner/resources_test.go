@@ -187,3 +187,30 @@ func TestResourceHostHandoffNeedsACleanCheckpointOnItsBranch(t *testing.T) {
 		})
 	}
 }
+
+// A Pilot stopped after it wrote its handoff ends stopped, and its notes are kept.
+func TestResourceStopKeepsTheHandoffText(t *testing.T) {
+	pf := newProc(t)
+	pf.ex.Harness = claudecode.Adapter{}
+	harnessLogin(t, pf.root)
+	l := procLease("harness-on - " + sessionScript(t, scriptHandoff))
+	l.Policy.Session = resourcepolicy.Session{Turns: 1, HandoffSeconds: 20}
+	x, err := pf.ex.Start(context.Background(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pe := x.(*processExecution)
+	deadline := time.Now().Add(15 * time.Second)
+	for written := false; !written; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the Pilot never handed off")
+		}
+		pe.mu.Lock()
+		written = pe.session.handoff != ""
+		pe.mu.Unlock()
+	}
+	x.Stop()
+	if lines, res := drain(t, x); res.Outcome != OutcomeStopped || res.Handoff != "Continue with the parser." {
+		t.Fatalf("outcome %+v, events %q", res, lines)
+	}
+}

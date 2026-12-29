@@ -2,7 +2,7 @@
 id: D19
 title: "D19: the daemon budgets dispatch and bounds sessions"
 status: accepted
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-ORG-002, LUCY-ORG-003, LUCY-ORG-008, LUCY-RUN-011]
 decided: 2026-12-28
@@ -35,8 +35,8 @@ queue, leases and model usage. Session replacement already fences the earlier ge
   limits continue to gate their own calls using their shared org-day model tally.
 - Project runway from elapsed time and reported tokens in each calendar window. If usage is
   projected to exhaust the allowance before reset, defer work without the owner's urgent
-  label. As runway shortens, cap concurrency and record the cheaper-class inquiry, which has no
-  candidates until proven routing exists. A spent allowance defers every new applicable lease
+  label. As runway shortens, cap concurrency. Moving classes to cheaper settings comes with issue
+  133. A spent allowance defers every new applicable lease
   until the reset. Existing leases may finish. Record changes of deferral or pacing state with
   the reason, including when a hold clears.
 - Read Pilot usage from the event log through a partial index of its usage records. There is no
@@ -55,9 +55,12 @@ queue, leases and model usage. Session replacement already fences the earlier ge
 - The next generation uses the existing retry checkout and its predecessor's handoff, and starts
   only when the checkpoint matches the Pilot's last work. If the handoff fails, keep the work for
   recovery and ask the owner. A container checkout is removed once lucy has its work, and kept, with
-  its location in the run's events, when it does not or cannot tell. A configured maximum session
-  count bounds automatic replacement and owner retries on the Flight. The event log retains
-  the session outcome and its generation across restarts.
+  its location in the run's events, when it does not or cannot tell. A stop recorded
+  before the handoff is finished wins: the run ends stopped and no successor starts.
+- `maxHandoffs`, eight by default, bounds the sessions a handoff starts in a row on one Flight. Only
+  those count, and the owner's answer or retry starts the count again. At the bound the Flight waits
+  for the owner with its work kept; it does not fail. The event log retains the session outcome and
+  its generation across restarts.
 
 ## Consequences
 

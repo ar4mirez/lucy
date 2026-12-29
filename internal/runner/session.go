@@ -12,6 +12,10 @@ import (
 // NeedHandoff means the time for checkpointing a bounded session ended without a usable handoff.
 const NeedHandoff = "handoff_unavailable"
 
+// NeedHandoffLimit is what a flight needs the owner for when its sessions handed off as many times
+// in a row as its policy allows: no further session starts by itself, and the work is kept.
+const NeedHandoffLimit = "handoff_limit"
+
 // ContinuesHandoff identifies a fresh session that will receive a previous Pilot's handoff.
 const ContinuesHandoff = "session_handoff"
 

@@ -93,6 +93,8 @@ func continuesNote(continues string) string {
 		return "The earlier Pilot reached its session limit and left a handoff."
 	case NeedHandoff:
 		return "The earlier Pilot reached its session limit without a usable handoff. Recover its checkpoint if available."
+	case NeedHandoffLimit:
+		return "The earlier Pilots handed off as many times in a row as the owner's policy allows, and the owner has let the work go on."
 	case ContinuesLost:
 		return "The earlier run was lost before it finished."
 	}

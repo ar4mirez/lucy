@@ -689,7 +689,11 @@ func (pe *processExecution) wait() {
 func (pe *processExecution) outcome(err error) *Result {
 	switch {
 	case pe.stopped:
-		return &Result{Outcome: OutcomeStopped, Reason: "stopped"}
+		res := &Result{Outcome: OutcomeStopped, Reason: "stopped"}
+		if pe.handedOff() {
+			res.Handoff = pe.session.handoff
+		}
+		return res
 	case pe.need != "":
 		res := &Result{Outcome: OutcomeNeedsOwner, Need: pe.need, Reason: capText(pe.needReason)}
 		if pe.exit != nil {

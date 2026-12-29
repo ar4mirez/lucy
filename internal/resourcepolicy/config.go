@@ -23,7 +23,7 @@ type Settings struct {
 	MaxTurns             int               `json:"maxTurns,omitempty"`
 	MaxContextTokens     int64             `json:"maxContextTokens,omitempty"`
 	MaxWallSeconds       int               `json:"maxWallSeconds,omitempty"`
-	MaxSessions          int               `json:"maxSessions,omitempty"`
+	MaxHandoffs          int               `json:"maxHandoffs,omitempty"`
 	HandoffSeconds       int               `json:"handoffSeconds,omitempty"`
 	DailyTokens          int64             `json:"dailyTokens,omitempty"`
 	WeeklyTokens         int64             `json:"weeklyTokens,omitempty"`
@@ -98,7 +98,7 @@ func overlay(base, override Settings) Settings {
 	base.MaxTurns = prefer(override.MaxTurns, base.MaxTurns)
 	base.MaxContextTokens = prefer(override.MaxContextTokens, base.MaxContextTokens)
 	base.MaxWallSeconds = prefer(override.MaxWallSeconds, base.MaxWallSeconds)
-	base.MaxSessions = prefer(override.MaxSessions, base.MaxSessions)
+	base.MaxHandoffs = prefer(override.MaxHandoffs, base.MaxHandoffs)
 	base.HandoffSeconds = prefer(override.HandoffSeconds, base.HandoffSeconds)
 	base.DailyTokens = prefer(override.DailyTokens, base.DailyTokens)
 	base.WeeklyTokens = prefer(override.WeeklyTokens, base.WeeklyTokens)
@@ -141,7 +141,7 @@ func (c *Config) Effective(org, project string) (orgConcurrency int, limits Sett
 	limits.MaxTurns = ceiling(limits.MaxTurns, c.Machine.MaxTurns)
 	limits.MaxContextTokens = ceiling(limits.MaxContextTokens, c.Machine.MaxContextTokens)
 	limits.MaxWallSeconds = ceiling(limits.MaxWallSeconds, c.Machine.MaxWallSeconds)
-	limits.MaxSessions = ceiling(limits.MaxSessions, c.Machine.MaxSessions)
+	limits.MaxHandoffs = ceiling(limits.MaxHandoffs, c.Machine.MaxHandoffs)
 	limits.HandoffSeconds = ceiling(limits.HandoffSeconds, c.Machine.HandoffSeconds)
 	limits.DailyTokens = ceiling(limits.DailyTokens, c.Machine.DailyTokens)
 	limits.WeeklyTokens = ceiling(limits.WeeklyTokens, c.Machine.WeeklyTokens)
@@ -159,7 +159,7 @@ func (c *Config) Effective(org, project string) (orgConcurrency int, limits Sett
 		limits.ChecksByClass = classes
 	}
 	if session := limits.Session(); session.Active() {
-		limits.MaxSessions = prefer(limits.MaxSessions, 8)
+		limits.MaxHandoffs = prefer(limits.MaxHandoffs, 8)
 		limits.HandoffSeconds = session.HandoffSeconds
 	}
 	return orgConcurrency, limits

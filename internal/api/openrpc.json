@@ -280,9 +280,6 @@
                       "reason": {
                         "type": "string"
                       },
-                      "routing": {
-                        "type": "string"
-                      },
                       "run": {
                         "type": "string"
                       },
@@ -400,7 +397,7 @@
                           "maxContextTokens": {
                             "type": "integer"
                           },
-                          "maxSessions": {
+                          "maxHandoffs": {
                             "type": "integer"
                           },
                           "maxTurns": {
@@ -1453,7 +1450,7 @@
                   "type": "string"
                 },
                 "continues": {
-                  "description": "How the flight's previous Pilot run ended, when this run follows one: the need it ended needs_owner with (checks_failed, checks_unavailable, review_failed, review_unavailable, push_held, tools_refused, handoff_unavailable), session_handoff for a completed handoff, or lost. The run's worktree already holds that run's commits. A run that follows review_unavailable is a review-only run: it starts no Pilot, runs lucy check on the work, asks for the review and the push gate, and gets no capability.",
+                  "description": "How the flight's previous Pilot run ended, when this run follows one: the need it ended needs_owner with (checks_failed, checks_unavailable, review_failed, review_unavailable, push_held, tools_refused, handoff_unavailable), handoff_limit when its sessions handed off as often in a row as the policy allows, session_handoff for a completed handoff, or lost. The run's worktree already holds that run's commits. A run that follows review_unavailable is a review-only run: it starts no Pilot, runs lucy check on the work, asks for the review and the push gate, and gets no capability.",
                   "type": "string"
                 },
                 "deferred": {
@@ -2057,7 +2054,7 @@
         },
         {
           "name": "handoff",
-          "description": "The bounded session’s untrusted handoff notes.",
+          "description": "The bounded session’s untrusted handoff notes: required when handoff, kept when stopped, refused otherwise.",
           "required": false,
           "schema": {
             "maxLength": 4096,

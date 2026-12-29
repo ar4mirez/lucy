@@ -50,11 +50,11 @@ func writeResources(out io.Writer, r *resourcepolicy.Snapshot) {
 				entry.w.Limit, entry.w.ResetsAt.Format(time.RFC3339), entry.w.RunwaySeconds, entry.w.ProjectedToRunOut)
 		}
 	}
-	fmt.Fprintf(out, "session_limits[%d]{scope,turns,context_tokens,wall_seconds,sessions,handoff_seconds}:\n", len(r.Scopes))
+	fmt.Fprintf(out, "session_limits[%d]{scope,turns,context_tokens,wall_seconds,handoffs,handoff_seconds}:\n", len(r.Scopes))
 	for _, s := range r.Scopes {
 		l := s.Limits
 		fmt.Fprintf(out, "  %s,%d,%d,%d,%d,%d\n", csv(resourceScope(s.Org, s.Project)), l.MaxTurns, l.MaxContextTokens,
-			l.MaxWallSeconds, l.MaxSessions, l.Session().HandoffSeconds)
+			l.MaxWallSeconds, l.MaxHandoffs, l.Session().HandoffSeconds)
 	}
 	var classRows []string
 	for _, s := range r.Scopes {
@@ -90,11 +90,11 @@ func (p *tuiPaneText) resources(row int) {
 			p.add("Projected to run out before reset. Deferring non-urgent work.")
 		}
 		if s.PacedConcurrency > 0 {
-			p.field("pacing", fmt.Sprintf("%d concurrent, no eligible cheaper class", s.PacedConcurrency))
+			p.field("pacing", fmt.Sprintf("%d concurrent", s.PacedConcurrency))
 		}
 		l := s.Limits
-		p.field("session", fmt.Sprintf("%d turns, %d context tokens, %ds wall, %d sessions, %ds handoff",
-			l.MaxTurns, l.MaxContextTokens, l.MaxWallSeconds, l.MaxSessions, l.Session().HandoffSeconds))
+		p.field("session", fmt.Sprintf("%d turns, %d context tokens, %ds wall, %ds handoff, %d handoffs in a row",
+			l.MaxTurns, l.MaxContextTokens, l.MaxWallSeconds, l.Session().HandoffSeconds, l.MaxHandoffs))
 		for _, class := range slices.Sorted(maps.Keys(l.ChecksByClass)) {
 			p.field("checks", untrusted(class+" "+l.ChecksByClass[class]))
 		}

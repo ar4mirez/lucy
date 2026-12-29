@@ -451,7 +451,7 @@ type RunLease struct {
 	Head             string    `json:"head,omitempty" doc:"For a validation run: the pull request's head it validates, at which its slot is checked out. For a refresh run: the head it starts at."`
 	PullRequest      int       `json:"pull_request,omitempty" doc:"For a validation or a refresh run: the pull request whose head it names."`
 	Refresh          string    `json:"refresh,omitempty" doc:"For a refresh run: the pull request's branch. The slot starts at head, the Pilot merges the base into it, and the push gate pushes the commit to this branch."`
-	Continues        string    `json:"continues,omitempty" doc:"How the flight's previous Pilot run ended, when this run follows one: the need it ended needs_owner with (checks_failed, checks_unavailable, review_failed, review_unavailable, push_held, tools_refused, handoff_unavailable), session_handoff for a completed handoff, or lost. The run's worktree already holds that run's commits. A run that follows review_unavailable is a review-only run: it starts no Pilot, runs lucy check on the work, asks for the review and the push gate, and gets no capability."`
+	Continues        string    `json:"continues,omitempty" doc:"How the flight's previous Pilot run ended, when this run follows one: the need it ended needs_owner with (checks_failed, checks_unavailable, review_failed, review_unavailable, push_held, tools_refused, handoff_unavailable), handoff_limit when its sessions handed off as often in a row as the policy allows, session_handoff for a completed handoff, or lost. The run's worktree already holds that run's commits. A run that follows review_unavailable is a review-only run: it starts no Pilot, runs lucy check on the work, asks for the review and the push gate, and gets no capability."`
 	Guidance         string    `json:"guidance,omitempty" doc:"What the owner has told the flight's earlier Pilots, in the owner's words, for a Pilot to be told with its goal; held in the daemon's memory only. Empty while deferred is true: a run placed in a container gets it from runner.placed with its goal."`
 	Fence            int64     `json:"fence" doc:"The fencing token: name it on every heartbeat and finish. Fences only grow; an old one is refused."`
 	ExpiresAt        time.Time `json:"expires_at" doc:"When the lease expires unless renewed, UTC."`
@@ -561,7 +561,7 @@ type FinishParams struct {
 	Report     string `json:"report,omitempty" lucy:"maxlen=16384" doc:"When a research run is done, and only then: its report, what it found. Untrusted: kept as text, shown escaped, never given to another Pilot."`
 	Branch     string `json:"branch,omitempty" lucy:"maxlen=255" doc:"When done, the branch the run pushed the commit to, as push.request cleared it."`
 
-	Handoff string `json:"handoff,omitempty" lucy:"maxlen=4096" doc:"The bounded session’s untrusted handoff notes."`
+	Handoff string `json:"handoff,omitempty" lucy:"maxlen=4096" doc:"The bounded session’s untrusted handoff notes: required when handoff, kept when stopped, refused otherwise."`
 }
 
 // FinishResult answers runner.finish.

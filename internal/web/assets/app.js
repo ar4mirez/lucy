@@ -230,7 +230,7 @@ function showResources(root, policy) {
     }
     details.append(el("dt", "Session limits"), el("dd",
       `${limits.maxTurns || "unlimited"} turns, ${limits.maxContextTokens || "unlimited"} context tokens, ` +
-      `${limits.maxWallSeconds || "unlimited"} wall seconds, ${limits.maxSessions || "unlimited"} sessions` +
+      `${limits.maxWallSeconds || "unlimited"} wall seconds, ${limits.maxHandoffs || "unlimited"} handoffs in a row` +
       (limits.handoffSeconds ? `, ${limits.handoffSeconds}s for handoff` : "")));
     const levels = Object.entries(limits.checksByClass || {}).map(([name, level]) => `${name} ${level}`);
     if (levels.length) {
@@ -252,7 +252,6 @@ function showResources(root, policy) {
       const actions = [d.reason.replaceAll("_", " ")];
       if (d.defer_non_urgent) actions.push("defer non-urgent");
       if (d.paced_concurrency) actions.push(`cap ${d.paced_concurrency} concurrent`);
-      if (d.routing) actions.push("no eligible cheaper class");
       if (d.check_level) actions.push(`checks ${d.check_level}`);
       list.append(el("li", `${d.org}/${d.run || d.project || "*"} — ${actions.join(", ")}`));
     }

@@ -211,7 +211,7 @@ const ContinuesLost = "lost"
 
 // validContinues reports whether c is a value Task.Continues may hold.
 func validContinues(c string) bool {
-	return c == "" || c == ContinuesLost || c == ContinuesHandoff || KnownNeed(c)
+	return c == "" || c == ContinuesLost || c == ContinuesHandoff || c == NeedHandoffLimit || KnownNeed(c)
 }
 
 // ReviewOnly reports whether the run is a ship run that follows one whose work passed lucy check
@@ -330,7 +330,7 @@ type Event struct {
 
 // Result is how a run ended, as its runner reports it.
 type Result struct {
-	Handoff string  // untrusted Pilot notes, only for a bounded session ending handoff
+	Handoff string  // untrusted Pilot notes, for a bounded session ending handoff, or stopped after it wrote them
 	Outcome Outcome `json:"outcome"`
 	PR      int     `json:"pr,omitempty"`     // refused: no run reports a pull request (lucy's push gate delivers its work)
 	Reason  string  `json:"reason,omitempty"` // when not done: why; untrusted text

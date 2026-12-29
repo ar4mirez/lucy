@@ -57,7 +57,7 @@ func (f *policyFixture) reopen() {
 	}
 	now := func() time.Time { return f.now }
 	st, err := eventstore.Open(context.Background(), filepath.Join(f.dir, "lucy", "lucy.db"),
-		eventstore.Options{Registry: reg, Projectors: Projectors(), Now: now})
+		eventstore.Options{Registry: reg, Projectors: Projectors(), Now: now, SnapshotDir: filepath.Join(f.dir, "lucy", "state")})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -257,10 +257,10 @@ func TestResourceBudgetUsageSurvivesRestartAndResets(t *testing.T) {
 	}
 }
 
-func TestResourceSessionHandoffSurvivesRestartAndIsCapped(t *testing.T) {
+func TestResourceSessionHandoffSurvivesRestartAndIsBounded(t *testing.T) {
 	f := newPolicyFixture(t)
 	ctx := context.Background()
-	cfg := testResources(t, "  defaults: { maxTurns: 10, maxSessions: 2 }")
+	cfg := testResources(t, "  defaults: { maxTurns: 10, maxHandoffs: 1 }")
 	f.b.SetResourcePolicy(cfg)
 	job := policyTask("flight")
 	job.Run = runner.RunID(job.Flight, 1)
@@ -301,8 +301,48 @@ func TestResourceSessionHandoffSurvivesRestartAndIsCapped(t *testing.T) {
 	if _, ok, err := f.b.Lease(ctx, "worker", runner.PlacementHost, "acme", runner.MinTTL); ok || err != nil {
 		t.Fatalf("over cap lease = %v, %v", ok, err)
 	}
-	if ri := f.run(id); ri.State != runner.StateFailed || ri.ResourceDecision.Reason != "session_count" {
-		t.Fatalf("cap outcome = %+v", ri)
+	if ri := f.run(id); ri.State != runner.StateNeedsOwner || ri.Reason != runner.NeedHandoffLimit ||
+		ri.ResourceDecision.Reason != runner.NeedHandoffLimit {
+		t.Fatalf("outcome at the bound = %+v", ri)
+	}
+}
+
+// Only a session that a handoff started counts: runs that a refresh, a validation, a loss or a
+// review that could not run started are leased however many there are.
+func TestResourceHandoffBoundCountsNothingElse(t *testing.T) {
+	head := strings.Repeat("a", 40)
+	for name, kind := range map[string]runner.Task{
+		"refresh":            {Refresh: "lucy/flight-1", Head: head, PullRequest: 3},
+		"validation":         {Delivery: tower.DeliveryValidate, Head: head, PullRequest: 3},
+		"lost":               {Continues: tower.ContinuesLost},
+		"review unavailable": {Continues: runner.NeedReviewUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPolicyFixture(t)
+			ctx := context.Background()
+			f.b.SetResourcePolicy(testResources(t, "  defaults: { maxTurns: 10, maxHandoffs: 1 }"))
+			next := func(generation int, job runner.Task) runner.Lease {
+				t.Helper()
+				job.Run, job.Org, job.Project, job.Flight = runner.RunID("flight", generation), "acme", "web", "flight"
+				job.Generation, job.Goal = generation, "test the work"
+				if err := f.b.Submit(ctx, job); err != nil {
+					t.Fatal(err)
+				}
+				return f.lease("worker", runner.MinTTL)
+			}
+			end := func(l runner.Lease, res runner.Result) {
+				t.Helper()
+				if err := f.b.Finish(ctx, l.Runner, l.Run, l.Fence, res); err != nil {
+					t.Fatal(err)
+				}
+			}
+			end(next(1, runner.Task{}), runner.Result{Outcome: runner.OutcomeLost})
+			for generation := 2; generation < 6; generation++ {
+				end(next(generation, kind), runner.Result{Outcome: runner.OutcomeLost})
+			}
+			end(next(6, runner.Task{Continues: tower.ContinuesLost}), runner.Result{Outcome: runner.OutcomeHandoff, Reason: "turns", Handoff: "Continue."})
+			next(7, runner.Task{Continues: runner.ContinuesHandoff})
+		})
 	}
 }
 
@@ -397,7 +437,7 @@ func TestResourcePacingRecordsAlertsAndRecoveryWithoutARunner(t *testing.T) {
 		t.Fatalf("pacing decisions: %+v, %v", s, err)
 	}
 	cleared, reduced, alert := s.Decisions[0], s.Decisions[1], s.Decisions[2]
-	if cleared.Reason != "available" || reduced.Concurrent != 1 || reduced.Routing != "no_eligible_class" ||
+	if cleared.Reason != "available" || reduced.Concurrent != 1 ||
 		!alert.NonUrgent || alert.Concurrent != 0 || alert.Usage == nil || alert.Usage.Daily.Used != 55 {
 		t.Fatalf("pacing did not record the expected stages: %+v", s.Decisions)
 	}

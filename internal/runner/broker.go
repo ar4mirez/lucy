@@ -780,7 +780,8 @@ func (b *Broker) Guidance(run string) string {
 	return b.guidance[run]
 }
 
-// Finish ends runner's run with its result.
+// Finish ends runner's run with its result. A stop requested before a handoff is finished wins: the
+// run ends stopped, its notes kept, and no session continues it.
 func (b *Broker) Finish(ctx context.Context, runner, run string, fence int64, res Result) error {
 	if !res.Outcome.Valid() {
 		return fmt.Errorf("%w: outcome %q", ErrInvalid, res.Outcome)
@@ -798,8 +799,9 @@ func (b *Broker) Finish(ctx context.Context, runner, run string, fence int64, re
 	if (res.Commit != "" || res.Branch != "") && res.Outcome != OutcomeDone {
 		return fmt.Errorf("%w: only a done run reports a pushed commit", ErrInvalid)
 	}
-	if (strings.TrimSpace(res.Handoff) != "") != (res.Outcome == OutcomeHandoff) || len(res.Handoff) > MaxHandoffBytes {
-		return fmt.Errorf("%w: a handoff outcome requires notes of at most %d bytes", ErrInvalid, MaxHandoffBytes)
+	notes := strings.TrimSpace(res.Handoff) != ""
+	if notes != (res.Outcome == OutcomeHandoff) && (!notes || res.Outcome != OutcomeStopped) || len(res.Handoff) > MaxHandoffBytes {
+		return fmt.Errorf("%w: a handoff outcome requires notes of at most %d bytes, and only it and a stopped run carry them", ErrInvalid, MaxHandoffBytes)
 	}
 	if res.Report != "" && res.Outcome != OutcomeDone {
 		return fmt.Errorf("%w: only a done run reports a report", ErrInvalid)
@@ -808,7 +810,10 @@ func (b *Broker) Finish(ctx context.Context, runner, run string, fence int64, re
 		return fmt.Errorf("%w: a report is at most %d bytes", ErrInvalid, tower.MaxReportBytes)
 	}
 	err := b.held(ctx, runner, run, fence, func(tx *eventstore.Tx, ri RunInfo) error {
-		if res.Outcome == OutcomeHandoff && (!ri.Policy.Session.Active() || ri.Validation() || ri.ReviewOnly() || ri.Stop || ri.Unplaced()) {
+		if res.Outcome == OutcomeHandoff && ri.Stop {
+			res.Outcome, res.Reason = OutcomeStopped, "stopped"
+		}
+		if res.Outcome == OutcomeHandoff && (!ri.Policy.Session.Active() || ri.Validation() || ri.ReviewOnly() || ri.Unplaced()) {
 			return fmt.Errorf("%w: only a live, bounded Pilot can hand off", ErrInvalid)
 		}
 		if res.Outcome == OutcomeDone && ri.Unplaced() {

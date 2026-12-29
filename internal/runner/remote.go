@@ -20,9 +20,9 @@ type Remote struct {
 
 var _ Protocol = Remote{}
 
-// remoteError maps the API's fenced, sandbox_busy, container_busy, runner_org, host_org and
-// placement_proof errors back to ErrFenced, ErrSandboxBusy, ErrContainerBusy, ErrRunnerOrg,
-// ErrHostOrg and ErrPlacementProof.
+// remoteError maps the API's fenced, sandbox_busy, container_busy, runner_org, host_org,
+// placement_proof and invalid params errors back to ErrFenced, ErrSandboxBusy, ErrContainerBusy,
+// ErrRunnerOrg, ErrHostOrg, ErrPlacementProof and ErrInvalid.
 func remoteError(err error) error {
 	var ae *api.Error
 	if errors.As(err, &ae) {
@@ -39,6 +39,8 @@ func remoteError(err error) error {
 			return errors.Join(ErrHostOrg, err)
 		case api.CodePlacementProof:
 			return errors.Join(ErrPlacementProof, err)
+		case api.CodeInvalidParams:
+			return errors.Join(ErrInvalid, err)
 		}
 	}
 	return err

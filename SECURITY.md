@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 52
+version: 53
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -216,8 +216,8 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
   with the checkout, by the same guarded removal.
 - **Pilot checkout cleanup.** The shim makes the run's own directory after placement, refusing an
   existing one, and removes it by the guarded removal after the program exits; a refusal leaves
-  the outcome unchanged. A killed shim's checkout stays until swept. A
-  [bounded Pilot checkout](docs/tech/resource-policy.md) stays in its org for work lucy lacks.
+  the outcome unchanged. The org's later runs can read a killed shim's checkout
+  until it is swept, and a [kept checkpoint](docs/tech/resource-policy.md) until the owner deletes it.
 - **Container operations are guarded.** The daemon starts, restarts or stops an org's container
   only through that org's Sandbox binding, and only on a recorded policy clearance (the
   `container` action kind): `lucy sandbox up|restart|down` (`sandbox.request`, admin scope, which
