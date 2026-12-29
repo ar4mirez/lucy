@@ -56,6 +56,8 @@ func trackNote(f api.FlightInfo, placed bool) string {
 		note = "holding: waits on your approval"
 	case !placed:
 		note = "state " + untrusted(f.State) + " is not on the path"
+	case strings.HasPrefix(f.Waiting, "resource policy"):
+		note = "deferred by the resource policy"
 	case f.Waiting != "":
 		note = "waiting: no runner"
 	}

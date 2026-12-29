@@ -87,6 +87,26 @@ func resourceDecision(cfg *resourcepolicy.Config, ri RunInfo, counts leasesBySco
 	return d, limits
 }
 
+// deferral decides ri's admission by the policy, leases and usage as they are now, and reports
+// whether the policy holds it. The recorded decision is only as new as the last runner that asked.
+func (b *Broker) deferral(ctx context.Context, ri RunInfo) (resourcepolicy.Decision, bool, error) {
+	cfg := b.resources.Load()
+	if cfg == nil || ri.State != StateQueued {
+		return resourcepolicy.Decision{}, false, nil
+	}
+	now := b.now()
+	counts, err := countLeases(ctx, b.store)
+	if err != nil {
+		return resourcepolicy.Decision{}, false, err
+	}
+	daily, weekly, err := resourcepolicy.ReadUsage(ctx, b.store, ri.Org, now)
+	if err != nil {
+		return resourcepolicy.Decision{}, false, err
+	}
+	d, _ := resourceDecision(cfg, ri, counts, now, daily, weekly)
+	return d, d.Reason != "admitted", nil
+}
+
 // oldestAdmissible scans the queue in original order. Placement still determines the set the
 // asking runner can serve. A deferred entry keeps its queue sequence and lease-free state.
 func (b *Broker) oldestAdmissible(ctx context.Context, tx *eventstore.Tx, cfg *resourcepolicy.Config, org string, placement Placement, now time.Time) (RunInfo, error) {
@@ -194,7 +214,8 @@ func handoffsInARow(ctx context.Context, tx *eventstore.Tx, ri Task) (int, error
 
 var errResourcesDeferred = errors.New("runner: policy deferred the queue")
 
-// Resources returns the live resource status and recent recorded admission decisions.
+// Resources returns the live resource status, recent recorded admission decisions, and what holds
+// each older queued run now.
 func (b *Broker) Resources(ctx context.Context) (*resourcepolicy.Snapshot, error) {
 	cfg := b.resources.Load()
 	if cfg == nil {
@@ -242,10 +263,10 @@ func (b *Broker) Resources(ctx context.Context) (*resourcepolicy.Snapshot, error
 		WITH recent AS (
 			SELECT seq, payload FROM events WHERE type = 'resource.decision' ORDER BY seq DESC LIMIT 50
 		)
-		SELECT payload FROM (
-			SELECT seq, payload FROM recent
+		SELECT run, payload FROM (
+			SELECT seq, '' AS run, payload FROM recent
 			UNION ALL
-			SELECT queued_seq, resource_decision FROM runner_runs
+			SELECT queued_seq, run, resource_decision FROM runner_runs
 			WHERE state = ? AND resource_decision != '{}' AND resource_decision NOT IN (SELECT payload FROM recent)
 		) ORDER BY seq DESC`, string(StateQueued))
 	if err != nil {
@@ -253,10 +274,25 @@ func (b *Broker) Resources(ctx context.Context) (*resourcepolicy.Snapshot, error
 	}
 	defer rows.Close() //nolint:errcheck // read-only
 	for rows.Next() {
+		var run string
 		var data []byte
 		var d resourcepolicy.Decision
-		if err := rows.Scan(&data); err != nil {
+		if err := rows.Scan(&run, &data); err != nil {
 			return nil, err
+		}
+		if run != "" {
+			ri, err := b.Run(ctx, run)
+			if err != nil {
+				return nil, err
+			}
+			now, deferred, err := b.deferral(ctx, ri)
+			if err != nil {
+				return nil, err
+			}
+			if deferred {
+				out.Decisions = append(out.Decisions, now)
+			}
+			continue
 		}
 		if err := json.Unmarshal(data, &d); err != nil {
 			return nil, fmt.Errorf("decode resource decision: %w", err)

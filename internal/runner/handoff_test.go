@@ -199,3 +199,78 @@ func TestHandoffsInARowHoldTheFlight(t *testing.T) {
 	session(handedOff, false)
 	held()
 }
+
+// What a queued flight waits for is what holds it now: once the policy lets the run go, with no
+// runner left to ask for it, the owner is told that a runner is missing and not the old deferral.
+func TestAStaleDeferralDoesNotHideAMissingRunner(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		clear func(w *world)
+	}{
+		{"window reset", func(w *world) {
+			now := w.sim.Clock.Now()
+			w.sim.Clock.Advance(now.Truncate(24 * time.Hour).Add(24*time.Hour - time.Minute).Sub(now))
+			if err := w.tower.Step(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			w.sim.Clock.Advance(time.Minute)
+		}},
+		{"allowance raised", func(w *world) {
+			w.broker.SetResourcePolicy(&resourcepolicy.Config{Defaults: resourcepolicy.Settings{DailyTokens: 1_000_000}})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			w := boundedWorld(t, resourcepolicy.Settings{DailyTokens: 100})
+			waiting := func(want string) {
+				t.Helper()
+				if err := w.tower.Step(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if got := w.flight("f1").Waiting; got != want {
+					t.Fatalf("the flight waits for %q, want %q", got, want)
+				}
+			}
+			listed := func() bool {
+				t.Helper()
+				s, err := w.broker.Resources(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, d := range s.Decisions {
+					if d.Run == "f1#1" {
+						return true
+					}
+				}
+				return false
+			}
+			if _, err := w.store.Append(ctx, supervise.Stream("acme"), eventstore.AnyVersion, "daemon",
+				supervise.Called{Tier: "small", InputTokens: 100, Day: supervise.Day(w.sim.Clock.Now())}); err != nil {
+				t.Fatal(err)
+			}
+			w.dispatch("f1")
+			waiting("")
+			if _, ok, err := w.broker.Lease(ctx, "alpha", runner.PlacementHost, "acme", 0); ok || err != nil {
+				t.Fatalf("leased past the budget: %t, %v", ok, err)
+			}
+			for range 50 { // newer decisions than the run's own
+				if _, err := w.store.Append(ctx, "resources/other/", eventstore.AnyVersion, "daemon",
+					resourcepolicy.Decision{Org: "other", Reason: "available"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.sim.Clock.Advance(10 * time.Minute)
+			waiting("resource policy deferred dispatch: daily_budget")
+			if !listed() {
+				t.Fatal("the status does not show what holds the queued run")
+			}
+			tc.clear(w)
+			waiting("")
+			if listed() {
+				t.Fatal("the status still shows the old deferral")
+			}
+			w.sim.Clock.Advance(tower.DefaultRunnerWait)
+			waiting(tower.NoRunnerText("acme", "f1#1"))
+		})
+	}
+}

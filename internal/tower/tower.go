@@ -721,6 +721,9 @@ func (t *Tower) watchPilot(ctx context.Context, f *flight) error {
 	case PilotQueued:
 		// No runner has taken the run. That is the owner's to fix, not the flight's failure: the run
 		// stays queued, so a runner that appears leases it, and nothing times out into a grounding.
+		if rep.Waiting != "" {
+			f.progress = t.cfg.Clock.Now() // the wait for a runner starts once the policy lets the run go
+		}
 		f.noRunner = rep.Waiting == "" && f.state == StateFlying && t.cfg.Clock.Now().Sub(f.progress) >= t.cfg.RunnerWait
 	case PilotRunning:
 		last := f.progress
