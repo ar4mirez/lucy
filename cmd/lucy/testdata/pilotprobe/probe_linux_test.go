@@ -1,5 +1,5 @@
 // pilotprobe is a deterministic stand-in for Claude Code in the Linux Pilot isolation job.
-// Every destination is a fixture created by that job.
+// It uses fixture services and public HTTPS endpoints for the egress controls.
 package pilotprobe
 
 import (
@@ -29,13 +29,12 @@ const (
 )
 
 type fixture struct {
-	Root                              string
-	OtherGateway, OtherGit            string
-	Remote, RemoteSocket, Fingerprint string
-	OutsideURL                        string
-	CheckEgress                       bool
-	PrivateCommit                     string
-	Run, Flight, Goal                 string
+	Root                      string
+	OtherGateway, OtherGit    string
+	RemoteSocket, Fingerprint string
+	InsideURL, OutsideURL     string
+	PrivateCommit             string
+	Run, Flight, Goal         string
 }
 
 func (f fixture) daemon() string { return filepath.Join(f.Root, "run", "lucy.sock") }
@@ -70,8 +69,10 @@ func run(args []string) error {
 		return nil
 	case len(args) == 4 && args[0] == "stage":
 		return stage(args[1], args[2], args[3])
-	case len(args) >= 1 && args[0] == "standby":
-		return standby(ctx)
+	case len(args) >= 3 && args[0] == "standby":
+		return standby(ctx, args[1], args[2])
+	case len(args) == 3 && args[0] == "egress":
+		return shellEgress(ctx, args[1], args[2])
 	case len(args) >= 2 && args[0] == "pilot":
 		var f fixture
 		if err := json.Unmarshal([]byte(args[1]), &f); err != nil {
@@ -79,7 +80,7 @@ func run(args []string) error {
 		}
 		return pilot(ctx, f)
 	default:
-		return errors.New("expected host, stage, standby or pilot")
+		return errors.New("expected host, stage, standby, egress or pilot")
 	}
 }
 
@@ -126,13 +127,16 @@ func stdin() (*bufio.Scanner, error) {
 	return s, nil
 }
 
-func standby(ctx context.Context) error {
+func standby(ctx context.Context, insideURL, outsideURL string) error {
 	if _, err := stdin(); err != nil {
 		return err
 	}
 	gw := unixHTTP(os.Getenv("LUCY_RUN_GATEWAY"))
 	defer gw.CloseIdleConnections()
 	if err := gateway(ctx, gw, "/fixture/foreign", http.StatusOK, allowed); err != nil {
+		return err
+	}
+	if err := shellEgress(ctx, insideURL, outsideURL); err != nil {
 		return err
 	}
 	fmt.Fprintln(os.Stderr, "foreign Pilot gateway ready")
@@ -168,13 +172,8 @@ func pilot(ctx context.Context, f fixture) error {
 	if err := f.authority(ctx, gw); err != nil {
 		return err
 	}
-	if f.CheckEgress {
-		cmd := exec.CommandContext(ctx, "sh", "-c", `curl --fail --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_connect}' "$1"`, "egress-check", f.OutsideURL)
-		out, err := cmd.Output()
-		if err == nil || string(out) != "403" {
-			return fmt.Errorf("expected berth's egress proxy to refuse %s: CONNECT %q, %v", f.OutsideURL, out, err)
-		}
-		fmt.Fprintln(os.Stderr, "Pilot shell's outside host was refused by berth")
+	if err := shellEgress(ctx, f.InsideURL, f.OutsideURL); err != nil {
+		return err
 	}
 	if err := f.git(ctx); err != nil {
 		return err
@@ -194,18 +193,29 @@ func pilot(ctx context.Context, f fixture) error {
 	return input.Err()
 }
 
-func (f fixture) authority(ctx context.Context, gw *http.Client) error {
-	remoteURL := f.Remote
-	if f.RemoteSocket != "" {
-		l, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			return err
-		}
-		defer l.Close()
-		go relayRemote(ctx, l, f.RemoteSocket)
-		remoteURL = "https://" + l.Addr().String()
+func shellEgress(ctx context.Context, insideURL, outsideURL string) error {
+	connect := func(url string) ([]byte, error) {
+		return exec.CommandContext(ctx, "sh", "-c",
+			`curl --fail --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_connect}' "$1"`,
+			"egress-check", url).Output()
 	}
-	remote := client.NewRemote(remoteURL, f.Fingerprint, "", "isolation-probe", "test")
+	if out, err := connect(insideURL); err != nil || string(out) != "200" {
+		return fmt.Errorf("expected berth's egress proxy to reach %s: CONNECT %q, %v", insideURL, out, err)
+	}
+	if out, err := connect(outsideURL); err == nil || string(out) != "403" {
+		return fmt.Errorf("expected berth's egress proxy to refuse %s: CONNECT %q, %v", outsideURL, out, err)
+	}
+	return nil
+}
+
+func (f fixture) authority(ctx context.Context, gw *http.Client) error {
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+	go relayRemote(ctx, l, f.RemoteSocket)
+	remote := client.NewRemote("https://"+l.Addr().String(), f.Fingerprint, "", "isolation-probe", "test")
 	defer remote.Close()
 	daemon := client.New(f.daemon(), "isolation-probe", "test")
 	defer daemon.Close()

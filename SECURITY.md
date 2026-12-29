@@ -2,7 +2,7 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 53
+version: 54
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
@@ -257,16 +257,14 @@ with the runner on the host ([D16](docs/decisions/D16-pilots-in-berth-containers
   forge's required checks green as well. It must be fixed, by running checks in a fresh container
   or only after the Pilot's processes have ended, before an autonomous posture or a second class
   ([D17](docs/decisions/D17-takeover-by-task-class.md)).
-- **A Pilot's shell reaches more than git.** A commit is delivered only through the git socket and
-  the push gate. The shell can read ordinary gateway routes and call the model. Its model calls
-  are allowed and metered against the run like harness calls. The gateway refuses forge writes
-  from the shell. With a supporting berth server and image, Pilots and checks start only after
-  berth confirms a declared Runway `spec.egress` within the org's allowlist. Any host in that set,
-  or under its domains, can receive whatever a shell sends. An older server
-  or image leaves the org's firewall as is, even off. `--require-egress` refuses that fallback. A hold
-  can outlast its run and still appears in preflight. The push gate checks the final diff for
-  blocked paths.
-  [Egress](docs/tech/egress.md)
+- **A Pilot's shell reaches more than git.** Commits leave through the git socket and push gate,
+  which checks blocked paths. The shell can read ordinary gateway routes and make model calls
+  metered against the run. The gateway refuses forge writes. With a supporting server and image
+  and a declared `spec.egress`, work waits for a confirmed hold. CI on berth 0.18.0 checks allowed
+  HTTPS, refusal outside two concurrent Pilots' distinct sets, downloads and release on exit. Allowed
+  domains can receive arbitrary shell data, including through DNS. Older servers or images
+  leave the firewall as is, even off. `--require-egress` refuses fallback. Stale holds appear in
+  preflight. [Egress](docs/tech/egress.md)
 - **Host placement is no boundary.** Socket modes keep out other users only. The fixture rule and
   the one host org are what limit it. A host Pilot holds every scope, `sandbox.request` and
   `sandbox.confirm` too, so it could stop a container and confirm it; a container Pilot has no daemon socket.

@@ -21,7 +21,7 @@ func TestCheckouts(t *testing.T) {
 	ctx := context.Background()
 	want := sandbox.Checkout{Prefix: "lucy-0123456789ab-", Repo: "github.com/acme/web", Relay: "/usr/local/bin/lucy", SocketDir: "/run/berth-mounts/lucy"}
 
-	if v, err := c.Version(ctx); err != nil || v != "0.17.0" {
+	if v, err := c.Version(ctx); err != nil || v != "0.18.0" {
 		t.Fatalf("version %q, %v", v, err)
 	}
 	// A repo the org has not registered is refused, with berth's command; lucy registers no repo.

@@ -2,7 +2,7 @@
 id: runbook-containers
 title: Start, restart and stop an org's container
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-003]
 ---
@@ -52,6 +52,18 @@ as it is. Once for each org:
    the entries.
 
 A run that fails with `would quarantine the checkouts` names what is missing.
+
+## Enable held egress
+
+Run `lucy preflight` to install berth 0.18.0. Restart `berth serve` with that binary. When an org
+has no active work, recreate it with the new image using `lucy sandbox restart <org>`. Check for
+server or image warnings with `lucy preflight --check`. Until both support held egress, a runner
+uses the existing org firewall or refuses the run under `--require-egress`.
+
+The new image closes the host bridge and refuses DNS lookups outside the allowlist. Session
+tools must use berth's `HTTPS_PROXY` for allowed HTTPS hosts. Review any tools that depend on
+bridge services or direct network access before recreating an org.
+[Berth upgrade notes](https://github.com/ar4mirez/berth/releases/tag/v0.18.0)
 
 ## What lucy does by itself
 

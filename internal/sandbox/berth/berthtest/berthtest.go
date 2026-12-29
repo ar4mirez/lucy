@@ -230,7 +230,7 @@ func Start(t testing.TB, orgs ...string) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Socket: sock, orgs: map[string]bool{}, started: map[string]string{}, fail: map[string]error{}, version: "0.17.0",
+	s := &Server{Socket: sock, orgs: map[string]bool{}, started: map[string]string{}, fail: map[string]error{}, version: "0.18.0",
 		procs: map[string]map[string]*proc{}, mounts: map[string][]map[string]any{}, tools: map[string][]map[string]any{},
 		inspect: map[string]Inspection{}, repos: map[string][]string{}, checkouts: map[string][]Checkout{}, nextPID: 4000}
 	for _, o := range orgs {

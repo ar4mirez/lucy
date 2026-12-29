@@ -2,7 +2,7 @@
 id: tech-preflight
 title: "lucy: preflight"
 status: active
-version: 13
+version: 14
 owner: ar4mirez
 requirements: [LUCY-OPS-001, LUCY-OPS-002, LUCY-SEC-007, LUCY-CRED-005]
 ---
@@ -22,7 +22,7 @@ request. mise itself, git and a container runtime are OS prerequisites: `--check
 
 | Tool | Pin | Installed |
 |---|---|---|
-| berth | 0.17.0 ([D16](../decisions/D16-pilots-in-berth-containers.md)) | always |
+| berth | 0.18.0 ([D16](../decisions/D16-pilots-in-berth-containers.md)) | always |
 | Claude Code | the adapter's pin, 2.1.332 (`claude`) | always |
 | Node | 26.13.1 | with `--with node`, or with an axi tool |
 | gh-axi, chrome-devtools-axi, lavish-axi | 0.1.52, 0.1.46, 0.1.98 (`npm:`) | with `--with <tool>` |

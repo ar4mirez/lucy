@@ -2,7 +2,7 @@
 id: tech-egress
 title: A Pilot run's egress
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: [LUCY-CRED-001, LUCY-CRED-003, LUCY-SBX-001, LUCY-SBX-002]
 ---
@@ -34,7 +34,7 @@ The org's berth container normally has its firewall allowlist (`berth fw allow`)
 
 ## The berth dependency
 
-Lucy uses berth's API v1 operations for a held narrowing. They require a server and an image built with held egress support. The image can be checked through the API.
+Lucy uses berth's API v1 operations for a held narrowing. The pinned berth 0.18.0 and its image support them. The image can be checked through the API. Berth closes the host bridge and sends session HTTPS traffic through its local proxy, which checks the TLS server name. The mounted Unix sockets for the gateway and git relay stay available. After upgrading the server, recreate an org on the new image when its work has finished. [Container upgrade](../runbooks/containers.md#enable-held-egress)
 
 | Operation | Behaviour |
 |---|---|
@@ -50,4 +50,4 @@ Holders are public identifiers. A caller with write scope can replace the hold o
 - **A reachable host can receive anything the shell sends it.** The set bounds destinations. A package registry may receive data in request paths, headers and bodies. An ordinary gateway route can still be read within its own rules.
 - **DNS follows the held set.** Berth refuses lookups outside the set and permits names under allowed domains, as well as the domains themselves. A lookup under an allowed domain can carry data to that domain's operator.
 - **Processes share the org's container.** See [SECURITY.md](../../SECURITY.md#what-is-left) for limits on what the Pilot and checks can isolate from one another.
-- **Proof.** Contract and runner tests cover responses, refusals, unconfirmed writes and holder-specific cleanup. On berth and an image with held egress, `TestPilotIsolation` requires a Pilot shell to be refused an otherwise reachable host outside the Runway's set and requires a check to download a fresh npm package. CI's pinned berth 0.17.0 exercises the fallback and the other Pilot isolation checks. CI cannot prove either network assertion until its pinned release and image support holding egress.
+- **Proof.** CI's Linux Pilot isolation job requires held egress on real berth 0.18.0. Placed Pilot shells reach the HTTPS host in their own Runway's set and get a proxy refusal for the other otherwise allowlisted host. The test checks that two live runs hold distinct sets in their own orgs, that Pilot and bot checks download a fresh npm package through the allowed registry, and that each org returns to its allowlist after its Pilot exits. Contract and runner tests cover the older-berth fallback, unconfirmed writes and holder-specific cleanup. [Pilot isolation proof](../security/pilot-isolation-proof.md)
