@@ -201,7 +201,7 @@ func (Adapter) Protected() []string { return []string{".claude"} }
 
 // Open implements harness.Adapter: it writes the goal as the session's first user message.
 func (Adapter) Open(in io.WriteCloser, s harness.Session) (harness.Conn, error) {
-	c := &conn{metered: s.Metered, measured: map[string]struct{}{}, handoffOnly: s.HandoffOnly, in: in, permit: s.Permit, mediateCommand: s.MediateCommand}
+	c := &conn{metered: s.Metered, measured: map[string]struct{}{}, handoffOnly: s.HandoffOnly, checkpoint: s.Checkpoint, in: in, permit: s.Permit, mediateCommand: s.MediateCommand}
 	if err := c.write(initialize()); err != nil {
 		return nil, err
 	}
@@ -384,6 +384,9 @@ func (c *conn) measure(m message, evs []harness.Event) []harness.Event {
 	}
 	e := ev(harness.Activity, "session progress")
 	e.ModelTurn, e.ContextTokens = !seen, contextTokens
+	var blocks []block
+	_ = json.Unmarshal(m.Message.Content, &blocks) // plain string content asks for no tool
+	e.ToolUse = slices.ContainsFunc(blocks, func(b block) bool { return b.Type == "tool_use" })
 	return append(evs, e)
 }
 
@@ -450,6 +453,7 @@ type block struct {
 
 type conn struct {
 	handoffOnly func() bool
+	checkpoint  func(command string) bool
 	metered     bool
 	measured    map[string]struct{}
 	mu          sync.Mutex // guards in and closed
@@ -671,8 +675,8 @@ func (c *conn) control(m message) []harness.Event {
 		return []harness.Event{ev(harness.Activity, "refused control request: "+capped(m.Request.Subtype, 64))}
 	}
 	tool := capped(m.Request.ToolName, 64)
-	if c.handoffOnly != nil && c.handoffOnly() {
-		_ = c.respond(m.RequestID, permission{Behavior: "deny", Message: "lucy: the session limit was reached. Return your handoff notes now."})
+	if c.handoffOnly != nil && c.handoffOnly() && !c.checkpoints(m) {
+		_ = c.respond(m.RequestID, permission{Behavior: "deny", Message: "lucy: the session limit was reached. Checkpoint your work, then return your handoff notes now."})
 		return []harness.Event{ev(harness.Activity, "held a tool request for session handoff: "+tool)}
 	}
 	_, isFile := fileTools[m.Request.ToolName]
@@ -719,6 +723,12 @@ func (c *conn) control(m message) []harness.Event {
 		return []harness.Event{ev(harness.Activity, "refused a second question while one waits")}
 	}
 	return []harness.Event{q.event}
+}
+
+// checkpoints reports whether m asks for a shell command a session's checkpoint needs.
+func (c *conn) checkpoints(m message) bool {
+	command, _ := m.Request.Input["command"].(string)
+	return c.checkpoint != nil && actionTools[m.Request.ToolName].access == harness.Exec && c.checkpoint(command)
 }
 
 // questionTexts reads AskUserQuestion's questions: each question with its options' labels.

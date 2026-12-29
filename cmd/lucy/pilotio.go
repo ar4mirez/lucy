@@ -38,6 +38,8 @@ the runner does so; a lucy without the flag refuses it rather than drop them.
 For a Pilot with a checkout, the shim reserves the directory named for the run and generation
 under --checkout-root after placement, first removing those earlier runs' Pilots left there. It
 removes the directory after the program exits, and reports a refusal without changing the exit.
+With --retain-checkout it tells the runner whether the checkout is clean and at which commit, and
+removes it only when the runner says so; those sweeps leave a kept one be.
 `
 
 func runPilotIO(args []string, stdout, stderr io.Writer) int {
@@ -63,12 +65,6 @@ func runPilotIO(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		checkout = &pilotio.Checkout{Root: *root, Dir: *dir, Retain: *retain, NameFrom: runner.PilotCheckoutNameFrom}
-		if *retain {
-			checkout.NameFrom = func(env []string) (string, error) {
-				name, err := runner.PilotCheckoutNameFrom(env)
-				return name + pilotio.RetainedCheckoutSuffix, err
-			}
-		}
 	}
 	tokenFile := os.Getenv("BERTH_PLACEMENT_FILE")
 	if tokenFile == "" {

@@ -165,36 +165,54 @@ func (c *Config) Effective(org, project string) (orgConcurrency int, limits Sett
 	return orgConcurrency, limits
 }
 
-// CheckLevel resolves the Flight's class and its owner's risk labels.
+// riskNames are the risk labels that raise a Flight to full checks.
+var riskNames = []string{
+	"auth", "billing", "credential", "credentials", "isolation", "merge", "merge-path", "migration", "migrations",
+	"production-deploy", "production-deploys", "push", "push-path", "security",
+}
+
+// CheckLevel resolves the Flight's class and its owner's risk labels. It is empty when neither a
+// risk nor an applicable checksByClass chooses a level: the checks then run as without a policy.
 func (c *Config) CheckLevel(limits Settings, class string, risks []string) string {
-	if class == "" || c.Machine.ChecksByClass[class] == Full {
-		return Full
-	}
 	for _, risk := range risks {
-		switch strings.ToLower(strings.TrimSpace(risk)) {
-		case "security", "credential", "credentials", "isolation", "merge", "push", "merge-path", "push-path",
-			"migration", "migrations", "billing", "auth", "production-deploy", "production-deploys":
+		if slices.Contains(riskNames, risk) {
 			return Full
 		}
 	}
-	if level := limits.ChecksByClass[class]; level != "" {
-		return level
+	if len(limits.ChecksByClass) == 0 {
+		return ""
 	}
-	if c.Machine.ChecksByClass[class] == Light {
-		return Light
+	if level := limits.ChecksByClass[class]; class != "" && level != "" {
+		return level
 	}
 	return Full
 }
 
-// FlightLabels reads trusted metadata from the daemon's Flight resource.
+// FlightLabels reads trusted metadata from the daemon's Flight resource. A risk is the value of the
+// label risk, or what follows risk/ in a label's key.
 func FlightLabels(labels map[string]string) (urgent bool, risks []string) {
 	urgent = labels["urgency"] == "urgent"
-	risks = strings.FieldsFunc(labels["risk"], func(r rune) bool { return r == ',' || r == ' ' })
-	for key := range labels {
-		risk := strings.TrimPrefix(strings.TrimPrefix(key, "risk/"), "risk.")
-		risks = append(risks, risk)
+	for _, key := range slices.Sorted(maps.Keys(labels)) {
+		if key == "risk" {
+			risks = append(risks, labels[key])
+		} else if risk, ok := strings.CutPrefix(key, "risk/"); ok {
+			risks = append(risks, risk)
+		}
 	}
 	return urgent, risks
+}
+
+// RiskWarnings names each risk label whose risk is not recognized: the class default applies to it.
+func RiskWarnings(labels map[string]string) []string {
+	_, risks := FlightLabels(labels)
+	var out []string
+	for _, risk := range risks {
+		if !slices.Contains(riskNames, risk) {
+			out = append(out, fmt.Sprintf("unrecognized risk label %q: the class default applies; the risks are %s",
+				risk, strings.Join(riskNames, ", ")))
+		}
+	}
+	return out
 }
 
 // Labels resolves the owner-controlled Flight labels at admission.

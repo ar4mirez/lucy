@@ -2,10 +2,12 @@ package daemon
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -398,5 +400,116 @@ func TestResourcePacingRecordsAlertsAndRecoveryWithoutARunner(t *testing.T) {
 	if cleared.Reason != "available" || reduced.Concurrent != 1 || reduced.Routing != "no_eligible_class" ||
 		!alert.NonUrgent || alert.Concurrent != 0 || alert.Usage == nil || alert.Usage.Daily.Used != 55 {
 		t.Fatalf("pacing did not record the expected stages: %+v", s.Decisions)
+	}
+}
+
+// A policy that sets no check level leaves the lease's unset, so reviews are reused as without a
+// policy, and still records that it admitted the run.
+func TestResourceCheckLevelIsLeasedOnlyWhenChosen(t *testing.T) {
+	for _, tc := range []struct{ settings, level string }{
+		{"  defaults: { concurrency: 2 }", ""},
+		{"  defaults: { checksByClass: { docs: light } }", resourcepolicy.Full},
+		{"  machine: { checksByClass: { docs: light } }", resourcepolicy.Full},
+		{"  orgs: { acme: { projects: { web: { checksByClass: { docs: light } } } } }", resourcepolicy.Full},
+		{"  orgs: { acme: { projects: { other: { checksByClass: { docs: light } } } } }", ""},
+	} {
+		f := newPolicyFixture(t)
+		f.b.SetResourcePolicy(testResources(t, tc.settings))
+		f.submit("flight")
+		l := f.lease("worker", runner.MinTTL)
+		if l.Policy.CheckLevel != tc.level || f.run("flight").ResourceDecision.Reason != "admitted" {
+			t.Errorf("%s: leased %+v, decision %+v", tc.settings, l.Policy, f.run("flight").ResourceDecision)
+		}
+	}
+}
+
+// Usage is read through an index of the event log: only the org's own usage records count, the
+// totals are the same after an upgrade of a store that has none, and the read takes no write lock.
+func TestResourceUsageIsTheSameAfterAnUpgrade(t *testing.T) {
+	f := newPolicyFixture(t)
+	ctx := context.Background()
+	for _, org := range []string{"acme", "acme-b", "acme0"} {
+		job := policyTask(org + "-flight")
+		job.Org = org
+		if err := f.b.Submit(ctx, job); err != nil {
+			t.Fatal(err)
+		}
+		l, ok, err := f.b.Lease(ctx, org+"-worker", runner.PlacementContainer, org, runner.MinTTL)
+		if err != nil || !ok {
+			t.Fatalf("lease: %t, %v", ok, err)
+		}
+		if _, err := f.b.Heartbeat(ctx, l.Runner, l.Run, l.Fence, runner.MinTTL, []runner.Event{
+			{Kind: runner.KindOutput, Seq: 1, Text: "not usage"},
+			{Kind: runner.KindUsage, Seq: 2, Tokens: runner.Tokens{Input: 20, Output: 10, CacheRead: 30, CacheWrite: 10}},
+		}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() (daily, weekly int64) {
+		t.Helper()
+		daily, weekly, err := resourcepolicy.ReadUsage(ctx, f.store, "acme", f.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return daily, weekly
+	}
+	if d, w := read(); d != 70 || w != 70 {
+		t.Fatalf("usage = %d, %d", d, w)
+	}
+	if err := f.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.store = nil
+	db, err := sql.Open("sqlite", filepath.Join(f.dir, "lucy", "lucy.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{"DROP INDEX events_usage_window", "DROP INDEX events_recent_resource_decisions", "DELETE FROM schema_migrations WHERE version = 3"} {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.reopen()
+	if d, w := read(); d != 70 || w != 70 {
+		t.Fatalf("usage after the upgrade = %d, %d", d, w)
+	}
+	f.b.SetResourcePolicy(testResources(t, "  orgs: { acme: { limits: { dailyTokens: 100 } } }"))
+	if err := f.store.Update(ctx, func(*eventstore.Tx) error {
+		short, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		s, err := f.b.Resources(short)
+		if err == nil && s.Scopes[0].Usage.Daily.Used != 70 {
+			err = fmt.Errorf("usage %+v", s.Scopes[0].Usage)
+		}
+		return err
+	}); err != nil {
+		t.Fatalf("status while the store is written: %v", err)
+	}
+}
+
+func TestFlightsShowAnUnrecognizedRiskLabel(t *testing.T) {
+	o := opts(shortTempDir(t))
+	writeFlights(t, o, "spec: {}")
+	path := filepath.Join(o.ResourcesDir, "ready.yaml")
+	doc, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labelled := strings.Replace(string(doc), "namespace: acme }", "namespace: acme, labels: { risk: securty } }", 1)
+	if err := os.WriteFile(path, []byte(labelled), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := client.New(startDaemon(t, o).sock, "test", "0")
+	defer c.Close()
+	var list api.FlightList
+	if err := c.Call(context.Background(), api.MethodFlights, api.NoParams{}, &list); err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(list.Flights, func(f api.FlightInfo) bool { return f.Name == "fix-login" })
+	if i < 0 || len(list.Flights[i].Warnings) != 1 || !strings.Contains(list.Flights[i].Warnings[0], `"securty"`) {
+		t.Fatalf("listed %+v", list.Flights)
 	}
 }

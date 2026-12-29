@@ -10,6 +10,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/api/client"
 	"github.com/ar4mirez/lucy/internal/config"
+	"github.com/ar4mirez/lucy/internal/resourcepolicy"
 	"github.com/ar4mirez/lucy/internal/spec"
 )
 
@@ -24,7 +25,7 @@ validate reads every .yaml, .yml and .json file under <dir> ($XDG_CONFIG_HOME/lu
 by default) the way the daemon does: each document must be an ai-sdlc.io/v1alpha1 or
 lucy/v1alpha1 resource with metadata.namespace (its airspace), valid against its schema, and
 without status, which lucy keeps in its database. It prints each resource's Valid condition and
-every schema violation. It needs no daemon and changes no file. Exits 0 when every resource is
+every schema violation, and warns of a Flight's unrecognized risk label. It needs no daemon and changes no file. Exits 0 when every resource is
 valid, 1 when any is refused, 2 when the directory cannot be read.
 
 reload re-runs admission on the running daemon. A config with no refused resource replaces the
@@ -96,6 +97,21 @@ func runConfigValidate(args []string, stdout, stderr io.Writer) int {
 	for _, r := range set.Results {
 		c, _ := r.Condition(spec.ConditionValid)
 		fmt.Fprintf(stdout, "  %s,%s,%s,%s,%s,%s\n", csv(r.Source.String()), csv(r.Kind), csv(r.Namespace), csv(r.Name), c.Status, c.Reason)
+	}
+	var warnings [][2]string
+	for _, r := range set.Admitted() {
+		if r.Kind != "Flight" {
+			continue
+		}
+		for _, w := range resourcepolicy.RiskWarnings(r.Metadata.Labels) {
+			warnings = append(warnings, [2]string{r.Metadata.Namespace + "/" + r.Metadata.Name, w})
+		}
+	}
+	if len(warnings) > 0 {
+		fmt.Fprintf(stdout, "warnings[%d]{flight,warning}:\n", len(warnings))
+		for _, w := range warnings {
+			fmt.Fprintf(stdout, "  %s,%s\n", csv(w[0]), csv(w[1]))
+		}
 	}
 	refused := set.Invalid()
 	if refused == 0 {

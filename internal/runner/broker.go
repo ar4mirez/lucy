@@ -477,7 +477,7 @@ func (b *Broker) LeaseCompatible(ctx context.Context, runner string, placement P
 			}
 		}
 		exp := now.Add(ttl).UTC()
-		if ri.Policy.CheckLevel != "" {
+		if ri.ResourceDecision.Reason == "admitted" {
 			recorded, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, ActorDaemon, ri.ResourceDecision)
 			if err != nil {
 				return err

@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -16,13 +15,13 @@ const NeedHandoff = "handoff_unavailable"
 // ContinuesHandoff identifies a fresh session that will receive a previous Pilot's handoff.
 const ContinuesHandoff = "session_handoff"
 
-var errSessionLimit = errors.New("the Pilot reached its session limit")
-
 const (
 	MaxHandoffBytes = 4096
 	handoffMarker   = "lucy:handoff"
 )
 
+// sessionMeter counts what a bounded session uses. Its one clock runs the wall time and, once a
+// limit is reached, the handoff interval, and only while the Pilot works.
 type sessionMeter struct {
 	limits      resourcepolicy.Session
 	turns       int
@@ -30,10 +29,15 @@ type sessionMeter struct {
 	context     int64
 	reason      string
 	handoff     string
-	wall        *time.Timer
-	grace       *time.Timer
+	clock       *time.Timer // set while the clock runs
+	since       time.Time
+	left        time.Duration
+	busy        bool // lucy, not the Pilot, has the session's next step
+	told        bool // the Pilot learned of the limit during its turn
+	requested   bool // lucy asked for the handoff at the end of a turn
+	settled     bool // no further turn is taken into account
+	concluded   bool // lucy's gates decided how the run ends
 	ended       bool
-	requested   bool
 }
 
 // sessionRole gives the worker the handoff format ahead of time. The runner enforces limits and
@@ -45,52 +49,135 @@ func sessionRole(l Lease) string {
 	}
 	return fmt.Sprintf("\nLucy bounds this session: %d model turns, %d context tokens, %d wall seconds (zero has no limit). "+
 		"Checkpoint incremental work on the run branch. In the container, send commits to the run's Git socket as you go. "+
+		"Once a limit is reached lucy accepts only what a checkpoint needs, each as a Bash request of its own: %s. "+
 		"If lucy asks for a handoff, return a line containing only %s followed by brief progress, the checkpoint, and remaining steps. "+
 		"This handoff persists and may be read by a fresh Pilot. Keep secrets and the owner's answers out of it.\n",
-		s.Turns, s.ContextTokens, s.WallSeconds, handoffMarker)
+		s.Turns, s.ContextTokens, s.WallSeconds, checkpointCommands, handoffMarker)
 }
 
+// checkpointCommands are the forms checkpointGit accepts, as the Pilot is told them.
+const checkpointCommands = "git add -A (or literal paths), git commit -m '<message>' and git push origin HEAD"
+
+// bound gives a limited session's harness what holds its tools once a limit is reached.
+func (pe *processExecution) bound(s *harness.Session, branch string) {
+	if s.Metered = pe.session.limits.Active(); !s.Metered {
+		return
+	}
+	s.HandoffOnly = func() bool { return pe.sessionLimit() != "" }
+	s.Checkpoint = func(command string) bool { return checkpointGit(command, branch) }
+}
+
+// startSessionClock is called once the Pilot's program can work.
 func (pe *processExecution) startSessionClock() {
 	pe.mu.Lock()
 	defer pe.mu.Unlock()
-	if s := &pe.session; !s.ended && s.reason == "" && s.limits.WallSeconds > 0 {
-		s.wall = time.AfterFunc(time.Duration(s.limits.WallSeconds)*time.Second, func() {
-			pe.mu.Lock()
-			defer pe.mu.Unlock()
-			pe.reachSessionLimit("wall_time")
-		})
+	if s := &pe.session; s.reason == "" && s.clock == nil {
+		s.left = time.Duration(s.limits.WallSeconds) * time.Second
+		pe.runClock()
 	}
 }
 
-// reachSessionLimit allows time only for the handoff. It must be called under pe.mu.
+// runClock lets the session's clock run while the Pilot works; pe.mu is held.
+func (pe *processExecution) runClock() {
+	s := &pe.session
+	if s.ended || s.busy || s.clock != nil || s.left <= 0 {
+		return
+	}
+	if _, asking := pe.conn.Asking(); asking {
+		return
+	}
+	s.since = time.Now()
+	var clock *time.Timer
+	clock = time.AfterFunc(s.left, func() {
+		pe.mu.Lock()
+		if s.clock != clock {
+			pe.mu.Unlock()
+			return
+		}
+		s.clock = nil
+		if s.reason != "" {
+			pe.mu.Unlock()
+			if err := pe.proc.kill(); err != nil {
+				pe.log.Warn("runner could not stop a Pilot at its handoff deadline", "dir", pe.dir, "err", err)
+			}
+			return
+		}
+		pe.reachSessionLimit("wall_time")
+		s.told = true
+		pe.runClock()
+		pe.mu.Unlock()
+		pe.tellLimit()
+	})
+	s.clock = clock
+}
+
+// pauseClock stops the session's clock, keeping what is left of it; pe.mu is held.
+func (pe *processExecution) pauseClock() {
+	s := &pe.session
+	if s.clock == nil {
+		return
+	}
+	s.clock.Stop()
+	s.clock, s.left = nil, max(s.left-time.Since(s.since), time.Millisecond)
+}
+
+// lucyWorks pauses the session's clock while lucy takes a step the Pilot waits for, until the
+// function it returns is called.
+func (pe *processExecution) lucyWorks() func() {
+	pe.mu.Lock()
+	defer pe.mu.Unlock()
+	pe.pauseClock()
+	pe.session.busy = true
+	return func() {
+		pe.mu.Lock()
+		defer pe.mu.Unlock()
+		pe.session.busy = false
+		pe.runClock()
+	}
+}
+
+// reachSessionLimit leaves time only for the checkpoint and handoff; pe.mu is held.
 func (pe *processExecution) reachSessionLimit(reason string) {
 	s := &pe.session
 	if s.ended || s.reason != "" {
 		return
 	}
-	s.reason = reason
+	pe.pauseClock()
+	s.reason, s.handoff, s.left = reason, "", time.Duration(s.limits.HandoffSeconds)*time.Second
 	pe.push(Event{Kind: KindActivity, Text: "lucy: session limit reached: " + reason + "; waiting for handoff"})
-	s.grace = time.AfterFunc(time.Duration(s.limits.HandoffSeconds)*time.Second, func() {
-		pe.mu.Lock()
-		ended := s.ended
-		pe.mu.Unlock()
-		if !ended {
-			if err := pe.proc.kill(); err != nil {
-				pe.log.Warn("runner could not stop a Pilot at its handoff deadline", "dir", pe.dir, "err", err)
-			}
-		}
-	})
+	pe.keepAsking()
 }
 
+// tellLimit tells a Pilot in the middle of a turn that its session is over.
+func (pe *processExecution) tellLimit() {
+	if err := pe.conn.Continue(handoffRequest); err != nil {
+		pe.log.Warn("runner could not tell a Pilot its session limit was reached", "dir", pe.dir, "err", err)
+	}
+}
+
+const handoffRequest = "lucy: this session reached its limit. Start no further work. Checkpoint what you have now, using only " +
+	checkpointCommands + ", each as a Bash request of its own, then end your turn with the existing " + handoffMarker +
+	" marker and notes about progress, the checkpoint and the remaining work."
+
 func (pe *processExecution) observeSession(evs []harness.Event, exit *harness.Exit) {
+	if pe.measureSession(evs, exit) {
+		pe.tellLimit()
+	}
+}
+
+// measureSession adds what the harness reported to the session's use. It reports whether the
+// Pilot goes on with a turn in which a limit is reached and has not been told.
+func (pe *processExecution) measureSession(evs []harness.Event, exit *harness.Exit) (tell bool) {
 	pe.mu.Lock()
 	defer pe.mu.Unlock()
 	s := &pe.session
-	if !s.limits.Active() || s.ended {
-		return
+	if !s.limits.Active() || s.ended || s.settled {
+		return false
 	}
+	toolUse := false
 	for _, e := range evs {
 		s.context = max(s.context, e.ContextTokens)
+		toolUse = toolUse || e.ToolUse
 		if e.ModelTurn {
 			s.turns++
 			s.promptTurns++
@@ -108,6 +195,9 @@ func (pe *processExecution) observeSession(evs []harness.Event, exit *harness.Ex
 	if exit != nil && exit.OK {
 		s.handoff = handoffText(exit.Report)
 	}
+	tell = s.reason != "" && !s.told && !s.requested && toolUse
+	s.told = s.told || tell
+	return tell
 }
 
 func handoffText(report string) string {
@@ -127,50 +217,70 @@ func (pe *processExecution) sessionLimit() string {
 	return pe.session.reason
 }
 
-// stopSessionClock is called only once no further Pilot turn is possible. It leaves a limit
-// already reached visible to wait, so the result can never turn a handoff into a delivery.
+// stopSessionClock is called once no further Pilot turn is possible; pe.mu is held.
 func (pe *processExecution) stopSessionClock() {
+	pe.pauseClock()
 	pe.session.ended = true
-	if pe.session.wall != nil {
-		pe.session.wall.Stop()
-	}
-	if pe.session.grace != nil {
-		pe.session.grace.Stop()
-	}
 }
 
-// finishLimitedTurn uses the current successful result as a handoff, or asks once for one
-// under the existing handoff timer. It never issues another ordinary work turn.
-func (pe *processExecution) finishLimitedTurn(taken string) {
+// limitedTurn reports whether a turn that ended well belongs to the handoff and not to lucy's
+// gates: the Pilot stopped for the limit. Work it finished before it knew of one goes to the gates.
+func (pe *processExecution) limitedTurn() bool {
 	pe.mu.Lock()
-	request := pe.session.handoff == "" && !pe.session.requested && !pe.stopped
-	pe.session.requested = true
-	pe.handoffIssue = taken
+	defer pe.mu.Unlock()
+	s := &pe.session
+	return s.reason != "" && (s.told || s.requested || s.handoff != "")
+}
+
+// settledSession reports whether the run's end no longer depends on the Pilot's turns.
+func (pe *processExecution) settledSession() bool {
+	pe.mu.Lock()
+	defer pe.mu.Unlock()
+	return pe.session.settled
+}
+
+// finishLimitedTurn uses the current successful result as a handoff, or asks once for one within
+// what is left of the handoff interval. remaining is the work lucy would have asked for next.
+func (pe *processExecution) finishLimitedTurn(remaining string) {
+	pe.mu.Lock()
+	s := &pe.session
+	request := s.handoff == "" && !s.requested && !pe.stopped
+	s.requested = true
 	pe.mu.Unlock()
 	if request {
-		if err := pe.conn.Continue("The session limit was reached. Return only the existing lucy:handoff marker and notes about the checkpoint and remaining work."); err == nil {
+		prompt := handoffRequest
+		if remaining != "" {
+			prompt += "\nInclude this in the remaining work; do not start it:\n" + remaining
+		}
+		if pe.conn.Continue(prompt) == nil {
 			return
 		}
 	}
-	if taken == "" && pe.handoffCheckpoint != nil {
-		issue := pe.handoffCheckpoint()
-		pe.mu.Lock()
-		pe.handoffIssue = issue
-		pe.mu.Unlock()
-	}
+	pe.mu.Lock()
+	s.settled = true
+	pe.mu.Unlock()
 	_ = pe.conn.Close()
 }
 
-// continueWork starts a regular fix turn with no stale handoff from the preceding turn.
-func (pe *processExecution) continueWork(prompt string) error {
+// handedOff reports whether the run ends at its session limit; pe.mu is held.
+func (pe *processExecution) handedOff() bool {
+	return pe.session.reason != "" && !pe.session.concluded
+}
+
+// verifyHandoff checks, once the Pilot's program has exited, that the checkpoint a handoff names
+// holds all of the Pilot's work.
+func (pe *processExecution) verifyHandoff() {
 	pe.mu.Lock()
-	if pe.session.reason != "" {
-		pe.mu.Unlock()
-		return errSessionLimit
-	}
-	pe.session.handoff = ""
+	verify := pe.handedOff() && !pe.stopped && pe.session.handoff != "" && pe.handoffCheckpoint != nil && !pe.handoffChecked
+	pe.handoffChecked = pe.handoffChecked || verify
 	pe.mu.Unlock()
-	return pe.conn.Continue(prompt)
+	if !verify {
+		return
+	}
+	issue := pe.handoffCheckpoint()
+	pe.mu.Lock()
+	pe.handoffIssue = issue
+	pe.mu.Unlock()
 }
 
 func (pe *processExecution) sessionHandoffResult() *Result {

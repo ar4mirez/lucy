@@ -179,71 +179,68 @@ func (b *Broker) Resources(ctx context.Context) (*resourcepolicy.Snapshot, error
 	}
 	now := b.now()
 	out := &resourcepolicy.Snapshot{At: now.UTC(), MachineConcurrency: cfg.Machine.Concurrency, Scopes: []resourcepolicy.Scope{}}
-	err := b.store.Update(ctx, func(tx *eventstore.Tx) error {
-		counts, err := countLeases(ctx, tx)
-		if err != nil {
-			return err
+	counts, err := countLeases(ctx, b.store)
+	if err != nil {
+		return nil, err
+	}
+	out.MachineLeased = counts.machine
+	var org string
+	var daily, weekly int64
+	for _, key := range cfg.Scopes() {
+		if org != key[0] {
+			org = key[0]
+			daily, weekly, err = resourcepolicy.ReadUsage(ctx, b.store, org, now)
+			if err != nil {
+				return nil, err
+			}
 		}
-		out.MachineLeased = counts.machine
-		var org string
-		var daily, weekly int64
-		for _, key := range cfg.Scopes() {
-			if org != key[0] {
-				org = key[0]
-				daily, weekly, err = resourcepolicy.ReadUsage(ctx, tx, org, now)
-				if err != nil {
-					return err
-				}
-			}
-			project := key[1]
-			orgLimit, limits := cfg.Effective(org, project)
-			usage := resourcepolicy.Project(now, daily, weekly, limits)
-			deferWork, pace := usage.Pacing(now, limits.PaceThresholdPercent)
-			st := resourcepolicy.Scope{
-				Org: org, Project: project, OrgConcurrency: orgLimit, Limits: limits,
-				Usage: usage, DeferNonUrgent: deferWork, HardStop: usage.StopReason(),
-				Leased: counts.projects[key],
-			}
-			if project == "" {
-				st.Leased = counts.orgs[org]
-			}
-			if pace {
-				st.PacedConcurrency = resourcepolicy.PacedConcurrency(orgLimit, limits.PaceConcurrency)
-			}
-			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM runner_runs WHERE state = ? AND org = ?
-				AND (? = '' OR project = ?)`, string(StateQueued), org, project, project).Scan(&st.Queued); err != nil {
-				return err
-			}
-			out.Scopes = append(out.Scopes, st)
+		project := key[1]
+		orgLimit, limits := cfg.Effective(org, project)
+		usage := resourcepolicy.Project(now, daily, weekly, limits)
+		deferWork, pace := usage.Pacing(now, limits.PaceThresholdPercent)
+		st := resourcepolicy.Scope{
+			Org: org, Project: project, OrgConcurrency: orgLimit, Limits: limits,
+			Usage: usage, DeferNonUrgent: deferWork, HardStop: usage.StopReason(),
+			Leased: counts.projects[key],
 		}
-		rows, err := tx.QueryContext(ctx, `
-			WITH recent AS (
-				SELECT seq, payload FROM events WHERE type = 'resource.decision' ORDER BY seq DESC LIMIT 50
-			)
-			SELECT payload FROM (
-				SELECT seq, payload FROM recent
-				UNION ALL
-				SELECT queued_seq, resource_decision FROM runner_runs
-				WHERE state = ? AND resource_decision != '{}' AND resource_decision NOT IN (SELECT payload FROM recent)
-			) ORDER BY seq DESC`, string(StateQueued))
-		if err != nil {
-			return err
+		if project == "" {
+			st.Leased = counts.orgs[org]
 		}
-		defer rows.Close() //nolint:errcheck // read-only
-		for rows.Next() {
-			var data []byte
-			var d resourcepolicy.Decision
-			if err := rows.Scan(&data); err != nil {
-				return err
-			}
-			if err := json.Unmarshal(data, &d); err != nil {
-				return fmt.Errorf("decode resource decision: %w", err)
-			}
-			out.Decisions = append(out.Decisions, d)
+		if pace {
+			st.PacedConcurrency = resourcepolicy.PacedConcurrency(orgLimit, limits.PaceConcurrency)
 		}
-		return rows.Err()
-	})
-	return out, err
+		if err := b.store.QueryRowContext(ctx, `SELECT count(*) FROM runner_runs WHERE state = ? AND org = ?
+			AND (? = '' OR project = ?)`, string(StateQueued), org, project, project).Scan(&st.Queued); err != nil {
+			return nil, err
+		}
+		out.Scopes = append(out.Scopes, st)
+	}
+	rows, err := b.store.QueryContext(ctx, `
+		WITH recent AS (
+			SELECT seq, payload FROM events WHERE type = 'resource.decision' ORDER BY seq DESC LIMIT 50
+		)
+		SELECT payload FROM (
+			SELECT seq, payload FROM recent
+			UNION ALL
+			SELECT queued_seq, resource_decision FROM runner_runs
+			WHERE state = ? AND resource_decision != '{}' AND resource_decision NOT IN (SELECT payload FROM recent)
+		) ORDER BY seq DESC`, string(StateQueued))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // read-only
+	for rows.Next() {
+		var data []byte
+		var d resourcepolicy.Decision
+		if err := rows.Scan(&data); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(data, &d); err != nil {
+			return nil, fmt.Errorf("decode resource decision: %w", err)
+		}
+		out.Decisions = append(out.Decisions, d)
+	}
+	return out, rows.Err()
 }
 
 // PreviousHandoff returns the handoff immediately preceding ri, fenced by its Flight and org.

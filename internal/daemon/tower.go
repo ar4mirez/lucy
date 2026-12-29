@@ -22,6 +22,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/pipeline"
 	"github.com/ar4mirez/lucy/internal/policy"
+	"github.com/ar4mirez/lucy/internal/resourcepolicy"
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/spec"
 	"github.com/ar4mirez/lucy/internal/supervise"
@@ -540,7 +541,8 @@ func (h *hostedTower) flights() []api.FlightInfo {
 		}
 		str := func(k string) string { s, _ := r.Spec[k].(string); return s }
 		f := api.FlightInfo{Org: r.Metadata.Namespace, Name: r.Metadata.Name, Goal: str("goal"), Acceptance: str("acceptance"), Shape: str("shape"),
-			Runway: str("runway"), Ready: cond(res, spec.ConditionReady), Dispatched: cond(res, ConditionDispatched)}
+			Runway: str("runway"), Ready: cond(res, spec.ConditionReady), Dispatched: cond(res, ConditionDispatched),
+			Warnings: resourcepolicy.RiskWarnings(r.Metadata.Labels)}
 		if f.Shape == "" {
 			f.Shape = pipeline.Ship
 		}

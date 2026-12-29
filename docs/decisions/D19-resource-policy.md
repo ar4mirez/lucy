@@ -2,7 +2,7 @@
 id: D19
 title: "D19: the daemon budgets dispatch and bounds sessions"
 status: accepted
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-ORG-002, LUCY-ORG-003, LUCY-ORG-008, LUCY-RUN-011]
 decided: 2026-12-28
@@ -39,13 +39,23 @@ queue, leases and model usage. Session replacement already fences the earlier ge
   candidates until proven routing exists. A spent allowance defers every new applicable lease
   until the reset. Existing leases may finish. Record changes of deferral or pacing state with
   the reason, including when a hold clears.
-- Class defaults choose `full` or `light`. An unclassified Flight or a recognized high-risk
-  label uses full. Light can omit advisory checks and reuse an exact-input review verdict.
+- Read Pilot usage from the event log through a partial index of its usage records. There is no
+  second total that could drift from the log.
+- Class defaults choose `full` or `light`. A recognized high-risk label uses full. Once
+  `checksByClass` is set at a level that applies, so does an unclassified Flight or a class with no
+  entry. A policy that sets no class default leaves checks and review reuse as they are without a
+  policy. A risk name that is not recognized is a warning, never a silent miss. Light can omit advisory checks and reuse an exact-input review verdict.
   Required stages, scans, review gates, clearances and forge requirements still apply.
 - The lease carries seconds of wall time, harness turns and context tokens for a Pilot session.
-  A bounded handoff interval lets the worker leave a short handoff and checkpoint its work.
-  The next generation uses the existing retry checkout and its predecessor's handoff. If the
-  handoff fails, keep the work for recovery and ask the owner. A configured maximum session
+  Wall time counts only while the Pilot works, not while lucy or the owner has the next step. A
+  turn that ended well before the Pilot knew of a limit goes through the gates.
+- A bounded handoff interval lets the worker leave a short handoff and checkpoint its work. Only
+  whole `git add`, `git commit` and own-branch `git push` commands are still decided then, by the same
+  policy as before.
+- The next generation uses the existing retry checkout and its predecessor's handoff, and starts
+  only when the checkpoint matches the Pilot's last work. If the handoff fails, keep the work for
+  recovery and ask the owner. A container checkout is removed once lucy has its work, and kept, with
+  its location in the run's events, when it does not or cannot tell. A configured maximum session
   count bounds automatic replacement and owner retries on the Flight. The event log retains
   the session outcome and its generation across restarts.
 

@@ -49,23 +49,24 @@ BEGIN
     SELECT RAISE(ABORT, 'events are append-only');
 END;
 
-CREATE INDEX events_usage_window ON events (type, occurred_at)
-    WHERE type = 'run.event';
+CREATE INDEX events_usage_window ON events (occurred_at, stream)
+    WHERE type = 'run.event' AND json_extract(payload, '$.kind') = 'usage';
 
 CREATE INDEX events_recent_resource_decisions ON events (seq)
     WHERE type = 'resource.decision';
 
 INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (1, 'event_log', '8334cf4b3b67a7522f9fa9225c7cea1defddeaadf04dd090122ca55c802070e6', 1795651200000000000);
 INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (2, 'consumers', '9a49fd45d7ed1d942825902e31aae2169e429e336cea426142cd4f39d92fb4fe', 1795651200000000000);
-INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (3, 'usage_windows', '9cdf2b30baf17f9efa19f2a05a96361a9dee8c3be6634eed5ae5f18c24deff63', 1795651200000000000);
+INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (3, 'usage_windows', '2a3a1a309f50380c544708fb2d9081458f76abd39b565a0712ac1704f3569e6f', 1795651200000000000);
 
 INSERT INTO events (seq, stream, stream_version, type, type_version, envelope_version, occurred_at, actor, payload) VALUES (1, 'task-1', 1, 'task.created', 1, 1, 1795651200000000000, 'fixture', '{"title":"first","org":"ar4mirez"}');
 INSERT INTO events (seq, stream, stream_version, type, type_version, envelope_version, occurred_at, actor, payload) VALUES (2, 'task-2', 1, 'task.created', 1, 1, 1795651201000000000, 'fixture', '{"title":"second","org":"ar4mirez"}');
 INSERT INTO events (seq, stream, stream_version, type, type_version, envelope_version, occurred_at, actor, payload) VALUES (3, 'task-1', 2, 'task.noted', 1, 1, 1795651202000000000, 'fixture', '{"note":"a note","token_count":42}');
 
-INSERT INTO streams (id, version) VALUES ('task-2', 1);
 INSERT INTO streams (id, version) VALUES ('task-1', 2);
+INSERT INTO streams (id, version) VALUES ('task-2', 1);
 
 
 
 INSERT INTO sqlite_sequence (name, seq) VALUES ('events', 3);
+

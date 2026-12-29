@@ -91,6 +91,7 @@
           "maximum": 1000000000
         },
         "maxWallSeconds": {
+          "description": "Seconds the Pilot may work in one session. Time lucy or the owner has the next step does not count.",
           "type": "integer",
           "minimum": 1,
           "maximum": 86400
@@ -101,6 +102,7 @@
           "maximum": 10000
         },
         "handoffSeconds": {
+          "description": "Seconds the Pilot may work after a limit, only to checkpoint and hand off.",
           "type": "integer",
           "minimum": 1,
           "maximum": 600
@@ -121,6 +123,7 @@
           "maximum": 10000
         },
         "checksByClass": {
+          "description": "Check level per task class. Once set at a level that applies, an unclassified Flight and a class with no entry use full; unset, checks and review reuse are as without a policy. A recognized risk label always uses full.",
           "type": "object",
           "propertyNames": {
             "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
@@ -159,6 +162,7 @@
           "maximum": 1000000000
         },
         "maxWallSeconds": {
+          "description": "Seconds the Pilot may work in one session. Time lucy or the owner has the next step does not count.",
           "type": "integer",
           "minimum": 1,
           "maximum": 86400
@@ -169,6 +173,7 @@
           "maximum": 10000
         },
         "handoffSeconds": {
+          "description": "Seconds the Pilot may work after a limit, only to checkpoint and hand off.",
           "type": "integer",
           "minimum": 1,
           "maximum": 600
@@ -194,6 +199,7 @@
           "maximum": 100
         },
         "checksByClass": {
+          "description": "Check level per task class. Once set at a level that applies, an unclassified Flight and a class with no entry use full; unset, checks and review reuse are as without a policy. A recognized risk label always uses full.",
           "type": "object",
           "propertyNames": {
             "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"

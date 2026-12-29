@@ -23,13 +23,13 @@ type Usage struct {
 
 // ReadUsage adds the worker's existing usage events to the existing org-day model totals.
 // The latter include the supervisor, review and docs calls. A review outcome describes those
-// charges and a gateway completion describes their transport.
+// charges and a gateway completion describes their transport. The worker's events are read
+// through events_usage_window, which indexes the event log's usage records and nothing else.
 func ReadUsage(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, org string, now time.Time) (daily, weekly int64, err error) {
 	day, week := starts(now)
 	dayKey, weekKey := day.Format(time.DateOnly), week.Format(time.DateOnly)
-	prefix := "run/" + org + "/"
 	err = db.QueryRowContext(ctx, `
 		WITH charges AS (
 			SELECT occurred_at,
@@ -37,16 +37,16 @@ func ReadUsage(ctx context.Context, db interface {
 				coalesce(json_extract(payload, '$.tokens.output'), 0) +
 				coalesce(json_extract(payload, '$.tokens.cache_read'), 0) +
 				coalesce(json_extract(payload, '$.tokens.cache_write'), 0) AS tokens
-			FROM events
-			WHERE type = 'run.event' AND occurred_at >= ? AND occurred_at <= ?
-				AND substr(stream, 1, length(?)) = ? AND json_extract(payload, '$.kind') = 'usage'
+			FROM events INDEXED BY events_usage_window
+			WHERE type = 'run.event' AND json_extract(payload, '$.kind') = 'usage'
+				AND occurred_at >= ? AND occurred_at <= ? AND stream >= ? AND stream < ?
 		)
 		SELECT coalesce(sum(CASE WHEN occurred_at >= ? THEN tokens ELSE 0 END), 0)
 				+ coalesce((SELECT tokens FROM supervisor_usage WHERE org = ? AND day = ?), 0),
 			coalesce(sum(tokens), 0)
 				+ coalesce((SELECT sum(tokens) FROM supervisor_usage WHERE org = ? AND day BETWEEN ? AND ?), 0)
 		FROM charges`,
-		week.UnixNano(), now.UnixNano(), prefix, prefix, day.UnixNano(), org, dayKey, org, weekKey, dayKey).
+		week.UnixNano(), now.UnixNano(), "run/"+org+"/", "run/"+org+"0", day.UnixNano(), org, dayKey, org, weekKey, dayKey).
 		Scan(&daily, &weekly)
 	return
 }

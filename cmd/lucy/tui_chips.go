@@ -44,6 +44,7 @@ var tuiRunChips = map[string]tuiChip{
 	"stopped":     {"■", "-", toneMuted},
 	"lost":        {"◌", "%", toneBad},
 	"needs_owner": {"!", "!", toneWait},
+	"handoff":     {"↷", "~", toneInfo},
 }
 
 var tuiDecisionChips = map[string]tuiChip{

@@ -195,6 +195,14 @@ func TestFlightsAdoptSendsTheClass(t *testing.T) {
 	}
 }
 
+func TestWriteFlightsShowsWarnings(t *testing.T) {
+	var out strings.Builder
+	writeFlights(&out, api.FlightList{Flights: []api.FlightInfo{{Org: "acme", Name: "f1", Warnings: []string{"unrecognized\x1b risk"}}}})
+	if !strings.Contains(out.String(), "\n    warning: unrecognized\\u001B risk\n") {
+		t.Fatalf("no warning under f1:\n%s", out.String())
+	}
+}
+
 // A flight whose queued run has no runner says so under its row, so the owner reads that no runner
 // is connected and how to start one (audit item D3).
 func TestWriteFlightsSaysNoRunnerIsConnected(t *testing.T) {

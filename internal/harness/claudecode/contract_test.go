@@ -645,3 +645,40 @@ func TestUsageReconciliationEdges(t *testing.T) {
 		})
 	}
 }
+
+// Once a session may only hand off, a command its checkpoint needs is still decided as at any other
+// time, by the runner's mediation and then the permit; every other tool request is held.
+func TestHandoffStillDecidesCheckpointCommands(t *testing.T) {
+	var decided []string
+	in := &capture{}
+	conn, err := Adapter{}.Open(in, harness.Session{Goal: "g",
+		HandoffOnly: func() bool { return true },
+		Checkpoint:  func(command string) bool { return strings.HasPrefix(command, "checkpoint") },
+		MediateCommand: func(command string) (bool, string) {
+			decided = append(decided, "mediate "+command)
+			return command == "checkpoint mediated", "the runner did it"
+		},
+		Permit: func(tool string, _ harness.Access, resource string) (bool, string) {
+			decided = append(decided, "permit "+tool+" "+resource)
+			return resource == "checkpoint ok", "refused by policy"
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ tool, input, answer, decided string }{
+		{"Bash", `{"command":"checkpoint ok"}`, `"behavior":"allow"`, "mediate checkpoint ok|permit Bash checkpoint ok"},
+		{"Bash", `{"command":"checkpoint other"}`, "refused by policy", "mediate checkpoint other|permit Bash checkpoint other"},
+		{"Bash", `{"command":"checkpoint mediated"}`, "the runner did it", "mediate checkpoint mediated"},
+		{"Bash", `{"command":"make"}`, "session limit was reached", ""},
+		{"WebFetch", `{"url":"checkpoint ok","command":"checkpoint ok"}`, "session limit was reached", ""},
+		{"Write", `{"file_path":"a","command":"checkpoint ok"}`, "session limit was reached", ""},
+		{"AskUserQuestion", `{"questions":[{"question":"q?"}]}`, "session limit was reached", ""},
+	} {
+		decided = nil
+		in.buf.Reset()
+		conn.Decode([]byte(`{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"` + c.tool + `","input":` + c.input + `}}`))
+		if got := strings.Join(decided, "|"); got != c.decided || !strings.Contains(in.buf.String(), c.answer) {
+			t.Errorf("%s %s: decided %q, answered %s", c.tool, c.input, got, in.buf.String())
+		}
+	}
+}

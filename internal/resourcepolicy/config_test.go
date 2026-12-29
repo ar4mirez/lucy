@@ -3,6 +3,8 @@ package resourcepolicy
 import (
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,13 +44,50 @@ spec:
 	if fallback.MaxTurns != 10 || fallback.DailyTokens != 60 {
 		t.Fatalf("inherited limits %+v", fallback)
 	}
-	for _, risk := range []string{"security", "credentials", "isolation", "merge", "push", "migration", "billing", "auth", "production-deploy"} {
+	for _, risk := range []string{"security", "credential", "credentials", "isolation", "merge", "merge-path", "push", "push-path",
+		"migration", "migrations", "billing", "auth", "production-deploy", "production-deploys"} {
 		if got := cfg.CheckLevel(limits, "docs", []string{risk}); got != Full {
 			t.Fatalf("risk %q chose %q", risk, got)
 		}
 	}
 	if cfg.CheckLevel(limits, "", nil) != Full || cfg.CheckLevel(limits, "docs", []string{"unknown"}) != Light {
 		t.Fatal("unclassified or unknown-risk Flight used the wrong check level")
+	}
+	if cfg.CheckLevel(limits, "chores", nil) != Full {
+		t.Fatal("a class with no entry did not use full checks")
+	}
+	for _, class := range []string{"", "docs"} {
+		if got := cfg.CheckLevel(Settings{Concurrency: 1}, class, []string{"unknown"}); got != "" {
+			t.Fatalf("a policy without checksByClass chose %q for class %q", got, class)
+		}
+	}
+	if cfg.CheckLevel(Settings{}, "", []string{"auth"}) != Full {
+		t.Fatal("a risk did not choose full checks without checksByClass")
+	}
+}
+
+func TestRiskLabelsHaveTwoForms(t *testing.T) {
+	for _, tc := range []struct {
+		labels map[string]string
+		level  string
+		warned string
+	}{
+		{map[string]string{"risk": "security"}, Full, ""},
+		{map[string]string{"risk/billing": "yes"}, Full, ""},
+		{map[string]string{"risk": "securty"}, Light, "securty"},
+		{map[string]string{"risk/migratoin": "yes"}, Light, "migratoin"},
+		{map[string]string{"risk": "security, billing"}, Light, "security, billing"},
+		{map[string]string{"risk/securty": "", "risk": "auth"}, Full, "securty"},
+		{map[string]string{"risk.security": "yes", "security": "yes", "auth": "", "team": "web"}, Light, ""},
+	} {
+		_, risks := FlightLabels(tc.labels)
+		if got := (&Config{}).CheckLevel(Settings{ChecksByClass: map[string]string{"docs": Light}}, "docs", risks); got != tc.level {
+			t.Errorf("%v chose %q, want %q", tc.labels, got, tc.level)
+		}
+		warnings := RiskWarnings(tc.labels)
+		if (tc.warned == "") != (len(warnings) == 0) || tc.warned != "" && !strings.Contains(warnings[0], strconv.Quote(tc.warned)) {
+			t.Errorf("%v warned %q", tc.labels, warnings)
+		}
 	}
 }
 

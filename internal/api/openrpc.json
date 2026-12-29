@@ -2504,7 +2504,7 @@
                     "type": "string"
                   },
                   "run_state": {
-                    "description": "The state of that run: queued, leased, done, failed, needs_owner, lost or stopped. Empty before its first run.",
+                    "description": "The state of that run: queued, leased, done, failed, needs_owner, handoff, lost or stopped. Empty before its first run.",
                     "type": "string"
                   },
                   "runs": {
@@ -2557,6 +2557,13 @@
                   "waiting": {
                     "description": "When the flight's run is queued and no runner has taken it for a while: that the flight waits on the owner to start a runner for the org, and how. The run stays queued and is leased as soon as a runner appears; nothing grounds the flight for it. Empty otherwise.",
                     "type": "string"
+                  },
+                  "warnings": {
+                    "description": "What its config says that lucy does not recognize, such as a misspelled risk label. Nothing is held for it.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   }
                 },
                 "required": [

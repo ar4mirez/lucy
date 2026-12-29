@@ -2,7 +2,7 @@
 id: tech-resource-policy
 title: Daemon resource policy
 status: active
-version: 1
+version: 2
 owner: ar4mirez
 requirements: [LUCY-ORG-008]
 ---
@@ -68,7 +68,8 @@ Runway can use a slot when an older run cannot use it. Runners poll again automa
 
 The daily window opens at 00:00 UTC each day and the weekly window opens at 00:00 UTC Monday.
 All Runways in one org use the same recorded org total. A Runway with a token override tests its
-dispatches against that threshold. Pilot usage includes input, output, cache reads and cache writes.
+dispatches against that threshold. Pilot usage includes input, output, cache reads and cache writes,
+read from the event log through an index of its usage records.
 A fresh review and each supervisor call contribute their recorded tokens. If an upstream or
 harness omits usage, the policy uses the counts that reached the event log. The review and supervisor limits still gate their own calls against their existing shared
 org-day model tally, even below the org dispatch allowance. A dispatch at or above either effective allowance is held until that window
@@ -90,21 +91,53 @@ configured stages and a fresh complete review. Light checks include all required
 can use a verdict already recorded for the exact review input. The review, scans, check and
 delivery gates still decide on that run's commit. An explicit full review request has priority.
 
-Risk labels raise a Flight to full. Set `metadata.labels.risk` to a risk name, or use a label key
-such as `risk/security`. The recognized risks include security, credentials, isolation, merge,
-push, migration, billing, auth and production-deploy. Unrecognized values use the class default.
-A Flight with no class or class default receives full checks.
+A run's level is the first of these that applies:
+
+1. A recognized risk label on the Flight: full.
+2. No `checksByClass` at any level that applies to the Runway: none. All stages run, and a refresh or
+   validation can reuse an exact-input verdict, as without a policy.
+3. The entry of the Flight's class.
+4. Otherwise, for a Flight with no class or a class with no entry: full.
+
+A risk label has one of two forms: the label `risk` with one risk name as its value
+(`risk: security`), or a label key `risk/<name>` with any value (`risk/security: "yes"`). The risk
+names, spelled exactly, are `auth`, `billing`, `credential`, `credentials`, `isolation`, `merge`,
+`merge-path`, `migration`, `migrations`, `production-deploy`, `production-deploys`, `push`, `push-path`
+and `security`. Any other name uses the class default, and `lucy config validate` and `lucy flights`
+warn of it.
+
+### Session limits
 
 The lease sets the bounds. The runner watches the harness's main-loop model turns, occupied
-context tokens and elapsed wall time. On a limit the runner refuses new tool requests and gives
-the Pilot a bounded interval to return a text handoff. The Pilot is prompted to checkpoint as it
-works. A container Pilot's checkpoint is taken over the existing Git socket. A host checkout must
-have no uncommitted work for automated continuation. A handoff is untrusted context, redacted
-with lucy's existing redactor before it is stored. A new Pilot generation receives the handoff
-plus the existing [retry checkout](retry.md). A missing handoff or unverifiable checkpoint holds
-the Flight for the owner. Bounded container checkouts are retained for recovery and ordinary
-checkout sweeps skip them. The last allowed session's work remains available if the session cap
-ends the Flight.
+context tokens and wall time. Wall time and the handoff interval count only while the Pilot works:
+time spent placing the run, in lucy's checks, review and policy decisions, or waiting for the
+owner's answer does not count.
+
+- **At a limit** the runner tells a Pilot in the middle of a turn at once. For `handoffSeconds` it
+  accepts only what a checkpoint needs, each as one whole Bash command: `git add` with `-A`, `--all` or
+  literal paths, `git commit -m` with a literal message, and `git push origin` of `HEAD` to the run's own
+  branch. The policy engine decides and records them as at any other time, so a command refused before the
+  limit is refused after it. Every other tool request is held.
+- **Finished work goes on.** A turn the Pilot ends before it is told of a limit still goes through checks,
+  review and delivery. If those need more Pilot work, it goes to the next session.
+- **The handoff** is untrusted context, redacted with lucy's existing redactor before it is stored. Once
+  the Pilot's program has exited, the runner compares the checkpoint with the Pilot's work. On the
+  host the worktree must be clean and on the run's branch. In a container the checkout must be
+  clean, at the commit lucy took from the run's Git socket. A new Pilot generation then receives the
+  handoff and the [retry checkout](retry.md). A missing handoff, or a checkpoint that does not match,
+  holds the Flight for the owner with that reason and starts no successor.
+- **The last allowed session's** work remains available if the session cap ends the Flight.
+
+### Kept container checkouts
+
+A bounded Pilot's container checkout ends in `-checkpoint`, and the run's events name it from the
+start. The shim removes it when the run ends done, or when its state shows lucy has all of the work.
+It stays when the run needs the owner, when it holds work lucy has not taken, when its shim was
+killed or lost its runner, and whenever its state cannot be read. The events then say it was kept.
+
+lucy never sweeps a kept checkout. To remove one, find its path with
+`lucy events --run '<org>/<run>'`, recover what you need, then delete that one directory from a shell in
+the org's container. Leave the container's other `lucy-` directories to lucy.
 
 ## Seeing the policy
 

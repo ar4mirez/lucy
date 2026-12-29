@@ -16,7 +16,8 @@ Changes since the last release. When a version is cut, its section moves to
 
 - Configure a `ResourcePolicy` to cap concurrent work and Pilot sessions, choose check levels
   by class and risk, and pace dispatch against daily and weekly token budgets. Queued work
-  resumes when capacity returns. Status, the TUI, the phone page and events show resource decisions.
+  resumes when capacity returns. `lucy config validate` and `lucy flights` warn of an unrecognized
+  risk label. Status, the TUI, the phone page and events show resource decisions.
 
 - Recorded lucy's review of the Open Factory Spec and when to revisit adoption.
 

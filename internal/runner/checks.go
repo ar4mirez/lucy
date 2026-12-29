@@ -149,7 +149,7 @@ func (pe *processExecution) checkTurn() (next string, prompt string) {
 func (pe *processExecution) retry(what string, step func() error) error {
 	for attempt := 1; ; attempt++ {
 		err := step()
-		if err == nil || attempt >= MaxCheckAttempts || pe.ctx.Err() != nil || errors.Is(err, ErrNoReviewer) || errors.Is(err, ErrReviewRefused) || errors.Is(err, errSessionLimit) {
+		if err == nil || attempt >= MaxCheckAttempts || pe.ctx.Err() != nil || errors.Is(err, ErrNoReviewer) || errors.Is(err, ErrReviewRefused) {
 			return err
 		}
 		wait := pe.backoff.Backoff(attempt)
@@ -225,13 +225,16 @@ func fixPrompt(results []check.Result, round int) string {
 // the session ends, or it gets the failures back for another turn, or it ends for the owner.
 func (pe *processExecution) afterTurn(exit *harness.Exit) {
 	pe.message(exit, "")
+	if pe.settledSession() {
+		return
+	}
 	next, prompt := "done", ""
 	var taken string
 	if pe.sync != nil {
 		taken = pe.sync()
 	}
-	if pe.sessionLimit() != "" {
-		pe.finishLimitedTurn(taken)
+	if pe.limitedTurn() {
+		pe.finishLimitedTurn("")
 		return
 	}
 	if taken != "" {
@@ -241,44 +244,37 @@ func (pe *processExecution) afterTurn(exit *harness.Exit) {
 	} else if pe.checks != nil {
 		next, prompt = pe.checkTurn()
 	}
-	if pe.sessionLimit() != "" {
-		pe.finishLimitedTurn(taken)
-		return
-	}
 	if next == "done" && pe.reviewer != nil && pe.leased {
 		next, prompt = pe.reviewTurn()
 	}
-	if pe.sessionLimit() != "" {
-		pe.finishLimitedTurn(taken)
-		return
-	}
 	if next == "fix" {
-		err := pe.retry("sending the failures back to the session", func() error { return pe.continueWork(prompt) })
+		if pe.sessionLimit() != "" {
+			pe.finishLimitedTurn(prompt)
+			return
+		}
+		err := pe.retry("sending the failures back to the session", func() error { return pe.conn.Continue(prompt) })
 		if err == nil {
 			return // the session goes on; its next turn ends here again
-		}
-		if errors.Is(err, errSessionLimit) {
-			pe.finishLimitedTurn(taken)
-			return
 		}
 		next, _ = pe.unavailable(fmt.Errorf("the failures could not be sent back to the session: %w", err))
 	}
 	if next == "done" && pe.pusher != nil && pe.leased {
 		next, prompt = pe.pushTurn()
-		if next == "fix" && pe.sessionLimit() == "" {
-			err := pe.retry("sending the findings back to the session", func() error { return pe.continueWork(prompt) })
+		if next == "fix" {
+			if pe.sessionLimit() != "" {
+				pe.finishLimitedTurn(prompt)
+				return
+			}
+			err := pe.retry("sending the findings back to the session", func() error { return pe.conn.Continue(prompt) })
 			if err == nil {
 				return // the session goes on; its next turn ends here again
-			}
-			if errors.Is(err, errSessionLimit) {
-				pe.finishLimitedTurn(taken)
-				return
 			}
 			next = pe.held("the findings could not be sent back to the session: " + err.Error())
 		}
 	}
 	pe.mu.Lock()
 	pe.stopSessionClock()
+	pe.session.concluded = true
 	if need := needFor(next); need != "" {
 		pe.need = need
 	}
