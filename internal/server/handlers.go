@@ -168,6 +168,11 @@ func (s *Server) status(ctx context.Context, _ *api.NoParams) (api.Status, error
 			st.Remote = *r
 		}
 	}
+	if s.opts.Runs != nil {
+		if st.Resources, err = s.opts.Runs.Resources(ctx); err != nil {
+			return api.Status{}, err
+		}
+	}
 	st.Supervisors = []api.SupervisorUsage{}
 	if s.opts.Supervisors != nil {
 		if st.Supervisors, err = s.opts.Supervisors(ctx); err != nil {

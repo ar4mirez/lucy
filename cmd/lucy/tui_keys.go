@@ -38,7 +38,7 @@ func newTUIKeys(ascii bool) tuiKeys {
 		Quit:     bind("q", "quit", "q", "ctrl+c", "esc"),
 		NextView: bind("tab "+right+" l", "next view", "tab", "right", "l"),
 		PrevView: bind("shift+tab "+left+" h", "previous view", "shift+tab", "left", "h"),
-		Views:    bind("1-4", "flights, runs, decisions, events", "1", "2", "3", "4"),
+		Views:    bind("1-5", "flights, runs, decisions, events, resources (5 when configured)", "1", "2", "3", "4", "5"),
 		Down:     bind(down+" j", "move down", "down", "j"),
 		Up:       bind(up+" k", "move up", "up", "k"),
 		Open:     bind("enter", "a live run: attach; a finished one: show; else details", "enter"),

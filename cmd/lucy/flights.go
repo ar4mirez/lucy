@@ -127,6 +127,9 @@ func writeFlights(stdout io.Writer, list api.FlightList) {
 		if f.Waiting != "" {
 			fmt.Fprintf(stdout, "    %s\n", untrusted(f.Waiting))
 		}
+		for _, w := range f.Warnings {
+			fmt.Fprintf(stdout, "    warning: %s\n", untrusted(w))
+		}
 		if f.RespecBy != "" { // its acceptance is not the one it was dispatched with
 			fmt.Fprintf(stdout, "    respecified by %s at %s; acceptance: %s\n", untrusted(f.RespecBy), f.RespecAt.UTC().Format(time.RFC3339), oneLine(f.Acceptance))
 		}

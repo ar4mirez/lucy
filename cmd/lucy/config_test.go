@@ -70,3 +70,18 @@ func TestConfigValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigValidateWarnsOfAnUnrecognizedRisk(t *testing.T) {
+	dir := t.TempDir()
+	for name, label := range map[string]string{"typo": "risk: securty", "known": "risk: security", "key": "risk/auth: yes-please"} {
+		doc := "apiVersion: lucy/v1alpha1\nkind: Flight\nmetadata: { name: " + name + ", namespace: acme, labels: { " + label + " } }\nspec: { goal: someday }\n"
+		if err := os.WriteFile(filepath.Join(dir, name+".yaml"), []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out, errOut := lucy("config", "validate", dir)
+	if code != 0 || !strings.Contains(out, "warnings[1]{flight,warning}:\n  acme/typo,") || !strings.Contains(out, "securty") ||
+		!strings.Contains(out, "result: all 3 valid\n") {
+		t.Fatalf("code %d stdout %q stderr %q", code, out, errOut)
+	}
+}

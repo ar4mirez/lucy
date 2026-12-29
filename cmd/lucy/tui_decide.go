@@ -85,7 +85,7 @@ func lineChoices(line string) []string {
 // selectedDecision is the decision under the cursor in the decisions view.
 func (m *tuiModel) selectedDecision() (api.CatalogDecision, bool) {
 	ds := m.snap.decisions.Decisions
-	if tuiTabs[m.tab] != "decisions" || m.cursor >= len(ds) {
+	if m.tabName() != "decisions" || m.cursor >= len(ds) {
 		return api.CatalogDecision{}, false
 	}
 	return ds[m.cursor], true

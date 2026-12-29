@@ -2,7 +2,7 @@
 id: extensions
 title: "lucy: configuration and extension specification"
 status: active
-version: 9
+version: 10
 owner: ar4mirez
 requirements: [LUCY-SPEC-001, LUCY-SPEC-002, LUCY-SPEC-003, LUCY-SPEC-004, LUCY-SPEC-005, LUCY-SPEC-006, LUCY-SPEC-016, LUCY-SBX-002, LUCY-VAL-010, LUCY-BRD-001]
 ---
@@ -24,7 +24,7 @@ validating spec resources (section 2) are implemented; the provider seams are no
 Config uses the ai-sdlc resource envelope (`apiVersion`, `kind`, `metadata`, `spec`, `status`)
 (LUCY-SPEC-001). Files under `$XDG_CONFIG_HOME/lucy/resources/` hold `spec`; lucy's database holds
 `status` and never writes back, so a file that carries `status` is refused (LUCY-SPEC-003).
-`metadata.namespace` is required and names the airspace (the org) (LUCY-SPEC-002). Every
+`metadata.namespace` is required and names the airspace (the org), or `machine` for a `ResourcePolicy` (LUCY-SPEC-002). Every
 document is validated against its kind's JSON Schema (draft 2020-12): unknown fields are refused
 and defaults applied (LUCY-SPEC-004). `lucy config validate [<dir>]` runs the same checks as the
 daemon and prints each resource's `Valid` condition, with every violation:
@@ -52,6 +52,7 @@ size-limited, and symlinks are not followed ([D11](docs/decisions/D11-spec-loadi
 | `AutonomyPolicy` | `ai-sdlc.io/v1alpha1` | Merge postures as levels; demotion triggers |
 | `AdapterBinding` | `ai-sdlc.io/v1alpha1` | Provider seams (section 4) and the toolchain manifest |
 | `Airspace`, `Runway`, `Flight`, `Pilot` | `lucy/v1alpha1` | An org, a project, a task and a worker agent; Airspace, Runway and Pilot are schema stubs so far, filled in by later slices. A Flight states its `goal`, `runway`, `delivery`, `autonomy` and `acceptance`, and carries a `Ready` condition saying what it lacks (LUCY-SPEC-012). An Airspace's namespace is its own name (LUCY-SPEC-006) |
+| `ResourcePolicy` | `lucy/v1alpha1` | Dispatch, session, check and token limits for the machine, orgs and projects ([resource policy](docs/tech/resource-policy.md)) |
 | `Account`, `Session` | `lucy/v1alpha1` | Planned: accounts and sessions, with their own schemas |
 | client-confirm route | `lucy/v1alpha1` | Planned: the client-confirm posture, which the spec schema cannot express |
 

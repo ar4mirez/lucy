@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.65.0"
+    "version": "1.66.0"
   },
   "servers": [
     {
@@ -218,6 +218,307 @@
                 "listen",
                 "fingerprint",
                 "not_after"
+              ],
+              "type": "object"
+            },
+            "resources": {
+              "description": "Configured resource policy, token runway and recent decisions.",
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "decisions": {
+                  "items": {
+                    "properties": {
+                      "capacity": {
+                        "properties": {
+                          "machine_concurrency": {
+                            "type": "integer"
+                          },
+                          "machine_leased": {
+                            "type": "integer"
+                          },
+                          "org_concurrency": {
+                            "type": "integer"
+                          },
+                          "org_leased": {
+                            "type": "integer"
+                          },
+                          "project_concurrency": {
+                            "type": "integer"
+                          },
+                          "project_leased": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "machine_leased",
+                          "machine_concurrency",
+                          "org_leased",
+                          "org_concurrency",
+                          "project_leased",
+                          "project_concurrency"
+                        ],
+                        "type": "object"
+                      },
+                      "check_level": {
+                        "type": "string"
+                      },
+                      "defer_non_urgent": {
+                        "type": "boolean"
+                      },
+                      "org": {
+                        "type": "string"
+                      },
+                      "paced_concurrency": {
+                        "type": "integer"
+                      },
+                      "project": {
+                        "type": "string"
+                      },
+                      "reason": {
+                        "type": "string"
+                      },
+                      "run": {
+                        "type": "string"
+                      },
+                      "usage": {
+                        "properties": {
+                          "daily": {
+                            "properties": {
+                              "limit": {
+                                "type": "integer"
+                              },
+                              "projected_to_run_out": {
+                                "type": "boolean"
+                              },
+                              "resets_at": {
+                                "format": "date-time",
+                                "type": "string"
+                              },
+                              "runway_seconds": {
+                                "type": "integer"
+                              },
+                              "used": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "used",
+                              "limit",
+                              "resets_at",
+                              "runway_seconds",
+                              "projected_to_run_out"
+                            ],
+                            "type": "object"
+                          },
+                          "weekly": {
+                            "properties": {
+                              "limit": {
+                                "type": "integer"
+                              },
+                              "projected_to_run_out": {
+                                "type": "boolean"
+                              },
+                              "resets_at": {
+                                "format": "date-time",
+                                "type": "string"
+                              },
+                              "runway_seconds": {
+                                "type": "integer"
+                              },
+                              "used": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "used",
+                              "limit",
+                              "resets_at",
+                              "runway_seconds",
+                              "projected_to_run_out"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "daily",
+                          "weekly"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "org",
+                      "project",
+                      "run",
+                      "reason"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "machine_concurrency": {
+                  "type": "integer"
+                },
+                "machine_leased": {
+                  "type": "integer"
+                },
+                "scopes": {
+                  "items": {
+                    "properties": {
+                      "defer_non_urgent": {
+                        "type": "boolean"
+                      },
+                      "hard_stop": {
+                        "type": "string"
+                      },
+                      "leased": {
+                        "type": "integer"
+                      },
+                      "limits": {
+                        "properties": {
+                          "checksByClass": {
+                            "additionalProperties": {
+                              "type": "string"
+                            },
+                            "type": "object"
+                          },
+                          "concurrency": {
+                            "type": "integer"
+                          },
+                          "dailyTokens": {
+                            "type": "integer"
+                          },
+                          "handoffSeconds": {
+                            "type": "integer"
+                          },
+                          "maxContextTokens": {
+                            "type": "integer"
+                          },
+                          "maxHandoffs": {
+                            "type": "integer"
+                          },
+                          "maxTurns": {
+                            "type": "integer"
+                          },
+                          "maxWallSeconds": {
+                            "type": "integer"
+                          },
+                          "paceConcurrency": {
+                            "type": "integer"
+                          },
+                          "paceThresholdPercent": {
+                            "type": "integer"
+                          },
+                          "weeklyTokens": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [],
+                        "type": "object"
+                      },
+                      "org": {
+                        "type": "string"
+                      },
+                      "org_concurrency": {
+                        "type": "integer"
+                      },
+                      "paced_concurrency": {
+                        "type": "integer"
+                      },
+                      "project": {
+                        "type": "string"
+                      },
+                      "queued": {
+                        "type": "integer"
+                      },
+                      "usage": {
+                        "properties": {
+                          "daily": {
+                            "properties": {
+                              "limit": {
+                                "type": "integer"
+                              },
+                              "projected_to_run_out": {
+                                "type": "boolean"
+                              },
+                              "resets_at": {
+                                "format": "date-time",
+                                "type": "string"
+                              },
+                              "runway_seconds": {
+                                "type": "integer"
+                              },
+                              "used": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "used",
+                              "limit",
+                              "resets_at",
+                              "runway_seconds",
+                              "projected_to_run_out"
+                            ],
+                            "type": "object"
+                          },
+                          "weekly": {
+                            "properties": {
+                              "limit": {
+                                "type": "integer"
+                              },
+                              "projected_to_run_out": {
+                                "type": "boolean"
+                              },
+                              "resets_at": {
+                                "format": "date-time",
+                                "type": "string"
+                              },
+                              "runway_seconds": {
+                                "type": "integer"
+                              },
+                              "used": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "used",
+                              "limit",
+                              "resets_at",
+                              "runway_seconds",
+                              "projected_to_run_out"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "daily",
+                          "weekly"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "org",
+                      "leased",
+                      "queued",
+                      "org_concurrency",
+                      "limits",
+                      "usage",
+                      "defer_non_urgent"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "machine_concurrency",
+                "machine_leased",
+                "at",
+                "scopes"
               ],
               "type": "object"
             },
@@ -1114,6 +1415,14 @@
             "minimum": 0,
             "type": "integer"
           }
+        },
+        {
+          "name": "bounded_sessions",
+          "description": "The runner can enforce the session bounds attached to its lease.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
         }
       ],
       "result": {
@@ -1141,7 +1450,7 @@
                   "type": "string"
                 },
                 "continues": {
-                  "description": "How the flight's previous Pilot run ended, when this run follows one: the need it ended needs_owner with (checks_failed, checks_unavailable, review_failed, review_unavailable, push_held, tools_refused), or lost. The run's worktree already holds that run's commits. A run that follows review_unavailable is a review-only run: it starts no Pilot, runs lucy check on the work, asks for the review and the push gate, and gets no capability.",
+                  "description": "How the flight's previous Pilot run ended, when this run follows one: the need it ended needs_owner with (checks_failed, checks_unavailable, review_failed, review_unavailable, push_held, tools_refused, handoff_unavailable), handoff_limit when its sessions handed off as often in a row as the policy allows, session_handoff for a completed handoff, or lost. The run's worktree already holds that run's commits. A run that follows review_unavailable is a review-only run: it starts no Pilot, runs lucy check on the work, asks for the review and the push gate, and gets no capability.",
                   "type": "string"
                 },
                 "deferred": {
@@ -1181,6 +1490,10 @@
                   "description": "What the owner has told the flight's earlier Pilots, in the owner's words, for a Pilot to be told with its goal; held in the daemon's memory only. Empty while deferred is true: a run placed in a container gets it from runner.placed with its goal.",
                   "type": "string"
                 },
+                "handoff": {
+                  "description": "Redacted untrusted notes from the preceding bounded session, released with the goal.",
+                  "type": "string"
+                },
                 "head": {
                   "description": "For a validation run: the pull request's head it validates, at which its slot is checked out. For a refresh run: the head it starts at.",
                   "type": "string"
@@ -1200,6 +1513,34 @@
                 "refresh": {
                   "description": "For a refresh run: the pull request's branch. The slot starts at head, the Pilot merges the base into it, and the push gate pushes the commit to this branch.",
                   "type": "string"
+                },
+                "resource_policy": {
+                  "description": "The daemon-resolved check level and Pilot session bounds.",
+                  "properties": {
+                    "check_level": {
+                      "type": "string"
+                    },
+                    "session": {
+                      "properties": {
+                        "handoff_seconds": {
+                          "type": "integer"
+                        },
+                        "max_context_tokens": {
+                          "type": "integer"
+                        },
+                        "max_turns": {
+                          "type": "integer"
+                        },
+                        "max_wall_seconds": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
                 },
                 "run": {
                   "description": "The run's id; a Pilot run is \u003cflight\u003e#\u003cgeneration\u003e.",
@@ -1572,6 +1913,10 @@
               "description": "With goal: what the owner has told the flight's earlier Pilots, as RunLease.guidance describes it.",
               "type": "string"
             },
+            "handoff": {
+              "description": "Redacted untrusted notes from the preceding bounded session, released with the goal.",
+              "type": "string"
+            },
             "worktree": {
               "description": "When the process is the run's probe or Pilot and the run's project names a repository: the run's slot of the worktree pool, reserved now and not at the lease, as RunLease.worktree describes it.",
               "type": "string"
@@ -1636,7 +1981,7 @@
         },
         {
           "name": "outcome",
-          "description": "done, failed, stopped, lost or needs_owner (the work did not start: its harness needs the owner first).",
+          "description": "done, failed, stopped, lost, handoff or needs_owner.",
           "required": true,
           "schema": {
             "maxLength": 16,
@@ -1664,7 +2009,7 @@
         },
         {
           "name": "need",
-          "description": "When needs_owner, and only then: what the harness needs the owner for: harness_login.",
+          "description": "When needs_owner, and only then: the fixed reason the run needs the owner, such as harness_login or handoff_unavailable.",
           "required": false,
           "schema": {
             "maxLength": 32,
@@ -1704,6 +2049,15 @@
           "required": false,
           "schema": {
             "maxLength": 255,
+            "type": "string"
+          }
+        },
+        {
+          "name": "handoff",
+          "description": "The bounded session’s untrusted handoff notes: required when handoff, kept when stopped, refused otherwise.",
+          "required": false,
+          "schema": {
+            "maxLength": 4096,
             "type": "string"
           }
         }
@@ -2147,7 +2501,7 @@
                     "type": "string"
                   },
                   "run_state": {
-                    "description": "The state of that run: queued, leased, done, failed, needs_owner, lost or stopped. Empty before its first run.",
+                    "description": "The state of that run: queued, leased, done, failed, needs_owner, handoff, lost or stopped. Empty before its first run.",
                     "type": "string"
                   },
                   "runs": {
@@ -2198,8 +2552,15 @@
                     "type": "object"
                   },
                   "waiting": {
-                    "description": "When the flight's run is queued and no runner has taken it for a while: that the flight waits on the owner to start a runner for the org, and how. The run stays queued and is leased as soon as a runner appears; nothing grounds the flight for it. Empty otherwise.",
+                    "description": "When the flight's run is queued and no runner has taken it for a while: that the flight waits on the owner to start a runner for the org, and how. The run stays queued and is leased as soon as a runner appears; nothing grounds the flight for it. When the resource policy holds the queued run now: resource policy deferred dispatch, and the reason. Empty otherwise.",
                     "type": "string"
+                  },
+                  "warnings": {
+                    "description": "What its config says that lucy does not recognize, such as a misspelled risk label. Nothing is held for it.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   }
                 },
                 "required": [
@@ -4244,7 +4605,7 @@
               "type": "string"
             },
             "state": {
-              "description": "queued, leased, done, failed, stopped, lost or needs_owner.",
+              "description": "queued, leased, done, failed, stopped, lost, handoff or needs_owner.",
               "type": "string"
             }
           },

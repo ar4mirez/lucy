@@ -163,7 +163,13 @@ func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error)
 	if log == nil {
 		log = slog.Default()
 	}
-	pe := &processExecution{guard: guard, dir: dir, log: log}
+	pe := &processExecution{guard: guard, dir: dir, log: log, checkLevel: l.Policy.CheckLevel}
+	if l.Policy.Session.Active() && !l.Validation() && !l.ReviewOnly() {
+		if p.Harness == nil {
+			return nil, errors.Join(errors.New("runner: a bounded Pilot session needs a harness"), removeScratch(guard, dir))
+		}
+		pe.session.limits = l.Policy.Session
+	}
 	if p.GatewayDir != "" {
 		pe.pushGateway = filepath.Join(p.GatewayDir, l.Org+".sock")
 	}
@@ -242,6 +248,7 @@ func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error)
 	}
 	args := slices.Clip(p.Command[1:])
 	session := harness.Session{Goal: goal}
+	pe.bound(&session, l.Branch)
 	if p.Permitter != nil {
 		var protected []string
 		if p.Harness != nil {
@@ -301,6 +308,7 @@ func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error)
 			pe.cleanup()
 			return nil, err
 		}
+		session.Role += sessionRole(l)
 		if session.MediateCommand != nil {
 			session.Role += "\nThis Flight delivers to a local fixture. Use separate Bash requests for " +
 				"git add -- <one relative file> and git commit -m '<message>'. The runner carries them out " +
@@ -342,6 +350,23 @@ func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error)
 		pe.proto = &protocolLines{pe: pe}
 		cmd.Stdout = pe.proto
 	}
+	if pe.session.limits.Active() && l.Worktree != "" && l.Ship() {
+		pe.handoffCheckpoint = func() string {
+			ctx, cancel := context.WithTimeout(pe.ctx, versionTimeout)
+			defer cancel()
+			dirty, err := runGit(ctx, work, env, "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "--untracked-files=normal")
+			if err != nil {
+				return "the worktree's state could not be read: " + err.Error()
+			}
+			if dirty != "" {
+				return "the worktree holds work that is not committed"
+			}
+			if at, err := runGit(ctx, work, env, "symbolic-ref", "HEAD"); err != nil || at != "refs/heads/"+l.Branch {
+				return "the worktree is not on the run's branch"
+			}
+			return ""
+		}
+	}
 	if p.RecorderDir != "" {
 		rec, err := newRecorder(p.RecorderDir, home, l.Org, l.Run, time.Now, log)
 		switch {
@@ -365,20 +390,26 @@ func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error)
 		pe.cleanup()
 		return nil, err
 	}
+	pe.startSessionClock()
 	go pe.wait()
 	return pe, nil
 }
 
 type processExecution struct {
-	guard   *pathguard.Guard
-	dir     string
-	log     *slog.Logger
-	fixture *fixtureGit
-	proc    pilotProc       // the Pilot's program: on the host, or in its org's container (D16)
-	gw      *runGateway     // the run's gateway socket, when it has one
-	conn    harness.Conn    // with a harness: the session's protocol
-	proto   *protocolLines  // with a harness: its standard output, split into messages
-	rec     *flightRecorder // the run's flight recorder, when it has one
+	handoffCheckpoint func() string
+	session           sessionMeter
+	checkLevel        string
+	handoffIssue      string
+	handoffChecked    bool
+	guard             *pathguard.Guard
+	dir               string
+	log               *slog.Logger
+	fixture           *fixtureGit
+	proc              pilotProc       // the Pilot's program: on the host, or in its org's container (D16)
+	gw                *runGateway     // the run's gateway socket, when it has one
+	conn              harness.Conn    // with a harness: the session's protocol
+	proto             *protocolLines  // with a harness: its standard output, split into messages
+	rec               *flightRecorder // the run's flight recorder, when it has one
 
 	recStream string       // the stream pe's own lines are recorded as
 	recOut    *recordLines // with a harness and a recorder: its standard output, recorded
@@ -488,7 +519,9 @@ func (w *protocolLines) flush() {
 // version other than the pin, is killed with everything it started, so it carries out nothing
 // more of the goal.
 func (pe *processExecution) harnessLine(b []byte) {
+	defer pe.lucyWorks()()
 	evs, exit := pe.conn.Decode(b)
+	pe.observeSession(evs, exit)
 	if exit != nil && exit.OK {
 		pe.mu.Lock()
 		pe.breakRefusals(evs, false) // the turn ended: nothing more is spent, so only the count is kept
@@ -582,7 +615,11 @@ func (pe *processExecution) Answer(text string) error {
 	if pe.conn == nil {
 		return ErrNoInput
 	}
-	return pe.conn.Answer(text)
+	err := pe.conn.Answer(text)
+	pe.mu.Lock()
+	defer pe.mu.Unlock()
+	pe.runClock() // the Pilot works again
+	return err
 }
 
 // Write implements io.Writer for the program's stdout and stderr.
@@ -633,42 +670,56 @@ func (pe *processExecution) wait() {
 	if pe.recOut != nil {
 		pe.recOut.flush()
 	}
+	pe.verifyHandoff()
 	pe.mu.Lock()
 	if len(pe.partial) > 0 {
 		pe.line(string(pe.partial))
 		pe.partial = nil
 	}
-	res := &Result{Outcome: OutcomeDone}
-	switch {
-	case pe.stopped:
-		res = &Result{Outcome: OutcomeStopped, Reason: "stopped"}
-	case pe.need != "":
-		res = &Result{Outcome: OutcomeNeedsOwner, Need: pe.need, Reason: capText(pe.needReason)}
-		if pe.exit != nil {
-			res.CostMicros = pe.exit.CostMicros
-		}
-	case pe.conn != nil && pe.exit != nil && pe.exit.OK && pe.research:
-		res = &Result{Outcome: OutcomeDone, Report: capBytes(pe.exit.Report, tower.MaxReportBytes), CostMicros: pe.exit.CostMicros}
-	case pe.conn != nil && pe.exit != nil && pe.exit.OK && pe.pushedCommit != "":
-		res = &Result{Outcome: OutcomeDone, Commit: pe.pushedCommit, Branch: pe.pushedBranch, CostMicros: pe.exit.CostMicros}
-	case pe.conn != nil && pe.exit != nil && pe.exit.OK:
-		res = &Result{Outcome: OutcomeDone, CostMicros: pe.exit.CostMicros}
-	case pe.conn != nil && pe.exit != nil:
-		res = &Result{Outcome: OutcomeFailed, Reason: capText(pe.exit.Reason), CostMicros: pe.exit.CostMicros}
-	case pe.conn != nil:
-		reason := "the harness ended without reporting a result"
-		if err != nil {
-			reason += ": " + err.Error()
-		}
-		res = &Result{Outcome: OutcomeFailed, Reason: capText(reason)}
-	case err != nil:
-		res = &Result{Outcome: OutcomeFailed, Reason: capText(err.Error())}
-	}
+	pe.stopSessionClock()
+	res := pe.outcome(err)
 	pe.mu.Unlock()
 	pe.cleanup()
 	pe.mu.Lock()
 	pe.result = res
 	pe.mu.Unlock()
+}
+
+// outcome is how the run ended, its program having exited with err; pe.mu is held.
+func (pe *processExecution) outcome(err error) *Result {
+	switch {
+	case pe.stopped:
+		res := &Result{Outcome: OutcomeStopped, Reason: "stopped"}
+		if pe.handedOff() {
+			res.Handoff = pe.session.handoff
+		}
+		return res
+	case pe.need != "":
+		res := &Result{Outcome: OutcomeNeedsOwner, Need: pe.need, Reason: capText(pe.needReason)}
+		if pe.exit != nil {
+			res.CostMicros = pe.exit.CostMicros
+		}
+		return res
+	case pe.handedOff():
+		return pe.sessionHandoffResult()
+	case pe.conn != nil && pe.exit != nil && pe.exit.OK && pe.research:
+		return &Result{Outcome: OutcomeDone, Report: capBytes(pe.exit.Report, tower.MaxReportBytes), CostMicros: pe.exit.CostMicros}
+	case pe.conn != nil && pe.exit != nil && pe.exit.OK && pe.pushedCommit != "":
+		return &Result{Outcome: OutcomeDone, Commit: pe.pushedCommit, Branch: pe.pushedBranch, CostMicros: pe.exit.CostMicros}
+	case pe.conn != nil && pe.exit != nil && pe.exit.OK:
+		return &Result{Outcome: OutcomeDone, CostMicros: pe.exit.CostMicros}
+	case pe.conn != nil && pe.exit != nil:
+		return &Result{Outcome: OutcomeFailed, Reason: capText(pe.exit.Reason), CostMicros: pe.exit.CostMicros}
+	case pe.conn != nil:
+		reason := "the harness ended without reporting a result"
+		if err != nil {
+			reason += ": " + err.Error()
+		}
+		return &Result{Outcome: OutcomeFailed, Reason: capText(reason)}
+	case err != nil:
+		return &Result{Outcome: OutcomeFailed, Reason: capText(err.Error())}
+	}
+	return &Result{Outcome: OutcomeDone}
 }
 
 // Renew implements Renewer: the run's gateway socket adds the renewed token from now on.

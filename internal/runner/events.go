@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/eventstore"
+	"github.com/ar4mirez/lucy/internal/resourcepolicy"
 )
 
 // A run's events, on its stream "run/<org>/<run>". The broker's state is the runner_runs
@@ -32,9 +33,10 @@ func (FullReviewRequested) EventVersion() int { return 1 }
 
 // Leased records a runner taking the run. The event's sequence number is the lease's fence.
 type Leased struct {
-	Runner    string    `json:"runner"`
-	Placement Placement `json:"placement"`
-	ExpiresAt time.Time `json:"expires_at"`
+	Runner    string                     `json:"runner"`
+	Placement Placement                  `json:"placement"`
+	ExpiresAt time.Time                  `json:"expires_at"`
+	Policy    resourcepolicy.LeasePolicy `json:"policy,omitzero"`
 }
 
 // Renewed records a heartbeat: the lease under Fence now expires at ExpiresAt. Answered is the id
@@ -92,6 +94,7 @@ type Answered struct {
 
 // Finished ends a run. Fence is 0 when no runner held it (a queued run stopped).
 type Finished struct {
+	Handoff string  `json:"handoff,omitempty"` // redacted, untrusted Pilot notes
 	Fence   int64   `json:"fence"`
 	Outcome Outcome `json:"outcome"`
 	PR      int     `json:"pr,omitempty"`
@@ -212,7 +215,7 @@ func (HostOrgSet) EventVersion() int        { return 1 }
 
 // Payloads returns the run, container hold and host org events, for the store's registry.
 func Payloads() []eventstore.Payload {
-	return []eventstore.Payload{Queued{}, FullReviewRequested{}, Leased{}, Renewed{}, Resumed{}, Streamed{}, StopRequested{}, Answered{}, Finished{}, Expired{}, Replaced{},
+	return []eventstore.Payload{resourcepolicy.Decision{}, Queued{}, FullReviewRequested{}, Leased{}, Renewed{}, Resumed{}, Streamed{}, StopRequested{}, Answered{}, Finished{}, Expired{}, Replaced{},
 		ContainerHeld{}, ContainerReleased{}, HostOrgSet{}, PushCleared{}, PushWithdrawn{}, ProofCleared{}, Placed{}}
 }
 

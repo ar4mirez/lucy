@@ -2,7 +2,7 @@
 id: site-using-tui
 title: The dashboard
 status: active
-version: 8
+version: 9
 owner: ar4mirez
 requirements: []
 ---
@@ -33,12 +33,13 @@ question with one of its offered options, and cancel a flight; everything else y
 | `2` | Runs | Each attempt at a task |
 | `3` | Decisions | What waits on you |
 | `4` | Events | The log as it happens |
+| `5` | Resources | Limits, usage and dispatch decisions, only with a [resource policy](https://github.com/ar4mirez/lucy/blob/main/docs/tech/resource-policy.md) |
 
 ## Keys
 
 | Key | Does |
 |---|---|
-| `1` to `4`, `Tab`, `Shift+Tab`, `←` `→`, `h` `l` | Switch view |
+| `1` to `4` (`5` with a resource policy), `Tab`, `Shift+Tab`, `←` `→`, `h` `l` | Switch view |
 | `↑` `↓`, `j` `k` | Move the selection |
 | `c` | Flights and runs views: cancel the selected flight, after `y` |
 | `r` | Refresh now |
@@ -164,6 +165,7 @@ Every state is a glyph and its word, so none is told by colour alone:
 | `failed` | `✗` | `x` |
 | `lost` | `◌` | `%` |
 | `needs_owner` | `!` | `!` |
+| `handoff` | `↷` | `~` |
 | `open` (a decision) | `●` | `*` |
 
 ## Motion

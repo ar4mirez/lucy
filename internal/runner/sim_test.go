@@ -102,7 +102,12 @@ type world struct {
 
 func newWorld(t *testing.T, runners int) *world {
 	t.Helper()
-	sw, err := sim.Open(context.Background(), t.TempDir(), 7, sim.Options{})
+	return newWorldWith(t, runners, sim.Options{})
+}
+
+func newWorldWith(t *testing.T, runners int, opts sim.Options) *world {
+	t.Helper()
+	sw, err := sim.Open(context.Background(), t.TempDir(), 7, opts)
 	if err != nil {
 		t.Fatal(err)
 	}

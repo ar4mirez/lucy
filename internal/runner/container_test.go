@@ -30,6 +30,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/harness/claudecode"
 	"github.com/ar4mirez/lucy/internal/peerns"
 	"github.com/ar4mirez/lucy/internal/pilotio"
+	"github.com/ar4mirez/lucy/internal/resourcepolicy"
 	"github.com/ar4mirez/lucy/internal/sandbox"
 	"github.com/ar4mirez/lucy/internal/sandbox/berth"
 	"github.com/ar4mirez/lucy/internal/sandbox/berth/berthtest"
@@ -95,7 +96,8 @@ func (f *fakeContainer) StartProcess(_ context.Context, org, name string, spec s
 	}
 	var checkout *pilotio.Checkout
 	if i >= 8 && argv[4] == "--checkout-root" && argv[6] == "--checkout-dir" {
-		checkout = &pilotio.Checkout{Root: argv[5], Dir: argv[7], NameFrom: PilotCheckoutNameFrom}
+		checkout = &pilotio.Checkout{Root: argv[5], Dir: argv[7], NameFrom: PilotCheckoutNameFrom,
+			Retain: slices.Contains(argv[8:i], pilotio.RetainCheckoutFlag)}
 	}
 	argv = argv[i+1:]
 	token := berthtest.PlacementToken(org, name, time.Now(), tweak)
@@ -517,7 +519,9 @@ func containerHelper() bool {
 // pushed to the run's branch, "big:<n>" a commit with an n-byte file pushed, "gone:<n>" a commit
 // with an n-byte file and a later one that deletes it, both pushed, "orphan" a commit with no
 // parent, not on the base, pushed to the run's branch, "plant" as "push" after planting files in
-// the container's home, temporary directory and caches (plantedFiles).
+// the container's home, temporary directory and caches (plantedFiles), "dirty" as "push" with a
+// change left uncommitted, "unsent" as "push" with a later commit not pushed, "broken" as "push"
+// with the checkout's HEAD then damaged.
 func pilotWork(dir, work string) error {
 	if work == "" {
 		return nil
@@ -575,7 +579,21 @@ func pilotWork(dir, work string) error {
 			return err
 		}
 	}
-	return git("push", "--quiet", "origin", "HEAD:refs/heads/lucy/f1-2")
+	if err := git("push", "--quiet", "origin", "HEAD:refs/heads/lucy/f1-2"); err != nil {
+		return err
+	}
+	switch work {
+	case "dirty", "unsent":
+		if err := os.WriteFile(filepath.Join(dir, "later.txt"), []byte("later\n"), 0o600); err != nil {
+			return err
+		}
+		if work == "unsent" {
+			return commit()
+		}
+	case "broken":
+		return os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("damaged\n"), 0o600)
+	}
+	return nil
 }
 
 // plantedFiles are the files a Pilot plants, with "plant" work, in its container's home and temporary
@@ -604,6 +622,12 @@ type checkoutRun struct {
 }
 
 func containerCheckoutRun(t *testing.T, work string, maxBlob int64, checks *fakeChecks) (r checkoutRun) {
+	t.Helper()
+	return boundedCheckoutRun(t, work, maxBlob, checks, resourcepolicy.Session{}, filepath.Join("testdata", "fix-once.jsonl"))
+}
+
+// boundedCheckoutRun is containerCheckoutRun with session's limits and the harness's transcript.
+func boundedCheckoutRun(t *testing.T, work string, maxBlob int64, checks *fakeChecks, session resourcepolicy.Session, transcript string) (r checkoutRun) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
@@ -645,12 +669,12 @@ func containerCheckoutRun(t *testing.T, work string, maxBlob int64, checks *fake
 		r.home, r.tmp = t.TempDir(), t.TempDir()
 		fc.env["HOME"], fc.env["TMPDIR"] = r.home, r.tmp
 	}
-	tp, err := filepath.Abs(filepath.Join("testdata", "fix-once.jsonl"))
+	tp, err := filepath.Abs(transcript)
 	if err != nil {
 		t.Fatal(err)
 	}
 	l := procLease("harness - " + tp)
-	l.Worktree, l.Branch = r.slot, "lucy/f1-2"
+	l.Worktree, l.Branch, l.Policy.Session = r.slot, "lucy/f1-2", session
 	x, err := pf.ex.Start(context.Background(), l)
 	if err != nil {
 		t.Fatal(err)

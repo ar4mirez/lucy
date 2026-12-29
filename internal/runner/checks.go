@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/harness"
+	"github.com/ar4mirez/lucy/internal/resourcepolicy"
 )
 
 // NeedChecks is what a run needs the owner for when its work still fails lucy check after the fix
@@ -46,7 +48,7 @@ const NeedRefused = "tools_refused"
 // KnownNeed reports whether need is one a run may end needs_owner with.
 func KnownNeed(need string) bool {
 	return need == harness.NeedLogin || need == NeedChecks || need == NeedChecksUnavailable || need == NeedPush || need == NeedReview ||
-		need == NeedReviewUnavailable || need == NeedRefused
+		need == NeedReviewUnavailable || need == NeedRefused || need == NeedHandoff
 }
 
 // MaxFixRounds is how many times a Pilot whose work fails lucy check gets the failures back in its
@@ -97,6 +99,11 @@ func (pe *processExecution) checkTurn() (next string, prompt string) {
 		return "done", ""
 	case pe.contained && pe.stages == nil:
 		return pe.unavailable(errContainedChecks)
+	}
+	if pe.checkLevel == resourcepolicy.Light {
+		cfg.Stages = slices.DeleteFunc(slices.Clone(cfg.Stages), func(stage check.Stage) bool {
+			return stage.Enforcement == check.Soft
+		})
 	}
 	r := &check.Runner{Cache: cs.Cache(pe.org, pe.project, LeaseRef{Runner: pe.runner, Run: pe.run, Fence: pe.fence}), Env: check.Scrubbed(pe.env),
 		Stages: pe.stages}
@@ -218,10 +225,17 @@ func fixPrompt(results []check.Result, round int) string {
 // the session ends, or it gets the failures back for another turn, or it ends for the owner.
 func (pe *processExecution) afterTurn(exit *harness.Exit) {
 	pe.message(exit, "")
+	if pe.settledSession() {
+		return
+	}
 	next, prompt := "done", ""
 	var taken string
 	if pe.sync != nil {
 		taken = pe.sync()
+	}
+	if pe.limitedTurn() {
+		pe.finishLimitedTurn("")
+		return
 	}
 	if taken != "" {
 		next = pe.held(taken)
@@ -234,6 +248,10 @@ func (pe *processExecution) afterTurn(exit *harness.Exit) {
 		next, prompt = pe.reviewTurn()
 	}
 	if next == "fix" {
+		if pe.sessionLimit() != "" {
+			pe.finishLimitedTurn(prompt)
+			return
+		}
 		err := pe.retry("sending the failures back to the session", func() error { return pe.conn.Continue(prompt) })
 		if err == nil {
 			return // the session goes on; its next turn ends here again
@@ -243,6 +261,10 @@ func (pe *processExecution) afterTurn(exit *harness.Exit) {
 	if next == "done" && pe.pusher != nil && pe.leased {
 		next, prompt = pe.pushTurn()
 		if next == "fix" {
+			if pe.sessionLimit() != "" {
+				pe.finishLimitedTurn(prompt)
+				return
+			}
 			err := pe.retry("sending the findings back to the session", func() error { return pe.conn.Continue(prompt) })
 			if err == nil {
 				return // the session goes on; its next turn ends here again
@@ -251,6 +273,8 @@ func (pe *processExecution) afterTurn(exit *harness.Exit) {
 		}
 	}
 	pe.mu.Lock()
+	pe.stopSessionClock()
+	pe.session.concluded = true
 	if need := needFor(next); need != "" {
 		pe.need = need
 	}

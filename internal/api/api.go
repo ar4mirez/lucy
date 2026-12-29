@@ -121,7 +121,8 @@ const Version = 1
 // the owner re-specifies an in-flight flight's goal and acceptance from its reloaded Flight resource.
 // Revision 65 added flights.refresh's full_review, a review's mode and reused_from, and a run's review
 // results in events.list.
-const SchemaRevision = 65
+// Revision 66 added resource status and daemon-resolved policy on runner leases.
+const SchemaRevision = 66
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

@@ -120,6 +120,10 @@ func loadDir(dir, extraRel string, extra []byte) (Set, error) {
 		}
 		name := d.Name()
 		if d.IsDir() {
+			if rel == ResourcePolicyFile {
+				set.Results = append(set.Results, fileProblem(rel, ReasonUnreadable, "the resource policy must be a regular file"))
+				return fs.SkipDir
+			}
 			if strings.HasPrefix(name, ".") {
 				return fs.SkipDir
 			}
@@ -175,6 +179,7 @@ func loadDir(dir, extraRel string, extra []byte) (Set, error) {
 		}
 		set.Results = append(set.Results, LoadFile(extraRel, extra)...)
 	}
+	markResourcePolicy(set.Results)
 	markDuplicates(set.Results)
 	markReadiness(set.Results)
 	markOverrides(set.Results)
@@ -257,5 +262,28 @@ func markDuplicates(rs []Result) {
 			continue
 		}
 		first[id] = r.Source
+	}
+}
+
+// ResourcePolicyFile is reserved so a decode error cannot silently erase dispatch limits.
+const ResourcePolicyFile = "resource-policy.yaml"
+
+// markResourcePolicy binds the machine-wide policy to its reserved file. A policy is required to
+// be a single document there, so even missing or unreadable identity is an invalid policy.
+func markResourcePolicy(results []Result) {
+	count := 0
+	for _, result := range results {
+		if result.Source.File == ResourcePolicyFile {
+			count++
+		}
+	}
+	for i := range results {
+		result := &results[i]
+		if result.Source.File == ResourcePolicyFile && (count != 1 || result.Kind != "ResourcePolicy") && result.Valid() {
+			result.refuse(ReasonSchemaViolation, "resource-policy.yaml must hold one ResourcePolicy")
+		}
+		if result.Kind == "ResourcePolicy" && result.Source.File != ResourcePolicyFile && result.Valid() {
+			result.refuse(ReasonSchemaViolation, "put ResourcePolicy in resource-policy.yaml at the config root")
+		}
 	}
 }

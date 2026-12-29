@@ -77,7 +77,7 @@ func (m *tuiModel) warnings() []string {
 	}
 	noRunner := map[string]bool{}
 	for _, f := range m.snap.flights.Flights {
-		if f.Waiting != "" && !noRunner[f.Org] {
+		if f.Waiting != "" && !strings.HasPrefix(f.Waiting, "resource policy") && !noRunner[f.Org] {
 			noRunner[f.Org] = true
 			out = append(out, m.styled(m.theme.warn, fmt.Sprintf("%s: no runner is connected, start one with lucy runner --org %s",
 				untrusted(f.Org), untrusted(f.Org)))...)
@@ -103,7 +103,7 @@ func (m *tuiModel) styled(style lipgloss.Style, s string) []string {
 func (m *tuiModel) tabBar() string {
 	bar := func(pad string, short bool) string {
 		var parts []string
-		for i, t := range tuiTabs {
+		for i, t := range m.tabs() {
 			label := fmt.Sprintf("[%d] %s%s", i+1, t, m.tabCount(t))
 			if short && i != m.tab {
 				label = fmt.Sprintf("[%d]", i+1)

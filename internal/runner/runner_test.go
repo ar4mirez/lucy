@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ar4mirez/lucy/internal/api"
 )
 
 // scripted is an Execution whose updates a test feeds.
@@ -160,6 +162,33 @@ func TestRunnerStopAndStartFailure(t *testing.T) {
 	step(t, r)
 	if ri := f.run("b#1"); ri.State != StateFailed || ri.Reason == "" {
 		t.Fatalf("a run that could not start: %+v", ri)
+	}
+}
+
+// A result the daemon refuses for good ends the run failed and frees its lease: sent again and again
+// it would keep the lease renewed for work that is over.
+func TestRunnerEndsARunWhoseResultIsRefused(t *testing.T) {
+	for name, refused := range map[string]Result{
+		"cost out of range":      {Outcome: OutcomeDone, CostMicros: maxCostMicros + 1},
+		"push never cleared":     {Outcome: OutcomeDone, Commit: strings.Repeat("a", 40), Branch: "lucy/a-1"},
+		"handoff of an open run": {Outcome: OutcomeHandoff, Reason: "turns", Handoff: "Continue."},
+		"unknown need":           {Outcome: OutcomeNeedsOwner, Need: "a_newer_need"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := open(t)
+			ex := &fakeExecutor{execs: map[string]*scripted{}}
+			r := newRunner(t, f, "r1", ex, nil)
+			f.submit("a#1")
+			step(t, r)
+			ex.execs["a#1"].queue = []Update{{Result: &refused}}
+			step(t, r)
+			if ri := f.run("a#1"); ri.State != StateFailed || !strings.Contains(ri.Reason, "refused") || len(r.Held()) != 0 {
+				t.Fatalf("run %+v, held %d", ri, len(r.Held()))
+			}
+		})
+	}
+	if err := remoteError(api.NewError(api.CodeInvalidParams, "")); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a refusal over the API is not recognized: %v", err)
 	}
 }
 

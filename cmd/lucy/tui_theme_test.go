@@ -153,7 +153,7 @@ func TestTUIStateChips(t *testing.T) {
 		check("flight", state, g[0], g[1])
 	}
 	for state, g := range map[string][2]string{"queued": {"○", "o"}, "leased": {"▶", ">"}, "done": {"✓", "+"},
-		"failed": {"✗", "x"}, "stopped": {"■", "-"}, "lost": {"◌", "%"}, "needs_owner": {"!", "!"}} {
+		"failed": {"✗", "x"}, "stopped": {"■", "-"}, "lost": {"◌", "%"}, "needs_owner": {"!", "!"}, "handoff": {"↷", "~"}} {
 		check("run", state, g[0], g[1])
 	}
 	for state, g := range map[string][2]string{"open": {"●", "*"}, "answered": {"✓", "+"}, "superseded": {"↷", "~"},

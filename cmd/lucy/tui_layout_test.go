@@ -217,6 +217,15 @@ func TestTUIFlightTrack(t *testing.T) {
 		}
 	}
 	// Narrow, it is told in words; a reason is escaped; --ascii draws it in plain characters.
+	for waiting, want := range map[string]string{
+		"resource policy deferred dispatch: daily_budget":            "deferred by the resource policy",
+		"waiting on you: no runner is serving org acme, so it waits": "waiting: no runner",
+	} {
+		out := m.track(api.FlightInfo{Shape: "ship", State: "flying", Waiting: waiting}, 80)
+		if note := ansi.Strip(out[len(out)-1]); note != want {
+			t.Errorf("a flight with %q is noted %q, want %q", waiting, note, want)
+		}
+	}
 	got := ansi.Strip(strings.Join(m.track(api.FlightInfo{State: "review"}, 30), "\n"))
 	if got != "step 3 of 5: review" {
 		t.Errorf("narrow: %q", got)

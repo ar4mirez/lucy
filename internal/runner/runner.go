@@ -183,7 +183,8 @@ func (r *Runner) Step(ctx context.Context) error {
 }
 
 // tend streams a run's new events, renews its lease when due and finishes it once its work ended
-// and every event is recorded. A fenced run is dropped: its work is stopped and nothing more is
+// and every event is recorded. A result the daemon refuses for good ends the run failed: sent again,
+// it would only be refused again while the lease is renewed. A fenced run is dropped: its work is stopped and nothing more is
 // sent under the old fence.
 func (r *Runner) tend(ctx context.Context, h *held) error {
 	if h.exec != nil {
@@ -269,6 +270,11 @@ func (r *Runner) tend(ctx context.Context, h *held) error {
 		return nil
 	}
 	err := r.cfg.Protocol.Finish(ctx, r.cfg.ID, h.lease.Run, h.lease.Fence, *h.result)
+	if errors.Is(err, ErrInvalid) || errors.Is(err, ErrPlacementProof) {
+		r.cfg.Log.Warn("runner's result for a run was refused; reporting the run failed", "run", h.lease.Run, "outcome", h.result.Outcome, "err", err)
+		h.result = &Result{Outcome: OutcomeFailed, Reason: capText(fmt.Sprintf("the daemon refused the run's %s result: %v", h.result.Outcome, err))}
+		err = r.cfg.Protocol.Finish(ctx, r.cfg.ID, h.lease.Run, h.lease.Fence, *h.result)
+	}
 	if err != nil && !errors.Is(err, ErrFenced) {
 		return err
 	}

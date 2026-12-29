@@ -28,11 +28,12 @@ const (
 	// PilotQueued: the session is queued and no runner has taken it yet. It is not working, so the
 	// Pilot timeout does not apply: the Tower waits for a runner, and tells the owner when none has
 	// come within Config.RunnerWait.
-	PilotQueued PilotState = "queued"
-	PilotAsking PilotState = "asking" // waiting on an answer to its question
-	PilotDone   PilotState = "done"   // finished; its pull request is open
-	PilotFailed PilotState = "failed" // gave up, with a reason
-	PilotLost   PilotState = "lost"   // the session is gone: the process crashed or the runner lost it
+	PilotQueued  PilotState = "queued"
+	PilotAsking  PilotState = "asking"  // waiting on an answer to its question
+	PilotDone    PilotState = "done"    // finished; its pull request is open
+	PilotHandoff PilotState = "handoff" // a bounded session left its work for a fresh session
+	PilotFailed  PilotState = "failed"  // gave up, with a reason
+	PilotLost    PilotState = "lost"    // the session is gone: the process crashed or the runner lost it
 	// PilotNeedsOwner: the session did not start because its harness needs the owner first (Need,
 	// a known code, never agent text), so the Tower holds the flight for the owner (LUCY-RUN-008).
 	PilotNeedsOwner PilotState = "needs_owner"
@@ -76,6 +77,7 @@ const ContinuesLost = "lost"
 
 // PilotReport is a Pilot session's state, as the runtime last saw it.
 type PilotReport struct {
+	Waiting  string // reason admission is deferred
 	State    PilotState
 	Activity time.Time // when the session last did something (output, a tool call); zero when unknown
 	Question string    // when asking: the question, untrusted agent output

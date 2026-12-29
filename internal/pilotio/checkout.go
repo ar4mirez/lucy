@@ -3,10 +3,15 @@
 package pilotio
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
+	"time"
 
 	"github.com/ar4mirez/lucy/internal/pathguard"
 )
@@ -20,6 +25,9 @@ var checkoutName = regexp.MustCompile(`^lucy-([0-9a-f]{12}-){1,2}[1-9][0-9]*$`)
 // the working directory.
 type Checkout struct {
 	Root, Dir, Name string
+	// Retain gives the directory the name an ordinary sweep leaves be, and keeps it unless the
+	// runner, told its state once the program exited, says to remove it.
+	Retain bool
 	// NameFrom, when set, gives Name from the program's environment, which holds the run's
 	// variables only once the placement is proven.
 	NameFrom func(env []string) (string, error)
@@ -35,8 +43,18 @@ func (c Checkout) reserve(env []string, report func(string)) (func() error, erro
 			return nil, err
 		}
 		c.Name = name
+		if c.Retain {
+			c.Name += RetainedCheckoutSuffix
+		}
 	}
-	if filepath.Dir(c.Dir) != c.Root || filepath.Base(c.Dir) != c.Name || !checkoutName.MatchString(c.Name) {
+	name := c.Name
+	if c.Retain {
+		name = strings.TrimSuffix(name, RetainedCheckoutSuffix)
+		if name == c.Name {
+			return nil, fmt.Errorf("pilotio: a retained checkout needs the checkpoint suffix")
+		}
+	}
+	if filepath.Dir(c.Dir) != c.Root || filepath.Base(c.Dir) != c.Name || !checkoutName.MatchString(name) {
 		return nil, fmt.Errorf("pilotio: %q must be a direct child of the working directory named for this run", c.Dir)
 	}
 	parent, err := pathguard.OpenCheckoutParent(c.Root, c.Dir)
@@ -67,6 +85,40 @@ func (c Checkout) reserve(env []string, report func(string)) (func() error, erro
 		}
 		return pathguard.RemoveCheckout(parent, c.Name)
 	}, nil
+}
+
+// CheckoutState is what a retained checkout holds once its program has exited, as the shim read it
+// in the container: untrusted. Err says why it could not be read.
+type CheckoutState struct {
+	Clean bool   `json:"clean"`
+	Head  string `json:"head"`
+	Err   string `json:"err,omitempty"`
+}
+
+// checkoutStateTimeout bounds each git command that reads a checkout's state.
+const checkoutStateTimeout = 30 * time.Second
+
+// readCheckout reads the state of the checkout at dir.
+func readCheckout(dir string, env []string) CheckoutState {
+	git := func(args ...string) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), checkoutStateTimeout)
+		defer cancel()
+		// The directories are named, so git never looks for a repository around the checkout.
+		cmd := exec.CommandContext(ctx, "git", append([]string{"--git-dir=" + filepath.Join(dir, ".git"), "--work-tree=" + dir,
+			"--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"}, args...)...) // #nosec G204 -- fixed commands in the run's own checkout
+		cmd.Dir, cmd.Env, cmd.WaitDelay = dir, env, time.Second
+		out, err := cmd.Output()
+		return string(bytes.TrimSpace(out)), err
+	}
+	head, err := git("rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return CheckoutState{Err: "its commit could not be read: " + err.Error()}
+	}
+	dirty, err := git("status", "--porcelain=v1", "--untracked-files=normal")
+	if err != nil {
+		return CheckoutState{Err: "its files could not be compared with its commit: " + err.Error()}
+	}
+	return CheckoutState{Clean: dirty == "", Head: head}
 }
 
 // sweep removes the Pilot checkouts in the working directory other than own: those of earlier runs

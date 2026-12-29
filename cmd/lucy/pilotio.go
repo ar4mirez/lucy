@@ -23,7 +23,7 @@ import (
 )
 
 const pilotIOUsage = `Usage:
-  lucy pilot-io --socket <path> [--checkout-root <work> --checkout-dir <dir>] [--run-env] --
+  lucy pilot-io --socket <path> [--checkout-root <work> --checkout-dir <dir>] [--run-env] [--retain-checkout] --
     <program> [args...]
 
 Runs inside an org's berth container as a run's Pilot process: the runner on the host starts
@@ -38,6 +38,8 @@ the runner does so; a lucy without the flag refuses it rather than drop them.
 For a Pilot with a checkout, the shim reserves the directory named for the run and generation
 under --checkout-root after placement, first removing those earlier runs' Pilots left there. It
 removes the directory after the program exits, and reports a refusal without changing the exit.
+With --retain-checkout it tells the runner whether the checkout is clean and at which commit, and
+removes it only when the runner says so; those sweeps leave a kept one be.
 `
 
 func runPilotIO(args []string, stdout, stderr io.Writer) int {
@@ -46,6 +48,7 @@ func runPilotIO(args []string, stdout, stderr io.Writer) int {
 	sock := fs.String("socket", "", "")
 	root := fs.String("checkout-root", "", "")
 	dir := fs.String("checkout-dir", "", "")
+	retain := fs.Bool(strings.TrimPrefix(pilotio.RetainCheckoutFlag, "--"), false, "")
 	fs.Bool(strings.TrimPrefix(pilotio.RunEnvFlag, "--"), false, "")
 	if code, ok := parseFlagsAllowingArgs(fs, args, pilotIOUsage, "lucy pilot-io --help", stdout, stderr); !ok {
 		return code
@@ -61,7 +64,7 @@ func runPilotIO(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "error: a Pilot checkout needs both --checkout-root and --checkout-dir")
 			return 2
 		}
-		checkout = &pilotio.Checkout{Root: *root, Dir: *dir, NameFrom: runner.PilotCheckoutNameFrom}
+		checkout = &pilotio.Checkout{Root: *root, Dir: *dir, Retain: *retain, NameFrom: runner.PilotCheckoutNameFrom}
 	}
 	tokenFile := os.Getenv("BERTH_PLACEMENT_FILE")
 	if tokenFile == "" {

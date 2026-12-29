@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/policy"
+	"github.com/ar4mirez/lucy/internal/resourcepolicy"
 	"github.com/ar4mirez/lucy/internal/tower"
 )
 
@@ -59,6 +60,7 @@ const (
 	StateDone    State = "done"    // finished; a run with a repository reports the commit it pushed
 	StateFailed  State = "failed"  // the work gave up or could not start
 	StateStopped State = "stopped" // stopped on request
+	StateHandoff State = "handoff" // a bounded session left work for its replacement
 	StateLost    State = "lost"    // its lease expired, or its runner lost it
 	// StateNeedsOwner: the work did not start; its harness needs the owner first. The run's reason is
 	// the need, one of the harness package's known needs.
@@ -76,6 +78,7 @@ const (
 	OutcomeDone    Outcome = "done"
 	OutcomeFailed  Outcome = "failed"
 	OutcomeStopped Outcome = "stopped"
+	OutcomeHandoff Outcome = "handoff"
 	OutcomeLost    Outcome = "lost" // the runner lost the work: its process crashed, or the runner is shutting down
 	// OutcomeNeedsOwner: the work needs the owner before it can go on, Result.Need says what: its
 	// harness has no login in the org's home, so the work did not start (NeedLogin, LUCY-RUN-008),
@@ -86,7 +89,7 @@ const (
 
 // Valid reports whether o is a known outcome.
 func (o Outcome) Valid() bool {
-	return o == OutcomeDone || o == OutcomeFailed || o == OutcomeStopped || o == OutcomeLost || o == OutcomeNeedsOwner
+	return o == OutcomeDone || o == OutcomeFailed || o == OutcomeStopped || o == OutcomeLost || o == OutcomeNeedsOwner || o == OutcomeHandoff
 }
 
 // EventKind is what a streamed event is.
@@ -207,7 +210,9 @@ type Task struct {
 const ContinuesLost = "lost"
 
 // validContinues reports whether c is a value Task.Continues may hold.
-func validContinues(c string) bool { return c == "" || c == ContinuesLost || KnownNeed(c) }
+func validContinues(c string) bool {
+	return c == "" || c == ContinuesLost || c == ContinuesHandoff || c == NeedHandoffLimit || KnownNeed(c)
+}
 
 // ReviewOnly reports whether the run is a ship run that follows one whose work passed lucy check
 // but whose review could not run (NeedReviewUnavailable): the work is already in its slot, so the
@@ -238,9 +243,11 @@ func (t Task) Role() policy.Role {
 // Lease is a held run: the task, the runner holding it, its fence and when it expires.
 type Lease struct {
 	Task
-	Runner  string    `json:"runner"`
-	Fence   int64     `json:"fence"`
-	Expires time.Time `json:"expires"`
+	Handoff string                     `json:"-"` // the prior bounded session’s untrusted handoff
+	Policy  resourcepolicy.LeasePolicy `json:"resource_policy,omitzero"`
+	Runner  string                     `json:"runner"`
+	Fence   int64                      `json:"fence"`
+	Expires time.Time                  `json:"expires"`
 	// Deferred is a run placed in a container leased with no goal and no worktree: the daemon
 	// withholds both until a process of the run proves its placement in its org's container
 	// (runner.placed), so a runner that only claimed the placement gets neither. An Executor that
@@ -323,6 +330,7 @@ type Event struct {
 
 // Result is how a run ended, as its runner reports it.
 type Result struct {
+	Handoff string  // untrusted Pilot notes, for a bounded session ending handoff, or stopped after it wrote them
 	Outcome Outcome `json:"outcome"`
 	PR      int     `json:"pr,omitempty"`     // refused: no run reports a pull request (lucy's push gate delivers its work)
 	Reason  string  `json:"reason,omitempty"` // when not done: why; untrusted text

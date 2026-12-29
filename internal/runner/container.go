@@ -247,6 +247,9 @@ func (p *ProcessExecutor) startContainer(ctx context.Context, pe *processExecuti
 	var g *containerGit
 	if l.Worktree != "" {
 		pilotWork = path.Join(cwd, PilotCheckoutName(l.Org, l.Project, l.Run, l.Generation))
+		if pe.session.limits.Active() {
+			pilotWork += pilotio.RetainedCheckoutSuffix
+		}
 		// Before anything makes a directory there: a container that sweeps would move it out.
 		if err := c.register(context.Background(), l); err != nil {
 			c.release(l.Org, l.Run)
@@ -273,6 +276,7 @@ func (p *ProcessExecutor) startContainer(ctx context.Context, pe *processExecuti
 		return nil, err
 	}
 	session := harness.Session{Goal: goal}
+	pe.bound(&session, l.Branch)
 	// The harness reaches its model only through the run's gateway socket, at its path in the
 	// container: the container holds no model key or login (LUCY-CRED-001).
 	router, routed := p.Harness.(harness.ModelRouter)
@@ -297,6 +301,7 @@ func (p *ProcessExecutor) startContainer(ctx context.Context, pe *processExecuti
 		}
 		session.Role += fmt.Sprintf(checkoutNote, pilotWork, l.Branch)
 	}
+	session.Role += sessionRole(l)
 	argv := append(append([]string{}, orDefault(c.Command, "claude")...), p.Harness.Args(session)...)
 	if g != nil {
 		argv = append(append(append([]string{}, orDefault(c.Shim, "lucy")...), gitsock.CheckoutCommand,
@@ -372,9 +377,16 @@ func (p *ProcessExecutor) startContainer(ctx context.Context, pe *processExecuti
 		}
 	}
 	pe.ctx, pe.cancel = context.WithCancel(context.Background())
+	retain := g != nil && pe.session.limits.Active()
+	if retain {
+		pe.note(fmt.Sprintf("lucy: the bounded Pilot's checkout is %s in org %s's container; it stays there if the run ends with work lucy has not verified", pilotWork, l.Org))
+	}
 	shim := append(append([]string{}, orDefault(c.Shim, "lucy")...), "pilot-io", "--socket", path.Join(c.MountDir, name+".io"))
 	if g != nil {
 		shim = append(shim, "--checkout-root", cwd, "--checkout-dir", pilotWork)
+		if retain {
+			shim = append(shim, pilotio.RetainCheckoutFlag)
+		}
 	}
 	// A lucy in the container older than this runner would drop the run's variables: it refuses
 	// the flag instead.
@@ -386,11 +398,22 @@ func (p *ProcessExecutor) startContainer(ctx context.Context, pe *processExecuti
 			pe.mu.Lock()
 			pe.capability = cmp.Or(capability, pe.capability)
 			pe.mu.Unlock()
+			pe.startSessionClock()
 		}}
 	cp.onGatewayRefuse = func(_, why string) { pe.note("lucy: the run's gateway socket refused a connection: " + why) }
 	if g != nil {
 		cp.onRefuse = func(service, why string) {
 			pe.note(fmt.Sprintf("lucy: the run's git socket refused %s: %s", cmp.Or(service, "a connection"), why))
+		}
+	}
+	if retain {
+		cp.retained = pilotWork
+		cp.kept = func() {
+			pe.note(fmt.Sprintf("lucy: kept the Pilot's checkout %s in org %s's container; remove it there once its work is recovered", pilotWork, l.Org))
+		}
+		if l.Ship() {
+			pe.sync = func() string { return g.take(pe) }
+			pe.handoffCheckpoint = func() string { return cp.checkpoint(pe) }
 		}
 	}
 	pe.proc = cp
@@ -446,6 +469,7 @@ type containerProc struct {
 	gw              *containerGateway // the run's gateway socket, when the runner has a gateway
 	onRefuse        func(service, why string)
 	onGatewayRefuse func(service, why string)
+	kept            func() // told when the retained checkout stays in the container
 	ctx             context.Context
 	stdin, stdinW   *os.File // the harness's input: it writes to stdinW, the session relays stdin
 	mu              sync.Mutex
@@ -454,6 +478,9 @@ type containerProc struct {
 	done            chan struct{} // closed when the session ended, or never held
 	err             error         // why, when it did not end with a code
 	code            int
+	retained        string                 // the checkout the shim keeps unless told to remove it
+	checkout        *pilotio.CheckoutState // what it held when the program exited, once the shim said
+	removed         bool                   // the shim was told to remove it
 }
 
 // serve waits for the shim to prove its placement, then relays the harness's streams until the
@@ -539,10 +566,54 @@ func (cp *containerProc) stop(sess *pilotio.Session) error {
 // relay copies the session's output until the shim reports the program's exit, and keeps it.
 func (cp *containerProc) relay(sess *pilotio.Session, stdout io.Writer, pe *processExecution) {
 	var copies sync.WaitGroup
-	copies.Go(func() { _, _ = io.Copy(stdout, sess.Stdout()) })
+	copies.Go(func() {
+		_, _ = io.Copy(stdout, sess.Stdout())
+		if st, ok := sess.Checkout(); ok {
+			cp.settleCheckout(sess, st, pe)
+		}
+	})
 	copies.Go(func() { _, _ = io.Copy(pe, sess.Stderr()) })
 	copies.Wait()
 	cp.code, cp.err = sess.Wait()
+}
+
+// settleCheckout tells the shim, whose program has exited and whose output is all taken, whether
+// the run's work is safe without the checkout it retains.
+func (cp *containerProc) settleCheckout(sess *pilotio.Session, st pilotio.CheckoutState, pe *processExecution) {
+	pe.proto.flush()
+	cp.checkout = &st
+	pe.verifyHandoff()
+	pe.mu.Lock()
+	pe.stopSessionClock()
+	res := pe.outcome(nil)
+	pe.mu.Unlock()
+	remove := st.Err == "" && (res.Outcome == OutcomeDone || res.Outcome != OutcomeNeedsOwner && cp.unverified() == "")
+	cp.removed = sess.SettleCheckout(remove) == nil && remove
+}
+
+// checkpoint takes what the Pilot last pushed and says why it is not all of the Pilot's work, or "".
+func (cp *containerProc) checkpoint(pe *processExecution) string {
+	if cp.checkout != nil && cp.checkout.Err == "" {
+		if why := cp.git.take(pe); why != "" {
+			return why
+		}
+	}
+	return cp.unverified()
+}
+
+// unverified says why the checkout holds work that lucy has not taken, or "".
+func (cp *containerProc) unverified() string {
+	switch {
+	case cp.checkout == nil:
+		return "the state of the Pilot's checkout was not reported"
+	case cp.checkout.Err != "":
+		return "the state of the Pilot's checkout could not be established: " + cp.checkout.Err
+	case !cp.checkout.Clean:
+		return "the Pilot's checkout holds work that is not committed"
+	case cp.checkout.Head != cmp.Or(cp.git.taken, cp.git.base):
+		return "the Pilot's last commit was not sent to its Git socket"
+	}
+	return ""
 }
 
 // verify checks the shim's placement token: signed by the provider, for this org's container as it
@@ -553,6 +624,9 @@ func (cp *containerProc) verify(token string) error {
 
 func (cp *containerProc) wait(log *slog.Logger, _ string) error {
 	<-cp.done
+	if cp.retained != "" && cp.sess != nil && !cp.removed {
+		cp.kept()
+	}
 	cp.closeStdin()
 	if cp.git != nil {
 		cp.git.close() // before the scratch directory, which holds its repositories, is removed

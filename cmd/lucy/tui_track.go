@@ -56,6 +56,8 @@ func trackNote(f api.FlightInfo, placed bool) string {
 		note = "holding: waits on your approval"
 	case !placed:
 		note = "state " + untrusted(f.State) + " is not on the path"
+	case strings.HasPrefix(f.Waiting, "resource policy"):
+		note = "deferred by the resource policy"
 	case f.Waiting != "":
 		note = "waiting: no runner"
 	}
@@ -132,7 +134,7 @@ func (m *tuiModel) trackLine(state string, steps []string, at int, done, placed 
 // trackStrip is the flights view's lines under the list: the selected flight, its goal and its path.
 func (m *tuiModel) trackStrip() []string {
 	fs := m.snap.flights.Flights
-	if tuiTabs[m.tab] != "flights" || m.cursor >= len(fs) {
+	if m.tabName() != "flights" || m.cursor >= len(fs) {
 		return nil
 	}
 	f := fs[m.cursor]

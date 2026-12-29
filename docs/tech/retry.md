@@ -2,7 +2,7 @@
 id: tech-retry
 title: A retry continues the work
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-VAL-002, LUCY-VAL-003, LUCY-RUN-007]
 ---
@@ -33,6 +33,9 @@ and that run continues the work instead of rebuilding it (issue 235):
   `push_held`, all `needs_owner`. A review-only run in a container is placed by its probe, as a
   validation run is. If the slot does not hold the work that was reviewed (its
   `refs/lucy/resume/<branch>` marker missing, or HEAD elsewhere) the run fails to start.
+
+A [bounded session](resource-policy.md) can end with a handoff and queue the next generation,
+which reads the handoff and continues from the checkpoint through this same path.
 
 A run the refusal breaker ended (`tools_refused`) is continued the same way; see
 [cancelling a flight and the refusal breaker](cancel.md), which also covers `lucy cancel`.

@@ -2,7 +2,7 @@
 id: tech-viewers
 title: "lucy: viewers"
 status: active
-version: 20
+version: 21
 owner: ar4mirez
 requirements: [LUCY-VIEW-001, LUCY-VIEW-002, LUCY-VIEW-004, LUCY-VIEW-003, LUCY-VIEW-005, LUCY-VIEW-007]
 ---
@@ -50,7 +50,7 @@ does not exist is refused with the flight's runs and what its next one waits on.
 
 `lucy tui` is a dashboard in the terminal (LUCY-VIEW-002), a bubbletea program, not a terminal
 emulator: each org's flights and live runs, and how many decisions wait on the owner, on one
-line, then four views, switched with tab or 1-4.
+line, then four views, switched with tab or 1-4, and a fifth with a [resource policy](#resource-policy).
 
 - **Views.** Flights (state, readiness, runway, posture, runs, cost, goal); runs, the live ones
   then the finished, each newest first (state, asking, placement, last activity, pull request or reason); the decisions that wait on the
@@ -157,6 +157,11 @@ CLI's are.
 
 Configure it in Claude as a stdio server whose command is `lucy mcp`. On another machine, the
 command is `lucy --remote <name> mcp`, through a paired remote ([remote](remote.md)).
+
+## Resource policy
+
+When enabled, the TUI opens [resource usage and decisions](resource-policy.md) with its fifth
+tab. The phone page shows the same policy in Status.
 
 ## The phone page
 

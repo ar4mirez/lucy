@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -214,5 +215,74 @@ func TestASlowCleanupDoesNotIdleTheSession(t *testing.T) {
 	drains.Wait()
 	if code, err := s.Wait(); err != nil || code != 0 {
 		t.Fatalf("a cleanup longer than the exit idle bound ended the session: %d, %v", code, err)
+	}
+}
+
+// A retained checkout is removed only on the host's word, given after the shim read its state;
+// one that stays survives an ordinary run's sweep.
+func TestResourceRetainedCheckoutIsRemovedOnlyOnTheHostsWord(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	const commit = `git init --quiet "$1" && cd "$1" && git -c user.name=t -c user.email=t@localhost commit --quiet --allow-empty -m work`
+	for _, tc := range []struct {
+		name, script    string
+		remove, hangUp  bool
+		readable, clean bool
+		kept            bool
+	}{
+		{name: "remove", script: commit, remove: true, readable: true, clean: true},
+		{name: "keep", script: commit, readable: true, clean: true, kept: true},
+		{name: "dirty", script: commit + " && echo later > later", readable: true, kept: true},
+		{name: "state unknown", script: "true", remove: true, kept: true},
+		{name: "host gone", script: commit, hangUp: true, readable: true, clean: true, kept: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			name := pilotCheckout + RetainedCheckoutSuffix
+			dir := filepath.Join(root, name)
+			host, child := net.Pipe()
+			defer host.Close()
+			shim := make(chan struct{})
+			go func() {
+				defer close(shim)
+				_, _ = RunShim(t.Context(), child, "token", []string{"sh", "-c", tc.script, "sh", dir}, os.Environ(),
+					&Checkout{Root: root, Dir: dir, Retain: true, NameFrom: func([]string) (string, error) { return pilotCheckout, nil }})
+			}()
+			handshake := &conn{c: host, r: bufio.NewReader(host)}
+			if kind, _, err := readFrame(handshake.r); err != nil || kind != kindHello {
+				t.Fatalf("placement handshake: %d, %v", kind, err)
+			}
+			if err := handshake.send(kindReady, nil); err != nil {
+				t.Fatal(err)
+			}
+			s := newSession(handshake, ExitIdle)
+			var drains sync.WaitGroup
+			drains.Go(func() { _, _ = io.Copy(io.Discard, s.Stderr()) })
+			_, _ = io.Copy(io.Discard, s.Stdout())
+			st, ok := s.Checkout()
+			if !ok || (st.Err == "") != tc.readable || st.Clean != tc.clean || (st.Head != "") != tc.readable {
+				t.Fatalf("the checkout's state: %+v, %v", st, ok)
+			}
+			if tc.hangUp {
+				_ = s.Close()
+			} else if err := s.SettleCheckout(tc.remove); err != nil {
+				t.Fatal(err)
+			}
+			drains.Wait()
+			if code, err := s.Wait(); !tc.hangUp && (code != 0 || err != nil) {
+				t.Fatalf("the session: %d, %v", code, err)
+			}
+			<-shim
+			if tc.kept {
+				ordinary := Checkout{Root: root, Dir: filepath.Join(root, pilotCheckout), Name: pilotCheckout}
+				if _, err := ordinary.reserve(nil, func(string) {}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := os.Lstat(dir); tc.kept != (err == nil) {
+				t.Fatalf("the checkout: %v, want kept %v", err, tc.kept)
+			}
+		})
 	}
 }

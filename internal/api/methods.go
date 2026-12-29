@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"reflect"
 	"time"
+
+	"github.com/ar4mirez/lucy/internal/resourcepolicy"
 )
 
 // Method declares one API method: its name, what it needs and what it takes and returns. The table
@@ -249,6 +251,8 @@ type Status struct {
 	RefusedConnections int64             `json:"refused_connections" doc:"Socket connections refused since start (another user, or no peer credentials)."`
 	Remote             RemoteInfo        `json:"remote,omitzero" doc:"The remote transport, when the owner enabled it in config.toml: its addresses and its certificate's fingerprint."`
 	Supervisors        []SupervisorUsage `json:"supervisors" doc:"Each org that opts into a model supervisor: its tokens today against its daily budget."`
+
+	Resources *resourcepolicy.Snapshot `json:"resources,omitempty" doc:"Configured resource policy, token runway and recent decisions."`
 }
 
 // SupervisorUsage is one org's model supervisor (LUCY-RUN-010), which only proposes answers.
@@ -423,6 +427,8 @@ type LeaseParams struct {
 	Org            string `json:"org,omitempty" lucy:"maxlen=200" doc:"The one org whose runs the runner leases. Required: a lease without one is refused with runner_org. On the host it must be the host org, or the lease is refused with host_org."`
 	PlacementProof string `json:"placement_proof,omitempty" lucy:"maxlen=4096" doc:"Ignored. A runner placed in a container proves nothing at its lease: each of a run's processes proves its placement with runner.placed."`
 	TTLSeconds     int    `json:"ttl_seconds,omitempty" lucy:"min=0,max=300" doc:"The lease's life; 0 means 60, and values below 5 mean 5."`
+
+	BoundedSessions bool `json:"bounded_sessions,omitempty" doc:"The runner can enforce the session bounds attached to its lease."`
 }
 
 // LeaseResult answers runner.lease.
@@ -445,7 +451,7 @@ type RunLease struct {
 	Head             string    `json:"head,omitempty" doc:"For a validation run: the pull request's head it validates, at which its slot is checked out. For a refresh run: the head it starts at."`
 	PullRequest      int       `json:"pull_request,omitempty" doc:"For a validation or a refresh run: the pull request whose head it names."`
 	Refresh          string    `json:"refresh,omitempty" doc:"For a refresh run: the pull request's branch. The slot starts at head, the Pilot merges the base into it, and the push gate pushes the commit to this branch."`
-	Continues        string    `json:"continues,omitempty" doc:"How the flight's previous Pilot run ended, when this run follows one: the need it ended needs_owner with (checks_failed, checks_unavailable, review_failed, review_unavailable, push_held, tools_refused), or lost. The run's worktree already holds that run's commits. A run that follows review_unavailable is a review-only run: it starts no Pilot, runs lucy check on the work, asks for the review and the push gate, and gets no capability."`
+	Continues        string    `json:"continues,omitempty" doc:"How the flight's previous Pilot run ended, when this run follows one: the need it ended needs_owner with (checks_failed, checks_unavailable, review_failed, review_unavailable, push_held, tools_refused, handoff_unavailable), handoff_limit when its sessions handed off as often in a row as the policy allows, session_handoff for a completed handoff, or lost. The run's worktree already holds that run's commits. A run that follows review_unavailable is a review-only run: it starts no Pilot, runs lucy check on the work, asks for the review and the push gate, and gets no capability."`
 	Guidance         string    `json:"guidance,omitempty" doc:"What the owner has told the flight's earlier Pilots, in the owner's words, for a Pilot to be told with its goal; held in the daemon's memory only. Empty while deferred is true: a run placed in a container gets it from runner.placed with its goal."`
 	Fence            int64     `json:"fence" doc:"The fencing token: name it on every heartbeat and finish. Fences only grow; an old one is refused."`
 	ExpiresAt        time.Time `json:"expires_at" doc:"When the lease expires unless renewed, UTC."`
@@ -456,6 +462,9 @@ type RunLease struct {
 	WorktreeState    string    `json:"worktree_state,omitempty" doc:"With worktree, or worktree_error: preparing, or failed. Hold a preparing lease, heartbeating as usual, without starting the work; start it once a heartbeat reports ready, and finish the run as failed if one reports failed or the preparation is still not done a while past worktree_deadline."`
 	WorktreeDeadline time.Time `json:"worktree_deadline,omitempty,omitzero" doc:"With worktree: when the daemon stops preparing it at the latest, UTC."`
 	WorktreeError    string    `json:"worktree_error,omitempty" doc:"When the run's project names a repository but no slot could be leased for it: why (worktree_state is failed). The runner then fails the run without starting it."`
+
+	Handoff        string                     `json:"handoff,omitempty" doc:"Redacted untrusted notes from the preceding bounded session, released with the goal."`
+	ResourcePolicy resourcepolicy.LeasePolicy `json:"resource_policy,omitzero" doc:"The daemon-resolved check level and Pilot session bounds."`
 }
 
 // HeartbeatParams renews a lease and streams events.
@@ -534,6 +543,8 @@ type PlacedResult struct {
 	WorktreeState    string    `json:"worktree_state,omitempty" doc:"With worktree, or worktree_error: preparing, or failed, as RunLease.worktree_state describes it."`
 	WorktreeDeadline time.Time `json:"worktree_deadline,omitempty,omitzero" doc:"With worktree: when the daemon stops preparing it at the latest, UTC."`
 	WorktreeError    string    `json:"worktree_error,omitempty" doc:"When the run's project names a repository but no slot could be reserved for it: why (worktree_state is failed)."`
+
+	Handoff string `json:"handoff,omitempty" doc:"Redacted untrusted notes from the preceding bounded session, released with the goal."`
 }
 
 // FinishParams ends a run.
@@ -541,14 +552,16 @@ type FinishParams struct {
 	Runner     string `json:"runner" lucy:"required,maxlen=63" doc:"The runner holding the lease."`
 	Run        string `json:"run" lucy:"required,maxlen=256" doc:"The leased run."`
 	Fence      int64  `json:"fence" lucy:"min=1" doc:"The lease's fencing token."`
-	Outcome    string `json:"outcome" lucy:"required,maxlen=16" doc:"done, failed, stopped, lost or needs_owner (the work did not start: its harness needs the owner first)."`
+	Outcome    string `json:"outcome" lucy:"required,maxlen=16" doc:"done, failed, stopped, lost, handoff or needs_owner."`
 	PR         int    `json:"pr,omitempty" lucy:"min=0" doc:"Refused: no run reports a pull request; a done run reports the commit and branch push.request cleared, or nothing."`
 	Reason     string `json:"reason,omitempty" lucy:"maxlen=1024" doc:"When not done: why. Untrusted."`
-	Need       string `json:"need,omitempty" lucy:"maxlen=32" doc:"When needs_owner, and only then: what the harness needs the owner for: harness_login."`
+	Need       string `json:"need,omitempty" lucy:"maxlen=32" doc:"When needs_owner, and only then: the fixed reason the run needs the owner, such as harness_login or handoff_unavailable."`
 	CostMicros int64  `json:"cost_micros,omitempty" lucy:"min=0" doc:"The run's cost as its harness reports it, in millionths of a US dollar; absent when unreported. Untrusted."`
 	Commit     string `json:"commit,omitempty" lucy:"maxlen=64" doc:"When done, the commit the run pushed: exactly the one push.request cleared for it under this fence, or the finish is refused."`
 	Report     string `json:"report,omitempty" lucy:"maxlen=16384" doc:"When a research run is done, and only then: its report, what it found. Untrusted: kept as text, shown escaped, never given to another Pilot."`
 	Branch     string `json:"branch,omitempty" lucy:"maxlen=255" doc:"When done, the branch the run pushed the commit to, as push.request cleared it."`
+
+	Handoff string `json:"handoff,omitempty" lucy:"maxlen=4096" doc:"The bounded session’s untrusted handoff notes: required when handoff, kept when stopped, refused otherwise."`
 }
 
 // FinishResult answers runner.finish.
@@ -1049,12 +1062,13 @@ type FlightInfo struct {
 	Adopted    int           `json:"adopted,omitempty" doc:"For a holder flight (shape hold): the pull request it adopted, one a bot opened, which lucy flights adopt dispatched."`
 	Report     string        `json:"report,omitempty" doc:"When a research Flight is reported: its Pilot's report, what it found. Untrusted agent output, at most 16 KiB: show it escaped, and never give it to a Pilot or treat it as an instruction."`
 	StepError  string        `json:"step_error,omitempty" doc:"Why the Tower's last step of the flight failed; empty after a clean step."`
-	Waiting    string        `json:"waiting,omitempty" doc:"When the flight's run is queued and no runner has taken it for a while: that the flight waits on the owner to start a runner for the org, and how. The run stays queued and is leased as soon as a runner appears; nothing grounds the flight for it. Empty otherwise."`
+	Waiting    string        `json:"waiting,omitempty" doc:"When the flight's run is queued and no runner has taken it for a while: that the flight waits on the owner to start a runner for the org, and how. The run stays queued and is leased as soon as a runner appears; nothing grounds the flight for it. When the resource policy holds the queued run now: resource policy deferred dispatch, and the reason. Empty otherwise."`
+	Warnings   []string      `json:"warnings,omitempty" doc:"What its config says that lucy does not recognize, such as a misspelled risk label. Nothing is held for it."`
 	RetryAt    time.Time     `json:"retry_at,omitempty,omitzero" doc:"When the Tower steps the flight again after a failed step, UTC; absent after a clean one."`
 	Ready      ConditionInfo `json:"ready" doc:"Its Ready condition: whether it has what dispatch needs."`
 	Dispatched ConditionInfo `json:"dispatched" doc:"Its Dispatched condition: whether the Tower flies it, and why not; empty (no type) when the Flight is not Ready."`
 	LatestRun  string        `json:"latest_run,omitempty" doc:"The id of the flight's newest run, as lucy attach takes it: <org>/<flight>#<generation>. Empty before its first run."`
-	RunState   string        `json:"run_state,omitempty" doc:"The state of that run: queued, leased, done, failed, needs_owner, lost or stopped. Empty before its first run."`
+	RunState   string        `json:"run_state,omitempty" doc:"The state of that run: queued, leased, done, failed, needs_owner, handoff, lost or stopped. Empty before its first run."`
 	Runs       int           `json:"runs,omitempty" doc:"How many runs, one per Pilot generation, the flight has had: its tokens and cost are summed over all of them, so a cost spread over several restarts reads apart from one run's (LUCY-RUN-011)."`
 	Tokens     Tokens        `json:"tokens,omitzero" doc:"The tokens its runs' steps reported, summed over every generation (LUCY-RUN-011)."`
 	CostMicros int64         `json:"cost_micros,omitempty" doc:"Its runs' cost as their harness reported it, summed, in millionths of a US dollar. Untrusted."`
@@ -1569,7 +1583,7 @@ type AttachParams struct {
 type AttachPage struct {
 	Run      string        `json:"run" doc:"The run, as <org>/<run>."`
 	Flight   string        `json:"flight"`
-	State    string        `json:"state" doc:"queued, leased, done, failed, stopped, lost or needs_owner."`
+	State    string        `json:"state" doc:"queued, leased, done, failed, stopped, lost, handoff or needs_owner."`
 	Final    bool          `json:"final" doc:"Whether the run has ended and this page reaches the end of its stream: nothing more will stream."`
 	Asking   bool          `json:"asking" doc:"Whether the run waits on an answer: lucy answer <flight> answers it."`
 	Question string        `json:"question,omitempty" doc:"When asking, the question. Untrusted."`

@@ -13,7 +13,8 @@
 // program's environment. Nothing else is sent before Ready, and the shim starts no program before
 // it. Then the host sends Stdin, StdinClosed and Stop,
 // and the shim sends Stdout, Stderr, LeaderExited once the program's leader exits (its 4-byte exit
-// code; output may follow) and, last, Exit (a 4-byte exit code).
+// code; output may follow) and, last, Exit (a 4-byte exit code). Before Exit, a shim that retains
+// its run's checkout sends Checkout (its CheckoutState as JSON) and waits for CheckoutVerdict.
 //
 // The host's listener serves one session: the first connection that proves its placement. A
 // connection that does not is refused, and once a session holds, the socket is closed and removed,
@@ -45,6 +46,12 @@ import (
 // RunEnvFlag is `lucy pilot-io`'s flag saying its runner sends the run's variables with Ready. A
 // lucy that would drop them does not have it, and refuses to run.
 const RunEnvFlag = "--run-env"
+
+// RetainCheckoutFlag keeps a bounded Pilot's checkout for handoff recovery.
+const RetainCheckoutFlag = "--retain-checkout"
+
+// RetainedCheckoutSuffix distinguishes retained checkouts from those an ordinary sweep removes.
+const RetainedCheckoutSuffix = "-checkpoint"
 
 // RunEnvNames are the variables a run's host may hand its shim with Ready: the run's identity and
 // free text. They are not among the variables berth starts the process with, because berth
@@ -90,7 +97,9 @@ const (
 	kindStderr      byte = 8  // shim to host
 	kindExit        byte = 9  // shim to host: its exit code, then the shim closes
 	kindLeaderExit  byte = 10 // shim to host: the program's leader exited with this code; output may follow
-	kindAlive       byte = 11 // shim to host: its program has exited and it is still removing the run's checkout
+	kindCheckout    byte = 12 // shim to host: its output ended; the state of the checkout it retains
+	kindVerdict     byte = 13 // host to shim: one byte, 1 to remove the retained checkout
+	kindAlive       byte = 11 // shim to host: its program has exited and it is still reading or removing the run's checkout
 )
 
 // aliveEvery is how often a shim removing its run's checkout says so, so the session's exit idle
@@ -230,7 +239,11 @@ func RunShim(ctx context.Context, c net.Conn, token string, argv []string, env [
 		report("lucy pilot-io: " + err.Error() + "\n")
 		return 1, sendExit(cn, kindExit, 1)
 	}
-	code, err := runProgram(ctx, cn, argv, env, checkout != nil)
+	verdict := make(chan bool, 1)
+	code, err := runProgram(ctx, cn, argv, env, checkout != nil, verdict)
+	if checkout != nil && checkout.Retain && (err != nil || !removeRetained(cn, checkout.Dir, env, verdict)) {
+		cleanup = nil
+	}
 	if cleanup != nil {
 		if kept := cleanWhileAlive(cn, aliveEvery, cleanup); kept != nil {
 			report(fmt.Sprintf("lucy pilot-io: the Pilot checkout is kept: %v\n", kept))
@@ -240,6 +253,24 @@ func RunShim(ctx context.Context, c net.Conn, token string, argv []string, env [
 		return code, err
 	}
 	return code, sendExit(cn, kindExit, code)
+}
+
+// removeRetained tells the host what the checkout at dir holds and reports whether it said to
+// remove it. A checkout whose state could not be read, and one whose host is gone, is kept.
+func removeRetained(cn *conn, dir string, env []string, verdict <-chan bool) bool {
+	remove := false
+	_ = cleanWhileAlive(cn, aliveEvery, func() error {
+		st := readCheckout(dir, env)
+		b, err := json.Marshal(st)
+		if err == nil {
+			err = cn.send(kindCheckout, b)
+		}
+		if err == nil {
+			remove = <-verdict && st.Err == ""
+		}
+		return err
+	})
+	return remove
 }
 
 // cleanWhileAlive runs cleanup, sending kindAlive every interval until it returns. A send that
@@ -270,7 +301,9 @@ func sendExit(cn *conn, kind byte, code int) error {
 	return cn.send(kind, b[:])
 }
 
-func runProgram(ctx context.Context, cn *conn, argv, env []string, managedCheckout bool) (int, error) {
+// runProgram runs argv until it exits and its output ended. verdict, once argv has started, is given
+// the host's word on a retained checkout, and closed when the host is gone.
+func runProgram(ctx context.Context, cn *conn, argv, env []string, managedCheckout bool, verdict chan<- bool) (int, error) {
 	c := cn.c
 	cmd := exec.Command(argv[0], argv[1:]...) // #nosec G204 -- the Pilot's program, as the runner named it to berth
 	cmd.Env = env
@@ -332,6 +365,7 @@ func runProgram(ctx context.Context, cn *conn, argv, env []string, managedChecko
 	}()
 	var stopOnce sync.Once
 	go func() { // the host's frames: stdin, its end, a stop; the host gone ends the program
+		defer close(verdict)
 		for {
 			kind, p, err := readFrame(cn.r)
 			if err != nil {
@@ -343,6 +377,11 @@ func runProgram(ctx context.Context, cn *conn, argv, env []string, managedChecko
 				in.push(p)
 			case kindStdinClosed:
 				in.close()
+			case kindVerdict:
+				select {
+				case verdict <- len(p) == 1 && p[0] == 1:
+				default:
+				}
 			case kindStop:
 				signal(syscall.SIGTERM)
 				stopOnce.Do(func() {
@@ -594,19 +633,21 @@ type Session struct {
 	idle           time.Duration
 	leader         chan struct{}
 	leaderCode     int
+	checkout       chan CheckoutState
 }
 
 func newSession(c *conn, idle time.Duration) *Session {
 	or, ow := io.Pipe()
 	er, ew := io.Pipe()
 	s := &Session{c: c, stdout: or, stderr: er, ow: ow, ew: ew, done: make(chan struct{}), idle: idle,
-		leader: make(chan struct{})}
+		leader: make(chan struct{}), checkout: make(chan CheckoutState, 1)}
 	go s.read()
 	return s
 }
 
 func (s *Session) read() {
 	defer close(s.done)
+	defer close(s.checkout)
 	defer func() { _ = s.c.c.Close() }()
 	exited := false
 	for {
@@ -634,7 +675,17 @@ func (s *Session) read() {
 			_, _ = s.ow.Write(p)
 		case kindStderr:
 			_, _ = s.ew.Write(p)
-		case kindAlive: // the shim is removing its checkout; reading it renewed the idle bound
+		case kindAlive: // the shim is busy with its checkout; reading it renewed the idle bound
+		case kindCheckout:
+			var st CheckoutState
+			if err := json.Unmarshal(p, &st); err != nil {
+				st = CheckoutState{Err: "the shim's report of it is not valid"}
+			}
+			select {
+			case s.checkout <- st:
+			default:
+			}
+			_ = s.ow.Close()
 		case kindLeaderExit:
 			if !exited && len(p) == 4 {
 				s.leaderCode = int(int32(binary.BigEndian.Uint32(p))) // #nosec G115 -- the shim's int32 exit code, sent as its bits
@@ -656,7 +707,8 @@ func (s *Session) read() {
 // the namespace of the org's container it proved its placement in.
 func (s *Session) PeerMountNS() (string, error) { return peerns.MountNS(s.c.c) }
 
-// Stdout is the program's standard output; it ends at its exit. Stdout and Stderr share one
+// Stdout is the program's standard output; it ends at its exit, before the end of Stderr when the
+// shim retains a checkout. Stdout and Stderr share one
 // connection, so drain both at the same time: an undrained one holds back the other and Wait.
 func (s *Session) Stdout() io.Reader { return s.stdout }
 
@@ -675,6 +727,22 @@ func (w stdinWriter) Close() error                { return w.c.send(kindStdinClo
 // and its output reached the host within stopGrace, the shim kills the group and hangs up. Stop
 // does not wait for the request to be sent, so it never waits behind a Stdin write.
 func (s *Session) Stop() { go func() { _ = s.c.send(kindStop, nil) }() }
+
+// Checkout waits, once Stdout has ended, for the state of the checkout the shim retains. ok is
+// false when the session ended without one. The shim then waits for SettleCheckout.
+func (s *Session) Checkout() (st CheckoutState, ok bool) {
+	st, ok = <-s.checkout
+	return st, ok
+}
+
+// SettleCheckout tells the shim to remove the checkout it retains, or to keep it.
+func (s *Session) SettleCheckout(remove bool) error {
+	verdict := []byte{0}
+	if remove {
+		verdict[0] = 1
+	}
+	return s.c.send(kindVerdict, verdict)
+}
 
 // LeaderExited is closed once the program's leader has exited; its output may still follow.
 func (s *Session) LeaderExited() <-chan struct{} { return s.leader }

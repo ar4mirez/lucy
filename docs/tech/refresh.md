@@ -2,7 +2,7 @@
 id: tech-refresh
 title: Refreshing a pull request
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-VAL-003, LUCY-VAL-005, LUCY-VAL-007, LUCY-VAL-009, LUCY-SEC-008]
 ---
@@ -60,7 +60,7 @@ lost from either side, and it sees the same comparisons. A full review checks th
 Every completed review records its verdict for its input. A refresh or validation-only run with an
 identical input reuses that verdict, including any blockers. A full review the owner requested always
 runs afresh, and its verdict, pass or block, replaces the recorded one. No other review replaces a
-recorded verdict. A verdict on the full PR also stands for a later refresh with the same code that
+recorded verdict. A [check level](resource-policy.md#checks-and-sessions) can change when one is reused. A verdict on the full PR also stands for a later refresh with the same code that
 would otherwise get the narrower review.
 
 The identity includes the candidate tree, base and starting head, Flight goal and acceptance, review

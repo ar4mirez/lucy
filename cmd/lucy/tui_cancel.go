@@ -69,7 +69,7 @@ func (m *tuiModel) findFlight(org, name string) (api.FlightInfo, bool) {
 // when there is nothing under the cursor to cancel at all, in a view without flights.
 func (m *tuiModel) cancelTarget() (target tuiCancel, refusal string, ok bool) {
 	var f api.FlightInfo
-	switch tuiTabs[m.tab] {
+	switch m.tabName() {
 	case "flights":
 		fs := m.snap.flights.Flights
 		if m.cursor >= len(fs) {

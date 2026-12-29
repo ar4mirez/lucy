@@ -68,6 +68,13 @@ func (r Runtime) Poll(ctx context.Context, session string) (tower.PilotReport, e
 	}
 	switch ri.State {
 	case StateQueued:
+		d, deferred, err := r.Broker.deferral(ctx, ri)
+		if err != nil {
+			return tower.PilotReport{}, err
+		}
+		if deferred {
+			return tower.PilotReport{State: tower.PilotQueued, Waiting: "resource policy deferred dispatch: " + d.Reason}, nil
+		}
 		return tower.PilotReport{State: tower.PilotQueued}, nil // waiting for a runner: the Tower never grounds a flight for lack of one
 	case StateLeased:
 		if ri.Asking {
@@ -96,6 +103,8 @@ func (r Runtime) Poll(ctx context.Context, session string) (tower.PilotReport, e
 		return tower.PilotReport{State: tower.PilotDone, PR: ri.PR}, nil
 	case StateFailed:
 		return tower.PilotReport{State: tower.PilotFailed, Reason: ri.Reason}, nil
+	case StateHandoff:
+		return tower.PilotReport{State: tower.PilotHandoff, Reason: ri.Reason}, nil
 	case StateNeedsOwner:
 		return tower.PilotReport{State: tower.PilotNeedsOwner, Need: ri.Reason, Runner: ri.Runner}, nil
 	case StateStopped:

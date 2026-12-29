@@ -2,7 +2,7 @@
 id: tech-check
 title: lucy check
 status: active
-version: 36
+version: 37
 owner: ar4mirez
 requirements: [LUCY-VAL-001, LUCY-VAL-006, LUCY-SPEC-016, LUCY-VAL-002, LUCY-VAL-005, LUCY-VAL-003, LUCY-SEC-008, LUCY-VAL-004, LUCY-VAL-007, LUCY-VAL-011]
 ---
@@ -40,7 +40,7 @@ spec:
 | `stages[].name` | `[a-z0-9][a-z0-9-]{0,31}`, once per binding |
 | `stages[].run` | the program and its arguments: a list of 1 to 64 strings, never a shell string |
 | `stages[].timeout` | a whole number of seconds, written as a duration (`90s`, `20m`), up to `1h`; `10m` when left out |
-| `stages[].enforcement` | `hard` (a failure fails the check; the default) or `soft` (reported only) |
+| `stages[].enforcement` | `hard` (a failure fails the check; the default) or `soft` (reported only; skipped at the [light check level](resource-policy.md#checks-and-sessions)) |
 | `stages[].kind` | `sast` or `dependencies`: the project's SAST or dependency scan, always hard; the push gate needs one of each (LUCY-SEC-008) |
 
 At most 16 stages. The config is read through an allowlist: any other key, a run that is a single

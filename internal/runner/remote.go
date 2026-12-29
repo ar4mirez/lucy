@@ -20,9 +20,9 @@ type Remote struct {
 
 var _ Protocol = Remote{}
 
-// remoteError maps the API's fenced, sandbox_busy, container_busy, runner_org, host_org and
-// placement_proof errors back to ErrFenced, ErrSandboxBusy, ErrContainerBusy, ErrRunnerOrg,
-// ErrHostOrg and ErrPlacementProof.
+// remoteError maps the API's fenced, sandbox_busy, container_busy, runner_org, host_org,
+// placement_proof and invalid params errors back to ErrFenced, ErrSandboxBusy, ErrContainerBusy,
+// ErrRunnerOrg, ErrHostOrg, ErrPlacementProof and ErrInvalid.
 func remoteError(err error) error {
 	var ae *api.Error
 	if errors.As(err, &ae) {
@@ -39,6 +39,8 @@ func remoteError(err error) error {
 			return errors.Join(ErrHostOrg, err)
 		case api.CodePlacementProof:
 			return errors.Join(ErrPlacementProof, err)
+		case api.CodeInvalidParams:
+			return errors.Join(ErrInvalid, err)
 		}
 	}
 	return err
@@ -62,7 +64,7 @@ func (r Remote) Probed(ctx context.Context, runner, run string, fence int64, tok
 	if err != nil {
 		return Released{}, remoteError(err)
 	}
-	return Released{Container: res.Container, Goal: res.Goal, Guidance: res.Guidance, Worktree: res.Worktree, Fixture: res.Fixture, Branch: res.Branch,
+	return Released{Container: res.Container, Goal: res.Goal, Guidance: res.Guidance, Handoff: res.Handoff, Worktree: res.Worktree, Fixture: res.Fixture, Branch: res.Branch,
 		WorktreeState: res.WorktreeState, WorktreeError: res.WorktreeError, WorktreeDeadline: res.WorktreeDeadline}, nil
 }
 
@@ -76,16 +78,17 @@ func (r Remote) Queued(ctx context.Context, placement Placement, org string) (in
 
 // Lease implements Protocol.
 func (r Remote) Lease(ctx context.Context, runner string, placement Placement, org string, ttl time.Duration) (Lease, bool, error) {
-	res, err := r.Client.RunnerLease(ctx, api.LeaseParams{Runner: runner, Placement: string(placement), Org: org, TTLSeconds: seconds(ttl)})
+	res, err := r.Client.RunnerLease(ctx, api.LeaseParams{Runner: runner, Placement: string(placement), Org: org, TTLSeconds: seconds(ttl), BoundedSessions: true})
 	if err != nil || !res.Leased {
 		return Lease{}, false, remoteError(err)
 	}
 	l := res.Run
 	return Lease{
+		Policy: l.ResourcePolicy,
 		Task: Task{Run: l.Run, Org: l.Org, Project: l.Project, Flight: l.Flight, Generation: l.Generation,
 			Goal: l.Goal, Base: l.Base, Delivery: l.Delivery, Head: l.Head, PullRequest: l.PullRequest, Continues: l.Continues,
 			Refresh: l.Refresh},
-		Runner: runner, Fence: l.Fence, Expires: l.ExpiresAt, Capability: l.Capability, Guidance: l.Guidance, Deferred: l.Deferred,
+		Runner: runner, Fence: l.Fence, Expires: l.ExpiresAt, Capability: l.Capability, Guidance: l.Guidance, Handoff: l.Handoff, Deferred: l.Deferred,
 		Worktree: l.Worktree, Fixture: l.Fixture, Branch: l.Branch, WorktreeState: l.WorktreeState, WorktreeError: l.WorktreeError,
 		WorktreeDeadline: l.WorktreeDeadline,
 	}, true, nil
@@ -119,7 +122,7 @@ func (r Remote) Slot(ctx context.Context, runner, run string, fence int64) (stat
 func (r Remote) Finish(ctx context.Context, runner, run string, fence int64, res Result) error {
 	_, err := r.Client.RunnerFinish(ctx, api.FinishParams{Runner: runner, Run: run, Fence: fence,
 		Outcome: string(res.Outcome), PR: res.PR, Reason: capText(res.Reason), Need: res.Need, CostMicros: res.CostMicros,
-		Commit: res.Commit, Branch: res.Branch, Report: res.Report})
+		Commit: res.Commit, Branch: res.Branch, Report: res.Report, Handoff: res.Handoff})
 	return remoteError(err)
 }
 
