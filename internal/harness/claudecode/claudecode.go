@@ -201,7 +201,7 @@ func (Adapter) Protected() []string { return []string{".claude"} }
 
 // Open implements harness.Adapter: it writes the goal as the session's first user message.
 func (Adapter) Open(in io.WriteCloser, s harness.Session) (harness.Conn, error) {
-	c := &conn{in: in, permit: s.Permit, mediateCommand: s.MediateCommand}
+	c := &conn{metered: s.Metered, measured: map[string]struct{}{}, handoffOnly: s.HandoffOnly, in: in, permit: s.Permit, mediateCommand: s.MediateCommand}
 	if err := c.write(initialize()); err != nil {
 		return nil, err
 	}
@@ -368,6 +368,25 @@ func usageEvent(t harness.Tokens) (harness.Event, bool) {
 // separate lines that share its id, each with the message's usage so far, so a line adds only what
 // its message's usage has grown by since the lines before it: each message is counted once, at its
 // final figures. A line with no id is a message of its own.
+func (c *conn) measure(m message, evs []harness.Event) []harness.Event {
+	if !c.metered || m.ParentToolUseID != "" {
+		return evs
+	}
+	id := capped(m.Message.ID, 200)
+	_, seen := c.measured[id]
+	if id != "" {
+		c.measured[id] = struct{}{}
+	}
+	var contextTokens int64
+	if m.Message.Usage != nil {
+		t := m.Message.Usage.tokens(maxTokens)
+		contextTokens = t.Input + t.CacheRead + t.CacheWrite + t.Output
+	}
+	e := ev(harness.Activity, "session progress")
+	e.ModelTurn, e.ContextTokens = !seen, contextTokens
+	return append(evs, e)
+}
+
 func (c *conn) count(m message) (harness.Event, bool) {
 	if m.Message.Usage == nil {
 		return harness.Event{}, false
@@ -430,9 +449,12 @@ type block struct {
 }
 
 type conn struct {
-	mu     sync.Mutex // guards in and closed
-	in     io.WriteCloser
-	closed bool
+	handoffOnly func() bool
+	metered     bool
+	measured    map[string]struct{}
+	mu          sync.Mutex // guards in and closed
+	in          io.WriteCloser
+	closed      bool
 
 	qmu     sync.Mutex // guards pending, never held while writing
 	pending *question
@@ -589,6 +611,7 @@ func (c *conn) decode(line []byte) ([]harness.Event, *harness.Exit) {
 	case "assistant", "user":
 		evs := contentEvents(m.Type, m.Message.Content)
 		if m.Type == "assistant" {
+			evs = c.measure(m, evs)
 			if u, ok := c.count(m); ok {
 				evs = append(evs, u)
 			}
@@ -648,6 +671,10 @@ func (c *conn) control(m message) []harness.Event {
 		return []harness.Event{ev(harness.Activity, "refused control request: "+capped(m.Request.Subtype, 64))}
 	}
 	tool := capped(m.Request.ToolName, 64)
+	if c.handoffOnly != nil && c.handoffOnly() {
+		_ = c.respond(m.RequestID, permission{Behavior: "deny", Message: "lucy: the session limit was reached. Return your handoff notes now."})
+		return []harness.Event{ev(harness.Activity, "held a tool request for session handoff: "+tool)}
+	}
 	_, isFile := fileTools[m.Request.ToolName]
 	_, isAction := actionTools[m.Request.ToolName]
 	if (isFile || isAction) && c.permit != nil {
@@ -765,7 +792,7 @@ func (c *conn) result(m message) ([]harness.Event, *harness.Exit) {
 	cost := costMicros(m.TotalCostUSD)
 	if m.Subtype == "success" && !m.IsError {
 		// The turn is over; the session stays open for the caller to Close or Continue.
-		return evs, &harness.Exit{OK: true, PR: prFrom(m.Result), CostMicros: cost, Report: m.Result}
+		return evs, &harness.Exit{OK: true, ModelTurns: measuredTurns(c.metered, m.NumTurns), PR: prFrom(m.Result), CostMicros: cost, Report: m.Result}
 	}
 	_ = c.Close() // a failed session is over: closing its input lets the harness exit
 	reason := capped(m.Subtype, 64)
@@ -778,7 +805,14 @@ func (c *conn) result(m message) ([]harness.Event, *harness.Exit) {
 	if len(detail) > 0 {
 		reason += ": " + strings.Join(detail, "; ")
 	}
-	return evs, &harness.Exit{Reason: reason, CostMicros: cost}
+	return evs, &harness.Exit{Reason: reason, ModelTurns: measuredTurns(c.metered, m.NumTurns), CostMicros: cost}
+}
+
+func measuredTurns(enabled bool, turns int) int {
+	if enabled {
+		return min(max(turns, 0), 10000)
+	}
+	return 0
 }
 
 // prFrom reads the pull request a session reported, from the last directive line in its result.

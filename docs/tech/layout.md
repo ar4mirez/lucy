@@ -2,7 +2,7 @@
 id: tech-layout
 title: "lucy: repository layout"
 status: active
-version: 11
+version: 12
 owner: ar4mirez
 requirements: []
 ---
@@ -35,6 +35,7 @@ size cap: what each directory of the repository holds.
 | `internal/backlog/` | a Flight as the spec's BacklogTask document, checked against the vendored schema (LUCY-SPEC-017) |
 | `internal/role/` | lucy's roles as bundled ai-sdlc AgentRoles, an org's additions, their blocked paths (LUCY-SPEC-015) |
 | `internal/policy/` | The policy engine: request model, rules, rule-set hash, decision record (section 5) |
+| `internal/resourcepolicy/` | Effective settings, token windows and pacing for the [resource policy](resource-policy.md) |
 | `internal/runner/` | The runner protocol: broker and its projection, the Tower's Runtime over it, the runner loop, the process executor (section 6) |
 | `internal/gateway/` | The credential gateway (section 6) |
 | `internal/forge/github/` | The GitHub client behind the Tower's forge interface ([forge](forge.md)) |

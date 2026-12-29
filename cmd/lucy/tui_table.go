@@ -96,7 +96,7 @@ func (m *tuiModel) tuiTable(cols []tuiColumn, rows [][]string, width, avail int)
 func (m *tuiModel) table() (string, []string) {
 	var cols []tuiColumn
 	var rows [][]string
-	switch tuiTabs[m.tab] {
+	switch m.tabName() {
 	case "flights":
 		cols = []tuiColumn{{title: "FLIGHT", width: 28, fit: true}, {title: "STATE", width: 12},
 			{title: "READY", width: 7, from: tuiMedium}, {title: "RUNWAY", width: 10, from: tuiWide, fit: true},
@@ -104,7 +104,10 @@ func (m *tuiModel) table() (string, []string) {
 			{title: "COST", width: 7}, {title: "GOAL", from: tuiWide, flex: true}}
 		for _, f := range m.snap.flights.Flights {
 			goal := tuiText(f.Goal)
-			if f.Waiting != "" {
+			switch {
+			case strings.HasPrefix(f.Waiting, "resource policy"):
+				goal = "[deferred] " + goal
+			case f.Waiting != "":
 				goal = "[waiting: no runner] " + goal
 			}
 			rows = append(rows, []string{untrusted(f.Org + "/" + f.Name), m.theme.flightChip(f.State), condText(f.Ready),
@@ -128,6 +131,21 @@ func (m *tuiModel) table() (string, []string) {
 		for _, d := range m.snap.decisions.Decisions {
 			rows = append(rows, []string{untrusted(d.ID), m.theme.decisionChip(d.Lifecycle), untrusted(d.Kind),
 				untrusted(d.Scope), tuiText(d.Summary)})
+		}
+	case "resources":
+		cols = []tuiColumn{{title: "SCOPE / RUN", width: 28, fit: true}, {title: "RESOURCE STATUS", flex: true}}
+		r := m.snap.status.Resources
+		rows = append(rows, []string{"Machine", fmt.Sprintf("%d leased / %d", r.MachineLeased, r.MachineConcurrency)})
+		for _, scope := range r.Scopes {
+			rows = append(rows, []string{untrusted(resourceScope(scope.Org, scope.Project)),
+				fmt.Sprintf("%d leased, %d queued", scope.Leased, scope.Queued)})
+		}
+		for _, d := range r.Decisions {
+			label := resourceScope(d.Org, d.Project)
+			if d.Run != "" {
+				label = d.Org + "/" + d.Run
+			}
+			rows = append(rows, []string{untrusted(label), untrusted(d.Summary())})
 		}
 	default:
 		cols = []tuiColumn{{title: "SEQ", width: 6, from: tuiMedium}, {title: "TIME", width: 8},

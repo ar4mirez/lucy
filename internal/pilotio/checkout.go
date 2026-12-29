@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"github.com/ar4mirez/lucy/internal/pathguard"
 )
@@ -20,6 +21,7 @@ var checkoutName = regexp.MustCompile(`^lucy-([0-9a-f]{12}-){1,2}[1-9][0-9]*$`)
 // the working directory.
 type Checkout struct {
 	Root, Dir, Name string
+	Retain          bool
 	// NameFrom, when set, gives Name from the program's environment, which holds the run's
 	// variables only once the placement is proven.
 	NameFrom func(env []string) (string, error)
@@ -36,7 +38,14 @@ func (c Checkout) reserve(env []string, report func(string)) (func() error, erro
 		}
 		c.Name = name
 	}
-	if filepath.Dir(c.Dir) != c.Root || filepath.Base(c.Dir) != c.Name || !checkoutName.MatchString(c.Name) {
+	name := c.Name
+	if c.Retain {
+		name = strings.TrimSuffix(name, RetainedCheckoutSuffix)
+		if name == c.Name {
+			return nil, fmt.Errorf("pilotio: a retained checkout needs the checkpoint suffix")
+		}
+	}
+	if filepath.Dir(c.Dir) != c.Root || filepath.Base(c.Dir) != c.Name || !checkoutName.MatchString(name) {
 		return nil, fmt.Errorf("pilotio: %q must be a direct child of the working directory named for this run", c.Dir)
 	}
 	parent, err := pathguard.OpenCheckoutParent(c.Root, c.Dir)
@@ -47,6 +56,9 @@ func (c Checkout) reserve(env []string, report func(string)) (func() error, erro
 	if err := parent.Mkdir(c.Name, 0o700); err != nil {
 		_ = parent.Close()
 		return nil, fmt.Errorf("pilotio: could not reserve the checkout: %w", err)
+	}
+	if c.Retain {
+		return parent.Close, nil
 	}
 	created, err := parent.Lstat(c.Name)
 	if err != nil {

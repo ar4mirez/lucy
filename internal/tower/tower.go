@@ -261,7 +261,8 @@ type Status struct {
 }
 
 type flight struct {
-	spec Spec
+	waiting string
+	spec    Spec
 	// respecBy and respecAt are the last task.respecified's caller and time.
 	respecBy     string
 	respecAt     time.Time
@@ -557,8 +558,11 @@ func (f *flight) status(b converge.Options) Status {
 	if f.stepErr != nil {
 		s.StepError = f.stepErr.Error()
 	}
-	if f.noRunner && f.state == StateFlying {
-		s.Waiting = NoRunnerText(f.spec.Org, f.session)
+	if f.state == StateFlying {
+		s.Waiting = f.waiting
+		if f.noRunner {
+			s.Waiting = NoRunnerText(f.spec.Org, f.session)
+		}
 	}
 	if f.state == StateAsking && f.proposal.By != "" {
 		s.ProposalID, s.ProposedBy, s.Proposed, s.ProposalTruncated = f.proposalID, f.proposal.By, f.proposal.Answer, f.proposal.Truncated
@@ -712,11 +716,12 @@ func (t *Tower) watchPilot(ctx context.Context, f *flight) error {
 		return PilotExited{Session: f.session, Generation: f.generation, Exit: exit, PR: pr, Reason: capText(reason)}
 	}
 	f.noRunner = false
+	f.waiting = rep.Waiting
 	switch rep.State {
 	case PilotQueued:
 		// No runner has taken the run. That is the owner's to fix, not the flight's failure: the run
 		// stays queued, so a runner that appears leases it, and nothing times out into a grounding.
-		f.noRunner = f.state == StateFlying && t.cfg.Clock.Now().Sub(f.progress) >= t.cfg.RunnerWait
+		f.noRunner = rep.Waiting == "" && f.state == StateFlying && t.cfg.Clock.Now().Sub(f.progress) >= t.cfg.RunnerWait
 	case PilotRunning:
 		last := f.progress
 		if rep.Activity.After(last) {
@@ -802,6 +807,8 @@ func (t *Tower) watchPilot(ctx context.Context, f *flight) error {
 		}
 		return t.record(ctx, f, ActorDaemon, exited(ExitNeedsOwner, 0, rep.Need),
 			PilotAsked{Session: f.session, Question: ownerNeedQuestion(f.spec.Org, rep.Runner, f.session, rep.Need), Need: rep.Need})
+	case PilotHandoff:
+		return t.record(ctx, f, ActorDaemon, exited(ExitHandoff, 0, rep.Reason))
 	case PilotLost:
 		if f.lost < t.maxRestarts(f) {
 			return t.record(ctx, f, ActorDaemon, exited(ExitLost, 0, ""))
@@ -1431,6 +1438,9 @@ func (f *flight) apply(e eventstore.Event, p eventstore.Payload) {
 				break
 			}
 			enter(StateReview)
+		case ExitHandoff:
+			f.prevEnd = "session_handoff"
+			enter(StateDispatched)
 		case ExitLost:
 			f.lost++
 			f.prevEnd = ContinuesLost
@@ -1608,6 +1618,8 @@ func ownerNeedQuestion(org, runner, session, need string) string {
 		return "The Pilot's work passed lucy check, but lucy's review of it could not run (for example the org's daily model token budget is spent), " +
 			"so nothing was pushed. Why is in the run's events: " + events + ". The work is kept. " +
 			"Answer here (for example: retry, once the review can run) and lucy starts a run on that work: no new Pilot, only lucy check, the review and the push gate again."
+	case "handoff_unavailable":
+		return "The Pilot reached its session limit and could not hand off. Recover the work before retrying. Run events: " + events + "."
 	case "tools_refused":
 		return "The Pilot's tool calls kept being refused, so lucy ended its session instead of letting it spend tokens on work it cannot do. " +
 			"Which tool was refused, and the rule that refused it, are in the run's events: " + events + ". " +

@@ -2,7 +2,7 @@
 id: tech-policy
 title: "lucy: the policy engine"
 status: active
-version: 17
+version: 18
 owner: ar4mirez
 requirements: [LUCY-POL-001, LUCY-POL-002, LUCY-POL-003, LUCY-POL-004, LUCY-POL-006, LUCY-POL-007, LUCY-SBX-003]
 ---
@@ -87,6 +87,8 @@ LUCY-SPEC-010) feed them data, not code.
   refused when declared. A delete inside the task's scratch root is cleared; inside a project it
   needs the owner. Its delete executor, `Guard.RemoveAll`, takes every recursive delete lucy
   makes (LUCY-SEC-005); SECURITY.md (Deletes) owns how it deletes and the inventory of deletes.
+
+The [resource policy](resource-policy.md) governs dispatch and session budgets with the lease transaction.
 
 ### Shell commands
 

@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 229
+version: 230
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -13,6 +13,10 @@ Changes since the last release. When a version is cut, its section moves to
 `docs/changes/<version>.md` and a fresh `## Unreleased` starts here ([rotation](docs/changes/README.md)).
 
 ## Unreleased
+
+- Configure a `ResourcePolicy` to cap concurrent work and Pilot sessions, choose check levels
+  by class and risk, and pace dispatch against daily and weekly token budgets. Queued work
+  resumes when capacity returns. Status, the TUI, the phone page and events show resource decisions.
 
 - Recorded lucy's review of the Open Factory Spec and when to revisit adoption.
 

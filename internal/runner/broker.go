@@ -10,11 +10,13 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/eventstore"
 	"github.com/ar4mirez/lucy/internal/harness"
 	"github.com/ar4mirez/lucy/internal/policy"
+	"github.com/ar4mirez/lucy/internal/resourcepolicy"
 	"github.com/ar4mirez/lucy/internal/tower"
 )
 
@@ -31,8 +33,9 @@ func runnerActor(id string) string { return "runner/" + id }
 //
 // The store must register Payloads() and the Projector.
 type Broker struct {
-	store *eventstore.Store
-	now   func() time.Time
+	store     *eventstore.Store
+	now       func() time.Time
+	resources atomic.Pointer[resourcepolicy.Config]
 	// permitFacts gives the facts a Pilot's prompted tool is decided on; none when nil.
 	permitFacts func(ctx context.Context, ri RunInfo) policy.Facts
 	// hostAllowed reports whether a project's runs can be leased on the host.
@@ -383,7 +386,12 @@ func (b *Broker) oldestQueued(ctx context.Context, tx *eventstore.Tx, org string
 // an org's container holds one live run, whichever runner process leased it, and the check and the
 // lease are one transaction. Runs leased, expired or ended are in the log, so a restarted daemon
 // keeps the rule.
-func (b *Broker) Lease(ctx context.Context, runner string, placement Placement, org string, ttl time.Duration) (l Lease, ok bool, err error) {
+func (b *Broker) Lease(ctx context.Context, runner string, placement Placement, org string, ttl time.Duration) (Lease, bool, error) {
+	return b.LeaseCompatible(ctx, runner, placement, org, ttl, true)
+}
+
+// LeaseCompatible refuses a bounded session to a runner that cannot enforce its limits.
+func (b *Broker) LeaseCompatible(ctx context.Context, runner string, placement Placement, org string, ttl time.Duration, bounded bool) (l Lease, ok bool, err error) {
 	if err := CheckRunnerID(runner); err != nil {
 		return Lease{}, false, err
 	}
@@ -410,7 +418,16 @@ func (b *Broker) Lease(ctx context.Context, runner string, placement Placement, 
 				return fmt.Errorf("%w: host placement serves org %q, not %q", ErrHostOrg, host, org)
 			}
 		}
-		ri, err := b.oldestQueued(ctx, tx, org, placement, now)
+		var ri RunInfo
+		var err error
+		if cfg := b.resources.Load(); cfg != nil {
+			ri, err = b.oldestAdmissible(ctx, tx, cfg, org, placement, now)
+		} else {
+			ri, err = b.oldestQueued(ctx, tx, org, placement, now)
+		}
+		if errors.Is(err, errResourcesDeferred) {
+			return nil
+		}
 		if errors.Is(err, ErrNoRun) {
 			if placement != PlacementContainer {
 				return nil
@@ -445,6 +462,9 @@ func (b *Broker) Lease(ctx context.Context, runner string, placement Placement, 
 		if err != nil {
 			return err
 		}
+		if ri.Policy.Session.Active() && !ri.Validation() && !ri.ReviewOnly() && !bounded {
+			return fmt.Errorf("%w: upgrade the runner to support the daemon's session limits", ErrInvalid)
+		}
 		if b.Handback != nil {
 			closed, err := b.Handback(ctx, tx, ri)
 			if err != nil || closed {
@@ -457,12 +477,23 @@ func (b *Broker) Lease(ctx context.Context, runner string, placement Placement, 
 			}
 		}
 		exp := now.Add(ttl).UTC()
+		if ri.Policy.CheckLevel != "" {
+			recorded, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, ActorDaemon, ri.ResourceDecision)
+			if err != nil {
+				return err
+			}
+			ri.Version = recorded[0].StreamVersion
+		}
 		evs, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, runnerActor(runner),
-			Leased{Runner: runner, Placement: placement, ExpiresAt: exp})
+			Leased{Runner: runner, Placement: placement, ExpiresAt: exp, Policy: ri.Policy})
 		if err != nil {
 			return err
 		}
-		l, ok = Lease{Task: ri.Task, Runner: runner, Fence: evs[0].Seq, Expires: exp}, true
+		handoff, err := previousHandoff(ctx, tx, ri.Task)
+		if err != nil {
+			return err
+		}
+		l, ok = Lease{Task: ri.Task, Runner: runner, Fence: evs[0].Seq, Expires: exp, Policy: ri.Policy, Handoff: handoff}, true
 		return nil
 	})
 	if err != nil {
@@ -767,6 +798,9 @@ func (b *Broker) Finish(ctx context.Context, runner, run string, fence int64, re
 	if (res.Commit != "" || res.Branch != "") && res.Outcome != OutcomeDone {
 		return fmt.Errorf("%w: only a done run reports a pushed commit", ErrInvalid)
 	}
+	if (strings.TrimSpace(res.Handoff) != "") != (res.Outcome == OutcomeHandoff) || len(res.Handoff) > MaxHandoffBytes {
+		return fmt.Errorf("%w: a handoff outcome requires notes of at most %d bytes", ErrInvalid, MaxHandoffBytes)
+	}
 	if res.Report != "" && res.Outcome != OutcomeDone {
 		return fmt.Errorf("%w: only a done run reports a report", ErrInvalid)
 	}
@@ -774,6 +808,9 @@ func (b *Broker) Finish(ctx context.Context, runner, run string, fence int64, re
 		return fmt.Errorf("%w: a report is at most %d bytes", ErrInvalid, tower.MaxReportBytes)
 	}
 	err := b.held(ctx, runner, run, fence, func(tx *eventstore.Tx, ri RunInfo) error {
+		if res.Outcome == OutcomeHandoff && (!ri.Policy.Session.Active() || ri.Validation() || ri.ReviewOnly() || ri.Stop || ri.Unplaced()) {
+			return fmt.Errorf("%w: only a live, bounded Pilot can hand off", ErrInvalid)
+		}
 		if res.Outcome == OutcomeDone && ri.Unplaced() {
 			return fmt.Errorf("%w: run %s is not done before its placement is proven", ErrPlacementProof, ri.Run)
 		}
@@ -788,7 +825,7 @@ func (b *Broker) Finish(ctx context.Context, runner, run string, fence int64, re
 		}
 		_, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, runnerActor(runner),
 			Finished{Fence: fence, Outcome: res.Outcome, Reason: capText(res.Reason), Need: res.Need, CostMicros: res.CostMicros,
-				Pushed: res.Commit != "" && !ri.Validation(), Report: res.Report})
+				Pushed: res.Commit != "" && !ri.Validation(), Report: res.Report, Handoff: capBytes(policy.Redact(res.Handoff), MaxHandoffBytes)})
 		return err
 	})
 	if err == nil {

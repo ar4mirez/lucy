@@ -128,6 +128,9 @@ func schemaOf(t reflect.Type, b bounds, strict bool) map[string]any {
 		if strict {
 			s["additionalProperties"] = false
 		}
+	case t.Kind() == reflect.Map && t.Key().Kind() == reflect.String:
+		s["type"] = "object"
+		s["additionalProperties"] = schemaOf(t.Elem(), bounds{}, strict)
 	case t.Kind() == reflect.Slice:
 		s["type"] = "array"
 		item := bounds{min: b.itemMin, max: b.itemMax}

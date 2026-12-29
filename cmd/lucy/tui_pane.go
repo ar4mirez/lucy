@@ -20,7 +20,7 @@ const tuiBoxMin = 16
 
 // hasDetail is whether enter opens the current view's detail in one pane. In the runs view it opens
 // the run instead.
-func (m *tuiModel) hasDetail() bool { return tuiTabs[m.tab] != "runs" }
+func (m *tuiModel) hasDetail() bool { return m.tabName() != "runs" }
 
 func (m *tuiModel) twoPanes() bool { return m.width >= tuiWide }
 
@@ -29,7 +29,7 @@ func (m *tuiModel) paneOpen() bool { return m.opened != "" && m.width < tuiWide 
 
 // listWidth is the left pane's columns: half, and more for the events, whose rows are longer.
 func (m *tuiModel) listWidth() int {
-	if tuiTabs[m.tab] == "events" {
+	if m.tabName() == "events" {
 		return m.width * 3 / 5
 	}
 	return m.width / 2

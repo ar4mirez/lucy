@@ -53,7 +53,7 @@ A run a Pilot is working has a spinner for its glyph, which moves only while suc
 screen, and a row whose state changed at a refresh is highlighted for a moment. --no-motion turns
 both off. A screen reader reads the CLI instead: lucy flights, lucy events, lucy decisions.
 
-Keys: tab or 1-4 switch view, up/down or j/k move, enter open the run or the detail, a approve or answer a
+Keys: tab or 1-4 switch view (5 opens resources when configured), up/down or j/k move, enter open the run or the detail, a approve or answer a
 decision, c cancel the flight, r refresh, ? every key, q or esc quit.
 In a finished run: up/down or j/k, pgup/pgdn and g/G scroll, r reload, q or esc back.
 `
@@ -66,6 +66,16 @@ const tuiRefresh = 2 * time.Second
 const tuiMaxRuns = 200
 
 var tuiTabs = []string{"flights", "runs", "decisions", "events"}
+var tuiResourceTabs = []string{"flights", "runs", "decisions", "events", "resources"}
+
+func (m *tuiModel) tabs() []string {
+	if m.snap.status.Resources != nil {
+		return tuiResourceTabs
+	}
+	return tuiTabs
+}
+
+func (m *tuiModel) tabName() string { return m.tabs()[m.tab] }
 
 func runTUI(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("tui", flag.ContinueOnError)
@@ -282,6 +292,7 @@ func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 		}
 		lit := m.lightChanges(msg)
 		m.snap = msg
+		m.tab = min(m.tab, len(m.tabs())-1)
 		m.cursor = min(m.cursor, max(m.rows()-1, 0))
 		m.followOpened()
 		m.checkDecide()
@@ -378,11 +389,13 @@ func (m *tuiModel) keyPress(msg tea.KeyPressMsg) tea.Cmd {
 	case bkey.Matches(msg, k.Help):
 		m.help, m.helpTop = true, 0
 	case bkey.Matches(msg, k.NextView):
-		m.tab, m.cursor = (m.tab+1)%len(tuiTabs), 0
+		m.tab, m.cursor = (m.tab+1)%len(m.tabs()), 0
 	case bkey.Matches(msg, k.PrevView):
-		m.tab, m.cursor = (m.tab+len(tuiTabs)-1)%len(tuiTabs), 0
+		m.tab, m.cursor = (m.tab+len(m.tabs())-1)%len(m.tabs()), 0
 	case bkey.Matches(msg, k.Views):
-		m.tab, m.cursor = int(msg.String()[0]-'1'), 0
+		if tab := int(msg.String()[0] - '1'); tab < len(m.tabs()) {
+			m.tab, m.cursor = tab, 0
+		}
 	case bkey.Matches(msg, k.Down):
 		m.cursor = min(m.cursor+1, max(m.rows()-1, 0))
 	case bkey.Matches(msg, k.Up):
@@ -452,7 +465,7 @@ func (m *tuiModel) runsNewestFirst() []api.RunInfo {
 
 // selectedRun is the run under the cursor in the runs view.
 func (m *tuiModel) selectedRun() (api.RunInfo, bool) {
-	if tuiTabs[m.tab] != "runs" {
+	if m.tabName() != "runs" {
 		return api.RunInfo{}, false
 	}
 	rs := m.runsNewestFirst()
@@ -463,13 +476,15 @@ func (m *tuiModel) selectedRun() (api.RunInfo, bool) {
 }
 
 func (m *tuiModel) rows() int {
-	switch tuiTabs[m.tab] {
+	switch m.tabName() {
 	case "flights":
 		return len(m.snap.flights.Flights)
 	case "runs":
 		return len(m.snap.runs)
 	case "decisions":
 		return len(m.snap.decisions.Decisions)
+	case "resources":
+		return 1 + len(m.snap.status.Resources.Scopes) + len(m.snap.status.Resources.Decisions)
 	}
 	return len(m.snap.events.Events)
 }
@@ -504,7 +519,7 @@ func (m *tuiModel) frame() (out string, ok bool) {
 	short, two, open := m.height < tuiShort, m.twoPanes(), m.paneOpen()
 	var top []string
 	if short {
-		top = append(top, m.header(tuiTabs[m.tab]+m.tabCount(tuiTabs[m.tab])))
+		top = append(top, m.header(m.tabName()+m.tabCount(m.tabName())))
 	} else {
 		top = append(top, m.header(""))
 		if orgs := m.orgsLine(); orgs != "" {
@@ -543,7 +558,7 @@ func (m *tuiModel) frame() (out string, ok bool) {
 		list := m.box(m.listTitle(), m.list(left-4, room-2), left, room, m.theme.mark)
 		var detail []string
 		content := func() []string {
-			if tuiTabs[m.tab] == "runs" {
+			if m.tabName() == "runs" {
 				return m.runPane(right-4, room-2)
 			}
 			return m.detailPane(right - 4)
@@ -621,7 +636,7 @@ func (m *tuiModel) list(width, height int) []string {
 
 // runGroups is each row's heading in the runs view, or nil in the other views.
 func (m *tuiModel) runGroups() []string {
-	if tuiTabs[m.tab] != "runs" {
+	if m.tabName() != "runs" {
 		return nil
 	}
 	var out []string
@@ -638,6 +653,7 @@ func (m *tuiModel) runGroups() []string {
 // footer is the keys that act on what is under the cursor, then the ones that always do.
 func (m *tuiModel) footer() []bkey.Binding {
 	k := m.keys
+	viewKeys := fmt.Sprintf("tab/1-%d", len(m.tabs()))
 	var out []bkey.Binding
 	if h := m.decideHint(); h != "" {
 		out = append(out, described(k.Act, "a", strings.TrimPrefix(h, "a ")))
@@ -656,9 +672,9 @@ func (m *tuiModel) footer() []bkey.Binding {
 		out = append(out, described(k.Cancel, "c", "cancel flight"))
 	}
 	if m.paneOpen() {
-		return append(out, k.Back, described(k.Down, "j/k", "scroll"), k.Help, described(k.NextView, "tab/1-4", "view"), k.Refresh)
+		return append(out, k.Back, described(k.Down, "j/k", "scroll"), k.Help, described(k.NextView, viewKeys, "view"), k.Refresh)
 	}
-	return append(out, k.Help, described(k.NextView, "tab/1-4", "view"), described(k.Down, "j/k", "move"), k.Refresh, k.Quit)
+	return append(out, k.Help, described(k.NextView, viewKeys, "view"), described(k.Down, "j/k", "move"), k.Refresh, k.Quit)
 }
 
 // tabCount is a tab's row count in parentheses, with a space before it, or nothing for the events

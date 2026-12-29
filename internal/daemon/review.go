@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/ar4mirez/lucy/internal/eventstore"
+	"github.com/ar4mirez/lucy/internal/resourcepolicy"
 	"github.com/ar4mirez/lucy/internal/review"
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/server"
@@ -142,7 +143,8 @@ func (r *reviews) Request(ctx context.Context, ri runner.RunInfo, commit string)
 func (r *reviews) runReview(cfg review.Config, ri runner.RunInfo, slot worktree.SlotInfo, dir, commit string, st tower.Status, known bool) error {
 	goal, acceptance := ri.Goal, ""
 	input := review.RunInput{Base: slot.BaseSHA, Previous: slot.Refresh, Requested: ri.FullReview,
-		Reuse: (ri.Refresh != "" || ri.Validation()) && !ri.FullReview}
+		Reuse: !ri.FullReview && (ri.Policy.CheckLevel == resourcepolicy.Light ||
+			ri.Policy.CheckLevel == "" && (ri.Refresh != "" || ri.Validation()))}
 	if known {
 		acceptance = st.Acceptance
 		// A Pilot respecified while it works keeps the goal it started with, so its review is no

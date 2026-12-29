@@ -13,7 +13,7 @@ generated: true
 Generated from the requirement tables in [docs/prd](prd/README.md). Do not edit by hand:
 run `mise run docs-index` after changing a PRD table. CI fails when this file is stale.
 
-138 requirements (m0: 53, m1: 58, m2: 13, m3: 8, m4: 6). Milestone plans: [docs/milestones](milestones/README.md).
+139 requirements (m0: 53, m1: 58, m2: 14, m3: 8, m4: 6). Milestone plans: [docs/milestones](milestones/README.md).
 
 ## [foundation](prd/foundation.md)
 
@@ -78,6 +78,7 @@ run `mise run docs-index` after changing a PRD table. CI fails when this file is
 | LUCY-ORG-005 | m2 | `lucy import` carries history, decisions and postures over from the existing supervisor, with a dry run first |
 | LUCY-ORG-006 | m2 | The client-confirm posture needs the owner's relayed decision through the API |
 | LUCY-ORG-007 | m2 | An org cuts over only after 20 consecutive tasks on lucy with no lost work |
+| LUCY-ORG-008 | m2 | The daemon enforces configurable concurrency and Pilot session bounds, risk-based check levels, daily and weekly org token budgets and recorded pacing, with usage and decisions visible to the owner |
 
 ## [quality](prd/quality.md)
 

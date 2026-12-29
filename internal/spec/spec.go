@@ -81,6 +81,7 @@ var kinds = []Kind{
 	{LucyAPIVersion, "Runway", lucySchemaBase + "runway.schema.json", false},
 	{LucyAPIVersion, "Flight", lucySchemaBase + "flight.schema.json", false},
 	{LucyAPIVersion, "Pilot", lucySchemaBase + "pilot.schema.json", false},
+	{LucyAPIVersion, "ResourcePolicy", lucySchemaBase + "resource-policy.schema.json", false},
 }
 
 // DecisionSchema is the vendored schema of the spec's Decision resource (RFC-0035): the view of a

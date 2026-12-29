@@ -208,6 +208,57 @@ async function showStatus(root) {
     dl.append(el("dt", k), el("dd", v));
   }
   root.replaceChildren(dl);
+  if (st.resources) showResources(root, st.resources);
+}
+
+function showResources(root, policy) {
+  const section = el("section");
+  section.append(el("h2", "Resource policy"), el("p",
+    `Machine leases ${policy.machine_leased} / ${policy.machine_concurrency || "unlimited"}`));
+  for (const scope of policy.scopes) {
+    const card = el("article");
+    const limits = scope.limits;
+    card.append(el("h3", [scope.org, scope.project].filter(Boolean).join("/")),
+      el("p", `${scope.leased} leased, ${scope.queued} queued. Org limit ${scope.org_concurrency || "unlimited"}` +
+        (scope.project ? `, project limit ${limits.concurrency || "unlimited"}` : "") + "."));
+    const details = el("dl");
+    for (const window of ["daily", "weekly"]) {
+      const usage = scope.usage[window];
+      details.append(el("dt", window), el("dd",
+        `${usage.used} / ${usage.limit || "unlimited"} tokens, resets ${usage.resets_at}` +
+        (usage.projected_to_run_out ? `, projected runway ${usage.runway_seconds}s` : "")));
+    }
+    details.append(el("dt", "Session limits"), el("dd",
+      `${limits.maxTurns || "unlimited"} turns, ${limits.maxContextTokens || "unlimited"} context tokens, ` +
+      `${limits.maxWallSeconds || "unlimited"} wall seconds, ${limits.maxSessions || "unlimited"} sessions` +
+      (limits.handoffSeconds ? `, ${limits.handoffSeconds}s for handoff` : "")));
+    const levels = Object.entries(limits.checksByClass || {}).map(([name, level]) => `${name} ${level}`);
+    if (levels.length) {
+      details.append(el("dt", "Class checks"), el("dd", levels.join(", ")));
+    }
+    if (scope.hard_stop) {
+      details.append(el("dt", "Dispatch held"), el("dd", scope.hard_stop.replaceAll("_", " ")));
+    }
+    if (scope.defer_non_urgent) {
+      details.append(el("dt", "Pacing"), el("dd", "Non-urgent work is deferred" +
+        (scope.paced_concurrency ? `, cap ${scope.paced_concurrency} concurrent` : "")));
+    }
+    card.append(details);
+    section.append(card);
+  }
+  if (policy.decisions?.length) {
+    const list = el("ul");
+    for (const d of policy.decisions) {
+      const actions = [d.reason.replaceAll("_", " ")];
+      if (d.defer_non_urgent) actions.push("defer non-urgent");
+      if (d.paced_concurrency) actions.push(`cap ${d.paced_concurrency} concurrent`);
+      if (d.routing) actions.push("no eligible cheaper class");
+      if (d.check_level) actions.push(`checks ${d.check_level}`);
+      list.append(el("li", `${d.org}/${d.run || d.project || "*"} — ${actions.join(", ")}`));
+    }
+    section.append(el("h3", "Dispatch decisions"), list);
+  }
+  root.append(section);
 }
 
 document.addEventListener("DOMContentLoaded", () => {

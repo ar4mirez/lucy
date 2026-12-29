@@ -173,7 +173,7 @@ type Placer interface {
 // goal and worktree its lease withheld (Lease.Deferred).
 type Released struct {
 	Container                    string
-	Goal, Guidance               string
+	Goal, Guidance, Handoff      string
 	Worktree, Branch             string
 	Fixture                      bool
 	WorktreeState, WorktreeError string

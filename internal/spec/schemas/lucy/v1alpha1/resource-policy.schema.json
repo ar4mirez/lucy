@@ -1,0 +1,212 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ar4mirez/lucy/blob/main/internal/spec/schemas/lucy/v1alpha1/resource-policy.schema.json",
+  "title": "lucy ResourcePolicy",
+  "type": "object",
+  "properties": {
+    "apiVersion": {
+      "$ref": "common.schema.json#/$defs/apiVersion"
+    },
+    "kind": {
+      "const": "ResourcePolicy"
+    },
+    "metadata": {
+      "allOf": [
+        {
+          "$ref": "common.schema.json#/$defs/metadata"
+        },
+        {
+          "properties": {
+            "namespace": {
+              "const": "machine"
+            },
+            "name": {
+              "const": "policy"
+            }
+          }
+        }
+      ]
+    },
+    "spec": {
+      "type": "object",
+      "properties": {
+        "machine": {
+          "$ref": "#/$defs/ceilings"
+        },
+        "defaults": {
+          "$ref": "#/$defs/limits"
+        },
+        "orgs": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "limits": {
+                "$ref": "#/$defs/limits"
+              },
+              "projects": {
+                "type": "object",
+                "propertyNames": {
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/limits"
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "apiVersion",
+    "kind",
+    "metadata",
+    "spec"
+  ],
+  "$defs": {
+    "ceilings": {
+      "type": "object",
+      "properties": {
+        "concurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "maxTurns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "maxContextTokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "maxWallSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "maxSessions": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "handoffSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 600
+        },
+        "dailyTokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000000
+        },
+        "weeklyTokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000000
+        },
+        "paceConcurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "checksByClass": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+          },
+          "additionalProperties": {
+            "enum": [
+              "full",
+              "light"
+            ]
+          }
+        },
+        "paceThresholdPercent": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "additionalProperties": false
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "concurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "maxTurns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "maxContextTokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "maxWallSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "maxSessions": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "handoffSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 600
+        },
+        "dailyTokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000000
+        },
+        "weeklyTokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000000
+        },
+        "paceConcurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "paceThresholdPercent": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "checksByClass": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+          },
+          "additionalProperties": {
+            "enum": [
+              "full",
+              "light"
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

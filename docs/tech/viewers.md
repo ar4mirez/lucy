@@ -2,7 +2,7 @@
 id: tech-viewers
 title: "lucy: viewers"
 status: active
-version: 20
+version: 21
 owner: ar4mirez
 requirements: [LUCY-VIEW-001, LUCY-VIEW-002, LUCY-VIEW-004, LUCY-VIEW-003, LUCY-VIEW-005, LUCY-VIEW-007]
 ---
@@ -157,6 +157,11 @@ CLI's are.
 
 Configure it in Claude as a stdio server whose command is `lucy mcp`. On another machine, the
 command is `lucy --remote <name> mcp`, through a paired remote ([remote](remote.md)).
+
+## Resource policy
+
+When enabled, the TUI opens [resource usage and decisions](resource-policy.md) with its fifth
+tab. The phone page shows the same policy in Status.
 
 ## The phone page
 

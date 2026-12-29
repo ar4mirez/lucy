@@ -40,6 +40,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/proof"
 	"github.com/ar4mirez/lucy/internal/publictext"
 	"github.com/ar4mirez/lucy/internal/remote"
+	"github.com/ar4mirez/lucy/internal/resourcepolicy"
 	"github.com/ar4mirez/lucy/internal/review"
 	"github.com/ar4mirez/lucy/internal/role"
 	"github.com/ar4mirez/lucy/internal/runner"
@@ -248,6 +249,10 @@ func Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return err
 	}
+	resources, err := resourcepolicy.Load(set)
+	if err != nil {
+		return err
+	}
 	gateways, gatewayBindings, err := gatewayRoutes(store, set, log)
 	if err != nil {
 		return err
@@ -270,6 +275,7 @@ func Run(ctx context.Context, opts Options) error {
 		log.Warn("socket connection refused", "uid", cred.UID, "pid", cred.PID, "err", err)
 	}
 	broker := runner.NewBroker(store, nil)
+	broker.SetResourcePolicy(resources)
 	// Runners kept working while the daemon was down; before anything is expired, every held
 	// lease is moved later by the outage so its runner reconnects under its fence (LUCY-OPS-005,
 	// LUCY-RUN-005).
@@ -420,6 +426,10 @@ func Run(ctx context.Context, opts Options) error {
 	// Pipelines and the worktree pool's Runways. TODO(LUCY-POL-005): the roles' blocked paths and the
 	// gateway's routes and forge identity still take a restart.
 	refresh := func(next spec.Set) error {
+		resources, err := resourcepolicy.Load(next)
+		if err != nil {
+			return err
+		}
 		p, err := pipeline.NewCatalog(next.Results)
 		if err != nil {
 			return fmt.Errorf("daemon: reload the pipelines: %w", err)
@@ -439,6 +449,7 @@ func Run(ctx context.Context, opts Options) error {
 		revs.set(next.Admitted())
 		public.set(next.Admitted())
 		sup.SetOrgs(supervise.Configs(next.Admitted()))
+		broker.SetResourcePolicy(resources)
 		hosted.mu.Lock()
 		hosted.supervision = supervise.Configs(next.Admitted())
 		hosted.mu.Unlock()
@@ -693,6 +704,9 @@ func (l leaseLoop) Reconcile(ctx context.Context) (time.Time, error) {
 		errs = append(errs, fmt.Errorf("revoke ended runs' capabilities: %w", err))
 	} else if n > 0 {
 		l.log.Info("capabilities of ended runs revoked", "capabilities", n)
+	}
+	if err := l.b.ReconcileResourcePacing(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("record resource pacing: %w", err))
 	}
 	return time.Now().Add(ExpiryInterval), errors.Join(errs...)
 }

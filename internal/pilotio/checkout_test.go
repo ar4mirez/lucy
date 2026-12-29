@@ -216,3 +216,31 @@ func TestASlowCleanupDoesNotIdleTheSession(t *testing.T) {
 		t.Fatalf("a cleanup longer than the exit idle bound ended the session: %d, %v", code, err)
 	}
 }
+
+func TestResourceRetainedCheckoutSurvivesTheNextSweep(t *testing.T) {
+	root := t.TempDir()
+	name := pilotCheckout + RetainedCheckoutSuffix
+	kept := Checkout{Root: root, Dir: filepath.Join(root, name), Name: name, Retain: true}
+	cleanup, err := kept.reserve(nil, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(kept.Dir, "uncommitted")
+	if err := os.WriteFile(work, []byte("work to recover"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanup(); err != nil {
+		t.Fatal(err)
+	}
+	ordinary := Checkout{Root: root, Dir: filepath.Join(root, pilotCheckout), Name: pilotCheckout}
+	cleanup, err = ordinary.reserve(nil, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanup(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(work); err != nil || string(got) != "work to recover" {
+		t.Fatalf("recovery work = %q, %v", got, err)
+	}
+}

@@ -139,7 +139,7 @@ func (m *tuiModel) rowKeys() []string {
 		return nil
 	}
 	var out []string
-	switch tab := tuiTabs[m.tab]; tab {
+	switch tab := m.tabName(); tab {
 	case "flights", "decisions":
 		for i := range m.rows() {
 			out = append(out, tab+" "+m.itemKey(i))

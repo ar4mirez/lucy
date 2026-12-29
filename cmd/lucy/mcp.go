@@ -83,7 +83,7 @@ func str(desc string) map[string]any { return map[string]any{"type": "string", "
 
 // mcpTools are the server's tools, in the order listed. Each calls exactly its method.
 var mcpTools = []mcpTool{
-	{Name: "status", Description: "The daemon's version, uptime, event head and supervisor budgets.", InputSchema: obj(map[string]any{}),
+	{Name: "status", Description: "The daemon's version, uptime, event head, supervisor budgets and resource policy.", InputSchema: obj(map[string]any{}),
 		method: api.MethodStatus, call: func(ctx context.Context, c *client.Client, _ mcpArgs, w io.Writer) error {
 			st, err := c.Status(ctx)
 			if err != nil {
@@ -93,6 +93,7 @@ var mcpTools = []mcpTool{
 			for _, s := range st.Supervisors {
 				fmt.Fprintf(w, "supervisor %s: armed %t, %d of %d tokens today\n", csv(s.Org), s.Armed, s.Tokens, s.DailyTokens)
 			}
+			writeResources(w, st.Resources)
 			return nil
 		}},
 	{Name: "flights", Description: "Every Flight: readiness, state, runs, tokens, cost and goal.", InputSchema: obj(map[string]any{}),

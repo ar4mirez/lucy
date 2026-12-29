@@ -1,0 +1,328 @@
+package runner
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/ar4mirez/lucy/internal/eventstore"
+	"github.com/ar4mirez/lucy/internal/resourcepolicy"
+	"github.com/ar4mirez/lucy/internal/tower"
+)
+
+// SetResourcePolicy replaces the owner policy after a successful config load.
+func (b *Broker) SetResourcePolicy(cfg *resourcepolicy.Config) {
+	b.resources.Store(cfg)
+}
+
+type leasesByScope struct {
+	machine  int
+	orgs     map[string]int
+	projects map[[2]string]int
+}
+
+type resourcesQuerier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	rowQuerier
+}
+
+func countLeases(ctx context.Context, q resourcesQuerier) (leasesByScope, error) {
+	c := leasesByScope{orgs: map[string]int{}, projects: map[[2]string]int{}}
+	rows, err := q.QueryContext(ctx, `SELECT org, project, count(*) FROM runner_runs WHERE state = ? GROUP BY org, project`, string(StateLeased))
+	if err != nil {
+		return c, err
+	}
+	defer rows.Close() //nolint:errcheck // read-only
+	for rows.Next() {
+		var org, project string
+		var count int
+		if err := rows.Scan(&org, &project, &count); err != nil {
+			return c, err
+		}
+		c.machine += count
+		c.orgs[org] += count
+		c.projects[[2]string{org, project}] = count
+	}
+	return c, rows.Err()
+}
+
+func atLimit(used, limit int) bool { return limit > 0 && used >= limit }
+
+func resourceDecision(cfg *resourcepolicy.Config, ri RunInfo, counts leasesByScope, now time.Time,
+	daily, weekly int64) (resourcepolicy.Decision, resourcepolicy.Settings) {
+	orgLimit, limits := cfg.Effective(ri.Org, ri.Project)
+	usage := resourcepolicy.Project(now, daily, weekly, limits)
+	deferNonUrgent, reduce := usage.Pacing(now, limits.PaceThresholdPercent)
+	urgent, _ := cfg.Labels(ri.Org, ri.Project, ri.Flight)
+	d := resourcepolicy.Decision{Org: ri.Org, Project: ri.Project, Run: ri.Run, NonUrgent: deferNonUrgent,
+		Usage: &usage, Capacity: &resourcepolicy.Capacity{
+			MachineLeased: counts.machine, MachineConcurrency: cfg.Machine.Concurrency,
+			OrgLeased: counts.orgs[ri.Org], OrgConcurrency: orgLimit,
+			ProjectLeased: counts.projects[[2]string{ri.Org, ri.Project}], ProjectConcurrency: limits.Concurrency,
+		},
+	}
+	if reduce {
+		d.Concurrent = resourcepolicy.PacedConcurrency(orgLimit, limits.PaceConcurrency)
+		d.Routing = "no_eligible_class"
+	}
+	switch {
+	case usage.StopReason() != "":
+		d.Reason = usage.StopReason()
+	case deferNonUrgent && !urgent:
+		d.Reason = "projected_runway"
+	case atLimit(counts.machine, cfg.Machine.Concurrency):
+		d.Reason = "machine_concurrency"
+	case atLimit(counts.orgs[ri.Org], orgLimit):
+		d.Reason = "org_concurrency"
+	case atLimit(counts.projects[[2]string{ri.Org, ri.Project}], limits.Concurrency):
+		d.Reason = "project_concurrency"
+	case atLimit(counts.orgs[ri.Org], d.Concurrent):
+		d.Reason = "paced_concurrency"
+	default:
+		d.Reason = "admitted"
+	}
+	return d, limits
+}
+
+// oldestAdmissible scans the queue in original order. Placement still determines the set the
+// asking runner can serve. A deferred entry keeps its queue sequence and lease-free state.
+func (b *Broker) oldestAdmissible(ctx context.Context, tx *eventstore.Tx, cfg *resourcepolicy.Config, org string, placement Placement, now time.Time) (RunInfo, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT `+runColumns+` FROM runner_runs WHERE state = ?
+		AND `+leasable+` ORDER BY queued_seq`, string(StateQueued), org, org, string(placement), string(PlacementContainer), now.UnixNano())
+	if err != nil {
+		return RunInfo{}, err
+	}
+	var queued []RunInfo
+	for rows.Next() {
+		ri, err := scanRun(rows)
+		if err != nil {
+			_ = rows.Close()
+			return RunInfo{}, err
+		}
+		if placement != PlacementHost || b.hostAllowed == nil || b.hostAllowed(ri.Org, ri.Project) {
+			queued = append(queued, ri)
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return RunInfo{}, err
+	}
+	if len(queued) == 0 {
+		return RunInfo{}, ErrNoRun
+	}
+	counts, err := countLeases(ctx, tx)
+	if err != nil {
+		return RunInfo{}, err
+	}
+	daily, weekly, err := resourcepolicy.ReadUsage(ctx, tx, org, now)
+	if err != nil {
+		return RunInfo{}, err
+	}
+	for _, ri := range queued {
+		d, limits := resourceDecision(cfg, ri, counts, now, daily, weekly)
+		if d.Reason == "admitted" {
+			class, _, err := tower.FlightClass(ctx, tx, org, ri.Flight)
+			if err != nil {
+				return RunInfo{}, err
+			}
+			_, risks := cfg.Labels(ri.Org, ri.Project, ri.Flight)
+			d.CheckLevel = cfg.CheckLevel(limits, class, risks)
+			if ri.FullReview {
+				d.CheckLevel = resourcepolicy.Full
+			}
+			ri.Policy = resourcepolicy.LeasePolicy{Session: limits.Session(), CheckLevel: d.CheckLevel}
+			if limits.MaxSessions > 0 && !ri.ReviewOnly() && !ri.Validation() {
+				var previous int
+				if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM runner_runs WHERE org = ? AND flight = ?
+					AND fence > 0 AND delivery != ? AND continues != ?`,
+					ri.Org, ri.Flight, tower.DeliveryValidate, NeedReviewUnavailable).Scan(&previous); err != nil {
+					return RunInfo{}, err
+				}
+				if previous >= limits.MaxSessions {
+					d.Reason = "session_count"
+				}
+			}
+		}
+		if d.Reason == "admitted" {
+			ri.ResourceDecision = d
+			return ri, nil
+		}
+		if !d.SameAction(ri.ResourceDecision) {
+			// Keep the run-stream version and its policy decision in lockstep.
+			evs, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, ActorDaemon, d)
+			if err != nil {
+				return RunInfo{}, err
+			}
+			ri.Version = evs[0].StreamVersion
+		}
+		if d.Reason == "session_count" {
+			if _, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, ActorDaemon, Finished{
+				Outcome: OutcomeFailed, Reason: "the Flight reached its configured maximum number of sessions",
+			}); err != nil {
+				return RunInfo{}, err
+			}
+		}
+	}
+	return RunInfo{}, errResourcesDeferred
+}
+
+var errResourcesDeferred = errors.New("runner: policy deferred the queue")
+
+// Resources returns the live resource status and recent recorded admission decisions.
+func (b *Broker) Resources(ctx context.Context) (*resourcepolicy.Snapshot, error) {
+	cfg := b.resources.Load()
+	if cfg == nil {
+		return nil, nil
+	}
+	now := b.now()
+	out := &resourcepolicy.Snapshot{At: now.UTC(), MachineConcurrency: cfg.Machine.Concurrency, Scopes: []resourcepolicy.Scope{}}
+	err := b.store.Update(ctx, func(tx *eventstore.Tx) error {
+		counts, err := countLeases(ctx, tx)
+		if err != nil {
+			return err
+		}
+		out.MachineLeased = counts.machine
+		var org string
+		var daily, weekly int64
+		for _, key := range cfg.Scopes() {
+			if org != key[0] {
+				org = key[0]
+				daily, weekly, err = resourcepolicy.ReadUsage(ctx, tx, org, now)
+				if err != nil {
+					return err
+				}
+			}
+			project := key[1]
+			orgLimit, limits := cfg.Effective(org, project)
+			usage := resourcepolicy.Project(now, daily, weekly, limits)
+			deferWork, pace := usage.Pacing(now, limits.PaceThresholdPercent)
+			st := resourcepolicy.Scope{
+				Org: org, Project: project, OrgConcurrency: orgLimit, Limits: limits,
+				Usage: usage, DeferNonUrgent: deferWork, HardStop: usage.StopReason(),
+				Leased: counts.projects[key],
+			}
+			if project == "" {
+				st.Leased = counts.orgs[org]
+			}
+			if pace {
+				st.PacedConcurrency = resourcepolicy.PacedConcurrency(orgLimit, limits.PaceConcurrency)
+			}
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM runner_runs WHERE state = ? AND org = ?
+				AND (? = '' OR project = ?)`, string(StateQueued), org, project, project).Scan(&st.Queued); err != nil {
+				return err
+			}
+			out.Scopes = append(out.Scopes, st)
+		}
+		rows, err := tx.QueryContext(ctx, `
+			WITH recent AS (
+				SELECT seq, payload FROM events WHERE type = 'resource.decision' ORDER BY seq DESC LIMIT 50
+			)
+			SELECT payload FROM (
+				SELECT seq, payload FROM recent
+				UNION ALL
+				SELECT queued_seq, resource_decision FROM runner_runs
+				WHERE state = ? AND resource_decision != '{}' AND resource_decision NOT IN (SELECT payload FROM recent)
+			) ORDER BY seq DESC`, string(StateQueued))
+		if err != nil {
+			return err
+		}
+		defer rows.Close() //nolint:errcheck // read-only
+		for rows.Next() {
+			var data []byte
+			var d resourcepolicy.Decision
+			if err := rows.Scan(&data); err != nil {
+				return err
+			}
+			if err := json.Unmarshal(data, &d); err != nil {
+				return fmt.Errorf("decode resource decision: %w", err)
+			}
+			out.Decisions = append(out.Decisions, d)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// PreviousHandoff returns the handoff immediately preceding ri, fenced by its Flight and org.
+func (b *Broker) PreviousHandoff(ctx context.Context, ri Task) (string, error) {
+	return previousHandoff(ctx, b.store, ri)
+}
+
+func previousHandoff(ctx context.Context, db rowQuerier, ri Task) (string, error) {
+	if ri.Continues != ContinuesHandoff {
+		return "", nil
+	}
+	var handoff string
+	err := db.QueryRowContext(ctx, `SELECT handoff FROM runner_runs WHERE org = ? AND flight = ?
+		AND generation = ? AND state = ?`, ri.Org, ri.Flight, ri.Generation-1, string(StateHandoff)).Scan(&handoff)
+	if err != nil {
+		return "", fmt.Errorf("read preceding session handoff: %w", err)
+	}
+	return handoff, nil
+}
+
+// ReconcileResourcePacing records changed runway alerts even when no runner is polling.
+func (b *Broker) ReconcileResourcePacing(ctx context.Context) error {
+	if b.resources.Load() == nil {
+		return nil
+	}
+	return b.store.Update(ctx, func(tx *eventstore.Tx) error {
+		cfg := b.resources.Load()
+		if cfg == nil {
+			return nil
+		}
+		now := b.now()
+		var org string
+		var daily, weekly int64
+		for _, key := range cfg.Scopes() {
+			if org != key[0] {
+				org = key[0]
+				var err error
+				daily, weekly, err = resourcepolicy.ReadUsage(ctx, tx, org, now)
+				if err != nil {
+					return err
+				}
+			}
+			project := key[1]
+			orgLimit, limits := cfg.Effective(org, project)
+			usage := resourcepolicy.Project(now, daily, weekly, limits)
+			deferWork, pace := usage.Pacing(now, limits.PaceThresholdPercent)
+			d := resourcepolicy.Decision{Org: org, Project: project, NonUrgent: deferWork, Reason: "available", Usage: &usage}
+			switch {
+			case usage.StopReason() != "":
+				d.Reason = usage.StopReason()
+			case pace:
+				d.Reason = "projected_runway"
+				d.Concurrent, d.Routing = resourcepolicy.PacedConcurrency(orgLimit, limits.PaceConcurrency), "no_eligible_class"
+			case deferWork:
+				d.Reason = "projected_runway"
+			}
+			stream := "resources/" + strings.Join(key[:], "/")
+			var data []byte
+			var previous resourcepolicy.Decision
+			err := tx.QueryRowContext(ctx, `SELECT payload FROM events WHERE stream = ?
+				ORDER BY stream_version DESC LIMIT 1`, stream).Scan(&data)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				if d.Reason == "available" {
+					continue
+				}
+			case err != nil:
+				return err
+			default:
+				if err := json.Unmarshal(data, &previous); err != nil {
+					return err
+				}
+			}
+			if !d.SameAction(previous) {
+				if _, err := tx.Append(ctx, stream, eventstore.AnyVersion, ActorDaemon, d); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}

@@ -14,6 +14,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/api/client"
 	"github.com/ar4mirez/lucy/internal/config"
+	"github.com/ar4mirez/lucy/internal/resourcepolicy"
 	"github.com/ar4mirez/lucy/internal/review"
 )
 
@@ -21,7 +22,8 @@ const statusUsage = `Usage:
   lucy status [--socket <path>]
 
 Shows the running daemon's version, API version, uptime and event log head, through the
-daemon's API, and how lucy refers to you (the [you] section of config.toml). Exits 1 when no
+daemon's API, the configured resource policy and its recent decisions, and how lucy refers
+to you (the [you] section of config.toml). Exits 1 when no
 daemon is running, 2 when config.toml is invalid.
 `
 
@@ -88,6 +90,7 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "  %s,%t,%s,%d,%d,%s\n", csv(s.Org), s.Armed, s.Day, s.Tokens, s.DailyTokens, csv(s.Route))
 		}
 	}
+	writeResources(stdout, st.Resources)
 	writeNoRunner(ctx, c, stdout)
 	return 0
 }
@@ -102,7 +105,7 @@ func writeNoRunner(ctx context.Context, c *client.Client, stdout io.Writer) {
 	}
 	var lines []string
 	for _, f := range list.Flights {
-		if f.Waiting != "" {
+		if f.Waiting != "" && !strings.HasPrefix(f.Waiting, "resource policy") {
 			lines = append(lines, fmt.Sprintf("  %s/%s: %s\n", untrusted(f.Org), untrusted(f.Name), untrusted(f.Waiting)))
 		}
 	}
@@ -148,7 +151,11 @@ func writeEvents(stdout io.Writer, page api.EventsPage, after int64, run string)
 		fmt.Fprintf(stdout, "events[0]: none after seq %d (head %d)\n", after, page.Head)
 		return
 	}
-	if run == "" {
+	detailed := run != ""
+	for _, e := range page.Events {
+		detailed = detailed || e.Type == (resourcepolicy.Decision{}).EventType()
+	}
+	if !detailed {
 		fmt.Fprintf(stdout, "events[%d]{seq,stream,stream_version,type,type_version,time,actor}:\n", len(page.Events))
 	} else {
 		fmt.Fprintf(stdout, "events[%d]{seq,stream,stream_version,type,type_version,time,actor,kind,text}:\n", len(page.Events))
@@ -156,7 +163,7 @@ func writeEvents(stdout io.Writer, page api.EventsPage, after int64, run string)
 	for _, e := range page.Events {
 		row := fmt.Sprintf("  %d,%s,%d,%s,%d,%s,%s", e.Seq, csv(e.Stream), e.StreamVersion, e.Type,
 			e.TypeVersion, e.Time.Format(time.RFC3339Nano), csv(e.Actor))
-		if run != "" {
+		if detailed {
 			kind, text := runEventSummary(e)
 			row += "," + untrusted(kind) + "," + untrusted(text)
 		}
@@ -178,6 +185,20 @@ func writeEvents(stdout io.Writer, page api.EventsPage, after int64, run string)
 // text are untrusted: the caller escapes them.
 func runEventSummary(e api.EventInfo) (kind, text string) {
 	switch e.Type {
+	case (resourcepolicy.Decision{}).EventType():
+		var d resourcepolicy.Decision
+		if json.Unmarshal(e.Payload, &d) != nil {
+			return "", ""
+		}
+		text := d.Summary()
+		if d.Usage != nil {
+			text += ", daily " + resourceWindow(d.Usage.Daily) + ", weekly " + resourceWindow(d.Usage.Weekly)
+		}
+		if c := d.Capacity; c != nil {
+			text += fmt.Sprintf(", leases machine %d/%d, org %d/%d, project %d/%d", c.MachineLeased, c.MachineConcurrency,
+				c.OrgLeased, c.OrgConcurrency, c.ProjectLeased, c.ProjectConcurrency)
+		}
+		return d.Reason, text
 	case "review.completed":
 		var p review.Completed
 		if json.Unmarshal(e.Payload, &p) != nil {
@@ -201,6 +222,7 @@ func runEventSummary(e api.EventInfo) (kind, text string) {
 	case "run.finished":
 		var p struct {
 			Outcome string `json:"outcome"`
+			Handoff string `json:"handoff"`
 			Need    string `json:"need"`
 			Reason  string `json:"reason"`
 			PR      int    `json:"pr"`
@@ -215,6 +237,9 @@ func runEventSummary(e api.EventInfo) (kind, text string) {
 		}
 		if p.PR > 0 {
 			parts = append(parts, fmt.Sprintf("PR #%d", p.PR))
+		}
+		if p.Handoff != "" {
+			parts = append(parts, p.Handoff)
 		}
 		return p.Outcome, strings.Join(parts, ": ")
 	case "run.expired":

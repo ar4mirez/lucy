@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/harness"
+	"github.com/ar4mirez/lucy/internal/resourcepolicy"
 )
 
 // NeedChecks is what a run needs the owner for when its work still fails lucy check after the fix
@@ -46,7 +48,7 @@ const NeedRefused = "tools_refused"
 // KnownNeed reports whether need is one a run may end needs_owner with.
 func KnownNeed(need string) bool {
 	return need == harness.NeedLogin || need == NeedChecks || need == NeedChecksUnavailable || need == NeedPush || need == NeedReview ||
-		need == NeedReviewUnavailable || need == NeedRefused
+		need == NeedReviewUnavailable || need == NeedRefused || need == NeedHandoff
 }
 
 // MaxFixRounds is how many times a Pilot whose work fails lucy check gets the failures back in its
@@ -98,6 +100,11 @@ func (pe *processExecution) checkTurn() (next string, prompt string) {
 	case pe.contained && pe.stages == nil:
 		return pe.unavailable(errContainedChecks)
 	}
+	if pe.checkLevel == resourcepolicy.Light {
+		cfg.Stages = slices.DeleteFunc(slices.Clone(cfg.Stages), func(stage check.Stage) bool {
+			return stage.Enforcement == check.Soft
+		})
+	}
 	r := &check.Runner{Cache: cs.Cache(pe.org, pe.project, LeaseRef{Runner: pe.runner, Run: pe.run, Fence: pe.fence}), Env: check.Scrubbed(pe.env),
 		Stages: pe.stages}
 	var results []check.Result
@@ -142,7 +149,7 @@ func (pe *processExecution) checkTurn() (next string, prompt string) {
 func (pe *processExecution) retry(what string, step func() error) error {
 	for attempt := 1; ; attempt++ {
 		err := step()
-		if err == nil || attempt >= MaxCheckAttempts || pe.ctx.Err() != nil || errors.Is(err, ErrNoReviewer) || errors.Is(err, ErrReviewRefused) {
+		if err == nil || attempt >= MaxCheckAttempts || pe.ctx.Err() != nil || errors.Is(err, ErrNoReviewer) || errors.Is(err, ErrReviewRefused) || errors.Is(err, errSessionLimit) {
 			return err
 		}
 		wait := pe.backoff.Backoff(attempt)
@@ -223,6 +230,10 @@ func (pe *processExecution) afterTurn(exit *harness.Exit) {
 	if pe.sync != nil {
 		taken = pe.sync()
 	}
+	if pe.sessionLimit() != "" {
+		pe.finishLimitedTurn(taken)
+		return
+	}
 	if taken != "" {
 		next = pe.held(taken)
 	} else if why := pe.damaged(); why != "" {
@@ -230,27 +241,44 @@ func (pe *processExecution) afterTurn(exit *harness.Exit) {
 	} else if pe.checks != nil {
 		next, prompt = pe.checkTurn()
 	}
+	if pe.sessionLimit() != "" {
+		pe.finishLimitedTurn(taken)
+		return
+	}
 	if next == "done" && pe.reviewer != nil && pe.leased {
 		next, prompt = pe.reviewTurn()
 	}
+	if pe.sessionLimit() != "" {
+		pe.finishLimitedTurn(taken)
+		return
+	}
 	if next == "fix" {
-		err := pe.retry("sending the failures back to the session", func() error { return pe.conn.Continue(prompt) })
+		err := pe.retry("sending the failures back to the session", func() error { return pe.continueWork(prompt) })
 		if err == nil {
 			return // the session goes on; its next turn ends here again
+		}
+		if errors.Is(err, errSessionLimit) {
+			pe.finishLimitedTurn(taken)
+			return
 		}
 		next, _ = pe.unavailable(fmt.Errorf("the failures could not be sent back to the session: %w", err))
 	}
 	if next == "done" && pe.pusher != nil && pe.leased {
 		next, prompt = pe.pushTurn()
-		if next == "fix" {
-			err := pe.retry("sending the findings back to the session", func() error { return pe.conn.Continue(prompt) })
+		if next == "fix" && pe.sessionLimit() == "" {
+			err := pe.retry("sending the findings back to the session", func() error { return pe.continueWork(prompt) })
 			if err == nil {
 				return // the session goes on; its next turn ends here again
+			}
+			if errors.Is(err, errSessionLimit) {
+				pe.finishLimitedTurn(taken)
+				return
 			}
 			next = pe.held("the findings could not be sent back to the session: " + err.Error())
 		}
 	}
 	pe.mu.Lock()
+	pe.stopSessionClock()
 	if need := needFor(next); need != "" {
 		pe.need = need
 	}

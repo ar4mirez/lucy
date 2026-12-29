@@ -27,8 +27,8 @@ By default, the daemon serves lucy's API on a Unix socket ($XDG_RUNTIME_DIR/lucy
 0600 in a 0700 directory, refusing other users). It opens the event store at
 $XDG_DATA_HOME/lucy/lucy.db unless --db names another file. At start it loads the spec
 resources in $XDG_CONFIG_HOME/lucy/resources (or --resources) the way ` + "`lucy config validate`" + `
-does and records their status in the event store; refused resources are recorded, not
-admitted. Stop it with Ctrl-C, SIGTERM or ` + "`lucy daemon stop`" + `.
+does and records their status in the event store. An invalid resource policy refuses startup.
+Stop it with Ctrl-C, SIGTERM or ` + "`lucy daemon stop`" + `.
 
 The daemon hosts the Tower and steps the flights in its log, but dispatches a Ready Flight only
 when started with --dispatch. Without it, a Ready Flight that nothing flies shows Dispatched

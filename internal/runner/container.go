@@ -247,6 +247,9 @@ func (p *ProcessExecutor) startContainer(ctx context.Context, pe *processExecuti
 	var g *containerGit
 	if l.Worktree != "" {
 		pilotWork = path.Join(cwd, PilotCheckoutName(l.Org, l.Project, l.Run, l.Generation))
+		if pe.session.limits.Active() {
+			pilotWork += pilotio.RetainedCheckoutSuffix
+		}
 		// Before anything makes a directory there: a container that sweeps would move it out.
 		if err := c.register(context.Background(), l); err != nil {
 			c.release(l.Org, l.Run)
@@ -272,7 +275,10 @@ func (p *ProcessExecutor) startContainer(ctx context.Context, pe *processExecuti
 		pe.cleanup()
 		return nil, err
 	}
-	session := harness.Session{Goal: goal}
+	session := harness.Session{Goal: goal, Metered: pe.session.limits.Active()}
+	if session.Metered {
+		session.HandoffOnly = func() bool { return pe.sessionLimit() != "" }
+	}
 	// The harness reaches its model only through the run's gateway socket, at its path in the
 	// container: the container holds no model key or login (LUCY-CRED-001).
 	router, routed := p.Harness.(harness.ModelRouter)
@@ -297,6 +303,7 @@ func (p *ProcessExecutor) startContainer(ctx context.Context, pe *processExecuti
 		}
 		session.Role += fmt.Sprintf(checkoutNote, pilotWork, l.Branch)
 	}
+	session.Role += sessionRole(l)
 	argv := append(append([]string{}, orDefault(c.Command, "claude")...), p.Harness.Args(session)...)
 	if g != nil {
 		argv = append(append(append([]string{}, orDefault(c.Shim, "lucy")...), gitsock.CheckoutCommand,
@@ -372,9 +379,22 @@ func (p *ProcessExecutor) startContainer(ctx context.Context, pe *processExecuti
 		}
 	}
 	pe.ctx, pe.cancel = context.WithCancel(context.Background())
+	if g != nil && pe.session.limits.Active() && l.Ship() {
+		pe.sync = func() string { return g.take(pe) }
+		pe.handoffCheckpoint = func() string {
+			if g.taken == "" {
+				return "the Pilot did not send a checkpoint to its Git socket"
+			}
+			return ""
+		}
+		pe.note("lucy: keeping the bounded Pilot checkout for recovery: " + pilotWork)
+	}
 	shim := append(append([]string{}, orDefault(c.Shim, "lucy")...), "pilot-io", "--socket", path.Join(c.MountDir, name+".io"))
 	if g != nil {
 		shim = append(shim, "--checkout-root", cwd, "--checkout-dir", pilotWork)
+		if pe.session.limits.Active() {
+			shim = append(shim, pilotio.RetainCheckoutFlag)
+		}
 	}
 	// A lucy in the container older than this runner would drop the run's variables: it refuses
 	// the flag instead.
@@ -400,6 +420,7 @@ func (p *ProcessExecutor) startContainer(ctx context.Context, pe *processExecuti
 		return fail(fmt.Errorf("runner: the Pilot's process could not be started in org %s's container: %w", l.Org, err))
 	}
 	go cp.serve(stdout, pe)
+	pe.startSessionClock()
 	go pe.wait()
 	return pe, nil
 }

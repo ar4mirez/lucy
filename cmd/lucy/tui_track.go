@@ -132,7 +132,7 @@ func (m *tuiModel) trackLine(state string, steps []string, at int, done, placed 
 // trackStrip is the flights view's lines under the list: the selected flight, its goal and its path.
 func (m *tuiModel) trackStrip() []string {
 	fs := m.snap.flights.Flights
-	if tuiTabs[m.tab] != "flights" || m.cursor >= len(fs) {
+	if m.tabName() != "flights" || m.cursor >= len(fs) {
 		return nil
 	}
 	f := fs[m.cursor]

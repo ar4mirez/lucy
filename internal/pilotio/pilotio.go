@@ -46,6 +46,12 @@ import (
 // lucy that would drop them does not have it, and refuses to run.
 const RunEnvFlag = "--run-env"
 
+// RetainCheckoutFlag keeps a bounded Pilot's checkout for handoff recovery.
+const RetainCheckoutFlag = "--retain-checkout"
+
+// RetainedCheckoutSuffix distinguishes retained checkouts from those an ordinary sweep removes.
+const RetainedCheckoutSuffix = "-checkpoint"
+
 // RunEnvNames are the variables a run's host may hand its shim with Ready: the run's identity and
 // free text. They are not among the variables berth starts the process with, because berth
 // classifies those and, for an org with mediated credentials, refuses a value that looks like a

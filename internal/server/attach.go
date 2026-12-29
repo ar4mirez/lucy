@@ -10,6 +10,7 @@ import (
 
 	"github.com/ar4mirez/lucy/internal/api"
 	"github.com/ar4mirez/lucy/internal/eventstore"
+	"github.com/ar4mirez/lucy/internal/resourcepolicy"
 	"github.com/ar4mirez/lucy/internal/runner"
 )
 
@@ -134,6 +135,8 @@ func (s *Server) noSuchRun(org, name string, flight string, runs []runner.RunInf
 // nextRun says when a flight's next run, number n, will exist, from the flight's state.
 func nextRun(f api.FlightInfo, n int) string {
 	switch {
+	case strings.HasPrefix(f.Waiting, "resource policy"):
+		return fmt.Sprintf("run %d stays queued: %s", n, f.Waiting)
 	case f.Waiting != "":
 		return fmt.Sprintf("run %d is queued and waits on you to start a runner for the org", n)
 	case f.State == "asking":
@@ -172,6 +175,17 @@ func attachPage(run string, after int64, ri runner.RunInfo, evs []eventstore.Eve
 // it streamed it, or lucy's word on what the daemon recorded about the run.
 func attachEvent(e eventstore.Event) (kind, text string, ok bool) {
 	switch e.Type {
+	case (resourcepolicy.Decision{}).EventType():
+		var d resourcepolicy.Decision
+		if json.Unmarshal(e.Payload, &d) != nil {
+			return "", "", false
+		}
+		text := "resource policy: " + d.Summary()
+		if d.Usage != nil {
+			text += fmt.Sprintf(", daily %d/%d tokens, weekly %d/%d tokens",
+				d.Usage.Daily.Used, d.Usage.Daily.Limit, d.Usage.Weekly.Used, d.Usage.Weekly.Limit)
+		}
+		return "lucy", text, true
 	case (runner.Streamed{}).EventType():
 		var s runner.Streamed
 		if json.Unmarshal(e.Payload, &s) != nil {

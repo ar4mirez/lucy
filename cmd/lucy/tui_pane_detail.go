@@ -18,7 +18,7 @@ import (
 
 // paneTitle names the detail pane after what it shows.
 func (m *tuiModel) paneTitle() string {
-	switch tuiTabs[m.tab] {
+	switch m.tabName() {
 	case "flights":
 		return "Flight"
 	case "runs":
@@ -26,6 +26,8 @@ func (m *tuiModel) paneTitle() string {
 			return "Live"
 		}
 		return "Run"
+	case "resources":
+		return "Resource policy"
 	case "events":
 		return "Event"
 	}
@@ -42,13 +44,15 @@ func (m *tuiModel) paneTitle() string {
 
 // listTitle names the list pane.
 func (m *tuiModel) listTitle() string {
-	switch tuiTabs[m.tab] {
+	switch m.tabName() {
 	case "flights":
 		return "Flights"
 	case "runs":
 		return "Runs"
 	case "decisions":
 		return "Waiting on you"
+	case "resources":
+		return "Limits and dispatch decisions"
 	}
 	return "Events" + m.theme.separator() + "latest 20"
 }
@@ -58,12 +62,14 @@ func (m *tuiModel) itemKey(i int) string {
 	if i < 0 || i >= m.rows() {
 		return ""
 	}
-	switch tuiTabs[m.tab] {
+	switch m.tabName() {
 	case "flights":
 		f := m.snap.flights.Flights[i]
 		return f.Org + "/" + f.Name
 	case "decisions":
 		return m.snap.decisions.Decisions[i].ID
+	case "resources":
+		return fmt.Sprintf("resource-%d", i)
 	case "events":
 		return strconv.FormatInt(m.event(i).Seq, 10)
 	}
@@ -81,11 +87,13 @@ func (m *tuiModel) detailPane(width int) []string {
 		return nil
 	}
 	p := &tuiPaneText{m: m, width: max(width, 1)}
-	switch tuiTabs[m.tab] {
+	switch m.tabName() {
 	case "flights":
 		p.flight(m.snap.flights.Flights[m.cursor])
 	case "decisions":
 		p.decision(m.snap.decisions.Decisions[m.cursor])
+	case "resources":
+		p.resources(m.cursor)
 	case "events":
 		p.event(m.event(m.cursor))
 	}

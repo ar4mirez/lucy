@@ -163,7 +163,13 @@ func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error)
 	if log == nil {
 		log = slog.Default()
 	}
-	pe := &processExecution{guard: guard, dir: dir, log: log}
+	pe := &processExecution{guard: guard, dir: dir, log: log, checkLevel: l.Policy.CheckLevel}
+	if l.Policy.Session.Active() && !l.Validation() && !l.ReviewOnly() {
+		if p.Harness == nil {
+			return nil, errors.Join(errors.New("runner: a bounded Pilot session needs a harness"), removeScratch(guard, dir))
+		}
+		pe.session.limits = l.Policy.Session
+	}
 	if p.GatewayDir != "" {
 		pe.pushGateway = filepath.Join(p.GatewayDir, l.Org+".sock")
 	}
@@ -241,7 +247,10 @@ func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error)
 		env = append(env, "LUCY_RUN_GATEWAY="+pe.gw.socket)
 	}
 	args := slices.Clip(p.Command[1:])
-	session := harness.Session{Goal: goal}
+	session := harness.Session{Metered: pe.session.limits.Active(), Goal: goal}
+	if session.Metered {
+		session.HandoffOnly = func() bool { return pe.sessionLimit() != "" }
+	}
 	if p.Permitter != nil {
 		var protected []string
 		if p.Harness != nil {
@@ -301,6 +310,7 @@ func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error)
 			pe.cleanup()
 			return nil, err
 		}
+		session.Role += sessionRole(l)
 		if session.MediateCommand != nil {
 			session.Role += "\nThis Flight delivers to a local fixture. Use separate Bash requests for " +
 				"git add -- <one relative file> and git commit -m '<message>'. The runner carries them out " +
@@ -342,6 +352,17 @@ func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error)
 		pe.proto = &protocolLines{pe: pe}
 		cmd.Stdout = pe.proto
 	}
+	if pe.session.limits.Active() && l.Worktree != "" && l.Ship() {
+		pe.handoffCheckpoint = func() string {
+			ctx, cancel := context.WithTimeout(pe.ctx, versionTimeout)
+			defer cancel()
+			dirty, err := runGit(ctx, work, env, "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "--untracked-files=normal")
+			if err != nil || dirty != "" {
+				return "the worktree has no verified clean checkpoint"
+			}
+			return ""
+		}
+	}
 	if p.RecorderDir != "" {
 		rec, err := newRecorder(p.RecorderDir, home, l.Org, l.Run, time.Now, log)
 		switch {
@@ -365,20 +386,25 @@ func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error)
 		pe.cleanup()
 		return nil, err
 	}
+	pe.startSessionClock()
 	go pe.wait()
 	return pe, nil
 }
 
 type processExecution struct {
-	guard   *pathguard.Guard
-	dir     string
-	log     *slog.Logger
-	fixture *fixtureGit
-	proc    pilotProc       // the Pilot's program: on the host, or in its org's container (D16)
-	gw      *runGateway     // the run's gateway socket, when it has one
-	conn    harness.Conn    // with a harness: the session's protocol
-	proto   *protocolLines  // with a harness: its standard output, split into messages
-	rec     *flightRecorder // the run's flight recorder, when it has one
+	handoffCheckpoint func() string
+	session           sessionMeter
+	checkLevel        string
+	handoffIssue      string
+	guard             *pathguard.Guard
+	dir               string
+	log               *slog.Logger
+	fixture           *fixtureGit
+	proc              pilotProc       // the Pilot's program: on the host, or in its org's container (D16)
+	gw                *runGateway     // the run's gateway socket, when it has one
+	conn              harness.Conn    // with a harness: the session's protocol
+	proto             *protocolLines  // with a harness: its standard output, split into messages
+	rec               *flightRecorder // the run's flight recorder, when it has one
 
 	recStream string       // the stream pe's own lines are recorded as
 	recOut    *recordLines // with a harness and a recorder: its standard output, recorded
@@ -489,6 +515,7 @@ func (w *protocolLines) flush() {
 // more of the goal.
 func (pe *processExecution) harnessLine(b []byte) {
 	evs, exit := pe.conn.Decode(b)
+	pe.observeSession(evs, exit)
 	if exit != nil && exit.OK {
 		pe.mu.Lock()
 		pe.breakRefusals(evs, false) // the turn ended: nothing more is spent, so only the count is kept
@@ -639,9 +666,12 @@ func (pe *processExecution) wait() {
 		pe.partial = nil
 	}
 	res := &Result{Outcome: OutcomeDone}
+	pe.stopSessionClock()
 	switch {
 	case pe.stopped:
 		res = &Result{Outcome: OutcomeStopped, Reason: "stopped"}
+	case pe.session.reason != "" && pe.pushedCommit == "":
+		res = pe.sessionHandoffResult()
 	case pe.need != "":
 		res = &Result{Outcome: OutcomeNeedsOwner, Need: pe.need, Reason: capText(pe.needReason)}
 		if pe.exit != nil {

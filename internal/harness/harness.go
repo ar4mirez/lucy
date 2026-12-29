@@ -46,12 +46,14 @@ type Source string
 
 // Event is one thing the harness reported.
 type Event struct {
-	Kind     Kind
-	Source   Source
-	Text     string // untrusted
-	Question string // when asking: the question's id, the same on every repeat of it; untrusted
-	Hook     string // when a hook: its event name, one of Hooks
-	Tokens   Tokens // when usage: the tokens to add
+	Kind          Kind
+	Source        Source
+	Text          string // untrusted
+	Question      string // when asking: the question's id, the same on every repeat of it; untrusted
+	Hook          string // when a hook: its event name, one of Hooks
+	Tokens        Tokens // when usage: the tokens to add
+	ModelTurn     bool   // first message of a main-loop model turn
+	ContextTokens int64  // occupied context reported for a main-loop message
 	// Tool, on an activity that records a decision on a prompted tool, is the tool, and Refused says
 	// the decision was a refusal. The runner counts them for its refusal breaker (runner.RefusalLimit);
 	// a tool lucy's runner handled itself, or a question, sets neither. Untrusted: the model names it.
@@ -67,6 +69,7 @@ var Hooks = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostTool
 
 // Exit is how a session ended, as the harness's protocol reported it.
 type Exit struct {
+	ModelTurns int // main-loop turns reported at the result boundary
 	// CostMicros is the session's cost as the harness reports it, in millionths of a US dollar;
 	// 0 when it reports none (LUCY-RUN-011).
 	CostMicros int64
@@ -80,8 +83,10 @@ type Exit struct {
 
 // Session is what one harness session is started with.
 type Session struct {
-	Goal   string // the flight's goal: data for the Pilot to act on
-	Permit Permit // decides the session's prompted file tools; nil refuses them all
+	HandoffOnly func() bool // true when tool requests must stop so the Pilot can hand off
+	Metered     bool        // the runner enforces budget limits on main-loop turns and context
+	Goal        string      // the flight's goal: data for the Pilot to act on
+	Permit      Permit      // decides the session's prompted file tools; nil refuses them all
 	// MediateCommand handles a recognized command inside the runner. When handled is true the
 	// adapter refuses the original shell tool and returns the runner's message to the Pilot.
 	MediateCommand func(command string) (handled bool, message string)

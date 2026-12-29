@@ -76,7 +76,7 @@ func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.Lease
 	if placement == "" {
 		placement = runner.PlacementHost
 	}
-	l, ok, err := b.Lease(ctx, p.Runner, placement, p.Org, time.Duration(p.TTLSeconds)*time.Second)
+	l, ok, err := b.LeaseCompatible(ctx, p.Runner, placement, p.Org, time.Duration(p.TTLSeconds)*time.Second, p.BoundedSessions)
 	if err != nil {
 		return api.LeaseResult{}, runnerError(err)
 	}
@@ -84,7 +84,8 @@ func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.Lease
 		return api.LeaseResult{}, nil
 	}
 	res := api.LeaseResult{Leased: true, Run: api.RunLease{
-		Run: l.Run, Org: l.Org, Project: l.Project, Flight: l.Flight, Generation: l.Generation, Goal: l.Goal,
+		ResourcePolicy: l.Policy,
+		Run:            l.Run, Org: l.Org, Project: l.Project, Flight: l.Flight, Generation: l.Generation, Goal: l.Goal,
 		Base: l.Base, Delivery: l.Delivery, Head: l.Head, PullRequest: l.PullRequest, Continues: l.Continues, Refresh: l.Refresh, Fence: l.Fence, ExpiresAt: l.Expires,
 	}}
 	if placement == runner.PlacementContainer {
@@ -93,6 +94,7 @@ func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.Lease
 		return res, nil
 	}
 	res.Run.Guidance = b.Guidance(l.Run)
+	res.Run.Handoff = l.Handoff
 	// A validation run gets no gateway capability at all: it reads nothing remote beyond the
 	// daemon's own fetch of the pull request's head (D15). A review-only run starts no Pilot, so it
 	// calls no model through the gateway either.
@@ -342,6 +344,10 @@ func (s *Server) runnerPlaced(ctx context.Context, p *api.PlacedParams) (api.Pla
 		// The goal comes from the run's recorded task, and the slot is the run's own: reserving it
 		// again, as a retry or a restarted daemon does, returns the slot it holds.
 		res.Goal, res.Guidance = ri.Goal, b.Guidance(ri.Run)
+		res.Handoff, err = b.PreviousHandoff(ctx, ri.Task)
+		if err != nil {
+			return api.PlacedResult{}, err
+		}
 		wt, err := s.reserveSlot(ctx, ri.Task)
 		switch {
 		case err != nil:
@@ -375,7 +381,7 @@ func (s *Server) runnerFinish(ctx context.Context, p *api.FinishParams) (api.Fin
 		return api.FinishResult{}, err
 	}
 	res := runner.Result{Outcome: runner.Outcome(p.Outcome), PR: p.PR, Reason: p.Reason, Need: p.Need, CostMicros: p.CostMicros,
-		Commit: p.Commit, Branch: p.Branch, Report: p.Report}
+		Commit: p.Commit, Branch: p.Branch, Report: p.Report, Handoff: p.Handoff}
 	if err := b.Finish(ctx, p.Runner, p.Run, p.Fence, res); err != nil {
 		return api.FinishResult{}, runnerError(err)
 	}
