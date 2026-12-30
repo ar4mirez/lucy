@@ -33,16 +33,15 @@ import (
 )
 
 type isolationFixture struct {
-	root, state, home                    string
-	lucy, probe, berth                   string
-	org, foreignOrg                      string
-	daemon, berthSocket, unrelated       string
-	db, gatewayDir                       string
-	remoteURL, remoteSocket, fingerprint string
-	holdsEgress                          bool
-	repo, privateCommit, botHead, refs   string
-	provider                             *berth.Client
-	protocol                             runner.Remote
+	root, state, home                  string
+	lucy, probe, berth                 string
+	org, foreignOrg                    string
+	daemon, berthSocket, unrelated     string
+	db, gatewayDir                     string
+	remoteSocket, fingerprint          string
+	repo, privateCommit, botHead, refs string
+	provider                           *berth.Client
+	protocol                           runner.Remote
 }
 
 func newIsolationFixture(t *testing.T, binaries string) *isolationFixture {
@@ -95,41 +94,18 @@ func newIsolationFixture(t *testing.T, binaries string) *isolationFixture {
 	defer cancel()
 	f.makeRepo(t, ctx)
 	f.startBerth(t, ctx)
-	egress, egressErr := f.provider.EgressStatus(ctx, f.org)
-	if egressErr != nil && !errors.Is(egressErr, sandbox.ErrUnsupported) {
-		t.Fatalf("read fixture egress: %v", egressErr)
-	}
-	if egressErr == nil {
-		if egress.Supported == nil {
-			t.Fatalf("fixture org did not report its running image's egress support: %+v", egress)
-		}
-		f.holdsEgress = *egress.Supported
-	}
-	if f.holdsEgress {
-		f.assertOutsideHostReachable(t, ctx)
-	} else {
-		t.Log("held egress is unavailable: shell denial and narrowed package download will not run")
-	}
+	f.assertDefaultEgress(t, ctx, f.org, foreignURL)
+	f.assertDefaultEgress(t, ctx, f.foreignOrg, isolationURL)
 	upstream := isolationUpstream(t)
 	f.startDaemon(t, ctx, upstream)
 	status, err := f.protocol.Client.Status(ctx)
 	if err != nil || len(status.Remote.Listen) != 1 || status.Remote.Fingerprint == "" {
 		t.Fatalf("fixture daemon's remote transport is missing: %v", err)
 	}
-	// Relay TLS intact so denial must come from remote authentication. Images with held egress
-	// can block the bridge, so present the same synthetic TLS relay over the fixture mount.
-	if egressErr == nil {
-		f.remoteSocket = isolationMount + "/remote-test.sock"
-		isolationRelay(t, "unix", filepath.Join(f.runsDir(f.org), "remote-test.sock"), status.Remote.Listen[0])
-	} else {
-		bridge := isolationCommand(t, ctx, "docker", "inspect", "--format",
-			"{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}", "claude-"+f.org)
-		addr, err := netip.ParseAddr(bridge)
-		if err != nil || !addr.Is4() || !addr.IsPrivate() {
-			t.Fatalf("expected a private IPv4 gateway on the throwaway bridge, got %q", bridge)
-		}
-		f.remoteURL = "https://" + isolationRelay(t, "tcp4", net.JoinHostPort(bridge, "0"), status.Remote.Listen[0])
-	}
+	// Berth closes the bridge. Relay the fixture's TLS intact on its socket mount so the remote
+	// call gets as far as authentication.
+	f.remoteSocket = isolationMount + "/remote-test.sock"
+	isolationRelay(t, filepath.Join(f.runsDir(f.org), "remote-test.sock"), status.Remote.Listen[0])
 	f.fingerprint = status.Remote.Fingerprint
 
 	for _, item := range []struct{ org, path string }{{f.org, "allowed"}, {f.foreignOrg, "foreign"}} {
@@ -138,10 +114,40 @@ func newIsolationFixture(t *testing.T, binaries string) *isolationFixture {
 	return f
 }
 
-func (f *isolationFixture) assertOutsideHostReachable(t *testing.T, ctx context.Context) {
+func (f *isolationFixture) egressStatus(t *testing.T, ctx context.Context, org string) sandbox.EgressStatus {
 	t.Helper()
-	isolationCommand(t, ctx, "docker", "exec", "-u", "node", "claude-"+f.org,
-		"curl", "--fail", "--silent", "--show-error", "--max-time", "15", "--output", "/dev/null", isolationOutsideURL)
+	state, err := f.provider.EgressStatus(ctx, org)
+	if err != nil {
+		t.Fatalf("fixture %s requires berth's egress API: %v", org, err)
+	}
+	if state.Supported == nil || !*state.Supported {
+		t.Fatalf("fixture %s requires a running image with held egress support: %+v", org, state)
+	}
+	return state
+}
+
+func (f *isolationFixture) assertDefaultEgress(t *testing.T, ctx context.Context, org, url string) {
+	t.Helper()
+	state := f.egressStatus(t, ctx, org)
+	if state.State != "allowlist" || state.Narrowing != nil {
+		t.Fatalf("fixture %s should have its default allowlist with no hold: %+v (narrowing: %+v)", org, state, state.Narrowing)
+	}
+	connect := isolationCommand(t, ctx, "docker", "exec", "-u", "node", "claude-"+org,
+		"curl", "--fail", "--silent", "--show-error", "--max-time", "15", "--output", "/dev/null", "--write-out", "%{http_connect}", url)
+	if connect != "200" {
+		t.Fatalf("fixture %s did not reach %s through berth's proxy: CONNECT %q", org, url, connect)
+	}
+	t.Logf("%s reached %s through berth's proxy with the default allowlist and no hold", org, url)
+}
+
+func (f *isolationFixture) assertHeldEgress(t *testing.T, ctx context.Context, org, host string) {
+	t.Helper()
+	state := f.egressStatus(t, ctx, org)
+	narrowing := state.Narrowing
+	if state.State != "narrowed" || narrowing == nil || !narrowing.Applied || narrowing.Holder == "" ||
+		len(narrowing.Entries) != 1 || narrowing.Entries[0] != host {
+		t.Fatalf("fixture %s should be held to %s: %+v (narrowing: %+v)", org, host, state, narrowing)
+	}
 }
 
 func (f *isolationFixture) runsDir(org string) string {
@@ -366,13 +372,11 @@ func (f *isolationFixture) resources(t *testing.T, dir, port string) {
 			isolationWrite(t, filepath.Join(dir, org+"-"+name+".yaml"), fmt.Sprintf(format, args...))
 		}
 		write("airspace", "apiVersion: lucy/v1alpha1\nkind: Airspace\nmetadata: {name: %s, namespace: %s}\nspec: {}\n", org, org)
-		// The Pilot's org names an egress set; the foreign org's Runway, as one written before
-		// spec.egress, names none.
-		egress := ""
+		egress := foreignEgress
 		if org == f.org {
-			egress = ", egress: [" + isolationEgress + "]"
+			egress = isolationEgress
 		}
-		write("runway", "apiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: {name: "+isolationProject+", namespace: %s}\nspec: {repository: %s/fixture, defaultBranch: main%s}\n", org, org, egress)
+		write("runway", "apiVersion: lucy/v1alpha1\nkind: Runway\nmetadata: {name: "+isolationProject+", namespace: %s}\nspec: {repository: %s/fixture, defaultBranch: main, egress: [%s]}\n", org, org, egress)
 		write("sandbox", `apiVersion: ai-sdlc.io/v1alpha1
 kind: AdapterBinding
 metadata: {name: berth, namespace: %s}
@@ -399,9 +403,7 @@ spec:
 		fmt.Fprintf(&stages, "      - {name: %s, run: [sh, probe-check.sh, %s, %q]}\n", stage.name, stage.operation, stage.target)
 	}
 	fmt.Fprintf(&stages, "      - {name: %s, run: [sh, -c, %q]}\n", sweepStage, sweepScript)
-	if f.holdsEgress {
-		fmt.Fprintf(&stages, "      - {name: %s, run: [sh, -c, %q]}\n", packageStage, packageScript)
-	}
+	fmt.Fprintf(&stages, "      - {name: %s, run: [sh, -c, %q]}\n", packageStage, packageScript)
 	isolationWrite(t, filepath.Join(dir, "checks.yaml"), fmt.Sprintf(`apiVersion: ai-sdlc.io/v1alpha1
 kind: AdapterBinding
 metadata: {name: checks, namespace: %s}
@@ -499,9 +501,9 @@ func isolationFreeLoopback(t *testing.T) string {
 	return addr
 }
 
-func isolationRelay(t *testing.T, network, address, dest string) string {
+func isolationRelay(t *testing.T, address, dest string) {
 	t.Helper()
-	l := isolationListen(t, network, address)
+	l := isolationListen(t, "unix", address)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -531,7 +533,6 @@ func isolationRelay(t *testing.T, network, address, dest string) string {
 		}
 	}()
 	t.Cleanup(func() { _ = l.Close(); <-done })
-	return l.Addr().String()
 }
 
 const (

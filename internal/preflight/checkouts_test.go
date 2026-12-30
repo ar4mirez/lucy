@@ -83,8 +83,9 @@ func TestContainerCheckouts(t *testing.T) {
 		f.RegisterRepo("acme", "github.com/acme/web")
 		want(t, checkoutsCheck(t, f), preflight.Warn, "no managed checkout", "lucy runner")
 	})
-	t.Run("a valid entry", func(t *testing.T) {
+	t.Run("a valid entry on the minimum checkout version", func(t *testing.T) {
 		f, c := start(t, true)
+		f.SetVersion("0.17.0")
 		register(t, f, c, "github.com/acme/web", "/run/berth-mounts/lucy")
 		want(t, checkoutsCheck(t, f), preflight.Pass, "is a managed checkout of github.com/Acme/Web", "")
 	})

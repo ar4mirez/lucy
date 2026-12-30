@@ -9,7 +9,7 @@
     "title": "berth",
     "version": "v1"
   },
-  "x-lucy-excerpt": "The operations of berth API v1 that lucy uses, copied unchanged from berth docs/api/openapi.json at tag v0.17.0 (70b20cfd72075e8a34488da61b57347fc49ecdd2), with the egress operations copied unchanged at 61b3a1a418bcb3d737bbbcf5b6d5f9edd88ea137.",
+  "x-lucy-excerpt": "The operations of berth API v1 that lucy uses, copied unchanged from berth docs/api/openapi.json at tag v0.18.0 (fba0bcffc307f1e786fd5e4faf555fac2ef51b59).",
   "paths": {
     "/v1": {
       "get": {

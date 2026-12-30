@@ -2,7 +2,7 @@
 id: security-pilot-isolation-proof
 title: What CI's pilot-isolation job proves
 status: active
-version: 6
+version: 7
 owner: ar4mirez
 requirements: [LUCY-SBX-001]
 ---
@@ -12,7 +12,7 @@ requirements: [LUCY-SBX-001]
 The proof behind [Pilot isolation](../../SECURITY.md#pilot-isolation).
 
 CI's `pilot-isolation` job (`TestPilotIsolation`, Linux) starts probes through the runner's
-production path in throwaway berth 0.17.0 containers, with fixture data and credentials only, under
+production path in throwaway berth 0.18.0 containers, with fixture data and credentials only, under
 berth's default `REPO_POLICY=enforce`. A folder nothing registers is quarantined by berth's sweep
 while a Pilot's checkout and the running check's directory, registered by the runner, stay: the
 checks pass their work there after the sweep, the Pilot's checkout still pushes through the relay,
@@ -32,12 +32,15 @@ checks and the remote's refs do not move. A check stage that dials the daemon's 
 the host home fails, for a Pilot's commit and for a bot's head. The job does not try a container
 escape, a deliberate process of the daemon's uid, or an expired capability.
 
-With a berth server and image that support held egress, the same test also confirms an
-allowlisted host is reachable before the run and after release. It requires the Pilot shell's
-request to that host during the run to receive a firewall refusal, and a check to download a
-package from a registry in the run's set. CI's pinned berth 0.17.0 exercises the compatibility
-fallback. The pinned release and image must support held egress before CI can prove those
-network assertions. [Egress](../tech/egress.md)
+The test requires both the server and image to support held egress. The two Runways declare
+distinct sets, `registry.npmjs.org` and `github.com`. A shell in each placed Pilot reaches the
+host in its set and gets a proxy CONNECT 403 for the other host, which the test first reaches
+under the default allowlist. With both runs live, berth reports separate applied holds and the
+peer container's HTTPS controls are repeated. The
+Pilot and bot checks each fetch `is-number@7.0.0` under the registry hold with fresh caches.
+When each Pilot exits, berth reports no hold for that org and its formerly excluded host is
+reachable again. Contract tests cover older berth servers and images.
+[Egress](../tech/egress.md)
 
 `TestSandboxLifecycleLive` runs in the same job on its own throwaway berth, socket and org
 ([runbook](../runbooks/sandbox-live.md)). It inspects the running container as `lucy preflight --check` does, which

@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 230
+version: 231
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -30,6 +30,11 @@ Changes since the last release. When a version is cut, its section moves to
   and warns when a container's firewall is off.
   A run that asks for no set records any narrowing another run left in force. Runners wait for a
   run's narrowing to be lifted before they report its result or exit.
+  Preflight now installs berth 0.18.0. To enable held egress, run `lucy preflight`, restart
+  `berth serve` with the installed binary, and recreate each org with the new image when it has
+  no active work. A server still on 0.17.0 or a container on an older image uses its existing
+  firewall unless the runner uses `--require-egress`, which refuses the run.
+  [Container upgrade](docs/runbooks/containers.md#enable-held-egress)
 
 - Refresh reviews, and their docs checks, focus on changes introduced by the refresh when Lucy's
   review of the starting head passed under the same goal and acceptance. Identical inputs reuse the

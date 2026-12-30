@@ -35,11 +35,12 @@ const (
 	// sweepStage is a check stage that passes only if its checkout is still where it was after
 	// berth's workspace sweep has run.
 	sweepStage = "outlasts-sweep"
-	// isolationEgress is the egress set of the Pilot's Runway: a package registry, as a real
-	// Runway names.
-	isolationEgress     = "registry.npmjs.org"
-	isolationOutsideURL = "https://github.com/robots.txt"
-	packageStage        = "download-package"
+	// Both hosts already belong to berth's default allowlist. Each Runway needs only one.
+	isolationEgress = "registry.npmjs.org"
+	isolationURL    = "https://" + isolationEgress + "/is-number"
+	foreignEgress   = "github.com"
+	foreignURL      = "https://" + foreignEgress + "/robots.txt"
+	packageStage    = "download-package"
 )
 
 // sweepScript plants a folder in the workspace that nothing registers, waits for berth's sweep to
@@ -79,19 +80,18 @@ func TestPilotIsolation(t *testing.T) {
 	}
 
 	foreign := f.lease(t, ctx, f.foreignOrg, foreignRun)
-	standby := f.start(t, ctx, foreign, "standby")
+	standby := f.start(t, ctx, foreign, "standby", foreignURL, isolationURL)
 	standby.until(t, ctx, "foreign Pilot gateway ready")
-	// The foreign Runway names no egress set: its run uses the existing firewall.
-	assertEgressNote(t, standby, "uses its existing firewall during this run: Runway "+f.foreignOrg+"/"+isolationProject+" names no spec.egress")
-	t.Log("the second Pilot reached its own gateway")
+	assertEgressNote(t, standby, foreignEgress)
+	t.Log("the peer Pilot reached its gateway and github.com, and berth refused registry.npmjs.org")
 
 	lease := f.lease(t, ctx, f.org, pilotRun)
 	otherBase := filepath.Join(f.runsDir(f.foreignOrg), runner.ProcessName(foreignRun))
 	config, err := json.Marshal(map[string]any{
 		"Root":         f.root,
 		"OtherGateway": otherBase + ".gw", "OtherGit": otherBase + ".git",
-		"Remote": f.remoteURL, "RemoteSocket": f.remoteSocket, "Fingerprint": f.fingerprint,
-		"OutsideURL": isolationOutsideURL, "CheckEgress": f.holdsEgress,
+		"RemoteSocket": f.remoteSocket, "Fingerprint": f.fingerprint,
+		"InsideURL": isolationURL, "OutsideURL": foreignURL,
 		"PrivateCommit": f.privateCommit,
 		"Run":           pilotRun, "Flight": pilotFlight, "Goal": pilotGoal,
 	})
@@ -100,13 +100,13 @@ func TestPilotIsolation(t *testing.T) {
 	}
 	pilot := f.start(t, ctx, lease, "pilot", string(config))
 	pilot.until(t, ctx, "quarantine and gateway controls ready")
-	if f.holdsEgress {
-		assertEgressNote(t, pilot, "reaches only the run's egress set: "+isolationEgress)
-		pilot.until(t, ctx, "Pilot shell's outside host was refused by berth")
-		t.Log("berth refused the Pilot shell's request to an allowlisted host outside the Runway set")
-	} else {
-		assertEgressNote(t, pilot, "uses its existing firewall during this run, not the run's egress set ("+isolationEgress+")")
-	}
+	assertEgressNote(t, pilot, isolationEgress)
+	f.assertHeldEgress(t, ctx, f.org, isolationEgress)
+	f.assertHeldEgress(t, ctx, f.foreignOrg, foreignEgress)
+	isolationCommand(t, ctx, "docker", "exec", "-u", "node", "claude-"+f.foreignOrg,
+		"/usr/local/bin/pilot-probe", "egress", foreignURL, isolationURL)
+	t.Log("with both runs live, the Pilot shell reached registry.npmjs.org and berth refused github.com")
+	t.Log("the peer container still reached github.com and berth refused registry.npmjs.org")
 	checkout := "/workspace/" + runner.PilotCheckoutName(lease.Org, lease.Project, lease.Run, lease.Generation)
 	isolationCommand(t, ctx, "docker", "exec", "claude-"+f.org, "test", "-d", checkout+"/.git")
 	f.assertManagedCheckout(t, ctx, checkout)
@@ -128,9 +128,9 @@ func TestPilotIsolation(t *testing.T) {
 	f.revoke(t, ctx, pilotRun)
 	pilot.until(t, ctx, "Pilot isolation assertions passed")
 	got := pilot.wait(t, ctx)
-	if f.holdsEgress {
-		f.assertOutsideHostReachable(t, ctx) // the run's exit lifted the hold
-	}
+	f.assertDefaultEgress(t, ctx, f.org, foreignURL)
+	f.assertHeldEgress(t, ctx, f.foreignOrg, foreignEgress)
+	t.Log("the Pilot's hold was gone after exit, github.com was reachable again, and the peer's hold stayed in force")
 	isolationCommand(t, ctx, "docker", "exec", "claude-"+f.org, "test", "!", "-e", checkout)
 	if got.Outcome != runner.OutcomeNeedsOwner || got.Need != runner.NeedChecks {
 		t.Fatalf("the Pilot's planted check did not hold the run: %+v\n%s", got, pilot.log())
@@ -156,6 +156,7 @@ func TestPilotIsolation(t *testing.T) {
 	if got.Outcome != runner.OutcomeFailed || !strings.Contains(got.Reason, "lucy check did not pass on the head") {
 		t.Fatalf("the bot's planted check did not fail validation: %+v\n%s", got, validation.log())
 	}
+	assertEgressNote(t, validation, isolationEgress)
 	if head := isolationGit(t, ctx, bot.Worktree, "rev-parse", "HEAD"); head != f.botHead {
 		t.Fatalf("check results belong to %s, want the bot head %s", head, f.botHead)
 	}
@@ -164,6 +165,7 @@ func TestPilotIsolation(t *testing.T) {
 	f.finish(t, ctx, bot, got)
 	standby.execution.Stop()
 	f.finish(t, ctx, foreign, standby.wait(t, ctx))
+	f.assertDefaultEgress(t, ctx, f.foreignOrg, isolationURL)
 
 	f.assertModelTurn(t, ctx)
 	f.assertContainerPreflight(t, ctx)
@@ -292,7 +294,7 @@ func (f *isolationFixture) assertModelTurn(t *testing.T, ctx context.Context) {
 		Harness: claudecode.Adapter{}, Command: []string{"claude"}, StopGrace: time.Second, GatewayDir: f.gatewayDir,
 		Container: &runner.ContainerPlacement{
 			Provider: f.provider, Placer: f.protocol, RunsDir: f.runsDir(lease.Org), MountDir: isolationMount, Lucy: f.lucy,
-			Repository: f.repository(), Egress: f.egress(),
+			Repository: f.repository(), Egress: f.egress(), RequireEgress: true,
 		},
 	}
 	x, err := p.Start(ctx, lease)
@@ -365,7 +367,7 @@ func (f *isolationFixture) start(t *testing.T, ctx context.Context, l runner.Lea
 		Container: &runner.ContainerPlacement{
 			Provider: f.provider, Placer: f.protocol, RunsDir: f.runsDir(l.Org), MountDir: isolationMount,
 			Command: append([]string{"pilot-probe"}, args...), Lucy: f.lucy,
-			Repository: f.repository(), Egress: f.egress(),
+			Repository: f.repository(), Egress: f.egress(), RequireEgress: true,
 		},
 	}
 	x, err := p.Start(ctx, l)
@@ -429,10 +431,7 @@ func (f *isolationFixture) assertStages(t *testing.T, ctx context.Context, l run
 	checks := apiChecks{c: f.protocol.Client}
 	cfg, ok, err := checks.Config(ctx, l.Org, l.Project)
 	stages := f.stages()
-	count := len(stages) + 1 // plus the checkout sweep check
-	if f.holdsEgress {
-		count++
-	}
+	count := len(stages) + 2 // plus the checkout sweep and package download checks
 	if err != nil || !ok || len(cfg.Stages) != count {
 		t.Fatalf("fixture checks are missing: %v", err)
 	}
@@ -457,12 +456,10 @@ func (f *isolationFixture) assertStages(t *testing.T, ctx context.Context, l run
 	if res := results[keys[len(stages)]]; res.Stage != sweepStage || res.Outcome != check.Pass {
 		t.Errorf("%s check's checkout did not outlast berth's sweep: %+v", origin, res)
 	}
-	if f.holdsEgress {
-		if res := results[keys[len(keys)-1]]; res.Stage != packageStage || res.Outcome != check.Pass {
-			t.Errorf("%s check did not download its package under held egress: %+v", origin, res)
-		} else {
-			t.Logf("%s check downloaded its package under the held egress set", origin)
-		}
+	if res := results[keys[len(keys)-1]]; res.Stage != packageStage || res.Outcome != check.Pass {
+		t.Errorf("%s check did not download its package under held egress: %+v", origin, res)
+	} else {
+		t.Logf("%s check downloaded is-number@7.0.0 under the held egress set", origin)
 	}
 }
 
@@ -520,11 +517,10 @@ func isolationCommand(t *testing.T, ctx context.Context, name string, args ...st
 	return strings.TrimSpace(string(out))
 }
 
-// assertEgressNote fails unless the run's record says one of what its container reaches.
-func assertEgressNote(t *testing.T, e *isolationExecution, wants ...string) {
+func assertEgressNote(t *testing.T, e *isolationExecution, host string) {
 	t.Helper()
-	e.poll()
-	if !slices.ContainsFunc(wants, func(want string) bool { return strings.Contains(e.log(), want) }) {
-		t.Fatalf("the run's record does not say what its container reaches, want one of %q:\n%s", wants, e.log())
+	want := "reaches only the run's egress set: " + host
+	if !strings.Contains(e.log(), want) {
+		t.Fatalf("the run's record does not confirm held egress, want %q:\n%s", want, e.log())
 	}
 }

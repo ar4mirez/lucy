@@ -89,7 +89,9 @@ func TestEgressRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := berthtest.Start(t, "acme")
 			f.SetRunning("acme", tc.name != "stopped org")
-			if tc.name != "legacy endpoint" {
+			if tc.name == "legacy endpoint" {
+				f.SetVersion("0.17.0")
+			} else {
 				f.SetEgress("acme", tc.name != "old image", "allowed.example.org")
 			}
 			host := "allowed.example.org"
