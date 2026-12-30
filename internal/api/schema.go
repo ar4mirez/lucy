@@ -145,6 +145,8 @@ func schemaOf(t reflect.Type, b bounds, strict bool) map[string]any {
 		if b.required {
 			s["minLength"] = 1
 		}
+	case t.Kind() == reflect.Float64:
+		s["type"] = "number"
 	case t.Kind() == reflect.Bool:
 		s["type"] = "boolean"
 	case strings.HasPrefix(t.Kind().String(), "int"):

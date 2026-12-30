@@ -2,7 +2,7 @@
 id: site-config-runway
 title: Runway
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-POL-005, LUCY-RUN-012]
 ---
@@ -24,6 +24,7 @@ See the [shared resource fields](index.md#shared-resource-fields) for the rest o
 | `autonomyLevel` | Integer, 0 or greater | Level in that policy. Its `guardrails.requireApproval` of `all` selects the `owner` posture. `security-critical-only` selects `green`. |
 | `clientConfirms` | Boolean | When true, selects the `client` posture and requires relayed confirmation as well as your approval. |
 | `bots` | List of up to 20 distinct logins, 1–100 characters each | Accounts whose pull requests targeting the default branch you can explicitly adopt, subject to the takeover gate. Matching is case-insensitive. |
+| `routing` | Mapping: `default`, `settings` and optional `classes` and `raiseOnLabels` | The Pilot harness, model and effort by task class. Cheaper settings cannot be used yet. [Pilot routing](https://github.com/ar4mirez/lucy/blob/main/docs/tech/routing.md) |
 
 Choose at most one of `repository` and `fixtureRemote`. Supply `autonomyPolicy` and
 `autonomyLevel` together. A Flight can tighten the Runway's posture. See

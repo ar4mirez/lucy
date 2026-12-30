@@ -247,7 +247,7 @@ func (p *ProcessExecutor) startContainer(ctx context.Context, pe *processExecuti
 	var g *containerGit
 	if l.Worktree != "" {
 		pilotWork = path.Join(cwd, PilotCheckoutName(l.Org, l.Project, l.Run, l.Generation))
-		if pe.session.limits.Active() {
+		if pe.session.limits.Active() || pe.routingCandidate {
 			pilotWork += pilotio.RetainedCheckoutSuffix
 		}
 		// Before anything makes a directory there: a container that sweeps would move it out.
@@ -275,7 +275,7 @@ func (p *ProcessExecutor) startContainer(ctx context.Context, pe *processExecuti
 		pe.cleanup()
 		return nil, err
 	}
-	session := harness.Session{Goal: goal}
+	session := harness.Session{Goal: goal, Selection: l.Policy.Routing.Setting}
 	pe.bound(&session, l.Branch)
 	// The harness reaches its model only through the run's gateway socket, at its path in the
 	// container: the container holds no model key or login (LUCY-CRED-001).
@@ -377,9 +377,9 @@ func (p *ProcessExecutor) startContainer(ctx context.Context, pe *processExecuti
 		}
 	}
 	pe.ctx, pe.cancel = context.WithCancel(context.Background())
-	retain := g != nil && pe.session.limits.Active()
+	retain := g != nil && (pe.session.limits.Active() || pe.routingCandidate)
 	if retain {
-		pe.note(fmt.Sprintf("lucy: the bounded Pilot's checkout is %s in org %s's container; it stays there if the run ends with work lucy has not verified", pilotWork, l.Org))
+		pe.note(fmt.Sprintf("lucy: the Pilot's retained checkout is %s in org %s's container; it stays there if the run ends with work lucy has not verified", pilotWork, l.Org))
 	}
 	shim := append(append([]string{}, orDefault(c.Shim, "lucy")...), "pilot-io", "--socket", path.Join(c.MountDir, name+".io"))
 	if g != nil {
@@ -583,11 +583,12 @@ func (cp *containerProc) settleCheckout(sess *pilotio.Session, st pilotio.Checko
 	pe.proto.flush()
 	cp.checkout = &st
 	pe.verifyHandoff()
+	pe.verifyRoutingRetry()
 	pe.mu.Lock()
 	pe.stopSessionClock()
 	res := pe.outcome(nil)
 	pe.mu.Unlock()
-	remove := st.Err == "" && (res.Outcome == OutcomeDone || res.Outcome != OutcomeNeedsOwner && cp.unverified() == "")
+	remove := st.Err == "" && (res.Outcome == OutcomeDone || res.RoutingRetry || res.Outcome != OutcomeNeedsOwner && cp.unverified() == "")
 	cp.removed = sess.SettleCheckout(remove) == nil && remove
 }
 

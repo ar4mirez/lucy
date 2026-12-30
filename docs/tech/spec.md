@@ -2,7 +2,7 @@
 id: tech-spec
 title: "lucy: the spec model and audit log"
 status: active
-version: 9
+version: 10
 owner: ar4mirez
 requirements: [LUCY-SPEC-001, LUCY-SPEC-002, LUCY-SPEC-003, LUCY-SPEC-004, LUCY-SPEC-005, LUCY-SPEC-007, LUCY-SPEC-009, LUCY-SPEC-017]
 ---
@@ -62,6 +62,11 @@ Built in `internal/spec`, `internal/jcs` and `internal/audit` ([D3b](../decision
 - **QualityGate overrides** (LUCY-SPEC-010). A gate's `override.requiredRole`, or a visual rule's
   `override.approvers`, naming anyone but `owner` is accepted, as the spec writes it, and marked with
   the condition `Override` (`OverrideIsOwner`): lucy lets only the owner override a gate.
+
+## Pilot routing
+
+A Runway can declare an owner-ordered Pilot setting table. Lucy records the effective choice in the
+lease and uses lower settings only for classes with current qualification. See [Pilot routing](routing.md).
 
 ## Resource policy
 

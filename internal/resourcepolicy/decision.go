@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/ar4mirez/lucy/internal/eventstore"
 )
 
 // Session is the daemon's immutable policy for a leased Pilot.
@@ -30,8 +32,9 @@ func (s Settings) Session() Session {
 
 // LeasePolicy is fixed when the daemon grants a lease.
 type LeasePolicy struct {
-	Session    Session `json:"session,omitzero"`
-	CheckLevel string  `json:"check_level,omitempty"`
+	Session    Session       `json:"session,omitzero"`
+	CheckLevel string        `json:"check_level,omitempty"`
+	Routing    RouteDecision `json:"routing,omitzero"`
 }
 
 // Decision records a changed admission or pacing decision for a queued run.
@@ -39,17 +42,45 @@ type Decision struct {
 	Usage    *Usage    `json:"usage,omitempty"`
 	Capacity *Capacity `json:"capacity,omitempty"`
 
-	Org        string `json:"org"`
-	Project    string `json:"project"`
-	Run        string `json:"run"`
-	Reason     string `json:"reason"`
-	NonUrgent  bool   `json:"defer_non_urgent,omitempty"`
-	Concurrent int    `json:"paced_concurrency,omitempty"`
-	CheckLevel string `json:"check_level,omitempty"`
+	Org        string        `json:"org"`
+	Project    string        `json:"project"`
+	Run        string        `json:"run"`
+	Reason     string        `json:"reason"`
+	Routing    RouteDecision `json:"routing,omitzero"`
+	NonUrgent  bool          `json:"defer_non_urgent,omitempty"`
+	Concurrent int           `json:"paced_concurrency,omitempty"`
+	CheckLevel string        `json:"check_level,omitempty"`
 }
 
 func (Decision) EventType() string { return "resource.decision" }
-func (Decision) EventVersion() int { return 1 }
+func (Decision) EventVersion() int { return 2 }
+
+type decisionV1 struct {
+	Usage      *Usage    `json:"usage,omitempty"`
+	Capacity   *Capacity `json:"capacity,omitempty"`
+	Org        string    `json:"org"`
+	Project    string    `json:"project"`
+	Run        string    `json:"run"`
+	Reason     string    `json:"reason"`
+	NonUrgent  bool      `json:"defer_non_urgent,omitempty"`
+	Concurrent int       `json:"paced_concurrency,omitempty"`
+	CheckLevel string    `json:"check_level,omitempty"`
+}
+
+func (decisionV1) EventType() string { return "resource.decision" }
+func (decisionV1) EventVersion() int { return 1 }
+
+// DecisionPayloads returns every version of the resource decision event.
+func DecisionPayloads() []eventstore.Payload { return []eventstore.Payload{decisionV1{}, Decision{}} }
+
+// Payload keeps the original event format for decisions without routing.
+func (d Decision) Payload() eventstore.Payload {
+	if d.Routing.Reason != "" {
+		return d
+	}
+	return decisionV1{Usage: d.Usage, Capacity: d.Capacity, Org: d.Org, Project: d.Project, Run: d.Run, Reason: d.Reason,
+		NonUrgent: d.NonUrgent, Concurrent: d.Concurrent, CheckLevel: d.CheckLevel}
+}
 
 // Scope shows the usage and effective limits for a project or org.
 type Scope struct {
@@ -112,6 +143,9 @@ func (d Decision) Summary() string {
 	}
 	if d.CheckLevel != "" {
 		text += ", checks " + d.CheckLevel
+	}
+	if d.Routing.Reason != "" {
+		text += ", Pilot " + d.Routing.String()
 	}
 	return text
 }

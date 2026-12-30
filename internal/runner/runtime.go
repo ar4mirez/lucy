@@ -106,6 +106,9 @@ func (r Runtime) Poll(ctx context.Context, session string) (tower.PilotReport, e
 	case StateHandoff:
 		return tower.PilotReport{State: tower.PilotHandoff, Reason: ri.Reason}, nil
 	case StateNeedsOwner:
+		if ri.RoutingEscalation.Reason != "" {
+			return tower.PilotReport{State: tower.PilotEscalated, Need: ri.RoutingEscalation.Reason}, nil
+		}
 		return tower.PilotReport{State: tower.PilotNeedsOwner, Need: ri.Reason, Runner: ri.Runner}, nil
 	case StateStopped:
 		return tower.PilotReport{State: tower.PilotFailed, Reason: cmp.Or(ri.Reason, "the run was stopped")}, nil

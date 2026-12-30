@@ -120,6 +120,26 @@ func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error)
 	if (len(p.Command) == 0 || p.Command[0] == "") && !l.Validation() && !l.ReviewOnly() {
 		return nil, errors.New("runner: the process executor has no command")
 	}
+	selection := l.Policy.Routing.Setting
+	if l.Policy.Routing.Reason != "" {
+		selector, ok := p.Harness.(harness.Selector)
+		if !ok || p.Harness.Name() != selection.Harness || p.Harness.Pinned() != selection.Version {
+			return nil, fmt.Errorf("runner: this executor does not support the Runway's %s %s harness", selection.Harness, selection.Version)
+		}
+		if err := selector.ValidateSelection(selection); err != nil {
+			return nil, fmt.Errorf("runner: unsupported Pilot setting: %w", err)
+		}
+		command := p.Command
+		if p.Container != nil {
+			command = orDefault(p.Container.Command, "claude")
+		}
+		for _, arg := range command[1:] {
+			switch name, _, _ := strings.Cut(arg, "="); name {
+			case "--model", "--effort", "--fallback-model":
+				return nil, fmt.Errorf("runner: remove %s from the harness command to use Runway routing", name)
+			}
+		}
+	}
 	if l.WorktreeError != "" {
 		return nil, fmt.Errorf("runner: the run's worktree could not be leased: %s", l.WorktreeError)
 	}
@@ -163,7 +183,7 @@ func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error)
 	if log == nil {
 		log = slog.Default()
 	}
-	pe := &processExecution{guard: guard, dir: dir, log: log, checkLevel: l.Policy.CheckLevel}
+	pe := &processExecution{guard: guard, dir: dir, log: log, checkLevel: l.Policy.CheckLevel, routingCandidate: l.Policy.Routing.Candidate}
 	if l.Policy.Session.Active() && !l.Validation() && !l.ReviewOnly() {
 		if p.Harness == nil {
 			return nil, errors.Join(errors.New("runner: a bounded Pilot session needs a harness"), removeScratch(guard, dir))
@@ -247,7 +267,7 @@ func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error)
 		env = append(env, "LUCY_RUN_GATEWAY="+pe.gw.socket)
 	}
 	args := slices.Clip(p.Command[1:])
-	session := harness.Session{Goal: goal}
+	session := harness.Session{Goal: goal, Selection: selection}
 	pe.bound(&session, l.Branch)
 	if p.Permitter != nil {
 		var protected []string
@@ -350,7 +370,7 @@ func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error)
 		pe.proto = &protocolLines{pe: pe}
 		cmd.Stdout = pe.proto
 	}
-	if pe.session.limits.Active() && l.Worktree != "" && l.Ship() {
+	if (pe.session.limits.Active() || pe.routingCandidate) && l.Worktree != "" && l.Ship() {
 		pe.handoffCheckpoint = func() string {
 			ctx, cancel := context.WithTimeout(pe.ctx, versionTimeout)
 			defer cancel()
@@ -396,6 +416,12 @@ func (p *ProcessExecutor) Start(ctx context.Context, l Lease) (Execution, error)
 }
 
 type processExecution struct {
+	routingCandidate bool
+	qualityFailures  int
+	routingFailure   bool
+	routingRetry     bool
+	routingChecked   bool
+
 	handoffCheckpoint func() string
 	session           sessionMeter
 	checkLevel        string
@@ -671,6 +697,7 @@ func (pe *processExecution) wait() {
 		pe.recOut.flush()
 	}
 	pe.verifyHandoff()
+	pe.verifyRoutingRetry()
 	pe.mu.Lock()
 	if len(pe.partial) > 0 {
 		pe.line(string(pe.partial))
@@ -695,7 +722,7 @@ func (pe *processExecution) outcome(err error) *Result {
 		}
 		return res
 	case pe.need != "":
-		res := &Result{Outcome: OutcomeNeedsOwner, Need: pe.need, Reason: capText(pe.needReason)}
+		res := &Result{Outcome: OutcomeNeedsOwner, Need: pe.need, Reason: capText(pe.needReason), RoutingRetry: pe.routingRetry}
 		if pe.exit != nil {
 			res.CostMicros = pe.exit.CostMicros
 		}

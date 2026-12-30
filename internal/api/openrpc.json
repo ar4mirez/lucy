@@ -3,7 +3,7 @@
   "info": {
     "title": "lucy API",
     "description": "One typed API behind every lucy surface: JSON-RPC 2.0, one request per POST to /rpc/v1, over the daemon's unix socket (and HTTPS for remote surfaces, from m1). See ADR D10.",
-    "version": "1.66.0"
+    "version": "1.67.0"
   },
   "servers": [
     {
@@ -280,6 +280,63 @@
                       "reason": {
                         "type": "string"
                       },
+                      "routing": {
+                        "properties": {
+                          "candidate": {
+                            "type": "boolean"
+                          },
+                          "class": {
+                            "type": "string"
+                          },
+                          "proof_seq": {
+                            "type": "integer"
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "reference": {
+                            "properties": {
+                              "effort": {
+                                "type": "string"
+                              },
+                              "harness": {
+                                "type": "string"
+                              },
+                              "model": {
+                                "type": "string"
+                              },
+                              "version": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [],
+                            "type": "object"
+                          },
+                          "setting": {
+                            "properties": {
+                              "effort": {
+                                "type": "string"
+                              },
+                              "harness": {
+                                "type": "string"
+                              },
+                              "model": {
+                                "type": "string"
+                              },
+                              "version": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "setting",
+                          "reason"
+                        ],
+                        "type": "object"
+                      },
                       "run": {
                         "type": "string"
                       },
@@ -521,6 +578,57 @@
                 "scopes"
               ],
               "type": "object"
+            },
+            "routing_usage": {
+              "description": "Pilot tokens per merged pull request by Runway, class and actual setting.",
+              "items": {
+                "properties": {
+                  "average_tokens": {
+                    "type": "number"
+                  },
+                  "class": {
+                    "type": "string"
+                  },
+                  "org": {
+                    "type": "string"
+                  },
+                  "pull_requests": {
+                    "type": "integer"
+                  },
+                  "runway": {
+                    "type": "string"
+                  },
+                  "setting": {
+                    "properties": {
+                      "effort": {
+                        "type": "string"
+                      },
+                      "harness": {
+                        "type": "string"
+                      },
+                      "model": {
+                        "type": "string"
+                      },
+                      "version": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [],
+                    "type": "object"
+                  },
+                  "unknown_usage": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "org",
+                  "runway",
+                  "pull_requests",
+                  "unknown_usage"
+                ],
+                "type": "object"
+              },
+              "type": "array"
             },
             "server_version": {
               "description": "The daemon's lucy version.",
@@ -1417,6 +1525,14 @@
           }
         },
         {
+          "name": "pilot_routing",
+          "description": "The runner can enforce the explicit Pilot setting attached to its lease.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
           "name": "bounded_sessions",
           "description": "The runner can enforce the session bounds attached to its lease.",
           "required": false,
@@ -1519,6 +1635,63 @@
                   "properties": {
                     "check_level": {
                       "type": "string"
+                    },
+                    "routing": {
+                      "properties": {
+                        "candidate": {
+                          "type": "boolean"
+                        },
+                        "class": {
+                          "type": "string"
+                        },
+                        "proof_seq": {
+                          "type": "integer"
+                        },
+                        "reason": {
+                          "type": "string"
+                        },
+                        "reference": {
+                          "properties": {
+                            "effort": {
+                              "type": "string"
+                            },
+                            "harness": {
+                              "type": "string"
+                            },
+                            "model": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [],
+                          "type": "object"
+                        },
+                        "setting": {
+                          "properties": {
+                            "effort": {
+                              "type": "string"
+                            },
+                            "harness": {
+                              "type": "string"
+                            },
+                            "model": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "setting",
+                        "reason"
+                      ],
+                      "type": "object"
                     },
                     "session": {
                       "properties": {
@@ -2060,6 +2233,14 @@
             "maxLength": 4096,
             "type": "string"
           }
+        },
+        {
+          "name": "routing_retry",
+          "description": "The routed Pilot exhausted quality fix rounds and left a verified checkpoint.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
         }
       ],
       "result": {
@@ -2499,6 +2680,64 @@
                     "description": "When the Tower steps the flight again after a failed step, UTC; absent after a clean one.",
                     "format": "date-time",
                     "type": "string"
+                  },
+                  "routing": {
+                    "description": "The newest run’s recorded Pilot setting and reason, when routed.",
+                    "properties": {
+                      "candidate": {
+                        "type": "boolean"
+                      },
+                      "class": {
+                        "type": "string"
+                      },
+                      "proof_seq": {
+                        "type": "integer"
+                      },
+                      "reason": {
+                        "type": "string"
+                      },
+                      "reference": {
+                        "properties": {
+                          "effort": {
+                            "type": "string"
+                          },
+                          "harness": {
+                            "type": "string"
+                          },
+                          "model": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [],
+                        "type": "object"
+                      },
+                      "setting": {
+                        "properties": {
+                          "effort": {
+                            "type": "string"
+                          },
+                          "harness": {
+                            "type": "string"
+                          },
+                          "model": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "setting",
+                      "reason"
+                    ],
+                    "type": "object"
                   },
                   "run_state": {
                     "description": "The state of that run: queued, leased, done, failed, needs_owner, handoff, lost or stopped. Empty before its first run.",
@@ -4664,6 +4903,15 @@
           "schema": {
             "type": "boolean"
           }
+        },
+        {
+          "name": "flight",
+          "description": "Filter to one Flight, as org/name.",
+          "required": false,
+          "schema": {
+            "maxLength": 255,
+            "type": "string"
+          }
         }
       ],
       "result": {
@@ -4699,6 +4947,10 @@
                   "cost_micros": {
                     "description": "The run's cost as its harness reported it, in millionths of a US dollar. Untrusted.",
                     "type": "integer"
+                  },
+                  "escalated": {
+                    "description": "The run ended with a retry at the strongest setting.",
+                    "type": "boolean"
                   },
                   "expires_at": {
                     "description": "When leased: the lease's expiry, UTC.",
@@ -4740,6 +4992,64 @@
                   "reason": {
                     "description": "When failed, stopped or lost: why. Untrusted.",
                     "type": "string"
+                  },
+                  "routing": {
+                    "description": "The lease’s recorded Pilot setting and reason, when routed.",
+                    "properties": {
+                      "candidate": {
+                        "type": "boolean"
+                      },
+                      "class": {
+                        "type": "string"
+                      },
+                      "proof_seq": {
+                        "type": "integer"
+                      },
+                      "reason": {
+                        "type": "string"
+                      },
+                      "reference": {
+                        "properties": {
+                          "effort": {
+                            "type": "string"
+                          },
+                          "harness": {
+                            "type": "string"
+                          },
+                          "model": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [],
+                        "type": "object"
+                      },
+                      "setting": {
+                        "properties": {
+                          "effort": {
+                            "type": "string"
+                          },
+                          "harness": {
+                            "type": "string"
+                          },
+                          "model": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "setting",
+                      "reason"
+                    ],
+                    "type": "object"
                   },
                   "run": {
                     "description": "The run's id.",

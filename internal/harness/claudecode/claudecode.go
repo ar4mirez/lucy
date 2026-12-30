@@ -36,6 +36,9 @@ import (
 // Pinned is the Claude Code version this adapter supports.
 const Pinned = "2.1.332"
 
+// localModel is the model Claude Code names on assistant messages it writes itself, such as API errors.
+const localModel = "<synthetic>"
+
 // Name is the adapter's name.
 const Name = "claude-code"
 
@@ -177,6 +180,9 @@ func (Adapter) Args(s harness.Session) []string {
 			args = append(args, v)
 		}
 	}
+	if s.Selection != (harness.Selection{}) {
+		args = append(args, "--model", s.Selection.Model, "--effort", s.Selection.Effort)
+	}
 	return args
 }
 
@@ -201,7 +207,7 @@ func (Adapter) Protected() []string { return []string{".claude"} }
 
 // Open implements harness.Adapter: it writes the goal as the session's first user message.
 func (Adapter) Open(in io.WriteCloser, s harness.Session) (harness.Conn, error) {
-	c := &conn{metered: s.Metered, measured: map[string]struct{}{}, handoffOnly: s.HandoffOnly, checkpoint: s.Checkpoint, in: in, permit: s.Permit, mediateCommand: s.MediateCommand}
+	c := &conn{selection: s.Selection, metered: s.Metered, measured: map[string]struct{}{}, handoffOnly: s.HandoffOnly, checkpoint: s.Checkpoint, in: in, permit: s.Permit, mediateCommand: s.MediateCommand}
 	if err := c.write(initialize()); err != nil {
 		return nil, err
 	}
@@ -296,6 +302,7 @@ type message struct {
 	ParentToolUseID string `json:"parent_tool_use_id"` // set on a subagent's messages
 	Message         struct {
 		ID      string          `json:"id"`
+		Model   string          `json:"model"`
 		Content json.RawMessage `json:"content"`
 		Usage   *usage          `json:"usage"`
 	} `json:"message"`
@@ -452,6 +459,7 @@ type block struct {
 }
 
 type conn struct {
+	selection   harness.Selection
 	handoffOnly func() bool
 	checkpoint  func(command string) bool
 	metered     bool
@@ -606,6 +614,10 @@ func (c *conn) decode(line []byte) ([]harness.Event, *harness.Exit) {
 		if m.Subtype != "init" {
 			return nil, nil
 		}
+		if c.selection != (harness.Selection{}) && (m.Version != c.selection.Version || m.Model != c.selection.Model) {
+			_ = c.Close()
+			return nil, &harness.Exit{Reason: "Claude Code did not confirm the leased harness version and model"}
+		}
 		if m.Version != "" && m.Version != Pinned {
 			_ = c.Close() // the session is over: nothing more is sent to it
 			return []harness.Event{ev(harness.Activity, "session refused: the harness reports version "+capped(m.Version, 32))},
@@ -615,6 +627,11 @@ func (c *conn) decode(line []byte) ([]harness.Event, *harness.Exit) {
 	case "assistant", "user":
 		evs := contentEvents(m.Type, m.Message.Content)
 		if m.Type == "assistant" {
+			if c.selection.Model != "" && m.ParentToolUseID == "" && m.Message.Model != "" &&
+				m.Message.Model != localModel && m.Message.Model != c.selection.Model {
+				_ = c.Close()
+				return nil, &harness.Exit{Reason: "Claude Code reported a different main-loop model than the lease selected"}
+			}
 			evs = c.measure(m, evs)
 			if u, ok := c.count(m); ok {
 				evs = append(evs, u)

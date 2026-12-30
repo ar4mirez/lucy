@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"maps"
@@ -78,6 +79,11 @@ func (p *tuiPaneText) resources(row int) {
 	switch {
 	case row == 0:
 		p.field("machine", fmt.Sprintf("%d leases, ceiling %d", r.MachineLeased, r.MachineConcurrency))
+		for _, usage := range p.m.snap.status.RoutingUsage {
+			p.field(untrusted(resourceScope(usage.Org, usage.Runway)+" "+cmp.Or(usage.Class, "unknown")),
+				fmt.Sprintf("%s · %s tokens per PR · %d PRs · %d with unknown usage",
+					untrusted(usage.Setting.String()), routingAverage(usage), usage.PullRequests, usage.Unknown))
+		}
 	case row <= len(r.Scopes):
 		s := r.Scopes[row-1]
 		p.add(untrusted(resourceScope(s.Org, s.Project)))
@@ -104,5 +110,23 @@ func (p *tuiPaneText) resources(row int) {
 		p.field("scope", untrusted(resourceScope(d.Org, d.Project)))
 		p.field("run", untrusted(d.Run))
 		p.field("decision", untrusted(d.Summary()))
+	}
+}
+
+func routingAverage(u resourcepolicy.RoutingUsage) string {
+	if u.Average == nil {
+		return "unknown"
+	}
+	return fmt.Sprintf("%.1f", *u.Average)
+}
+
+func writeRoutingUsage(out io.Writer, usage []resourcepolicy.RoutingUsage) {
+	if len(usage) == 0 {
+		return
+	}
+	fmt.Fprintf(out, "pilot_tokens_per_merged_pr[%d]{runway,class,setting,pull_requests,known_usage,unknown_usage,average}:\n", len(usage))
+	for _, r := range usage {
+		fmt.Fprintf(out, "  %s,%s,%s,%d,%d,%d,%s\n", csv(resourceScope(r.Org, r.Runway)), csv(cmp.Or(r.Class, "unknown")),
+			csv(r.Setting.String()), r.PullRequests, r.PullRequests-r.Unknown, r.Unknown, routingAverage(r))
 	}
 }

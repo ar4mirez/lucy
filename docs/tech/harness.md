@@ -2,7 +2,7 @@
 id: tech-harness
 title: Harness adapters
 status: active
-version: 11
+version: 12
 owner: ar4mirez
 requirements: [LUCY-RUN-002, LUCY-RUN-003, LUCY-RUN-008, LUCY-RUN-011, LUCY-RUN-013, LUCY-VAL-002]
 ---
@@ -21,6 +21,9 @@ Claude Code adapter is `internal/harness/claudecode`; `lucy runner --harness cla
   session, and every permission prompt sent to the adapter. The run directory's CLAUDE.md, or
   AGENTS.md, is appended to the system prompt as framed repository text that grants no
   permission; the directory is empty until slice 6 puts the checkout there.
+- **Model and effort.** On a [routed](routing.md) lease the adapter passes `--model` and `--effort`. It
+  ends the session if Claude Code starts with another version or model, or its main loop later reports
+  another model. Messages Claude Code writes itself (model `<synthetic>`) are not compared.
 - **Tool prompts.** File tools on paths inside the run's directory, Bash (`exec`) and
   WebFetch or WebSearch (`fetch`) go to `runner.permit`, decided by the policy engine with the
   Pilot as a worker of the lease's org. Only a ship Pilot proven placed in its org's container is

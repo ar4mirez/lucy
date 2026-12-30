@@ -15,8 +15,9 @@ import (
 
 // RunInfo is a run as the broker's projection holds it.
 type RunInfo struct {
-	Policy           resourcepolicy.LeasePolicy
-	ResourceDecision resourcepolicy.Decision
+	RoutingEscalation RoutingEscalation
+	Policy            resourcepolicy.LeasePolicy
+	ResourceDecision  resourcepolicy.Decision
 	Task
 	State     State
 	Runner    string    // when leased or finished by a runner
@@ -87,7 +88,7 @@ type Projector struct{}
 func (Projector) Name() string { return "runner_runs" }
 
 // Version implements eventstore.Projector.
-func (Projector) Version() int { return 22 }
+func (Projector) Version() int { return 23 }
 
 // Reset implements eventstore.Projector.
 func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
@@ -143,7 +144,8 @@ func (Projector) Reset(ctx context.Context, tx eventstore.Execer) error {
 			probed             INTEGER NOT NULL DEFAULT 0,
  handoff TEXT NOT NULL DEFAULT '',
  run_policy TEXT NOT NULL DEFAULT '{}',
- resource_decision TEXT NOT NULL DEFAULT '{}'
+ resource_decision TEXT NOT NULL DEFAULT '{}',
+ routing_escalation TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE INDEX runner_runs_state ON runner_runs (state, queued_seq)`,
 		`CREATE INDEX runner_runs_flight ON runner_runs (org, flight, generation)`,
@@ -212,6 +214,8 @@ func (Projector) Apply(ctx context.Context, tx eventstore.Execer, e eventstore.E
 	var q string
 	var args []any
 	switch e.Type {
+	case (RoutingEscalation{}).EventType():
+		q, args = `UPDATE runner_runs SET version = ?, routing_escalation = ? WHERE run = ?`, []any{e.StreamVersion, string(e.Payload), run}
 	case (resourcepolicy.Decision{}).EventType():
 		q, args = `UPDATE runner_runs SET version = ?, resource_decision = ? WHERE run = ?`, []any{e.StreamVersion, string(e.Payload), run}
 	case Queued{}.EventType():
@@ -362,7 +366,7 @@ func finalState(o Outcome) State {
 
 const runColumns = `run, version, queued_seq, org, project, flight, generation, goal, base, delivery, head, adopted_pr, continues, refresh, full_review, state, runner, placement,
 	fence, expires_ns, earned_ns, accepted, activity_ns, asking, question, question_id, given, given_after, answered, stop, pr, reason,
-	input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_micros, push_commit, push_branch, push_decision_seq, push_withdrawn, pushed, report, proven, placed, probed, run_policy, resource_decision`
+	input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_micros, push_commit, push_branch, push_decision_seq, push_withdrawn, pushed, report, proven, placed, probed, run_policy, resource_decision, routing_escalation`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -371,14 +375,17 @@ func scanRun(r rowScanner) (RunInfo, error) {
 	var state, placement string
 	var expires, earned, activity int64
 	var asking, stop, pushed int
-	var policyJSON, resourceJSON []byte
+	var policyJSON, resourceJSON, escalationJSON []byte
 	err := r.Scan(&ri.Run, &ri.Version, &ri.QueuedSeq, &ri.Org, &ri.Project, &ri.Flight, &ri.Generation, &ri.Goal,
 		&ri.Base, &ri.Delivery, &ri.Head, &ri.PullRequest, &ri.Continues, &ri.Refresh, &ri.FullReview, &state, &ri.Runner, &placement, &ri.Fence, &expires, &earned, &ri.Accepted, &activity, &asking,
 		&ri.Question, &ri.QuestionID, &ri.Given, &ri.GivenAfter, &ri.Answered, &stop, &ri.PR, &ri.Reason,
 		&ri.Tokens.Input, &ri.Tokens.Output, &ri.Tokens.CacheRead, &ri.Tokens.CacheWrite, &ri.CostMicros,
-		&ri.PushCommit, &ri.PushBranch, &ri.PushDecisionSeq, &ri.PushWithdrawn, &pushed, &ri.Report, &ri.Proven, &ri.Placed, &ri.Probed, &policyJSON, &resourceJSON)
+		&ri.PushCommit, &ri.PushBranch, &ri.PushDecisionSeq, &ri.PushWithdrawn, &pushed, &ri.Report, &ri.Proven, &ri.Placed, &ri.Probed, &policyJSON, &resourceJSON, &escalationJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RunInfo{}, ErrNoRun
+	}
+	if err == nil && len(escalationJSON) != 0 {
+		err = json.Unmarshal(escalationJSON, &ri.RoutingEscalation)
 	}
 	if err != nil {
 		return RunInfo{}, err

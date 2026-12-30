@@ -2,7 +2,7 @@
 id: changes
 title: Changes
 status: active
-version: 231
+version: 232
 owner: ar4mirez
 requirements: [LUCY-REPO-005]
 ---
@@ -13,6 +13,9 @@ Changes since the last release. When a version is cut, its section moves to
 `docs/changes/<version>.md` and a fresh `## Unreleased` starts here ([rotation](docs/changes/README.md)).
 
 ## Unreleased
+
+- Add per-Runway Pilot routing, recorded settings, and Pilot token usage by class and setting.
+  Cheaper settings require qualification. The proof replay workflow will land separately.
 
 - Configure a `ResourcePolicy` to cap concurrent work and Pilot sessions, choose check levels
   by class and risk, and pace dispatch against daily and weekly token budgets. Queued work

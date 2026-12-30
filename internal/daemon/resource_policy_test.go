@@ -267,7 +267,7 @@ func TestResourceSessionHandoffSurvivesRestartAndIsBounded(t *testing.T) {
 	if err := f.b.Submit(ctx, job); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := f.b.LeaseCompatible(ctx, "legacy", runner.PlacementHost, "acme", runner.MinTTL, false); ok || err == nil {
+	if _, ok, err := f.b.LeaseCompatible(ctx, "legacy", runner.PlacementHost, "acme", runner.MinTTL, false, false); ok || err == nil {
 		t.Fatalf("legacy runner lease = %v, %v", ok, err)
 	}
 	l := f.lease("worker", runner.MinTTL)

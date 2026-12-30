@@ -2,6 +2,7 @@ package bench
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -193,4 +194,20 @@ func Judged(ctx context.Context, q Querier, org, class string) (ClassReport, Gat
 		}
 	}
 	return ClassReport{}, g, false, "no case of the class in the benchmark", ErrNoCases
+}
+
+// RoutingEvidenceSeq is the last change to the class's ordinary benchmark evidence, including a
+// gate change that was later reversed. New comparisons leave this evidence alone.
+func RoutingEvidenceSeq(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, org, class string) (int64, error) {
+	var seq int64
+	err := q.QueryRowContext(ctx, `
+		SELECT max(
+			coalesce((SELECT max(seq) FROM bench_cases WHERE org = ? AND class = ?), 0),
+			coalesce((SELECT max(r.seq) FROM bench_replays r JOIN bench_cases c ON c.org = r.org AND c.id = r.id
+				WHERE r.org = ? AND c.class = ? AND r.configuration = ''), 0),
+			coalesce((SELECT seq FROM bench_gates WHERE org = ?), 0)
+		)`, org, class, org, class, org).Scan(&seq)
+	return seq, err
 }

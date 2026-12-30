@@ -211,6 +211,12 @@ func Admit(doc any, src Source) Result {
 		Spec:   obj["spec"].(map[string]any), // the schema requires an object
 		Source: src,
 	}
+	if res.Kind == "Runway" {
+		if _, err := ReadRouting(*res); err != nil {
+			r.refuse(ReasonSchemaViolation, err.Error())
+			return r
+		}
+	}
 	r.Resource = res
 	r.Conditions = []Condition{{Type: ConditionValid, Status: True, Reason: ReasonAdmitted, Message: "valid against the " + k.APIVersion + " " + k.Name + " schema"}}
 	return r

@@ -39,11 +39,13 @@ type orgConfig struct {
 
 // Config is immutable after loading.
 type Config struct {
-	Machine  Settings             `json:"machine"`
-	Defaults Settings             `json:"defaults"`
-	Orgs     map[string]orgConfig `json:"orgs"`
-	flights  map[[3]string]spec.Metadata
-	scopes   map[[2]string]bool
+	Machine     Settings             `json:"machine"`
+	Defaults    Settings             `json:"defaults"`
+	Orgs        map[string]orgConfig `json:"orgs"`
+	flights     map[[3]string]spec.Resource
+	routing     map[[2]string]*spec.Routing
+	routingOnly bool
+	scopes      map[[2]string]bool
 }
 
 // Load returns nil when there is no policy. A refused policy must never disable its limits.
@@ -54,43 +56,51 @@ func Load(set spec.Set) (*Config, error) {
 			return nil, fmt.Errorf("resource policy %s: %s", r.Source, c.Message)
 		}
 	}
+	cfg := &Config{routingOnly: true, scopes: map[[2]string]bool{}, flights: map[[3]string]spec.Resource{},
+		routing: map[[2]string]*spec.Routing{}}
 	for _, r := range set.Admitted() {
-		if r.Kind != Kind {
-			continue
-		}
-		data, err := json.Marshal(r.Spec)
-		if err != nil {
-			return nil, fmt.Errorf("encode resource policy: %w", err)
-		}
-		var cfg Config
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			return nil, fmt.Errorf("decode resource policy: %w", err)
-		}
-		cfg.scopes = map[[2]string]bool{}
-		cfg.flights = map[[3]string]spec.Metadata{}
-		for org, c := range cfg.Orgs {
+		org, name := r.Metadata.Namespace, r.Metadata.Name
+		switch r.Kind {
+		case Kind:
+			data, err := json.Marshal(r.Spec)
+			if err != nil {
+				return nil, fmt.Errorf("encode resource policy: %w", err)
+			}
+			if err := json.Unmarshal(data, cfg); err != nil {
+				return nil, fmt.Errorf("decode resource policy: %w", err)
+			}
+			cfg.routingOnly = false
+		case "Airspace":
 			cfg.scopes[[2]string{org, ""}] = true
-			for project := range c.Projects {
-				cfg.scopes[[2]string{org, project}] = true
+		case "Runway":
+			cfg.scopes[[2]string{org, ""}] = true
+			cfg.scopes[[2]string{org, name}] = true
+			table, err := spec.ReadRouting(r)
+			if err != nil {
+				return nil, fmt.Errorf("routing on %s/%s: %w", org, name, err)
 			}
-		}
-		for _, resource := range set.Admitted() {
-			org, name := resource.Metadata.Namespace, resource.Metadata.Name
-			switch resource.Kind {
-			case "Airspace":
-				cfg.scopes[[2]string{org, ""}] = true
-			case "Runway":
-				cfg.scopes[[2]string{org, ""}] = true
-				cfg.scopes[[2]string{org, name}] = true
-			case "Flight":
-				project, _ := resource.Spec["runway"].(string)
-				cfg.flights[[3]string{org, project, name}] = resource.Metadata
+			if table != nil {
+				cfg.routing[[2]string{org, name}] = table
 			}
+		case "Flight":
+			project, _ := r.Spec["runway"].(string)
+			cfg.flights[[3]string{org, project, name}] = r
 		}
-		return &cfg, nil
 	}
-	return nil, nil
+	for org, c := range cfg.Orgs {
+		cfg.scopes[[2]string{org, ""}] = true
+		for project := range c.Projects {
+			cfg.scopes[[2]string{org, project}] = true
+		}
+	}
+	if cfg.routingOnly && len(cfg.routing) == 0 {
+		return nil, nil
+	}
+	return cfg, nil
 }
+
+// HasLimits distinguishes a Runway table from an independently configured ResourcePolicy.
+func (c *Config) HasLimits() bool { return c != nil && !c.routingOnly }
 
 // overlay inherits absent settings and replaces the defaults of named classes.
 func overlay(base, override Settings) Settings {
@@ -217,7 +227,7 @@ func RiskWarnings(labels map[string]string) []string {
 
 // Labels resolves the owner-controlled Flight labels at admission.
 func (c *Config) Labels(org, project, flight string) (bool, []string) {
-	return FlightLabels(c.flights[[3]string{org, project, flight}].Labels)
+	return FlightLabels(c.flights[[3]string{org, project, flight}].Metadata.Labels)
 }
 
 // Scopes returns the configured orgs and projects, in order.

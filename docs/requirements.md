@@ -13,7 +13,7 @@ generated: true
 Generated from the requirement tables in [docs/prd](prd/README.md). Do not edit by hand:
 run `mise run docs-index` after changing a PRD table. CI fails when this file is stale.
 
-139 requirements (m0: 53, m1: 58, m2: 14, m3: 8, m4: 6). Milestone plans: [docs/milestones](milestones/README.md).
+140 requirements (m0: 53, m1: 58, m2: 15, m3: 8, m4: 6). Milestone plans: [docs/milestones](milestones/README.md).
 
 ## [foundation](prd/foundation.md)
 
@@ -79,6 +79,7 @@ run `mise run docs-index` after changing a PRD table. CI fails when this file is
 | LUCY-ORG-006 | m2 | The client-confirm posture needs the owner's relayed decision through the API |
 | LUCY-ORG-007 | m2 | An org cuts over only after 20 consecutive tasks on lucy with no lost work |
 | LUCY-ORG-008 | m2 | The daemon enforces configurable concurrency and Pilot session bounds, risk-based check levels, daily and weekly org token budgets and recorded pacing, with usage and decisions visible to the owner |
+| LUCY-ORG-009 | m2 | Route Pilot harness, model and effort per Runway and class. A lower setting needs exact-setting task replay, the bench gate and conformance. Regressions and exhausted quality retries use the strongest setting. Runs and merged pull request usage show the settings actually used |
 
 ## [quality](prd/quality.md)
 

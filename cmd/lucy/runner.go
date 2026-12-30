@@ -369,7 +369,7 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 	}
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	r, err := runner.New(runner.Config{
-		ID: *id, Placement: runner.Placement(*placement), Org: *org, Protocol: runner.Remote{Client: c},
+		ID: *id, Placement: runner.Placement(*placement), Org: *org, Protocol: runner.Remote{Client: c, PilotRouting: adapter != nil},
 		Executor: &runner.ProcessExecutor{Root: dir, Command: command, Harness: adapter, Permitter: runner.Remote{Client: c}, Log: log,
 			GatewayDir: gwDir, Checks: apiChecks{c: c}, Pusher: runner.Remote{Client: c}, Prover: runner.Remote{Client: c}, Reviewer: runner.Remote{Client: c},
 			RecorderDir: recDir, Container: placed},

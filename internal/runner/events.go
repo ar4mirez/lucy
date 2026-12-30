@@ -39,6 +39,29 @@ type Leased struct {
 	Policy    resourcepolicy.LeasePolicy `json:"policy,omitzero"`
 }
 
+type leasedV1 struct {
+	Runner    string        `json:"runner"`
+	Placement Placement     `json:"placement"`
+	ExpiresAt time.Time     `json:"expires_at"`
+	Policy    leasePolicyV1 `json:"policy,omitzero"`
+}
+
+type leasePolicyV1 struct {
+	Session    resourcepolicy.Session `json:"session,omitzero"`
+	CheckLevel string                 `json:"check_level,omitempty"`
+}
+
+func (leasedV1) EventType() string { return "run.leased" }
+func (leasedV1) EventVersion() int { return 1 }
+
+func (l Leased) payload() eventstore.Payload {
+	if l.Policy.Routing.Reason != "" {
+		return l
+	}
+	return leasedV1{Runner: l.Runner, Placement: l.Placement, ExpiresAt: l.ExpiresAt,
+		Policy: leasePolicyV1{Session: l.Policy.Session, CheckLevel: l.Policy.CheckLevel}}
+}
+
 // Renewed records a heartbeat: the lease under Fence now expires at ExpiresAt. Answered is the id
 // of the question whose answer the runner acknowledged giving its work, if any.
 type Renewed struct {
@@ -199,7 +222,7 @@ func (ContainerReleased) EventType() string { return "container.released" }
 func (HostOrgSet) EventType() string        { return "runner.host_org_set" }
 
 func (Queued) EventVersion() int        { return 1 }
-func (Leased) EventVersion() int        { return 1 }
+func (Leased) EventVersion() int        { return 2 }
 func (Renewed) EventVersion() int       { return 1 }
 func (Resumed) EventVersion() int       { return 1 }
 func (Streamed) EventVersion() int      { return 1 }
@@ -215,8 +238,8 @@ func (HostOrgSet) EventVersion() int        { return 1 }
 
 // Payloads returns the run, container hold and host org events, for the store's registry.
 func Payloads() []eventstore.Payload {
-	return []eventstore.Payload{resourcepolicy.Decision{}, Queued{}, FullReviewRequested{}, Leased{}, Renewed{}, Resumed{}, Streamed{}, StopRequested{}, Answered{}, Finished{}, Expired{}, Replaced{},
-		ContainerHeld{}, ContainerReleased{}, HostOrgSet{}, PushCleared{}, PushWithdrawn{}, ProofCleared{}, Placed{}}
+	return append(resourcepolicy.DecisionPayloads(), resourcepolicy.RoutingProof{}, resourcepolicy.RoutingRegression{}, RoutingEscalation{}, Queued{}, FullReviewRequested{}, leasedV1{}, Leased{}, Renewed{}, Resumed{}, Streamed{}, StopRequested{}, Answered{}, Finished{}, Expired{}, Replaced{},
+		ContainerHeld{}, ContainerReleased{}, HostOrgSet{}, PushCleared{}, PushWithdrawn{}, ProofCleared{}, Placed{})
 }
 
 // StreamPrefix starts every run stream.

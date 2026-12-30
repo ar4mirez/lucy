@@ -2,12 +2,14 @@
 id: security
 title: "lucy: security policy and model"
 status: active
-version: 54
+version: 55
 owner: ar4mirez
 requirements: [LUCY-SEC-004, LUCY-SEC-003, LUCY-SEC-002, LUCY-REPO-008, LUCY-POL-001, LUCY-CRED-005, LUCY-SBX-001]
 ---
 
 # lucy: security policy and model
+
+Pilot routing uses owner resources and daemon evidence ([D20](docs/decisions/D20-flight-routing.md)).
 
 ## Reporting a vulnerability
 

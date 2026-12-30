@@ -122,7 +122,10 @@ const Version = 1
 // Revision 65 added flights.refresh's full_review, a review's mode and reused_from, and a run's review
 // results in events.list.
 // Revision 66 added resource status and daemon-resolved policy on runner leases.
-const SchemaRevision = 66
+// Revision 67 added a runner lease's pilot_routing and routing decision, runner.finish's
+// routing_retry, runs.list's flight filter, routing and escalated, a flight's routing, and status's
+// routing_usage.
+const SchemaRevision = 67
 
 // Path is the HTTP path the API is served at, over the unix socket and, later, over HTTPS.
 const Path = "/rpc/v1"

@@ -61,6 +61,8 @@ func FromEvent(ctx context.Context, r Reader, e eventstore.Event) ([]Span, error
 		return flightEnd(ctx, r, e)
 	case strings.HasPrefix(e.Stream, "task/") && e.Type == (tower.PilotExited{}).EventType():
 		return sessionEnd(ctx, r, e)
+	case strings.HasPrefix(e.Stream, runner.StreamPrefix) && e.Type == (runner.Leased{}).EventType():
+		return pilotSetting(ctx, r, e)
 	case strings.HasPrefix(e.Stream, runner.StreamPrefix) && e.Type == (runner.Finished{}).EventType():
 		return runEnd(ctx, r, e)
 	case strings.HasPrefix(e.Stream, check.StreamPrefix) && e.Type == (check.Ran{}).EventType():
@@ -178,4 +180,27 @@ func reviewed(e eventstore.Event) ([]Span, error) {
 	}
 	return []Span{{TraceID: flightTrace(org, flight), SpanID: id(8, "review", org, c.Run, c.Commit, e.Time.String()), ParentID: runSpan(org, c.Run),
 		Name: "review", Start: e.Time, End: e.Time, Failed: !c.Passed(), Attrs: attrs}}, nil
+}
+
+// pilotSetting belongs to the run trace even if the run later expires or is replaced.
+func pilotSetting(ctx context.Context, r Reader, e eventstore.Event) ([]Span, error) {
+	var lease runner.Leased
+	if json.Unmarshal(e.Payload, &lease) != nil || lease.Policy.Routing.Reason == "" {
+		return nil, nil
+	}
+	start, ok, err := first(ctx, r, e.Stream)
+	if err != nil || !ok {
+		return nil, err
+	}
+	var q runner.Queued
+	if json.Unmarshal(start.Payload, &q) != nil || q.Org == "" {
+		return nil, nil
+	}
+	d := lease.Policy.Routing
+	run := strings.TrimPrefix(e.Stream, runner.StreamPrefix+q.Org+"/")
+	return []Span{{TraceID: flightTrace(q.Org, q.Flight), SpanID: id(8, e.Stream, "pilot_setting"), ParentID: runSpan(q.Org, run),
+		Name: "Pilot setting", Start: e.Time, End: e.Time,
+		Attrs: map[string]any{"lucy.org": q.Org, "lucy.flight": q.Flight, "lucy.run": run, "lucy.class": d.Class,
+			"lucy.harness": d.Setting.Harness, "lucy.harness_version": d.Setting.Version, "lucy.model": d.Setting.Model,
+			"lucy.effort": d.Setting.Effort, "lucy.routing_reason": d.Reason}}}, nil
 }

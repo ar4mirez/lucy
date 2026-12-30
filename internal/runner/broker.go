@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -33,9 +34,10 @@ func runnerActor(id string) string { return "runner/" + id }
 //
 // The store must register Payloads() and the Projector.
 type Broker struct {
-	store     *eventstore.Store
-	now       func() time.Time
-	resources atomic.Pointer[resourcepolicy.Config]
+	store        *eventstore.Store
+	now          func() time.Time
+	resources    atomic.Pointer[resourcepolicy.Config]
+	RoutingBench RoutingBench
 	// permitFacts gives the facts a Pilot's prompted tool is decided on; none when nil.
 	permitFacts func(ctx context.Context, ri RunInfo) policy.Facts
 	// hostAllowed reports whether a project's runs can be leased on the host.
@@ -166,15 +168,19 @@ func (b *Broker) Runs(ctx context.Context, after int64, limit int) ([]RunInfo, e
 
 // RunQuery selects runs by their place in the queue.
 type RunQuery struct {
-	After  int64 // only runs whose queued sequence number is after this
-	Limit  int
-	Latest bool // the newest Limit of them rather than the oldest
-	Live   bool // only queued and leased runs
+	Org, Flight string
+	After       int64 // only runs whose queued sequence number is after this
+	Limit       int
+	Latest      bool // the newest Limit of them rather than the oldest
+	Live        bool // only queued and leased runs
 }
 
 // SelectRuns returns the runs q selects, oldest first.
 func (b *Broker) SelectRuns(ctx context.Context, q RunQuery) ([]RunInfo, error) {
 	query, args := `SELECT `+runColumns+` FROM runner_runs WHERE queued_seq > ?`, []any{q.After}
+	if q.Flight != "" {
+		query, args = query+` AND org = ? AND flight = ?`, append(args, q.Org, q.Flight)
+	}
 	if q.Live {
 		query, args = query+` AND state IN (?, ?)`, append(args, string(StateQueued), string(StateLeased))
 	}
@@ -387,11 +393,11 @@ func (b *Broker) oldestQueued(ctx context.Context, tx *eventstore.Tx, org string
 // lease are one transaction. Runs leased, expired or ended are in the log, so a restarted daemon
 // keeps the rule.
 func (b *Broker) Lease(ctx context.Context, runner string, placement Placement, org string, ttl time.Duration) (Lease, bool, error) {
-	return b.LeaseCompatible(ctx, runner, placement, org, ttl, true)
+	return b.LeaseCompatible(ctx, runner, placement, org, ttl, true, true)
 }
 
 // LeaseCompatible refuses a bounded session to a runner that cannot enforce its limits.
-func (b *Broker) LeaseCompatible(ctx context.Context, runner string, placement Placement, org string, ttl time.Duration, bounded bool) (l Lease, ok bool, err error) {
+func (b *Broker) LeaseCompatible(ctx context.Context, runner string, placement Placement, org string, ttl time.Duration, bounded, routing bool) (l Lease, ok bool, err error) {
 	if err := CheckRunnerID(runner); err != nil {
 		return Lease{}, false, err
 	}
@@ -420,10 +426,12 @@ func (b *Broker) LeaseCompatible(ctx context.Context, runner string, placement P
 		}
 		var ri RunInfo
 		var err error
-		if cfg := b.resources.Load(); cfg != nil {
+		cfg := b.resources.Load()
+		if cfg.HasLimits() {
 			ri, err = b.oldestAdmissible(ctx, tx, cfg, org, placement, now)
 		} else {
 			ri, err = b.oldestQueued(ctx, tx, org, placement, now)
+			ri.ResourceDecision = resourcepolicy.Decision{}
 		}
 		if errors.Is(err, errResourcesDeferred) {
 			return nil
@@ -471,6 +479,19 @@ func (b *Broker) LeaseCompatible(ctx context.Context, runner string, placement P
 				return err // grounding ends the queued run
 			}
 		}
+		route, err := b.route(ctx, tx, cfg, ri)
+		if err != nil {
+			return err
+		}
+		if route.Reason != "" && !routing {
+			return fmt.Errorf("%w: upgrade the runner to support the Runway's Pilot routing", ErrInvalid)
+		}
+		ri.Policy.Routing = route
+		if route.Reason != "" {
+			ri.ResourceDecision.Org, ri.ResourceDecision.Project, ri.ResourceDecision.Run = ri.Org, ri.Project, ri.Run
+			ri.ResourceDecision.Reason, ri.ResourceDecision.Routing = "admitted", route
+		}
+
 		if placement == PlacementHost && host == "" {
 			if _, err := tx.Append(ctx, HostOrgStream, eventstore.AnyVersion, runnerActor(runner), HostOrgSet{Org: org}); err != nil {
 				return err
@@ -478,14 +499,14 @@ func (b *Broker) LeaseCompatible(ctx context.Context, runner string, placement P
 		}
 		exp := now.Add(ttl).UTC()
 		if ri.ResourceDecision.Reason == "admitted" {
-			recorded, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, ActorDaemon, ri.ResourceDecision)
+			recorded, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, ActorDaemon, ri.ResourceDecision.Payload())
 			if err != nil {
 				return err
 			}
 			ri.Version = recorded[0].StreamVersion
 		}
 		evs, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, runnerActor(runner),
-			Leased{Runner: runner, Placement: placement, ExpiresAt: exp, Policy: ri.Policy})
+			(Leased{Runner: runner, Placement: placement, ExpiresAt: exp, Policy: ri.Policy}).payload())
 		if err != nil {
 			return err
 		}
@@ -828,6 +849,16 @@ func (b *Broker) Finish(ctx context.Context, runner, run string, fence int64, re
 		if ri.Validation() && res.Outcome == OutcomeDone && (res.Commit == "" || res.Commit != ri.Proven || res.Commit != ri.Head || res.Branch != "") {
 			return fmt.Errorf("%w: a validation run is done only with the head it validated, as the daemon proved it, and pushes nothing", ErrInvalid)
 		}
+		route := ri.Policy.Routing
+		if route.Candidate && !ri.Stop && !ri.Unplaced() && res.RoutingRetry && res.Outcome == OutcomeNeedsOwner &&
+			(res.Need == NeedChecks || res.Need == NeedReview) {
+			evs, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, ActorDaemon,
+				RoutingEscalation{From: route.Setting, To: route.Reference, Reason: res.Need})
+			if err != nil {
+				return err
+			}
+			ri.Version = evs[0].StreamVersion
+		}
 		_, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, runnerActor(runner),
 			Finished{Fence: fence, Outcome: res.Outcome, Reason: capText(res.Reason), Need: res.Need, CostMicros: res.CostMicros,
 				Pushed: res.Commit != "" && !ri.Validation(), Report: res.Report, Handoff: capBytes(policy.Redact(res.Handoff), MaxHandoffBytes)})
@@ -1047,6 +1078,7 @@ type FlightUsage struct {
 	// state; empty for a flight with no run.
 	LatestRun   string
 	LatestState State
+	Routing     resourcepolicy.RouteDecision
 }
 
 // FlightsUsage sums every flight's runs, every generation, by org and flight ("org/flight").
@@ -1069,7 +1101,7 @@ func (b *Broker) FlightsUsage(ctx context.Context) (map[string]FlightUsage, erro
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	latest, err := b.store.QueryContext(ctx, `SELECT r.org, r.flight, r.run, r.state FROM runner_runs r
+	latest, err := b.store.QueryContext(ctx, `SELECT r.org, r.flight, r.run, r.state, r.run_policy FROM runner_runs r
 		WHERE r.generation = (SELECT max(generation) FROM runner_runs WHERE org = r.org AND flight = r.flight)`)
 	if err != nil {
 		return nil, err
@@ -1077,11 +1109,16 @@ func (b *Broker) FlightsUsage(ctx context.Context) (map[string]FlightUsage, erro
 	defer latest.Close() //nolint:errcheck // read-only
 	for latest.Next() {
 		var org, flight, run, state string
-		if err := latest.Scan(&org, &flight, &run, &state); err != nil {
+		var data []byte
+		if err := latest.Scan(&org, &flight, &run, &state, &data); err != nil {
 			return nil, err
 		}
 		u := out[org+"/"+flight]
-		u.LatestRun, u.LatestState = run, State(state)
+		var lease resourcepolicy.LeasePolicy
+		if err := json.Unmarshal(data, &lease); err != nil {
+			return nil, err
+		}
+		u.LatestRun, u.LatestState, u.Routing = run, State(state), lease.Routing
 		out[org+"/"+flight] = u
 	}
 	return out, latest.Err()
