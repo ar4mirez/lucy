@@ -412,3 +412,22 @@ func TestRoutingRespectsPacingAndConcurrentDispatch(t *testing.T) {
 		})
 	}
 }
+
+func TestRoutedLeaseDropsRemovedPolicyFacts(t *testing.T) {
+	f := newPolicyFixture(t)
+	first, next := queueRouting(t, f, "first", "docs"), queueRouting(t, f, "next", "docs")
+	f.b.SetResourcePolicy(routingConfig(t, "{ concurrency: 1 }", first, next))
+	f.lease("one", runner.MinTTL)
+	if _, ok, err := f.b.Lease(t.Context(), "two", runner.PlacementHost, "acme", runner.MinTTL); ok || err != nil {
+		t.Fatalf("concurrency limit did not hold: %t, %v", ok, err)
+	}
+	if d := f.run(next.Run).ResourceDecision; d.Reason != "org_concurrency" || d.Capacity == nil {
+		t.Fatalf("deferral: %+v", d)
+	}
+	f.b.SetResourcePolicy(routingConfig(t, "", first, next))
+	l := f.lease("two", runner.MinTTL)
+	want := resourcepolicy.Decision{Org: "acme", Project: next.Project, Run: next.Run, Reason: "admitted", Routing: l.Policy.Routing}
+	if d := f.run(next.Run).ResourceDecision; d != want {
+		t.Fatalf("decision = %+v, want %+v", d, want)
+	}
+}

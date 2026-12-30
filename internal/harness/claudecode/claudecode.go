@@ -36,6 +36,9 @@ import (
 // Pinned is the Claude Code version this adapter supports.
 const Pinned = "2.1.332"
 
+// localModel is the model Claude Code names on assistant messages it writes itself, such as API errors.
+const localModel = "<synthetic>"
+
 // Name is the adapter's name.
 const Name = "claude-code"
 
@@ -624,7 +627,8 @@ func (c *conn) decode(line []byte) ([]harness.Event, *harness.Exit) {
 	case "assistant", "user":
 		evs := contentEvents(m.Type, m.Message.Content)
 		if m.Type == "assistant" {
-			if c.selection.Model != "" && m.ParentToolUseID == "" && m.Message.Model != "" && m.Message.Model != c.selection.Model {
+			if c.selection.Model != "" && m.ParentToolUseID == "" && m.Message.Model != "" &&
+				m.Message.Model != localModel && m.Message.Model != c.selection.Model {
 				_ = c.Close()
 				return nil, &harness.Exit{Reason: "Claude Code reported a different main-loop model than the lease selected"}
 			}

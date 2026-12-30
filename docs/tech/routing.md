@@ -37,9 +37,10 @@ model, effort or fallback flags in the runner command are refused on a routed le
 
 The Flight uses its owner-declared and recorded class. A protected label, design or architecture
 class, ambiguous classification, refresh, or a matching difficulty label uses the strongest
-setting. The existence of a difficulty label suffices. The owner can use these labels for a
-touchy path or large expected diff when writing the Flight. A Runway's budget and pacing rules
-still decide when it can lease. Each lease fixes the choice for that run.
+setting. The existence of a difficulty label suffices. The labels `routing/design` and
+`routing/ambiguous` always raise a Flight; `raiseOnLabels` adds the owner's own. The owner can
+use these labels for a touchy path or large expected diff when writing the Flight. A Runway's
+budget and pacing rules still decide when it can lease. Each lease fixes the choice for that run.
 
 ## Qualification and retry
 

@@ -431,6 +431,7 @@ func (b *Broker) LeaseCompatible(ctx context.Context, runner string, placement P
 			ri, err = b.oldestAdmissible(ctx, tx, cfg, org, placement, now)
 		} else {
 			ri, err = b.oldestQueued(ctx, tx, org, placement, now)
+			ri.ResourceDecision = resourcepolicy.Decision{}
 		}
 		if errors.Is(err, errResourcesDeferred) {
 			return nil

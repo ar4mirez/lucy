@@ -16,14 +16,16 @@ import (
 func (b *Broker) RoutingUsage(ctx context.Context) ([]resourcepolicy.RoutingUsage, error) {
 	rows, err := b.store.QueryContext(ctx, `
 		WITH merged AS (
-			SELECT stream, min(seq) AS seq, json_extract(payload, '$.pr') AS pr
-			FROM events WHERE type IN ('task.takeoff', 'task.merged_outside')
-			GROUP BY stream HAVING pr > 0
+			SELECT f.org, f.flight, e.stream, min(e.seq) AS seq, json_extract(e.payload, '$.pr') AS pr
+			FROM (SELECT DISTINCT org, flight FROM runner_runs) f
+			CROSS JOIN events e ON e.stream = 'task/' || f.org || '/' || f.flight
+			WHERE e.type IN ('task.takeoff', 'task.merged_outside')
+			GROUP BY f.org, f.flight HAVING pr > 0
 		)
 		SELECT r.org, r.project, coalesce(json_extract(d.payload, '$.class'), ''), merged.pr,
 			r.run_policy, r.input_tokens + r.output_tokens + r.cache_read_tokens + r.cache_write_tokens
 		FROM runner_runs r
-		JOIN merged ON merged.stream = 'task/' || r.org || '/' || r.flight
+		JOIN merged ON merged.org = r.org AND merged.flight = r.flight
 		JOIN events d ON d.stream = merged.stream AND d.stream_version = 1
 		WHERE r.fence > 0 AND r.queued_seq < merged.seq AND r.delivery != ? AND r.continues != ?`,
 		tower.DeliveryValidate, NeedReviewUnavailable)

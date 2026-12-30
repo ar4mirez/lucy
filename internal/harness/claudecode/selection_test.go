@@ -3,6 +3,7 @@ package claudecode_test
 import (
 	"io"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ar4mirez/lucy/internal/harness"
@@ -31,5 +32,21 @@ func TestSelectedModelAndEffortAreExplicit(t *testing.T) {
 	}
 	if _, exit := conn.Decode([]byte(`{"type":"assistant","message":{"model":"claude-opus-4-6"}}`)); exit == nil || exit.OK {
 		t.Fatalf("silent model replacement: %+v", exit)
+	}
+}
+
+func TestSelectedModelKeepsTheHarnessAPIError(t *testing.T) {
+	selection := harness.Selection{Harness: claudecode.Name, Version: claudecode.Pinned, Model: "claude-sonnet-4-6", Effort: "low"}
+	conn, err := claudecode.Adapter{}.Open(sink{io.Discard}, harness.Session{Selection: selection})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, exit := conn.Decode([]byte(`{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"usage limit reached"}]}}`)); exit != nil {
+		t.Fatalf("local error message ended the session: %+v", exit)
+	}
+	_, exit := conn.Decode([]byte(`{"type":"result","subtype":"success","is_error":true,"result":"usage limit reached","total_cost_usd":0.5}`))
+	if exit == nil || exit.OK || !strings.Contains(exit.Reason, "usage limit reached") || exit.CostMicros != 500000 {
+		t.Fatalf("API error lost: %+v", exit)
 	}
 }
