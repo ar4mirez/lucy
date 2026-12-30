@@ -40,6 +40,16 @@ A Flight the owner re-specified with lucy respec shows, under its row, who did a
 acceptance it is flown on now. The goal listed (the --json title) is the one in force: an edit of
 the Flight file changes it only through lucy respec.
 
+When a Flight's newest run was routed by its Runway's routing table, a Pilot: line under the row
+gives the setting recorded for that run (harness, version, model and effort) and why it was chosen.
+--json carries the same decision as routing, absent when that run was not routed.
+
+show prints one Flight's row, then every run it has had, oldest first: its state, the harness,
+version, model and effort recorded for it, the routing reason, and whether it ended with a retry
+at the strongest setting. The setting and reason are empty for a run that was not routed. show
+--json prints one JSON object instead: flight, the Flight as the daemon's API returns it (not a
+BacklogTask document), and runs, the list of its runs.
+
 report prints a reported research Flight's report: what its Pilot found. It is untrusted text an
 agent wrote, at most 16 KiB, printed line by line with every control or invisible character
 escaped (\uXXXX) and a backslash doubled, so it can neither move the cursor nor pass for lucy's

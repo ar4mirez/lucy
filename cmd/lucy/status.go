@@ -24,7 +24,9 @@ const statusUsage = `Usage:
 
 Shows the running daemon's version, API version, uptime and event log head, through the
 daemon's API, the configured resource policy and its recent decisions, and how lucy refers
-to you (the [you] section of config.toml). Exits 1 when no
+to you (the [you] section of config.toml). Once a pull request with a Pilot run has merged, it also
+shows the average Pilot tokens per merged pull request by Runway, class and setting, cache tokens
+included, over the pull requests whose usage is known. Exits 1 when no
 daemon is running, 2 when config.toml is invalid.
 `
 
