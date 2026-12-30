@@ -2,7 +2,7 @@
 id: tech-retry
 title: A retry continues the work
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: [LUCY-VAL-002, LUCY-VAL-003, LUCY-RUN-007]
 ---
@@ -35,7 +35,8 @@ and that run continues the work instead of rebuilding it (issue 235):
   `refs/lucy/resume/<branch>` marker missing, or HEAD elsewhere) the run fails to start.
 
 A [bounded session](resource-policy.md) can end with a handoff and queue the next generation,
-which reads the handoff and continues from the checkpoint through this same path.
+which reads the handoff and continues from the checkpoint through this same path. So does the stronger Pilot of a
+[routing retry](routing.md#qualification-and-retry), without waiting for the owner.
 
 A run the refusal breaker ended (`tools_refused`) is continued the same way; see
 [cancelling a flight and the refusal breaker](cancel.md), which also covers `lucy cancel`.

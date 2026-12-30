@@ -2,7 +2,7 @@
 id: tech-sandbox-pilots
 title: Pilots in the org's container
 status: active
-version: 9
+version: 10
 owner: ar4mirez
 requirements: [LUCY-SBX-001, LUCY-SBX-002]
 ---
@@ -133,7 +133,7 @@ container protects.
   daemon's user. The run's checks run in the org's container (below). The git socket's refusals are
   the run's events. The socket is closed, and every git it served has ended, before the run's
   scratch directory goes. After the harness exits, the shim removes the checkout it reserved (a
-  [bounded Pilot's](resource-policy.md) only on the runner's word), by
+  [retained checkout](resource-policy.md#kept-container-checkouts) only on the runner's word), by
   the same guarded removal as a check's (`pathguard.RemoveCheckout`): only that directory, strictly
   inside the working directory and named for the run and generation, never following a symlink in
   it. Meanwhile it tells the host it is still at it, so the session's idle bound after the

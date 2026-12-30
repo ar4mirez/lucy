@@ -2,7 +2,7 @@
 id: site-how-to-mcp
 title: Use lucy from Claude chat
 status: active
-version: 2
+version: 3
 owner: ar4mirez
 requirements: [LUCY-VIEW-004]
 ---
@@ -19,7 +19,7 @@ Add a stdio server to your MCP client whose command is `lucy` and whose argument
 
 | Tool | Does | Needs |
 |---|---|---|
-| `status` | The daemon's version, uptime, supervisor budgets and resource policy | read |
+| `status` | The daemon's version, uptime, supervisor budgets, resource policy and Pilot tokens per merged pull request | read |
 | `flights` | Every Flight: readiness, state, runs, tokens, cost and goal | read |
 | `events` | Events from the log, or one run's (`run`, `after`, `limit`) | read |
 | `questions` | The Pilots' open questions and any proposed answer | read |

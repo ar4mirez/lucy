@@ -2,7 +2,7 @@
 id: tech-resource-policy
 title: Daemon resource policy
 status: active
-version: 4
+version: 5
 owner: ar4mirez
 requirements: [LUCY-ORG-008]
 ---
@@ -136,9 +136,9 @@ owner's answer does not count.
 
 ### Kept container checkouts
 
-A bounded Pilot's container checkout ends in `-checkpoint`, and the run's events name it from the
+The container checkout of a bounded Pilot, or of one on a [cheaper routed setting](routing.md), ends in `-checkpoint`, and the run's events name it from the
 start. The shim removes it when the run ends done, or when its state shows lucy has all of the work.
-It stays when the run needs the owner, when it holds work lucy has not taken, when its shim was
+It stays when the run needs the owner (a verified routing retry does not), when it holds work lucy has not taken, when its shim was
 killed or lost its runner, and whenever its state cannot be read. The events then say it was kept.
 Until it is removed, the org's later runs in that container can read it.
 
