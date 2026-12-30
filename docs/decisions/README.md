@@ -2,7 +2,7 @@
 id: decisions
 title: Decisions
 status: active
-version: 12
+version: 13
 owner: ar4mirez
 requirements: []
 ---
@@ -36,6 +36,7 @@ new ADR whose front matter says `supersedes`.
 | [D17](D17-takeover-by-task-class.md) | lucy takes over one task class at a time, on checked evidence, and hands it back in one command | accepted |
 | [D18](D18-forge-client.md) | The daemon reaches the forge through the org's gateway, with its own capability, and every write rests on a cleared decision | accepted |
 | [D19](D19-resource-policy.md) | The daemon budgets dispatch and bounds sessions | accepted |
+| [D20](D20-flight-routing.md) | Qualify Pilot settings per Runway and task class | accepted |
 | [R1](R1-adversarial-review.md) | Adversarial architecture review, adopted in full | accepted |
 
 ## Format

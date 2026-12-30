@@ -97,6 +97,9 @@ func (pe *processExecution) reviewTurn() (next string, prompt string) {
 		return "done", ""
 	}
 	pe.noteFindings(r)
+	pe.mu.Lock()
+	pe.recordQualityFailure(r.Blockers > 0)
+	pe.mu.Unlock()
 	if pe.rounds >= MaxFixRounds {
 		return pe.reviewFailed(fmt.Sprintf("the review still finds %d blockers after %d fix rounds", r.Blockers, MaxFixRounds))
 	}

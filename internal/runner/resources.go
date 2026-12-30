@@ -91,7 +91,7 @@ func resourceDecision(cfg *resourcepolicy.Config, ri RunInfo, counts leasesBySco
 // whether the policy holds it. The recorded decision is only as new as the last runner that asked.
 func (b *Broker) deferral(ctx context.Context, ri RunInfo) (resourcepolicy.Decision, bool, error) {
 	cfg := b.resources.Load()
-	if cfg == nil || ri.State != StateQueued {
+	if !cfg.HasLimits() || ri.State != StateQueued {
 		return resourcepolicy.Decision{}, false, nil
 	}
 	now := b.now()
@@ -169,7 +169,7 @@ func (b *Broker) oldestAdmissible(ctx context.Context, tx *eventstore.Tx, cfg *r
 		}
 		if !d.SameAction(ri.ResourceDecision) {
 			// Keep the run-stream version and its policy decision in lockstep.
-			evs, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, ActorDaemon, d)
+			evs, err := tx.Append(ctx, Stream(ri.Org, ri.Run), ri.Version, ActorDaemon, d.Payload())
 			if err != nil {
 				return RunInfo{}, err
 			}
@@ -323,12 +323,12 @@ func previousHandoff(ctx context.Context, db rowQuerier, ri Task) (string, error
 
 // ReconcileResourcePacing records changed runway alerts even when no runner is polling.
 func (b *Broker) ReconcileResourcePacing(ctx context.Context) error {
-	if b.resources.Load() == nil {
+	if !b.resources.Load().HasLimits() {
 		return nil
 	}
 	return b.store.Update(ctx, func(tx *eventstore.Tx) error {
 		cfg := b.resources.Load()
-		if cfg == nil {
+		if !cfg.HasLimits() {
 			return nil
 		}
 		now := b.now()
@@ -375,7 +375,7 @@ func (b *Broker) ReconcileResourcePacing(ctx context.Context) error {
 				}
 			}
 			if !d.SameAction(previous) {
-				if _, err := tx.Append(ctx, stream, eventstore.AnyVersion, ActorDaemon, d); err != nil {
+				if _, err := tx.Append(ctx, stream, eventstore.AnyVersion, ActorDaemon, d.Payload()); err != nil {
 					return err
 				}
 			}

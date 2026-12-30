@@ -16,6 +16,7 @@ import (
 	"github.com/ar4mirez/lucy/internal/config"
 	"github.com/ar4mirez/lucy/internal/resourcepolicy"
 	"github.com/ar4mirez/lucy/internal/review"
+	"github.com/ar4mirez/lucy/internal/runner"
 )
 
 const statusUsage = `Usage:
@@ -91,6 +92,7 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	writeResources(stdout, st.Resources)
+	writeRoutingUsage(stdout, st.RoutingUsage)
 	writeNoRunner(ctx, c, stdout)
 	return 0
 }
@@ -212,6 +214,16 @@ func runEventSummary(e api.EventInfo) (kind, text string) {
 			text += fmt.Sprintf(" (reused review at seq %d)", p.ReusedFrom)
 		}
 		return string(cmp.Or(p.Mode, review.Full)), text
+	case "run.routing_escalated":
+		var p runner.RoutingEscalation
+		if json.Unmarshal(e.Payload, &p) == nil {
+			return p.Reason, "retry at " + p.To.String()
+		}
+	case "routing.regressed":
+		var p resourcepolicy.RoutingRegression
+		if json.Unmarshal(e.Payload, &p) == nil {
+			return p.Reason, fmt.Sprintf("proof %d invalidated", p.ProofSeq)
+		}
 	case "run.event":
 		var p struct {
 			Kind string `json:"kind"`

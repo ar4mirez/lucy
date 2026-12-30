@@ -172,6 +172,9 @@ func (s *Server) status(ctx context.Context, _ *api.NoParams) (api.Status, error
 		if st.Resources, err = s.opts.Runs.Resources(ctx); err != nil {
 			return api.Status{}, err
 		}
+		if st.RoutingUsage, err = s.opts.Runs.RoutingUsage(ctx); err != nil {
+			return api.Status{}, err
+		}
 	}
 	st.Supervisors = []api.SupervisorUsage{}
 	if s.opts.Supervisors != nil {

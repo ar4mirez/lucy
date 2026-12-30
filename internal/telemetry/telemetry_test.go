@@ -18,6 +18,8 @@ import (
 
 	"github.com/ar4mirez/lucy/internal/check"
 	"github.com/ar4mirez/lucy/internal/eventstore"
+	"github.com/ar4mirez/lucy/internal/harness"
+	"github.com/ar4mirez/lucy/internal/resourcepolicy"
 	"github.com/ar4mirez/lucy/internal/review"
 	"github.com/ar4mirez/lucy/internal/runner"
 	"github.com/ar4mirez/lucy/internal/telemetry"
@@ -396,5 +398,25 @@ func TestACollectorIsNeverAHostname(t *testing.T) {
 		if strings.Contains(err.Error(), "lookup") || strings.Contains(err.Error(), "no such host") {
 			t.Errorf("%q was looked up: %v", bad, err)
 		}
+	}
+}
+
+func TestRoutedLeaseAddsThePilotSettingToTheTrace(t *testing.T) {
+	now := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	s := store(t, &now)
+	run := runner.Stream("acme", "f1#1")
+	appendAt(t, s, &now, now, run, runner.Queued{Org: "acme", Project: "web", Flight: "f1", Generation: 1})
+	leased, err := s.Append(t.Context(), run, eventstore.AnyVersion, "runner/fixture",
+		runner.Leased{Policy: resourcepolicy.LeasePolicy{Routing: resourcepolicy.RouteDecision{
+			Class: "docs", Reason: "proof_missing",
+			Setting: harness.Selection{Harness: "claude-code", Version: "2.1.332", Model: "claude-opus-4-6", Effort: "high"},
+		}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spans, err := telemetry.FromEvent(t.Context(), s, leased[0])
+	if err != nil || len(spans) != 1 || spans[0].Attrs["lucy.model"] != "claude-opus-4-6" ||
+		spans[0].Attrs["lucy.effort"] != "high" || spans[0].Attrs["lucy.routing_reason"] != "proof_missing" {
+		t.Fatalf("span: %+v, %v", spans, err)
 	}
 }

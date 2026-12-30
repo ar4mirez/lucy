@@ -20,6 +20,7 @@ import (
 
 const flightsUsage = `Usage:
   lucy flights [--socket <path>] [--json]
+  lucy flights show [--socket <path>] [--json] <org>/<flight>
   lucy flights report [--socket <path>] <org>/<flight>
   lucy flights adopt [--socket <path>] [--class <class>] <org>/<runway> <pull-request>
 
@@ -54,6 +55,9 @@ digit, then up to 31 lower-case letters, digits or '-'.
 `
 
 func runFlights(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "show" {
+		return runFlightsShow(args[1:], stdout, stderr)
+	}
 	if len(args) > 0 && args[0] == "report" {
 		return runFlightsReport(args[1:], stdout, stderr)
 	}
@@ -124,6 +128,9 @@ func writeFlights(stdout io.Writer, list api.FlightList) {
 		tokens := f.Tokens.Input + f.Tokens.Output + f.Tokens.CacheRead + f.Tokens.CacheWrite
 		fmt.Fprintf(stdout, "  %s/%s,%s,%s,%s,%s,%d,%s,%s,%d,%s,%s,%s\n", f.Org, f.Name, f.Shape, condText(f.Ready), condText(f.Dispatched), f.State,
 			f.Runs, untrusted(f.LatestRun), f.RunState, tokens, dollars(f.CostMicros), untrusted(f.Class), untrusted(f.Goal))
+		if f.Routing.Reason != "" {
+			fmt.Fprintf(stdout, "    Pilot: %s\n", untrusted(f.Routing.String()))
+		}
 		if f.Waiting != "" {
 			fmt.Fprintf(stdout, "    %s\n", untrusted(f.Waiting))
 		}

@@ -84,6 +84,7 @@ type Exit struct {
 
 // Session is what one harness session is started with.
 type Session struct {
+	Selection   Selection   // explicit model and effort from the lease, or zero for defaults
 	HandoffOnly func() bool // true when tool requests must stop so the Pilot can hand off
 	// Checkpoint, when set, names the shell commands still decided while HandoffOnly is true.
 	Checkpoint func(command string) bool

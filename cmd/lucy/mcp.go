@@ -94,6 +94,7 @@ var mcpTools = []mcpTool{
 				fmt.Fprintf(w, "supervisor %s: armed %t, %d of %d tokens today\n", csv(s.Org), s.Armed, s.Tokens, s.DailyTokens)
 			}
 			writeResources(w, st.Resources)
+			writeRoutingUsage(w, st.RoutingUsage)
 			return nil
 		}},
 	{Name: "flights", Description: "Every Flight: readiness, state, runs, tokens, cost and goal.", InputSchema: obj(map[string]any{}),

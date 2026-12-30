@@ -15,7 +15,8 @@ import (
 // socket now and, from inside an org container, on the socket berth mounts there
 // (TODO(LUCY-RUN-001): the container mount and per-runner credentials, m1 steps 3 and 4).
 type Remote struct {
-	Client *client.Client
+	Client       *client.Client
+	PilotRouting bool
 }
 
 var _ Protocol = Remote{}
@@ -78,7 +79,7 @@ func (r Remote) Queued(ctx context.Context, placement Placement, org string) (in
 
 // Lease implements Protocol.
 func (r Remote) Lease(ctx context.Context, runner string, placement Placement, org string, ttl time.Duration) (Lease, bool, error) {
-	res, err := r.Client.RunnerLease(ctx, api.LeaseParams{Runner: runner, Placement: string(placement), Org: org, TTLSeconds: seconds(ttl), BoundedSessions: true})
+	res, err := r.Client.RunnerLease(ctx, api.LeaseParams{Runner: runner, Placement: string(placement), Org: org, TTLSeconds: seconds(ttl), BoundedSessions: true, PilotRouting: r.PilotRouting})
 	if err != nil || !res.Leased {
 		return Lease{}, false, remoteError(err)
 	}
@@ -122,7 +123,7 @@ func (r Remote) Slot(ctx context.Context, runner, run string, fence int64) (stat
 func (r Remote) Finish(ctx context.Context, runner, run string, fence int64, res Result) error {
 	_, err := r.Client.RunnerFinish(ctx, api.FinishParams{Runner: runner, Run: run, Fence: fence,
 		Outcome: string(res.Outcome), PR: res.PR, Reason: capText(res.Reason), Need: res.Need, CostMicros: res.CostMicros,
-		Commit: res.Commit, Branch: res.Branch, Report: res.Report, Handoff: res.Handoff})
+		Commit: res.Commit, Branch: res.Branch, Report: res.Report, Handoff: res.Handoff, RoutingRetry: res.RoutingRetry})
 	return remoteError(err)
 }
 

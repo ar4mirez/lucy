@@ -111,11 +111,12 @@ type PilotAnswered struct {
 
 // Pilot exits.
 const (
-	ExitDone    = "done"    // finished with a pull request
-	ExitHandoff = "handoff" // the bounded session ended with work to continue
-	ExitFailed  = "failed"  // the Pilot gave up
-	ExitLost    = "lost"    // the session crashed or vanished
-	ExitStopped = "stopped" // the Tower stopped it
+	ExitDone      = "done"              // finished with a pull request
+	ExitEscalated = "routing_escalated" // a stronger Pilot will continue the work
+	ExitHandoff   = "handoff"           // the bounded session ended with work to continue
+	ExitFailed    = "failed"            // the Pilot gave up
+	ExitLost      = "lost"              // the session crashed or vanished
+	ExitStopped   = "stopped"           // the Tower stopped it
 	// ExitNeedsOwner: the session did not start: its harness needs the owner first.
 	ExitNeedsOwner = "needs_owner"
 )

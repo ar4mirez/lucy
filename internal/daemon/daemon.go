@@ -276,6 +276,7 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	broker := runner.NewBroker(store, nil)
 	broker.SetResourcePolicy(resources)
+	broker.RoutingBench = routingBenchEvidence
 	// Runners kept working while the daemon was down; before anything is expired, every held
 	// lease is moved later by the outage so its runner reconnects under its fence (LUCY-OPS-005,
 	// LUCY-RUN-005).

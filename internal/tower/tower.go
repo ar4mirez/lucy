@@ -810,6 +810,8 @@ func (t *Tower) watchPilot(ctx context.Context, f *flight) error {
 		}
 		return t.record(ctx, f, ActorDaemon, exited(ExitNeedsOwner, 0, rep.Need),
 			PilotAsked{Session: f.session, Question: ownerNeedQuestion(f.spec.Org, rep.Runner, f.session, rep.Need), Need: rep.Need})
+	case PilotEscalated:
+		return t.record(ctx, f, ActorDaemon, exited(ExitEscalated, 0, rep.Need))
 	case PilotHandoff:
 		return t.record(ctx, f, ActorDaemon, exited(ExitHandoff, 0, rep.Reason))
 	case PilotLost:
@@ -1441,6 +1443,9 @@ func (f *flight) apply(e eventstore.Event, p eventstore.Payload) {
 				break
 			}
 			enter(StateReview)
+		case ExitEscalated:
+			f.prevEnd = p.Reason
+			enter(StateDispatched)
 		case ExitHandoff:
 			f.prevEnd = "session_handoff"
 			enter(StateDispatched)

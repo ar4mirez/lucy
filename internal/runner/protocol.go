@@ -330,11 +330,12 @@ type Event struct {
 
 // Result is how a run ended, as its runner reports it.
 type Result struct {
-	Handoff string  // untrusted Pilot notes, for a bounded session ending handoff, or stopped after it wrote them
-	Outcome Outcome `json:"outcome"`
-	PR      int     `json:"pr,omitempty"`     // refused: no run reports a pull request (lucy's push gate delivers its work)
-	Reason  string  `json:"reason,omitempty"` // when not done: why; untrusted text
-	Need    string  `json:"need,omitempty"`   // when needs_owner: what the harness needs (harness.NeedLogin)
+	RoutingRetry bool    `json:"routing_retry,omitempty"` // repeated quality failure with a verified checkpoint
+	Handoff      string  // untrusted Pilot notes, for a bounded session ending handoff, or stopped after it wrote them
+	Outcome      Outcome `json:"outcome"`
+	PR           int     `json:"pr,omitempty"`     // refused: no run reports a pull request (lucy's push gate delivers its work)
+	Reason       string  `json:"reason,omitempty"` // when not done: why; untrusted text
+	Need         string  `json:"need,omitempty"`   // when needs_owner: what the harness needs (harness.NeedLogin)
 	// CostMicros is the run's cost as its harness reports it, in millionths of a US dollar; 0
 	// when unreported (LUCY-RUN-011). Untrusted, like everything a runner reports.
 	CostMicros int64 `json:"cost_micros,omitempty"`

@@ -168,6 +168,8 @@ async function showRuns(root) {
     b.type = "button";
     b.addEventListener("click", () => attach(r.org + "/" + r.run));
     li.append(b);
+    if (r.routing) li.append(el("p", pilotSetting(r.routing.setting) + " (" + r.routing.reason.replaceAll("_", " ") + ")"));
+    if (r.escalated) li.append(el("p", "Retry at the strongest setting"));
     list.append(li);
   }
   root.replaceChildren(runs.length ? list : el("p", "No runs yet.", "muted"));
@@ -201,6 +203,10 @@ async function attach(run) {
   }
 }
 
+function pilotSetting(setting) {
+  return setting ? `${setting.harness} ${setting.version} / ${setting.model} / ${setting.effort}` : "unknown";
+}
+
 async function showStatus(root) {
   const st = await rpc("status.get");
   const dl = el("dl");
@@ -209,6 +215,16 @@ async function showStatus(root) {
   }
   root.replaceChildren(dl);
   if (st.resources) showResources(root, st.resources);
+  if (st.routing_usage?.length) {
+    const section = el("section");
+    const list = el("ul");
+    for (const u of st.routing_usage) {
+      const average = u.average_tokens === undefined ? "unknown" : u.average_tokens.toFixed(1);
+      list.append(el("li", `${u.org}/${u.runway} · ${u.class || "unknown"} · ${pilotSetting(u.setting)} · ${average} tokens per PR · ${u.pull_requests} PRs · ${u.unknown_usage} with unknown usage`));
+    }
+    section.append(el("h2", "Pilot tokens per merged pull request"), list);
+    root.append(section);
+  }
 }
 
 function showResources(root, policy) {
@@ -253,6 +269,7 @@ function showResources(root, policy) {
       if (d.defer_non_urgent) actions.push("defer non-urgent");
       if (d.paced_concurrency) actions.push(`cap ${d.paced_concurrency} concurrent`);
       if (d.check_level) actions.push(`checks ${d.check_level}`);
+      if (d.routing) actions.push(`Pilot ${pilotSetting(d.routing.setting)} (${d.routing.reason.replaceAll("_", " ")})`);
       list.append(el("li", `${d.org}/${d.run || d.project || "*"} — ${actions.join(", ")}`));
     }
     section.append(el("h3", "Dispatch decisions"), list);

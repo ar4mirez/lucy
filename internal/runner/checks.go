@@ -128,6 +128,14 @@ func (pe *processExecution) checkTurn() (next string, prompt string) {
 			pe.push(Event{Kind: KindOutput, Text: stageOutput(r)})
 		}
 	}
+	qualityFailure := true
+	for _, r := range results {
+		if r.Failed() && (r.Outcome != check.Fail || r.Exit <= 0 || r.Exit == 75 || r.Exit >= 126) {
+			qualityFailure = false
+			break
+		}
+	}
+	pe.recordQualityFailure(qualityFailure)
 	round := pe.rounds + 1
 	if round <= MaxFixRounds {
 		pe.rounds = round

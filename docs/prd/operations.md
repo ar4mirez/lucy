@@ -2,9 +2,9 @@
 id: prd-operations
 title: "PRD: preflight, operations, multi-org and breadth"
 status: active
-version: 3
+version: 4
 owner: ar4mirez
-requirements: [LUCY-OPS-001, LUCY-OPS-002, LUCY-OPS-003, LUCY-OPS-004, LUCY-OPS-005, LUCY-OPS-006, LUCY-ORG-001, LUCY-ORG-002, LUCY-ORG-003, LUCY-ORG-004, LUCY-ORG-005, LUCY-ORG-006, LUCY-ORG-007, LUCY-ORG-008, LUCY-BRD-001, LUCY-BRD-002, LUCY-BRD-003, LUCY-BRD-004]
+requirements: [LUCY-OPS-001, LUCY-OPS-002, LUCY-OPS-003, LUCY-OPS-004, LUCY-OPS-005, LUCY-OPS-006, LUCY-ORG-001, LUCY-ORG-002, LUCY-ORG-003, LUCY-ORG-004, LUCY-ORG-005, LUCY-ORG-006, LUCY-ORG-007, LUCY-ORG-008, LUCY-ORG-009, LUCY-BRD-001, LUCY-BRD-002, LUCY-BRD-003, LUCY-BRD-004]
 ---
 
 # PRD: preflight, operations, multi-org and breadth
@@ -35,6 +35,7 @@ and [R1](../decisions/R1-adversarial-review.md) (P1-6, P2-14 to P2-19).
 | LUCY-ORG-006 | The client-confirm posture needs the owner's relayed decision through the API | m2 | P0-2 |
 | LUCY-ORG-007 | An org cuts over only after 20 consecutive tasks on lucy with no lost work | m2 | D2 |
 | LUCY-ORG-008 | The daemon enforces configurable concurrency and Pilot session bounds, risk-based check levels, daily and weekly org token budgets and recorded pacing, with usage and decisions visible to the owner | m2 | D19, issue 135 |
+| LUCY-ORG-009 | Route Pilot harness, model and effort per Runway and class. A lower setting needs exact-setting task replay, the bench gate and conformance. Regressions and exhausted quality retries use the strongest setting. Runs and merged pull request usage show the settings actually used | m2 | D20, issue 133 |
 
 ## BRD: breadth, priced per item
 

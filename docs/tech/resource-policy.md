@@ -2,7 +2,7 @@
 id: tech-resource-policy
 title: Daemon resource policy
 status: active
-version: 3
+version: 4
 owner: ar4mirez
 requirements: [LUCY-ORG-008]
 ---
@@ -79,7 +79,7 @@ lucy projects time to exhaustion from the recorded total and elapsed time in eac
 exhaustion is projected before reset, Flights wait unless their owner-configured
 `metadata.labels.urgency` is `urgent`. If runway falls below `paceThresholdPercent` of the time
 to reset (default 50), the broker further caps concurrent leases at `paceConcurrency` (default
-one). Moving classes to cheaper settings comes with issue 133. Pacing leaves live work
+one). [Pilot routing](routing.md) resolves settings on the same admission path. Pacing leaves live work
 running. Alerts, deferrals and admissions appear as `resource.decision` events with their recorded usage and
 applicable limits. Repeated polls
 of the same decision add no duplicate resource event.

@@ -100,6 +100,12 @@ func runConfigValidate(args []string, stdout, stderr io.Writer) int {
 	}
 	var warnings [][2]string
 	for _, r := range set.Admitted() {
+		if r.Kind == "Runway" {
+			if table, err := spec.ReadRouting(r); err == nil && table != nil {
+				fmt.Fprintf(stdout, "routing %s/%s: %s (%s)\n", untrusted(r.Metadata.Namespace), untrusted(r.Metadata.Name),
+					untrusted(table.Default), untrusted(table.Settings[0].Selection.String()))
+			}
+		}
 		if r.Kind != "Flight" {
 			continue
 		}

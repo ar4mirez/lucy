@@ -51,6 +51,9 @@ func Task(f api.FlightInfo) map[string]any {
 	if f.LatestRun != "" {
 		t["latestRun"], t["runState"] = f.LatestRun, f.RunState
 	}
+	if f.Routing.Reason != "" {
+		t["routing"] = f.Routing
+	}
 	if !ready && f.Ready.Message != "" {
 		t["dispatchableReason"] = f.Ready.Message
 	}

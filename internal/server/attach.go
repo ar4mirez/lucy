@@ -186,6 +186,11 @@ func attachEvent(e eventstore.Event) (kind, text string, ok bool) {
 				d.Usage.Daily.Used, d.Usage.Daily.Limit, d.Usage.Weekly.Used, d.Usage.Weekly.Limit)
 		}
 		return "lucy", text, true
+	case (runner.RoutingEscalation{}).EventType():
+		var escalation runner.RoutingEscalation
+		if json.Unmarshal(e.Payload, &escalation) == nil {
+			return "lucy", "Pilot retry at " + escalation.To.String() + " after " + escalation.Reason, true
+		}
 	case (runner.Streamed{}).EventType():
 		var s runner.Streamed
 		if json.Unmarshal(e.Payload, &s) != nil {

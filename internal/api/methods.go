@@ -253,6 +253,8 @@ type Status struct {
 	Supervisors        []SupervisorUsage `json:"supervisors" doc:"Each org that opts into a model supervisor: its tokens today against its daily budget."`
 
 	Resources *resourcepolicy.Snapshot `json:"resources,omitempty" doc:"Configured resource policy, token runway and recent decisions."`
+
+	RoutingUsage []resourcepolicy.RoutingUsage `json:"routing_usage,omitempty" doc:"Pilot tokens per merged pull request by Runway, class and actual setting."`
 }
 
 // SupervisorUsage is one org's model supervisor (LUCY-RUN-010), which only proposes answers.
@@ -428,6 +430,7 @@ type LeaseParams struct {
 	PlacementProof string `json:"placement_proof,omitempty" lucy:"maxlen=4096" doc:"Ignored. A runner placed in a container proves nothing at its lease: each of a run's processes proves its placement with runner.placed."`
 	TTLSeconds     int    `json:"ttl_seconds,omitempty" lucy:"min=0,max=300" doc:"The lease's life; 0 means 60, and values below 5 mean 5."`
 
+	PilotRouting    bool `json:"pilot_routing,omitempty" doc:"The runner can enforce the explicit Pilot setting attached to its lease."`
 	BoundedSessions bool `json:"bounded_sessions,omitempty" doc:"The runner can enforce the session bounds attached to its lease."`
 }
 
@@ -562,6 +565,8 @@ type FinishParams struct {
 	Branch     string `json:"branch,omitempty" lucy:"maxlen=255" doc:"When done, the branch the run pushed the commit to, as push.request cleared it."`
 
 	Handoff string `json:"handoff,omitempty" lucy:"maxlen=4096" doc:"The bounded session’s untrusted handoff notes: required when handoff, kept when stopped, refused otherwise."`
+
+	RoutingRetry bool `json:"routing_retry,omitempty" doc:"The routed Pilot exhausted quality fix rounds and left a verified checkpoint."`
 }
 
 // FinishResult answers runner.finish.
@@ -594,6 +599,8 @@ type RunsParams struct {
 	// Latest and Live keep a dashboard's read bounded whatever the history.
 	Latest bool `json:"latest,omitempty" doc:"Return the newest limit runs after that position instead of the oldest, still in the order they were queued; more is then false."`
 	Live   bool `json:"live,omitempty" doc:"Return only queued and leased runs."`
+
+	Flight string `json:"flight,omitempty" lucy:"maxlen=255" doc:"Filter to one Flight, as org/name."`
 }
 
 // RunsPage is one page of runs.
@@ -624,6 +631,9 @@ type RunInfo struct {
 	Tokens     Tokens    `json:"tokens,omitzero" doc:"The tokens the run's steps reported, summed."`
 	CostMicros int64     `json:"cost_micros,omitempty" doc:"The run's cost as its harness reported it, in millionths of a US dollar. Untrusted."`
 	Position   int64     `json:"position" doc:"The run's place in the queue; pass as after to page."`
+
+	Routing   resourcepolicy.RouteDecision `json:"routing,omitzero" doc:"The lease’s recorded Pilot setting and reason, when routed."`
+	Escalated bool                         `json:"escalated,omitempty" doc:"The run ended with a retry at the strongest setting."`
 }
 
 // QuestionsList answers questions.list.
@@ -1072,6 +1082,8 @@ type FlightInfo struct {
 	Runs       int           `json:"runs,omitempty" doc:"How many runs, one per Pilot generation, the flight has had: its tokens and cost are summed over all of them, so a cost spread over several restarts reads apart from one run's (LUCY-RUN-011)."`
 	Tokens     Tokens        `json:"tokens,omitzero" doc:"The tokens its runs' steps reported, summed over every generation (LUCY-RUN-011)."`
 	CostMicros int64         `json:"cost_micros,omitempty" doc:"Its runs' cost as their harness reported it, summed, in millionths of a US dollar. Untrusted."`
+
+	Routing resourcepolicy.RouteDecision `json:"routing,omitzero" doc:"The newest run’s recorded Pilot setting and reason, when routed."`
 }
 
 // ReloadResult answers config.reload.

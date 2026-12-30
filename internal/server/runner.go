@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/ar4mirez/lucy/internal/api"
@@ -76,7 +77,7 @@ func (s *Server) runnerLease(ctx context.Context, p *api.LeaseParams) (api.Lease
 	if placement == "" {
 		placement = runner.PlacementHost
 	}
-	l, ok, err := b.LeaseCompatible(ctx, p.Runner, placement, p.Org, time.Duration(p.TTLSeconds)*time.Second, p.BoundedSessions)
+	l, ok, err := b.LeaseCompatible(ctx, p.Runner, placement, p.Org, time.Duration(p.TTLSeconds)*time.Second, p.BoundedSessions, p.PilotRouting)
 	if err != nil {
 		return api.LeaseResult{}, runnerError(err)
 	}
@@ -381,7 +382,7 @@ func (s *Server) runnerFinish(ctx context.Context, p *api.FinishParams) (api.Fin
 		return api.FinishResult{}, err
 	}
 	res := runner.Result{Outcome: runner.Outcome(p.Outcome), PR: p.PR, Reason: p.Reason, Need: p.Need, CostMicros: p.CostMicros,
-		Commit: p.Commit, Branch: p.Branch, Report: p.Report, Handoff: p.Handoff}
+		Commit: p.Commit, Branch: p.Branch, Report: p.Report, Handoff: p.Handoff, RoutingRetry: p.RoutingRetry}
 	if err := b.Finish(ctx, p.Runner, p.Run, p.Fence, res); err != nil {
 		return api.FinishResult{}, runnerError(err)
 	}
@@ -412,6 +413,13 @@ func (s *Server) runs(ctx context.Context, p *api.RunsParams) (api.RunsPage, err
 		limit = api.DefaultEventsLimit
 	}
 	q := runner.RunQuery{After: p.After, Limit: limit, Latest: p.Latest, Live: p.Live}
+	if p.Flight != "" {
+		org, flight, ok := strings.Cut(p.Flight, "/")
+		if !ok || org == "" || flight == "" || strings.Contains(flight, "/") {
+			return api.RunsPage{}, api.FieldError(api.CodeInvalidParams, "flight", "use org/name")
+		}
+		q.Org, q.Flight = org, flight
+	}
 	if !q.Latest {
 		q.Limit++ // one past the page says whether more follow
 	}
@@ -426,6 +434,7 @@ func (s *Server) runs(ctx context.Context, p *api.RunsParams) (api.RunsPage, err
 	for _, r := range rs {
 		page.Runs = append(page.Runs, api.RunInfo{
 			Run: r.Run, Org: r.Org, Project: r.Project, Flight: r.Flight, Generation: r.Generation,
+			Routing: r.Policy.Routing, Escalated: r.RoutingEscalation.Reason != "",
 			State: string(r.State), Runner: r.Runner, Placement: string(r.Placement), Fence: r.Fence,
 			ExpiresAt: leasedExpiry(r), Accepted: r.Accepted, Activity: r.Activity, Asking: r.Asking,
 			Stop: r.Stop, PR: r.PR, Reason: r.Reason, Position: r.QueuedSeq, CostMicros: r.CostMicros,

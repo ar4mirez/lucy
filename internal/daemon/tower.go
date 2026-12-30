@@ -563,7 +563,7 @@ func (h *hostedTower) flights() []api.FlightInfo {
 		if u, ok := usage[f.Org+"/"+f.Name]; ok {
 			f.Runs, f.CostMicros = u.Runs, u.CostMicros
 			if u.LatestRun != "" {
-				f.LatestRun, f.RunState = f.Org+"/"+u.LatestRun, string(u.LatestState)
+				f.LatestRun, f.RunState, f.Routing = f.Org+"/"+u.LatestRun, string(u.LatestState), u.Routing
 			}
 			f.Tokens = api.Tokens{Input: u.Tokens.Input, Output: u.Tokens.Output, CacheRead: u.Tokens.CacheRead, CacheWrite: u.Tokens.CacheWrite}
 		}
